@@ -115,6 +115,12 @@ struct ProactiveAndGuestSecurityTests {
         let s2 = store.recordSecurityStrike(senderID: 999_001, maxStrikesBeforeAutoRevoke: 2)
         #expect(s2?.autoRevoked == true)
         #expect(store.user(id: 999_001)?.status == .revoked)
+
+        // Removing a user (e.g. cleaning up a misclassified owner ID) persists to disk
+        #expect(store.removeUser(senderID: 999_001) == true)
+        #expect(store.removeUser(senderID: 999_001) == false)
+        let reloadedStore = GuestAccessStore(storageURL: tempURL)
+        #expect(reloadedStore.user(id: 999_001) == nil)
     }
 
     @Test("GuestTextSanitizer and GuestSecurityGuard block prompt injection, tool smuggling, and secret leaks")

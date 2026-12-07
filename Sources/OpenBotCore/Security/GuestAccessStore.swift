@@ -221,6 +221,15 @@ public final class GuestAccessStore: @unchecked Sendable {
         return rec
     }
 
+    @discardableResult
+    public func removeUser(senderID: Int64) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard records.removeValue(forKey: senderID) != nil else { return false }
+        persistLocked()
+        return true
+    }
+
     // MARK: - Quota, Atomic Budget Reservation & Security Strike Enforcement
 
     /// Atomically checks BOTH per-user and global guest quotas and reserves a worst-case hold BEFORE calling the LLM.
