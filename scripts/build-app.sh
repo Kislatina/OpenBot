@@ -30,7 +30,7 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BIN_PATH}" "${MACOS_DIR}/${EXECUTABLE_NAME}"
 chmod +x "${MACOS_DIR}/${EXECUTABLE_NAME}"
 
-# Копируем иконку приложения и ресурсный бандл SwiftPM (если собран)
+# Copy app icon and SwiftPM resource bundle (if built)
 if [[ -f "${ROOT_DIR}/Sources/OpenBotApp/Resources/AppIcon.icns" ]]; then
     cp "${ROOT_DIR}/Sources/OpenBotApp/Resources/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 fi
@@ -45,7 +45,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>ru</string>
+    <string>en</string>
     <key>CFBundleDisplayName</key>
     <string>${APP_NAME}</string>
     <key>CFBundleExecutable</key>
