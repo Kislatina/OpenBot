@@ -3,6 +3,7 @@ import Security
 
 public enum SecretKey: String, CaseIterable, Sendable {
     case aiProviderAPIKey = "ai.provider.api_key"
+    case decisionModelAPIKey = "ai.decision.api_key"
     case realtimeVoiceAPIKey = "realtime.voice.api_key"
     case secondaryTelegramAPIHash = "telegram.secondary.api_hash"
     case primaryTelegramAPIHash = "telegram.primary.api_hash"
