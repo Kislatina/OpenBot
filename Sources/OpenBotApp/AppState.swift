@@ -3314,6 +3314,12 @@ public final class AppState {
         // Defensive guard: never record or prompt approval for the verified owner.
         guard !isVerifiedOwner(msg) else { return }
 
+        // Master kill switch: when guest mode is disabled, completely ignore all non-owner messages
+        // without recording external contacts, notifying the owner, or invoking any LLM.
+        guard config.guestAccess.enabled else {
+            return
+        }
+
         let previewSource = msg.isVoice
             ? (msg.text.isEmpty ? "[Voice message]" : "[Voice] \(msg.text)")
             : msg.text
@@ -3326,10 +3332,6 @@ public final class AppState {
             defaultLimits: config.guestAccess.defaultBasicLimits
         )
         externalUsers = guestAccessStore.allUsers()
-
-        guard config.guestAccess.enabled else {
-            return
-        }
 
         switch record.status {
         case .denied, .revoked, .blocked:
@@ -3695,6 +3697,9 @@ public final class AppState {
     private func handleTelegramUsersSubcommand(_ sub: UsersSubcommand, chatID: String) async {
         switch sub {
         case .list:
+            let statusBanner = config.guestAccess.enabled
+                ? ""
+                : "⚠️ Guest mode is currently DISABLED (all external messages are ignored). Enable it in Telegram settings if needed.\n\n"
             let listText = guestAccessStore.formatUsersList()
             let footer = """
 
@@ -3705,7 +3710,7 @@ public final class AppState {
             • `/users limit <id> <daily_usd> [daily_msgs]`
             • `/users note <id> <persona note>` · `/users reset <id>`
             """
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: listText + footer)
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: statusBanner + listText + footer)
 
         case .info(let identifier):
             guard let user = guestAccessStore.findUser(byIdentifier: identifier) else {
@@ -3842,6 +3847,15 @@ public final class AppState {
             externalUsers = guestAccessStore.allUsers()
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Reset daily usage, strikes, and chat history for \(updated.formattedIdentity).")
         }
+    }
+
+    public func setGuestAccessEnabled(_ enabled: Bool) {
+        guard config.guestAccess.enabled != enabled else { return }
+        config.guestAccess.enabled = enabled
+        if !enabled {
+            guestChatHistories.removeAll()
+        }
+        saveConfig()
     }
 
     public func approveExternalUser(id: Int64, tier: GuestTrustTier, replyMode: GuestReplyMode = .assistant) {
