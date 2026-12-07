@@ -1,139 +1,141 @@
 ---
 nn: 2
-title: OpenBot — Архитектура и план развития
+title: OpenBot — Architecture & Roadmap
 font: sans
 width: normal
 ---
 
-**OpenBot** — open-source персональный проактивный ИИ-агент. Приоритет первого этапа — нативное минималистичное приложение для macOS на **Swift / SwiftUI** в эстетике **Liquid Glass** (по Apple Human Interface Guidelines). Вторая, опциональная часть — **серверный компаньон**, который позволит агенту оставаться на связи и выполнять задачи, даже когда компьютер пользователя выключен.
+**OpenBot** is an open-source personal proactive AI agent. Phase 1 focuses on a native, minimalist macOS application built with **Swift / SwiftUI** in the **Liquid Glass** aesthetic (following Apple Human Interface Guidelines). The optional Phase 2 adds a **24/7 server companion** so the agent stays online and executes tasks even when the user's Mac is asleep or powered off.
 
-::: info Принцип параллельного планирования
-По мере реализации модулей локального приложения каждый компонент сразу классифицируется в матрице синхронизации ниже: **дублируется на сервере**, **синхронизируется частично** или **строго локальный**. Это избавит от переписывания ядра, когда придёт время поднимать серверную часть.
+::: info Parallel Planning Principle
+As each local module is implemented, it is classified in the sync matrix below: **mirrored on server**, **partially synced**, or **strictly local**. This avoids rewriting the core when the server companion is introduced.
 :::
 
-```toc Содержание
+```toc Contents
 depth: 2
 ```
 
-## 1. Общая архитектура
+## 1. High-Level Architecture
 
-Система разделена на два независимых рантайма с общим протоколом данных и форматом памяти:
+The system is split into two independent runtimes sharing a common data protocol and memory format:
 
 ```mermaid
 flowchart LR
-    User["Пользователь (Telegram)"] <--> SecTG["Вторичный TG-аккаунт агента"]
+    User["User (Telegram)"] <--> SecTG["Secondary Agent TG Account"]
     SecTG <--> Core["OpenBotCore (Swift)"]
-    MainTG["Основной TG (Плагин, read-only)"] -.-> Core
-    Core <--> LLM["AI-роутер (OpenRouter / Anthropic / Local)"]
+    MainTG["Primary TG (Plugin, read-only)"] -.-> Core
+    Core <--> LLM["AI Router (OpenRouter / Anthropic / Local)"]
     Core <--> Voice["Realtime Voice (Grok / OpenAI / Gemini)"]
-    Core <--> Vault["Долгосрочная память (Obsidian Vault)"]
-    Core --> Guard["Оценка рисков команд (Core Security)"]
-    Guard --> Shell["Терминал / Linux VM (Плагин)"]
-    Core <-.->|"Будущий этап: sync"| Server["Серверный компаньон (24/7)"]
+    Core <--> Vault["Long-Term Memory (Obsidian Vault)"]
+    Core --> Guard["Command Risk Guard (Core Security)"]
+    Guard --> Shell["Terminal / Linux VM (Plugin)"]
+    Core <-.->|"Future phase: sync"| Server["Server Companion (24/7)"]
 ```
 
-```flow Этапы развития проекта
-Фундамент | Swift Core + Liquid Glass UI + OpenRouter + TG + Память | rocket | active
-Живой агент | TDLib MTProto + Realtime-звонки + проактивный цикл | zap
-Изоляция | Linux VM (Virtualization.framework) + песочница задач | shield
-Сервер 24/7 | Опциональный серверный демон и синхронизация памяти | cloud
+```flow Project Milestones
+Foundation | Swift Core + Liquid Glass UI + OpenRouter + TG + Memory | rocket | active
+Live Agent | MTProto / TDLib + Realtime Calls + Proactive Loop | zap
+Isolation | Linux VM (Virtualization.framework) + Task Sandbox | shield
+Server 24/7 | Optional Server Daemon & Encrypted Vault Sync | cloud
 ```
 
-## 2. Дизайн-система: Apple HIG и Liquid Glass
+## 2. Design System: Apple HIG & Liquid Glass
 
-Интерфейс строится строго по **Apple Human Interface Guidelines (macOS 26+ / Liquid Glass)**, без перегруженности и визуального шума:
+The interface strictly follows **Apple Human Interface Guidelines (macOS 26+ / Liquid Glass)** without clutter or visual noise:
 
 ```cards
-layers | Разделение слоёв | Liquid Glass применяется только для навигационного слоя (sidebar, toolbar, плавающие действия), контент остаётся чистым и читаемым под ним
-eye | Без «стекла на стекле» | Запрещено вкладывать glass-кнопки в glass-панели — сохраняется чёткая визуальная иерархия
-sliders | Нативные паттерны macOS | NavigationSplitView с левым сайдбаром, системная панель инструментов, нативные настройки и понятные статусы
-sparkle | Сдержанный цвет | Монохромная база с акцентами только для статусов (подключено, предупреждение, критический риск) и главного действия
+layers | Layer Separation | Liquid Glass is applied only to the navigation layer (sidebar, toolbar, floating actions); content stays crisp and legible underneath
+eye | No Glass-on-Glass | Never nest glass buttons inside glass panels — maintain a clear visual hierarchy
+sliders | Native macOS Patterns | NavigationSplitView with a left sidebar, system toolbar, native settings, and clear status indicators
+sparkle | Restrained Color | Monochrome base with accent colors reserved exclusively for statuses (connected, warning, critical risk) and primary actions
 ```
 
-### Расположение элементов в окне
+### Window Layout
 
-- **Левый сайдбар (Navigation Layer)**: сгруппирован на 3 логических блока — *Основное* (Обзор), *Подключения* (AI и Звонки, Telegram, Память), *Система* (Безопасность, Плагины).
-- **Верхняя панель инструментов (Toolbar)**: название активного раздела, краткий индикатор состояния агента и быстрая кнопка проверки/обновления (`.buttonStyle(.glass)` / `.glassProminent`).
-- **Контентная область (Content Layer)**: структурированные формы и карточки с достаточным воздухом, без лишних рамок; контент мягко проходит под стеклом навигации при прокрутке.
-- **Меню-бар (в следующих шагах)**: компактный статус агента, быстрая пауза проактивности и кнопка «Не беспокоить».
+- **Left Sidebar (Navigation Layer)**: grouped into logical sections — *Main* (Overview), *Connections* (AI & Calls, Telegram, Local Voice STT, Memory, Skills), *System* (Linux VM, Security, Plugins).
+- **Top Toolbar**: active section title, compact agent status indicator, and quick verify/refresh actions (`.buttonStyle(.glass)` / `.glassProminent`).
+- **Content Area (Content Layer)**: structured forms and cards with generous breathing room and minimal borders; content scrolls smoothly beneath the navigation glass.
+- **Menu Bar (upcoming)**: compact agent status, quick pause for proactivity, and a Do Not Disturb toggle.
 
-## 3. Продуманные нюансы комфорта (UX и роутинг)
+## 3. Thoughtful Ergonomics (UX & Routing)
 
-Агент должен быть удобным в повседневной жизни, а не требовать ручной возни с конфигами:
+The agent is designed for effortless daily use without manual config wrangling:
 
 ```tabs
-Раздельный AI-роутинг | Основной «мозг» (чат, планирование, работа с инструментами) может работать через **OpenRouter**, **Anthropic / Claude**, **OpenAI** или локальный **Ollama**. При этом **звонки (Realtime Audio)** настраиваются отдельно — например, текст через OpenRouter, а живой голос через **xAI Grok Realtime**, **OpenAI Realtime** или **Gemini Live** со своим API-ключом и голосом.
-Роли моделей | Для экономии и скорости модели разделены по ролям: **Основная** (сложные рассуждения), **Быстрая / Фоновая** (индексация памяти, саммаризация чатов, тегирование) и **Оценщик рисков** (быстрая модель для аудита терминальных команд).
-Тихие часы и звонки | Проактивный агент уважает расписание пользователя: в «тихие часы» (например, 23:00–08:00) звонки блокируются и переводятся в беззвучные текстовые сообщения, кроме явно разрешённых критических триггеров. Политика эскалации: сначала текст → при отсутствии ответа и высокой срочности — звонок.
-Хранение секретов | Ни один API-ключ, Telegram API Hash или токен не хранится в репозитории или в открытом JSON. Все секреты сохраняются в **macOS Keychain**, а локальные конфиги и сессии — в `~/Library/Application Support/OpenBot/`.
+Split AI Routing | The primary "brain" (chat, planning, tool use) runs via **OpenRouter**, **Anthropic / Claude**, **OpenAI**, or local **Ollama**. Meanwhile, **Realtime Voice calls** are configured independently — e.g. text through OpenRouter and live voice through **xAI Grok Realtime**, **OpenAI Realtime**, or **Gemini Live** with its own API key and voice.
+Model Roles | For speed and cost efficiency, models are split by role: **Primary** (complex reasoning), **Fast / Background** (memory indexing, chat summarization, tagging), and **Risk / Decision Evaluator** (fast audit model or zero-output-token Decision API for command/action gating).
+Quiet Hours & Calls | The proactive agent respects the user's schedule: during Quiet Hours (e.g. 23:00–08:00), voice calls are suppressed and downgraded to silent text messages unless an explicitly allowed critical trigger fires. Escalation policy: text first → escalate to a call only on no reply + high urgency.
+Secret Storage | No API key, Telegram API Hash, or token is ever stored in the repository or plaintext JSON. All secrets live in **macOS Keychain**, while local configs and sessions live in `~/Library/Application Support/OpenBot/`.
 ```
 
-## 4. Система плагинов и встроенная безопасность
+## 4. Plugin System & Built-in Security
 
-::: warn Безопасность — часть ядра, а не плагин
-Система оценки рисков терминальных команд (**Command Risk Guard**) встроена в ядро (`OpenBotCore`). Пользователь может отключить проверку каждой команды в разделе «Безопасность» (с явным подтверждением осознания риска), но этот модуль нельзя удалить как плагин.
+::: warn Security Is Core, Not a Plugin
+The terminal command risk evaluator (**Command Risk Guard**) is built directly into the core (`OpenBotCore`). The user may disable per-command checks in the Security view (with explicit acknowledgment of the risk), but the module cannot be uninstalled as a plugin.
 :::
 
-### Как работает оценка рисков команд
+### How Command Risk Evaluation Works
 
-1. **Мгновенный эвристический анализ** (локально, 0 мс): распознаёт деструктивные паттерны (`rm -rf`, `dd`, `mkfs`, `curl | sh`, доступ к `~/.ssh`, `.env`, Keychain, `sudo`, изменение системных файлов) и присваивает базовый уровень риска (`safe`, `low`, `medium`, `high`, `critical`).
-2. **Семантический LLM-аудит** (опционально через быструю модель в OpenRouter): оценивает контекст и цель команды, объясняя пользователю простыми словами, что именно произойдёт.
-3. **Порог подтверждения**: безопасные read-only команды могут выполняться автоматически (или с уведомлением), а команды уровня `medium+` требуют подтверждения пользователя в приложении или в Telegram.
+1. **Instant Heuristic Analysis** (local, 0 ms): detects destructive patterns (`rm -rf`, `dd`, `mkfs`, `curl | sh`, access to `~/.ssh`, `.env`, Keychain, `sudo`, system file writes) and assigns a baseline risk level (`safe`, `low`, `medium`, `high`, `critical`).
+2. **Semantic LLM / Decision Audit** (optional via fast model or zero-output-token Decision API): evaluates command context and intent, explaining in plain language what will happen.
+3. **Approval Threshold**: safe read-only commands can execute automatically (or with a notification), while `medium+` commands require explicit user confirmation in the app or via Telegram.
 
-### Реестр модулей и плагинов
+### Module & Plugin Registry
 
 ```cards
-message | Вторичный Telegram (Core) | Выделенный аккаунт агента для отдельного диалога, проактивных уведомлений, живого прогресса задач (последние 3 команды) и голосовых звонков
-user | Основной Telegram (Плагин) | Опциональный read-only доступ к контексту основного аккаунта с белым/чёрным списком чатов и лимитом глубины
-brain | Долгосрочная память (Плагин) | Локальное хранилище в формате Obsidian Vault: Markdown, YAML frontmatter, теги, [[wikilinks]], обратные ссылки и граф нейронных связей
-server | Linux VM Sandbox (Плагин) | Изолированная Linux VM на Apple Virtualization.framework с VirtioFS /workspace, NAT, vsock-агентом и набором инструментов (Python/uv, Node, Git, Playwright, FFmpeg)
-mic | Локальные голосовые STT (Плагин) | 100% офлайн-расшифровка голосовых сообщений пользователя (.ogg/.opus) на Apple Silicon с автоустановкой NVIDIA Parakeet TDT 0.6B v3 (MLX)
+message | Secondary Telegram (Core) | Dedicated agent account for private chat, proactive notifications, live task progress (last 3 commands), and voice calls
+user | Primary Telegram (Plugin) | Optional read-only context access to the user's primary account with chat allowlist/blocklist and history depth limits
+brain | Long-Term Memory (Plugin) | Local Obsidian Vault storage: Markdown, YAML frontmatter, tags, [[wikilinks]], backlinks, and an interactive knowledge graph
+server | Linux VM Sandbox (Plugin) | Isolated Linux VM on Apple Virtualization.framework with VirtioFS /workspace, NAT, vsock guest agent, and toolchain (Python/uv, Node, Git, Playwright, FFmpeg)
+mic | Local Voice STT (Plugin) | 100% offline transcription of voice messages (.ogg/.opus) on Apple Silicon with auto-install for NVIDIA Parakeet TDT 0.6B v3 (MLX)
+wand | Agent Skills (Plugin) | Modular SKILL.md workflows installable from presets, local folders, URL/Git, or directly from Telegram (/skills, /use, /<skill-id>)
 ```
 
-## 5. Матрица локальной и серверной частей
+## 5. Local vs. Server Matrix
 
-По мере разработки мы фиксируем здесь, какие модули будут продублированы на сервере, чтобы агент работал автономно при выключенном Mac:
+As features are built, we track which modules will be mirrored on the 24/7 server so the agent stays autonomous when the Mac is off:
 
 ```matrix
-| Локально (macOS) | Сервер (24/7, будущее) | Комментарий
-Вторичный Telegram-аккаунт | ✓ | ✓ | На сервере держит постоянное соединение, передавая эстафету при включении Mac
-AI-роутер (OpenRouter / API) | ✓ | ✓ | Единый формат конфига и ролей моделей
-Realtime-звонки (Grok / OpenAI) | ✓ | ✓ | Работает и с Mac, и с сервера при активной сессии TG
-Долгосрочная память (Obsidian) | ✓ | ✓ | Синхронизация Vault (Git / E2EE sync) между Mac и сервером
-Основной Telegram (контекст) | ✓ | ~ | Опционально на сервере только при явном согласии пользователя
-Оценка рисков команд (Core) | ✓ | ✓ | Обязательна в обоих окружениях перед любым exec
-Локальный терминал macOS | ✓ | ✗ | Только локально на машине пользователя
-Linux VM (Virtualization.framework) | ✓ | ~ | На Mac — Apple Virtualization; на сервере — изолированный контейнер/microVM (Firecracker/Docker)
-Liquid Glass UI | ✓ | ✗ | Нативный интерфейс macOS; сервер управляется из этого же приложения
+| Local (macOS) | Server (24/7, future) | Notes
+Secondary Telegram Account | ✓ | ✓ | Maintains a persistent connection on the server and hands off when the Mac wakes up
+AI Router (OpenRouter / API) | ✓ | ✓ | Shared config schema and model roles
+Realtime Voice Calls (Grok / OpenAI) | ✓ | ✓ | Works from both Mac and server while the TG session is active
+Long-Term Memory (Obsidian) | ✓ | ✓ | Vault sync (Git / E2EE sync) between Mac and server
+Primary Telegram (Context) | ✓ | ~ | Optional on server only with explicit user opt-in
+Command Risk Guard (Core) | ✓ | ✓ | Mandatory in both environments before any exec
+Local macOS Terminal | ✓ | ✗ | Local to the user's Mac only
+Linux VM (Virtualization.framework) | ✓ | ~ | Apple Virtualization on Mac; isolated container/microVM (Firecracker/Docker) on server
+Liquid Glass UI | ✓ | ✗ | Native macOS interface; the server companion is managed from this same app
 ```
 
-## 6. Дорожная карта и текущий статус
+## 6. Roadmap & Current Status
 
-```checklist Этап 1 — Базовый фундамент (MVP)
-[x] Инициализация публичного git-репозитория, .gitignore и политики безопасности
-[x] Документирование архитектуры и матрицы серверного дублирования в NullNote
-[x] OpenBotCore: Keychain, хранилище конфигов, AI-роутер (OpenRouter + Realtime Voice)
-[x] OpenBotCore: менеджер Telegram-аккаунтов (вторичный + плагин основного)
-[x] OpenBotCore: плагин Obsidian Vault с парсером [[wikilinks]], backlinks и графом
-[x] OpenBotCore: встроенный Command Risk Evaluator (эвристики + LLM-аудит)
-[x] OpenBotApp: нативное SwiftUI-приложение в стиле Liquid Glass + нативный AppIcon
-[x] OpenBotCore: поддержка специализированных Decision-моделей (Gemini Decisions API / GPT-6 Luna / Custom, 0 output tokens)
-[x] OpenBotCore: плагин Linux VM на Apple Virtualization.framework + OpenBot.entitlements
-[x] OpenBotCore: плагин локальной расшифровки голосовых (Parakeet v3 / MLX Whisper) с автоустановщиком
-[x] OpenBotCore: живой прогресс задач в Telegram (ack → редактируемый статус с 3 командами → автоудаление)
-[x] Юнит-тесты ядра и проверка сборки OpenBot.app
+```checklist Phase 1 — Core Foundation (MVP)
+[x] Initialize public git repository, .gitignore, and security policy
+[x] Document architecture and server-mirror matrix in NullNote
+[x] OpenBotCore: Keychain, config storage, AI router (OpenRouter + Realtime Voice)
+[x] OpenBotCore: Telegram account manager (secondary + primary plugin)
+[x] OpenBotCore: Obsidian Vault plugin with [[wikilinks]], backlinks, and graph parser
+[x] OpenBotCore: Built-in Command Risk Evaluator (heuristics + LLM/Decision audit)
+[x] OpenBotApp: Native Liquid Glass SwiftUI app + native AppIcon
+[x] OpenBotCore: Specialized Decision models (Gemini Decisions API / GPT-6 Luna / Custom, 0 output tokens)
+[x] OpenBotCore: Linux VM plugin on Apple Virtualization.framework + OpenBot.entitlements
+[x] OpenBotCore: Local voice transcription plugin (Parakeet v3 / MLX Whisper) with auto-installer
+[x] OpenBotCore: Live Telegram task progress (ack → editable status with last 3 commands → auto-delete)
+[x] OpenBotCore: Modular SKILL.md Skills system and Telegram slash-command router
+[x] Core unit test suite and OpenBot.app bundle verification
 ```
 
-```steps Следующие этапы (после MVP)
-Живой MTProto / TDLib | Подключение TDLib Swift-биндинга для реальной авторизации Telegram, приёма/отправки сообщений и VoIP-звонков (tgcalls)
-Realtime Audio Bridge | Мост между Telegram VoIP-потоком и WebSocket API (xAI Grok Realtime / OpenAI Realtime / Gemini Live)
-Проактивный планировщик | Фоновый цикл наблюдений, напоминаний, триггеров и автономного обновления графа памяти
-Плагин Linux VM | Интеграция Apple Virtualization.framework с образом минимального Linux (Alpine/Ubuntu) и общим workspace
-Серверный компаньон | Лёгкий Swift/Linux-демон (OpenBotServer) с шифрованной синхронизацией Vault и передачей активной сессии
+```steps Next Phases (Post-MVP)
+Live MTProto / TDLib | Wire native TDLib Swift bindings for full Telegram auth, messaging, and VoIP calls (tgcalls)
+Realtime Audio Bridge | Bridge Telegram VoIP audio streams with WebSocket APIs (xAI Grok Realtime / OpenAI Realtime / Gemini Live)
+Proactive Scheduler | Background loop for observations, reminders, triggers, and autonomous memory graph updates
+Linux VM Polish | Minimal Linux image (Alpine/Ubuntu) management, snapshots, and shared workspace tooling
+Server Companion | Lightweight Swift/Linux daemon (OpenBotServer) with encrypted Vault sync and active session handoff
 ```
 
-## 7. Быстрые действия
+## 7. Quick Actions
 
-@[Проверить статус Git](git status) {cwd=/Users/kisliy/OpenBot noconfirm icon=git}
-@[Запустить тесты Swift](swift test) {cwd=/Users/kisliy/OpenBot icon=check}
-@[Собрать и запустить OpenBot](swift run OpenBotApp) {cwd=/Users/kisliy/OpenBot icon=rocket}
+@[Check Git Status](git status) {cwd=/Users/kisliy/OpenBot noconfirm icon=git}
+@[Run Swift Tests](swift test) {cwd=/Users/kisliy/OpenBot icon=check}
+@[Build & Run OpenBot](swift run OpenBotApp) {cwd=/Users/kisliy/OpenBot icon=rocket}
