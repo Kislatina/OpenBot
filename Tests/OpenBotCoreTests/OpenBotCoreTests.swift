@@ -959,4 +959,177 @@ struct OpenBotCoreTests {
         let filterErrText = String(data: filterErr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         #expect(filterProc.terminationStatus == 0, "Privacy filter test failed: \(filterErrText)")
     }
+
+    @Test("PersonalConnectorsPlugin config, registry entry, and chat commands")
+    func testPersonalConnectorsConfigRegistryAndCommands() throws {
+        var config = AppConfig()
+        #expect(config.personalConnectorsPlugin.enabled == false)
+        #expect(config.personalConnectorsPlugin.readOnlyEnforced == true)
+
+        let disabledCatalog = PluginRegistry.catalog(for: config)
+        let disabledEntry = disabledCatalog.first { $0.id == "plugin.connectors.personal" }
+        #expect(disabledEntry?.status == .disabled)
+        #expect(disabledEntry?.serverMirror == .partial)
+
+        config.personalConnectorsPlugin.enabled = true
+        config.personalConnectorsPlugin.appleMailEnabled = true
+        config.personalConnectorsPlugin.gmailEnabled = true
+        config.personalConnectorsPlugin.appleCalendarEnabled = true
+        config.personalConnectorsPlugin.googleCalendarEnabled = true
+        config.personalConnectorsPlugin.appleNotesEnabled = true
+        #expect(config.personalConnectorsPlugin.enabledSourcesCount == 5)
+
+        let activeEntry = PluginRegistry.catalog(for: config).first { $0.id == "plugin.connectors.personal" }
+        #expect(activeEntry?.status == .active)
+
+        // Chat commands & aliases
+        #expect(ChatCommandRouter.parse("/mail") == .mail(query: nil))
+        #expect(ChatCommandRouter.parse("/inbox invoice") == .mail(query: "invoice"))
+        #expect(ChatCommandRouter.parse("/calendar") == .calendar(days: nil))
+        #expect(ChatCommandRouter.parse("/cal 14") == .calendar(days: 14))
+        #expect(ChatCommandRouter.parse("/notes roadmap") == .notes(query: "roadmap"))
+
+        // Prompt section includes connected sources and read-only warning
+        let prompt = PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin)
+        #expect(prompt.contains("[[CONNECTOR_QUERY]]"))
+        #expect(prompt.contains("Apple Mail"))
+        #expect(prompt.contains("Gmail"))
+        #expect(prompt.contains("Apple Calendar"))
+        #expect(prompt.contains("Google Calendar"))
+        #expect(prompt.contains("Apple Notes"))
+        #expect(prompt.contains("Read-only mode is enforced"))
+    }
+
+    @Test("AppleConnectorsService parses JXA mail/notes JSON and enforces read-only guard")
+    func testAppleConnectorsParsingAndReadOnlyGuard() async throws {
+        struct MockScriptExecutor: AppleScriptExecuting {
+            let output: String
+            func runJXA(_ script: String) async throws -> String { output }
+        }
+
+        let mailJSON = """
+        [
+          {
+            "id": "apple-mail-42",
+            "subject": "Quarterly Review",
+            "sender": "Alice <alice@example.com>",
+            "dateISO": "2026-12-07T18:30:00.000Z",
+            "snippet": "Please check the Q4 metrics before Friday.",
+            "isUnread": true,
+            "mailbox": "Inbox"
+          }
+        ]
+        """
+        let parsedMail = try AppleConnectorsService.parseAppleMailJSON(mailJSON)
+        #expect(parsedMail.count == 1)
+        #expect(parsedMail[0].source == .appleMail)
+        #expect(parsedMail[0].subject == "Quarterly Review")
+        #expect(parsedMail[0].isUnread == true)
+
+        let notesJSON = """
+        [
+          {
+            "id": "x-coredata://note-1",
+            "title": "Launch Checklist",
+            "folder": "Work",
+            "bodyPreview": "Verify builds and release notes",
+            "modifiedISO": "2026-12-07T19:00:00Z"
+          }
+        ]
+        """
+        let appleService = AppleConnectorsService(scriptExecutor: MockScriptExecutor(output: notesJSON))
+        let notes = try await appleService.fetchNotes(query: "Launch", folderFilter: "Work", limit: 10)
+        #expect(notes.count == 1)
+        #expect(notes[0].title == "Launch Checklist")
+        #expect(notes[0].folder == "Work")
+
+        // Read-only guard blocks note creation via plugin
+        let plugin = PersonalConnectorsPlugin(apple: appleService)
+        let readOnlyConfig = PersonalConnectorsPluginConfig(enabled: true, readOnlyEnforced: true, appleNotesEnabled: true)
+        do {
+            _ = try await plugin.createNote(title: "Test", body: "Blocked", config: readOnlyConfig)
+            Issue.record("Expected readOnlyEnforced error")
+        } catch let error as PersonalConnectorError {
+            #expect(error == .readOnlyEnforced("creating Apple Notes"))
+        }
+    }
+
+    @Test("GoogleConnectorsService builds PKCE OAuth URL and decodes Gmail + Calendar responses")
+    func testGoogleConnectorsPKCEAndDecoders() async throws {
+        let pkce = GoogleConnectorsService.generatePKCEChallenge()
+        #expect(!pkce.codeVerifier.isEmpty)
+        #expect(!pkce.codeChallenge.isEmpty)
+        #expect(pkce.codeVerifier != pkce.codeChallenge)
+
+        let url = try GoogleConnectorsService.buildAuthorizationURL(
+            clientID: "test-client-id.apps.googleusercontent.com",
+            redirectURI: "http://127.0.0.1:43210/callback",
+            pkce: pkce,
+            readOnly: true
+        )
+        let urlStr = url.absoluteString
+        #expect(urlStr.contains("accounts.google.com/o/oauth2/v2/auth"))
+        #expect(urlStr.contains("code_challenge_method=S256"))
+        #expect(urlStr.contains("gmail.readonly"))
+        #expect(urlStr.contains("calendar.readonly"))
+
+        // Gmail message decoding
+        let gmailPayload = """
+        {
+          "id": "18c9f1",
+          "labelIds": ["INBOX", "UNREAD"],
+          "snippet": "Your flight itinerary is confirmed.",
+          "internalDate": "1796664000000",
+          "payload": {
+            "headers": [
+              {"name": "Subject", "value": "Flight Confirmation"},
+              {"name": "From", "value": "Airlines <noreply@air.example>"}
+            ]
+          }
+        }
+        """
+        let decodedMail = try GoogleConnectorsService.decodeGmailMessage(data: Data(gmailPayload.utf8))
+        #expect(decodedMail.source == .gmail)
+        #expect(decodedMail.subject == "Flight Confirmation")
+        #expect(decodedMail.isUnread == true)
+        #expect(decodedMail.mailbox == "Inbox")
+
+        // Google Calendar events decoding (timed + all-day)
+        let gcalPayload = """
+        {
+          "summary": "user@gmail.com",
+          "items": [
+            {
+              "id": "ev1",
+              "summary": "Design Sync",
+              "location": "Meet",
+              "start": {"dateTime": "2026-12-08T10:00:00Z"},
+              "end": {"dateTime": "2026-12-08T11:00:00Z"}
+            },
+            {
+              "id": "ev2",
+              "summary": "Company Offsite",
+              "start": {"date": "2026-12-10"},
+              "end": {"date": "2026-12-11"}
+            }
+          ]
+        }
+        """
+        let decodedEvents = try GoogleConnectorsService.decodeGoogleCalendarEvents(data: Data(gcalPayload.utf8))
+        #expect(decodedEvents.count == 2)
+        #expect(decodedEvents[0].source == .googleCalendar)
+        #expect(decodedEvents[0].title == "Design Sync")
+        #expect(decodedEvents[0].isAllDay == false)
+        #expect(decodedEvents[1].title == "Company Offsite")
+        #expect(decodedEvents[1].isAllDay == true)
+
+        // Agent [[CONNECTOR_QUERY]] parsing
+        #expect(try PersonalConnectorsPlugin.parseAgentQuery("mail invoice") == .mail(query: "invoice"))
+        #expect(try PersonalConnectorsPlugin.parseAgentQuery("calendar 10") == .calendar(days: 10))
+        #expect(try PersonalConnectorsPlugin.parseAgentQuery("notes checklist") == .notes(query: "checklist"))
+        #expect(
+            try PersonalConnectorsPlugin.parseAgentQuery("create_note | Groceries | Milk and coffee | Personal")
+                == .createNote(title: "Groceries", body: "Milk and coffee", folder: "Personal")
+        )
+    }
 }

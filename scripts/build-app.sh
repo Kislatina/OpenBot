@@ -70,6 +70,12 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>OpenBot reads your Apple Calendar events when the Mail, Calendar &amp; Notes plugin is enabled.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>OpenBot reads your Apple Calendar events when the Mail, Calendar &amp; Notes plugin is enabled.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>OpenBot connects to Apple Mail and Apple Notes locally when the Mail, Calendar &amp; Notes plugin is enabled.</string>
 </dict>
 </plist>
 EOF
