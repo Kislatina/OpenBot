@@ -1787,8 +1787,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 riskAssessment: assessment
             )
         }
-        #endif
-
+        #else
         return AgentVMCommandResult(
             command: command,
             executed: false,
@@ -1797,6 +1796,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             stderr: AgentVMError.virtualizationUnavailable.localizedDescription,
             riskAssessment: assessment
         )
+        #endif
     }
 
     // MARK: - Serial Console Logs & Helpers
