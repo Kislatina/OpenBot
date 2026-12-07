@@ -16,6 +16,9 @@ struct TelegramView: View {
     @State private var primary2FAInput: String = ""
     @State private var excludedChatInput: String = ""
 
+    // Confirmation alert before enabling external guest communication mode
+    @State private var showEnableGuestAccessWarning: Bool = false
+
     var body: some View {
         OBPageContainer {
             OBPageHeader(
@@ -34,6 +37,14 @@ struct TelegramView: View {
             proactiveLoopsSection
             primaryContextSection
             liveProgressSection
+        }
+        .alert("Enable Guest Communication Mode?", isPresented: $showEnableGuestAccessWarning) {
+            Button("Cancel", role: .cancel) {}
+            Button("Enable Guest Mode", role: .destructive) {
+                state.setGuestAccessEnabled(true)
+            }
+        } message: {
+            Text("External Telegram users will be able to trigger approval notifications and, once approved, chat with OpenBot using your AI API budget. Even though guests run in an isolated sandbox without tool access, external messages still carry prompt-injection, spam, and unexpected API cost risks. Enable only if you intend to let other people message your bot.")
         }
     }
 
@@ -318,79 +329,125 @@ struct TelegramView: View {
         @Bindable var bindable = state
         return OBSection(
             "External Users & Guest Isolation",
-            footer: "Unknown senders never reach the LLM — OpenBot notifies you for approval. Approved guests run in a strictly isolated sandbox (no Mac/VM/memory/connector tools) guarded by the Decision Model and daily spend limits. Manage from Telegram with /users.",
+            footer: "Disabled by default so OpenBot only responds to the verified owner. When enabled, unknown senders never reach the LLM — OpenBot notifies you for approval, and approved guests run in an isolated sandbox (no Mac/VM/memory/connector tools) guarded by the Decision Model and daily spend limits. Manage from Telegram with /users.",
             trailing: {
-                OBTag(text: "\(state.externalUsers.filter { $0.status == .approved }.count) Approved")
+                if state.config.guestAccess.enabled {
+                    OBTag(
+                        text: "\(state.externalUsers.filter { $0.status == .approved }.count) Approved",
+                        tint: OBColor.warning
+                    )
+                } else {
+                    OBTag(text: "Disabled")
+                }
             }
         ) {
             OBRow(
-                title: "Notify owner on unknown messages",
-                subtitle: "Send a sanitized preview to your Telegram chat with quick /users approve or deny commands"
+                title: "Guest communication mode",
+                subtitle: "Allow OpenBot to handle non-owner Telegram messages, request approval, and chat with approved guests"
             ) {
-                Toggle("Notify owner", isOn: $bindable.config.guestAccess.notifyOwnerOnUnknownMessage)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: state.config.guestAccess.notifyOwnerOnUnknownMessage) { _, _ in
-                        state.saveConfig()
-                    }
-            }
-
-            OBDivider()
-
-            OBRow(
-                title: "Fail-closed if Decision Guard fails",
-                subtitle: "Block guest messages if the Decision API is unreachable instead of falling back to local heuristics"
-            ) {
-                Toggle("Fail-closed", isOn: $bindable.config.guestAccess.failClosedOnDecisionError)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: state.config.guestAccess.failClosedOnDecisionError) { _, _ in
-                        state.saveConfig()
-                    }
-            }
-
-            OBDivider()
-
-            OBFieldGroup(
-                label: "Guest Model Override (Optional)",
-                helper: "Leave blank to use the low-cost Background Model (\(state.config.ai.backgroundModel))."
-            ) {
-                TextField(state.config.ai.backgroundModel, text: $bindable.config.guestAccess.guestModelOverride)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .onSubmit { state.saveConfig() }
-            }
-
-            if !state.externalUsers.isEmpty {
-                ForEach(state.externalUsers) { user in
-                    OBDivider()
-                    OBRow(
-                        title: user.formattedIdentity,
-                        subtitle: "\(user.status.displayName) · \(user.tier.displayName) · Today: \(String(format: "$%.3f/$%.2f", user.dailyUsage.estimatedCostUSD, user.limits.dailyBudgetUSD)) (\(user.dailyUsage.messagesCount)/\(user.limits.dailyMaxMessages) msgs) · Strikes: \(user.strikeCount)"
-                    ) {
-                        HStack(spacing: 6) {
-                            if user.status != .approved {
-                                Button("Basic") {
-                                    state.approveExternalUser(id: user.senderID, tier: .basic)
-                                }
-                                .buttonStyle(.obSecondary(compact: true))
-
-                                Button("Trusted") {
-                                    state.approveExternalUser(id: user.senderID, tier: .trusted, replyMode: .onBehalfOfOwner)
-                                }
-                                .buttonStyle(.obPrimary(compact: true))
+                Toggle(
+                    "Guest communication mode",
+                    isOn: Binding(
+                        get: { state.config.guestAccess.enabled },
+                        set: { newValue in
+                            if newValue {
+                                showEnableGuestAccessWarning = true
                             } else {
-                                Button("Revoke", role: .destructive) {
-                                    state.revokeExternalUser(id: user.senderID)
-                                }
-                                .buttonStyle(.obDestructive(compact: true))
+                                state.setGuestAccessEnabled(false)
                             }
+                        }
+                    )
+                )
+                .toggleStyle(.switch)
+                .labelsHidden()
+            }
 
-                            if user.status != .blocked {
-                                Button("Block", role: .destructive) {
-                                    Task { await state.blockExternalUser(id: user.senderID) }
+            if !state.config.guestAccess.enabled {
+                OBInlineNotice(
+                    message: "Guest mode is disabled. All Telegram messages from non-owner accounts are completely ignored.",
+                    tone: .info
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            } else {
+                OBInlineNotice(
+                    message: "Guest mode is active. Unknown senders can trigger approval prompts and approved guests consume your AI API budget.",
+                    tone: .warning
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+
+                OBDivider()
+
+                OBRow(
+                    title: "Notify owner on unknown messages",
+                    subtitle: "Send a sanitized preview to your Telegram chat with quick /users approve or deny commands"
+                ) {
+                    Toggle("Notify owner", isOn: $bindable.config.guestAccess.notifyOwnerOnUnknownMessage)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .onChange(of: state.config.guestAccess.notifyOwnerOnUnknownMessage) { _, _ in
+                            state.saveConfig()
+                        }
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Fail-closed if Decision Guard fails",
+                    subtitle: "Block guest messages if the Decision API is unreachable instead of falling back to local heuristics"
+                ) {
+                    Toggle("Fail-closed", isOn: $bindable.config.guestAccess.failClosedOnDecisionError)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .onChange(of: state.config.guestAccess.failClosedOnDecisionError) { _, _ in
+                            state.saveConfig()
+                        }
+                }
+
+                OBDivider()
+
+                OBFieldGroup(
+                    label: "Guest Model Override (Optional)",
+                    helper: "Leave blank to use the low-cost Background Model (\(state.config.ai.backgroundModel))."
+                ) {
+                    TextField(state.config.ai.backgroundModel, text: $bindable.config.guestAccess.guestModelOverride)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .onSubmit { state.saveConfig() }
+                }
+
+                if !state.externalUsers.isEmpty {
+                    ForEach(state.externalUsers) { user in
+                        OBDivider()
+                        OBRow(
+                            title: user.formattedIdentity,
+                            subtitle: "\(user.status.displayName) · \(user.tier.displayName) · Today: \(String(format: "$%.3f/$%.2f", user.dailyUsage.estimatedCostUSD, user.limits.dailyBudgetUSD)) (\(user.dailyUsage.messagesCount)/\(user.limits.dailyMaxMessages) msgs) · Strikes: \(user.strikeCount)"
+                        ) {
+                            HStack(spacing: 6) {
+                                if user.status != .approved {
+                                    Button("Basic") {
+                                        state.approveExternalUser(id: user.senderID, tier: .basic)
+                                    }
+                                    .buttonStyle(.obSecondary(compact: true))
+
+                                    Button("Trusted") {
+                                        state.approveExternalUser(id: user.senderID, tier: .trusted, replyMode: .onBehalfOfOwner)
+                                    }
+                                    .buttonStyle(.obPrimary(compact: true))
+                                } else {
+                                    Button("Revoke", role: .destructive) {
+                                        state.revokeExternalUser(id: user.senderID)
+                                    }
+                                    .buttonStyle(.obDestructive(compact: true))
                                 }
-                                .buttonStyle(.obSecondary(compact: true))
+
+                                if user.status != .blocked {
+                                    Button("Block", role: .destructive) {
+                                        Task { await state.blockExternalUser(id: user.senderID) }
+                                    }
+                                    .buttonStyle(.obSecondary(compact: true))
+                                }
                             }
                         }
                     }
