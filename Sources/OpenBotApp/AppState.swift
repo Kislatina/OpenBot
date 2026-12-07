@@ -77,6 +77,10 @@ public final class AppState {
     private let riskEvaluator: CommandRiskEvaluator
     private let hostCommandExecutor: HostCommandExecutor
     private let proactiveLoopScheduler: ProactiveLoopScheduler
+    private let preCheckEvaluator: ProactivePreCheckEvaluator
+    private let webhookReceiver: WebhookReceiver
+    private let sessionMemoryStore: SessionMemoryStore?
+    private let subagentRunner: SubagentRunner
     private let guestAccessStore: GuestAccessStore
     private let guestSecurityGuard: GuestSecurityGuard
 
@@ -149,6 +153,8 @@ public final class AppState {
 
     // Proactive Loops, External Guest Access & Profile Identity state
     public var proactiveLoops: [ProactiveLoop] = []
+    public var webhookReceiverPort: UInt16? = nil
+    public var subagentRuns: [SubagentRunRecord] = []
     public var externalUsers: [ExternalUserRecord] = []
     public var isSyncingProfileIdentity: Bool = false
 
@@ -253,6 +259,10 @@ public final class AppState {
         let evaluator = CommandRiskEvaluator(openRouterClient: openRouterClient, decisionClient: decisionClient)
         self.riskEvaluator = evaluator
         self.hostCommandExecutor = HostCommandExecutor(riskEvaluator: evaluator)
+        self.preCheckEvaluator = ProactivePreCheckEvaluator(riskEvaluator: evaluator)
+        self.webhookReceiver = WebhookReceiver()
+        self.sessionMemoryStore = try? SessionMemoryStore()
+        self.subagentRunner = SubagentRunner(maxSpawnDepth: 2, maxConcurrentRuns: 3)
 
         let loadedConfig = configStore.load()
         self.config = loadedConfig
@@ -350,10 +360,13 @@ public final class AppState {
             queue: .main
         ) { [weak self] _ in
             self?.telegramDaemon.stop()
+            self?.webhookReceiver.stop()
+            _ = self?.subagentRunner.cancelAll()
         }
 
-        // Start proactive loop scheduler monitor (15-second tick, sleep/wake safe)
+        // Start proactive loop scheduler monitor (15-second tick, sleep/wake safe) and localhost webhook receiver
         self.startProactiveLoopMonitor()
+        self.startWebhookReceiver()
 
         // Automatically start the Telegram agent and go online if the secondary account is already connected
         if self.secondaryTGState.isConnected {
@@ -1073,13 +1086,21 @@ public final class AppState {
         )
     }
 
-    private func appendChatHistory(chatID: String, role: String, content: String) {
-        var history = telegramChatHistories[chatID] ?? []
+    private func appendChatHistory(chatID: String, role: String, content: String, source: String = "telegram") {
+        var history: [ChatMessage]
+        if let cached = telegramChatHistories[chatID] {
+            history = cached
+        } else if let persisted = sessionMemoryStore?.recentMessages(chatID: chatID, limit: 16), !persisted.isEmpty {
+            history = persisted.map(\.asChatMessage)
+        } else {
+            history = []
+        }
         history.append(ChatMessage(role: role, content: content))
         if history.count > 16 {
             history = Array(history.suffix(16))
         }
         telegramChatHistories[chatID] = history
+        sessionMemoryStore?.recordMessage(chatID: chatID, role: role, content: content, source: source)
     }
 
     private func formatHostCommandResult(_ result: HostCommandExecutionResult) -> String {
@@ -1441,6 +1462,30 @@ public final class AppState {
                     continue
                 }
 
+                // 8. Cross-session SQLite FTS5 Search (`[[SESSION_SEARCH]]`)
+                if let rawSessionSearch = extractBlock(named: "SESSION_SEARCH", from: reply), step < 5 {
+                    let searchFeedback: String
+                    if let store = sessionMemoryStore, let parsed = SessionSearchQuery.parse(from: rawSessionSearch) {
+                        let hits = store.search(parsed)
+                        searchFeedback = "[SESSION_SEARCH_RESULT]\n\(SessionMemoryStore.formatSearchResults(hits, query: parsed.query))"
+                    } else if sessionMemoryStore == nil {
+                        searchFeedback = "[SESSION_SEARCH_ERROR] Local SQLite session store is unavailable."
+                    } else {
+                        searchFeedback = "[SESSION_SEARCH_ERROR] Invalid [[SESSION_SEARCH]] payload. Use JSON such as {\"query\": \"keywords\", \"window\": \"7d\", \"limit\": 8} or plain keywords."
+                    }
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: searchFeedback))
+                    continue
+                }
+
+                // 9. Background Subagent Delegation (`[[DELEGATE_TASK]]`)
+                if let rawDelegate = extractBlock(named: "DELEGATE_TASK", from: reply), step < 5 {
+                    let delegateFeedback = handleSubagentDelegationPayload(rawDelegate, chatID: chatID)
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: delegateFeedback))
+                    continue
+                }
+
                 var cleaned = stripBlock(named: "CALL_OWNER", from: reply)
                 cleaned = stripBlock(named: "HOST_EXEC", from: cleaned)
                 cleaned = stripBlock(named: "VM_EXEC", from: cleaned)
@@ -1452,6 +1497,8 @@ public final class AppState {
                 cleaned = stripBlock(named: "LOOP_CREATE", from: cleaned)
                 cleaned = stripBlock(named: "LOOP_LIST", from: cleaned)
                 cleaned = stripBlock(named: "LOOP_DELETE", from: cleaned)
+                cleaned = stripBlock(named: "SESSION_SEARCH", from: cleaned)
+                cleaned = stripBlock(named: "DELEGATE_TASK", from: cleaned)
                 cleaned = stripBlock(named: "RELAY_TO_OWNER", from: cleaned)
                 let finalText = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
                 let safeReply = finalText.isEmpty ? emptyFallbackReply : finalText
@@ -1510,6 +1557,8 @@ public final class AppState {
         1) "one_shot": {"name": "...", "prompt": "...", "schedule_type": "one_shot", "delay_minutes": 15} (or "delay_seconds", or ISO-8601 "fire_at"; use "action_mode": "simple_reminder" for a direct text reminder or "agent_turn" to wake up and run tools)
         2) "interval": {"name": "...", "prompt": "...", "schedule_type": "interval", "interval_minutes": 60, "max_runs": 10} (min 60 seconds; "max_runs" optional)
         3) "daily": {"name": "...", "prompt": "...", "schedule_type": "daily", "hour": 9, "minute": 0, "weekdays": [2, 3, 4, 5, 6]} (weekdays optional: 1=Sun ... 7=Sat)
+        4) "webhook": {"name": "...", "prompt": "...", "schedule_type": "webhook", "webhook_slug": "github-ci", "webhook_secret": "optional-token"} — event-driven trigger fired immediately by local HTTP POST `http://127.0.0.1:\(webhookReceiverPort ?? WebhookReceiver.defaultPort)/webhooks/<slug>`.
+        Optional zero-token No-Agent Pre-Check: include `"pre_check_command": "<safe read-only shell command>"` on any loop; the LLM only wakes up if the command exits 0 with non-empty stdout.
         - To list active/all loops:
         [[LOOP_LIST]]
         {"include_disabled": true}
@@ -1519,6 +1568,21 @@ public final class AppState {
         {"id": "loop-xxxxxxxx", "action": "delete"}
         [[/LOOP_DELETE]]
         (action can be "delete", "pause", or "resume"). The user can also manage loops anytime with `/loops`.
+
+        CROSS-SESSION MEMORY SEARCH (SQLite FTS5):
+        All owner conversations, proactive runs, and subagent reports are persisted locally in SQLite with FTS5 full-text indexing (even across restarts and `/clear`).
+        - When the user refers to something discussed earlier or in a previous session, search past history with:
+        [[SESSION_SEARCH]]
+        {"query": "keywords", "window": "7d", "limit": 8, "context_window": 1}
+        [[/SESSION_SEARCH]]
+        (`window` optional: e.g. `"24h"`, `"7d"`, `"30d"`; `source` optional: `"telegram"`, `"proactive_loop"`, `"subagent"`).
+
+        BACKGROUND SUBAGENT DELEGATION (`delegate_task`):
+        For long research, deep analysis, or heavy tasks that shouldn't block or clutter the main chat, delegate to an isolated background worker (max depth \(subagentRunner.maxSpawnDepth), max \(subagentRunner.maxConcurrentRuns) concurrent):
+        [[DELEGATE_TASK]]
+        {"role": "Research Analyst", "task": "Detailed objective for the worker", "skills": ["research-analyst"], "context": "Optional concise background", "model": "optional-model-id"}
+        [[/DELEGATE_TASK]]
+        The worker runs asynchronously in the background and sends its finished report directly to this chat when done. The user can inspect or cancel workers with `/agents`.
         """)
 
         // Ability to hear voice messages (Parakeet / MLX STT)
@@ -2519,23 +2583,25 @@ public final class AppState {
 
         case .newSession:
             telegramChatHistories[chatID] = []
+            sessionMemoryStore?.archiveActiveMessages(chatID: chatID)
             pendingHostCommands.removeValue(forKey: chatID)
             activeChatSkills.removeValue(forKey: chatID)
             syncTelegramCallConfig(chatID: chatID)
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Started a new conversation: history cleared, active skills and pending approvals reset."
+                text: "Started a new conversation: active history archived (still searchable via `/history`), active skills and pending approvals reset."
             )
 
         case .clearHistory:
             telegramChatHistories[chatID] = []
+            sessionMemoryStore?.archiveActiveMessages(chatID: chatID)
             pendingHostCommands.removeValue(forKey: chatID)
             syncTelegramCallConfig(chatID: chatID)
             let pinnedCount = activeChatSkills[chatID]?.count ?? 0
             let suffix = pinnedCount > 0 ? " Active skills (\(pinnedCount)) preserved." : ""
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Conversation history cleared.\(suffix)"
+                text: "Conversation history cleared and archived (searchable via `/history`).\(suffix)"
             )
 
         case .cancel:
@@ -2749,6 +2815,33 @@ public final class AppState {
 
         case .loops(let sub):
             await handleTelegramLoopsSubcommand(sub, chatID: chatID)
+
+        case .sessionSearch(let query):
+            guard let store = sessionMemoryStore else {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Local SQLite session store is unavailable.")
+                return
+            }
+            guard let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                let st = store.stats()
+                let kb = Double(st.databaseSizeBytes) / 1024.0
+                let summary = """
+                🗄 Session Memory (SQLite FTS5)
+                • Total messages: \(st.totalMessages) (active: \(st.activeMessages))
+                • Chats indexed: \(st.distinctChats)
+                • Proactive runs logged: \(st.totalProactiveRuns)
+                • DB size: \(String(format: "%.1f", kb)) KB
+
+                Search past sessions: `/history <keywords>` (or `/search <keywords>`)
+                """
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: summary)
+                return
+            }
+            let hits = store.search(query: query, limit: 8, contextWindow: 1)
+            let formatted = SessionMemoryStore.formatSearchResults(hits, query: query)
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: formatted)
+
+        case .subagents(let sub):
+            await handleTelegramSubagentsSubcommand(sub, chatID: chatID)
 
         case .skills(let sub):
             await handleTelegramSkillsSubcommand(sub, chatID: chatID)
@@ -3123,7 +3216,89 @@ public final class AppState {
         }
     }
 
-    private func executeProactiveLoop(_ loop: ProactiveLoop) async {
+    private func startWebhookReceiver() {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let port = try await self.webhookReceiver.start(port: WebhookReceiver.defaultPort) { [weak self] event in
+                    guard let self else {
+                        return WebhookDispatchResult(statusCode: 503, message: "OpenBot shutting down")
+                    }
+                    return await self.handleIncomingWebhookEvent(event)
+                }
+                self.webhookReceiverPort = port
+            } catch {
+                self.webhookReceiverPort = nil
+            }
+        }
+    }
+
+    private func handleIncomingWebhookEvent(_ event: WebhookEvent) async -> WebhookDispatchResult {
+        guard config.secondaryTelegram.allowProactiveMessages,
+              telegramAgentState.isRunning,
+              let verifiedOwnerID = OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID) else {
+            return WebhookDispatchResult(
+                statusCode: 503,
+                message: "Proactive messages or Telegram agent is not active"
+            )
+        }
+
+        let candidates = proactiveLoopScheduler.claimForWebhook(
+            slug: event.slug,
+            now: Date(),
+            quietHours: config.realtimeVoice.quietHours,
+            verifiedOwnerID: verifiedOwnerID
+        )
+        guard !candidates.isEmpty else {
+            return WebhookDispatchResult(
+                statusCode: 404,
+                message: "No active webhook loop registered for '/webhooks/\(event.slug)'"
+            )
+        }
+
+        var acceptedIDs: [String] = []
+        var unauthorizedCount = 0
+
+        for loop in candidates {
+            if let requiredSecret = loop.webhookSecret, !requiredSecret.isEmpty {
+                guard let presented = event.presentedSecret,
+                      WebhookReceiver.constantTimeEquals(presented, requiredSecret) else {
+                    proactiveLoopScheduler.completeRun(
+                        id: loop.id,
+                        succeeded: false,
+                        status: "Webhook unauthorized",
+                        error: "Invalid or missing webhook secret"
+                    )
+                    unauthorizedCount += 1
+                    continue
+                }
+            }
+            acceptedIDs.append(loop.id)
+            let payload = event.body
+            Task { @MainActor [weak self] in
+                await self?.executeProactiveLoop(loop, triggerType: "webhook", webhookPayload: payload)
+            }
+        }
+
+        proactiveLoops = proactiveLoopScheduler.allLoops()
+
+        if acceptedIDs.isEmpty && unauthorizedCount > 0 {
+            return WebhookDispatchResult(statusCode: 401, message: "Unauthorized webhook secret")
+        }
+
+        return WebhookDispatchResult(
+            statusCode: 202,
+            message: "Dispatched \(acceptedIDs.count) webhook loop(s)",
+            triggeredLoopIDs: acceptedIDs
+        )
+    }
+
+    private func executeProactiveLoop(
+        _ loop: ProactiveLoop,
+        triggerType: String = "schedule",
+        webhookPayload: String? = nil
+    ) async {
+        let startedAt = Date()
         let targetChatID = loop.ownerChatID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? resolveOwnerChatID()
             : loop.ownerChatID
@@ -3134,18 +3309,80 @@ public final class AppState {
                 status: "Skipped (owner chat unknown)",
                 error: "Owner @username or ID is not configured."
             )
+            sessionMemoryStore?.recordProactiveRun(
+                loopID: loop.id,
+                loopName: loop.name,
+                triggerType: triggerType,
+                status: "Skipped (owner chat unknown)",
+                error: "Owner @username or ID is not configured.",
+                startedAt: startedAt
+            )
             proactiveLoops = proactiveLoopScheduler.allLoops()
             return
+        }
+
+        // Optional No-Agent Pre-Check: run lightweight read-only command before spending any LLM tokens
+        var preCheckOutput: String?
+        if let preCheck = loop.preCheckCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !preCheck.isEmpty {
+            switch await preCheckEvaluator.evaluate(command: preCheck) {
+            case .triggered(let output):
+                preCheckOutput = output
+            case .skipped(let reason):
+                proactiveLoopScheduler.completeRun(id: loop.id, succeeded: true, status: "Skipped (no-agent pre-check)")
+                sessionMemoryStore?.recordProactiveRun(
+                    loopID: loop.id,
+                    loopName: loop.name,
+                    triggerType: triggerType,
+                    status: "Skipped (no-agent pre-check)",
+                    resultPreview: reason,
+                    startedAt: startedAt
+                )
+                proactiveLoops = proactiveLoopScheduler.allLoops()
+                return
+            case .blocked(let reason):
+                proactiveLoopScheduler.completeRun(
+                    id: loop.id,
+                    succeeded: false,
+                    status: "Pre-check blocked",
+                    error: reason
+                )
+                sessionMemoryStore?.recordProactiveRun(
+                    loopID: loop.id,
+                    loopName: loop.name,
+                    triggerType: triggerType,
+                    status: "Pre-check blocked",
+                    error: reason,
+                    startedAt: startedAt
+                )
+                proactiveLoops = proactiveLoopScheduler.allLoops()
+                return
+            }
         }
 
         switch loop.actionMode {
         case .simpleReminder:
             do {
+                var body = "⏰ \(loop.name)\n\n\(loop.prompt)"
+                if let preCheckOutput, !preCheckOutput.isEmpty {
+                    body += "\n\nPre-check output:\n\(preCheckOutput)"
+                }
+                if let webhookPayload, !webhookPayload.isEmpty {
+                    body += "\n\nWebhook payload:\n\(String(webhookPayload.prefix(1500)))"
+                }
                 _ = try await telegramDaemon.sendMessage(
                     chatID: targetChatID,
-                    text: "⏰ \(loop.name)\n\n\(loop.prompt)"
+                    text: body
                 )
                 proactiveLoopScheduler.completeRun(id: loop.id, succeeded: true, status: "Sent reminder")
+                sessionMemoryStore?.recordProactiveRun(
+                    loopID: loop.id,
+                    loopName: loop.name,
+                    triggerType: triggerType,
+                    status: "Sent reminder",
+                    preCheckOutput: preCheckOutput,
+                    resultPreview: String(body.prefix(300)),
+                    startedAt: startedAt
+                )
             } catch {
                 proactiveLoopScheduler.completeRun(
                     id: loop.id,
@@ -3153,23 +3390,146 @@ public final class AppState {
                     status: "Send failed",
                     error: error.localizedDescription
                 )
+                sessionMemoryStore?.recordProactiveRun(
+                    loopID: loop.id,
+                    loopName: loop.name,
+                    triggerType: triggerType,
+                    status: "Send failed",
+                    preCheckOutput: preCheckOutput,
+                    error: error.localizedDescription,
+                    startedAt: startedAt
+                )
             }
 
         case .agentTurn:
-            let triggerMessage = """
-            [PROACTIVE LOOP TRIGGERED: \(loop.name) (id=\(loop.id))]
-            Execute this scheduled proactive task now and send the owner a concise, helpful update in Telegram:
-            \(loop.prompt)
-            """
+            var triggerSections: [String] = [
+                "[PROACTIVE LOOP TRIGGERED: \(loop.name) (id=\(loop.id), trigger=\(triggerType))]",
+                "Execute this proactive task now and send the owner a concise, helpful update in Telegram:",
+                loop.prompt
+            ]
+            if let preCheckOutput, !preCheckOutput.isEmpty {
+                triggerSections.append("\n[NO_AGENT_PRECHECK_OUTPUT]\n\(preCheckOutput)")
+            }
+            if let webhookPayload, !webhookPayload.isEmpty {
+                triggerSections.append("\n[WEBHOOK_PAYLOAD]\n\(String(webhookPayload.prefix(4000)))")
+            }
+            let triggerMessage = triggerSections.joined(separator: "\n")
             await executeMainAgentTurn(
                 chatID: targetChatID,
                 userMessage: triggerMessage,
                 allowOutgoingCall: loop.allowCallEscalation
             )
             proactiveLoopScheduler.completeRun(id: loop.id, succeeded: true, status: "Completed agent turn")
+            sessionMemoryStore?.recordProactiveRun(
+                loopID: loop.id,
+                loopName: loop.name,
+                triggerType: triggerType,
+                status: "Completed agent turn",
+                preCheckOutput: preCheckOutput,
+                resultPreview: String(loop.prompt.prefix(300)),
+                startedAt: startedAt
+            )
         }
 
         proactiveLoops = proactiveLoopScheduler.allLoops()
+    }
+
+    // MARK: - Background Subagent Delegation (`[[DELEGATE_TASK]]`)
+
+    private func handleSubagentDelegationPayload(_ raw: String, chatID: String) -> String {
+        switch SubagentTaskRequest.parse(from: raw) {
+        case .failure(let error):
+            return "[SUBAGENT_ERROR] \(error.localizedDescription)"
+        case .success(let request):
+            let apiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+            let aiConfig = config.ai
+            let client = openRouterClient
+            let availableSkills = config.skillsPlugin.enabled ? skills : []
+
+            do {
+                let record = try subagentRunner.spawn(
+                    request: request,
+                    parentChatID: chatID,
+                    depth: 1,
+                    availableSkills: availableSkills,
+                    executor: { systemPrompt, userPrompt, modelOverride in
+                        let resolvedModel = (modelOverride?.isEmpty == false) ? modelOverride! : aiConfig.primaryModel
+                        return try await client.completeChatWithUsage(
+                            config: aiConfig,
+                            apiKey: apiKey,
+                            model: resolvedModel,
+                            messages: [
+                                ChatMessage(role: "system", content: systemPrompt),
+                                ChatMessage(role: "user", content: userPrompt)
+                            ]
+                        )
+                    },
+                    onComplete: { [weak self] finished in
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            self.subagentRuns = self.subagentRunner.allRecords()
+                            let reportBody: String
+                            switch finished.status {
+                            case .completed:
+                                let resultText = finished.result?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Done."
+                                reportBody = "🤖 Subagent finished (`\(finished.id)` · **\(finished.role)**)\n\n\(resultText)"
+                            case .failed:
+                                reportBody = "❌ Subagent failed (`\(finished.id)` · **\(finished.role)**): \(finished.error ?? "Unknown error")"
+                            case .cancelled:
+                                reportBody = "⏹ Subagent cancelled (`\(finished.id)` · **\(finished.role)**)."
+                            case .running:
+                                return
+                            }
+                            self.sessionMemoryStore?.recordMessage(
+                                chatID: finished.parentChatID,
+                                role: "assistant",
+                                content: reportBody,
+                                source: "subagent"
+                            )
+                            _ = try? await self.telegramDaemon.sendMessage(
+                                chatID: finished.parentChatID,
+                                text: reportBody
+                            )
+                        }
+                    }
+                )
+                subagentRuns = subagentRunner.allRecords()
+                let skillsSummary = record.boundSkillIDs.isEmpty ? "none" : record.boundSkillIDs.joined(separator: ", ")
+                return "[SUBAGENT_LAUNCHED id=\(record.id) role=\"\(record.role)\" skills=\"\(skillsSummary)\" depth=\(record.depth)] Background worker started. Inform the user briefly that the worker is running in the background and will report back when finished."
+            } catch {
+                return "[SUBAGENT_ERROR] \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleTelegramSubagentsSubcommand(_ sub: SubagentsSubcommand, chatID: String) async {
+        switch sub {
+        case .list:
+            subagentRuns = subagentRunner.allRecords()
+            let report = subagentRunner.formatStatusReport()
+            let footer = "\n\nCommands: `/agents cancel <id>`, `/agents cancelall`"
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: report + footer)
+
+        case .cancel(let id):
+            do {
+                let updated = try subagentRunner.cancel(id: id)
+                subagentRuns = subagentRunner.allRecords()
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "⏹ Cancelled subagent `\(updated.id)` (**\(updated.role)**)."
+                )
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+
+        case .cancelAll:
+            let count = subagentRunner.cancelAll()
+            subagentRuns = subagentRunner.allRecords()
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: count > 0 ? "⏹ Cancelled \(count) running subagent(s)." : "No running subagents to cancel."
+            )
+        }
     }
 
     private func handleLoopModifyToolPayload(_ raw: String) -> String {
