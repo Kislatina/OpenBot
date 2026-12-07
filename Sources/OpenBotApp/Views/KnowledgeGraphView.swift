@@ -161,6 +161,7 @@ struct KnowledgeGraphCanvasView: View {
     var onOpenNote: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var sim = ForceGraphSimulation()
     @State private var scale: CGFloat = 1
@@ -177,13 +178,13 @@ struct KnowledgeGraphCanvasView: View {
     }
 
     private static let palette: [Color] = [
-        Color(red: 0.46, green: 0.58, blue: 1.00), // indigo
-        Color(red: 0.72, green: 0.48, blue: 1.00), // purple
-        Color(red: 0.24, green: 0.84, blue: 0.78), // teal
-        Color(red: 1.00, green: 0.45, blue: 0.62), // pink
-        Color(red: 1.00, green: 0.73, blue: 0.32), // amber
-        Color(red: 0.46, green: 0.86, blue: 0.50), // green
-        Color(red: 0.38, green: 0.78, blue: 1.00), // sky blue
+        Color(red: 0.14, green: 0.54, blue: 0.98), // cobalt blue
+        Color(red: 0.13, green: 0.72, blue: 0.65), // teal
+        Color(red: 0.90, green: 0.60, blue: 0.18), // amber
+        Color(red: 0.19, green: 0.73, blue: 0.45), // emerald
+        Color(red: 0.90, green: 0.36, blue: 0.36), // coral
+        Color(red: 0.22, green: 0.67, blue: 0.88), // sky cyan
+        Color(red: 0.52, green: 0.60, blue: 0.69), // slate
     ]
 
     // MARK: Derived data
@@ -267,7 +268,7 @@ struct KnowledgeGraphCanvasView: View {
         let focusID = hoveredID ?? selectedNoteID
         let focusSet: Set<String>? = focusID.map { (d.adjacency[$0] ?? []).union([$0]) }
 
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: focusID == nil)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: focusID == nil || reduceMotion)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 drawBackground(&ctx, size: size)
@@ -328,23 +329,15 @@ struct KnowledgeGraphCanvasView: View {
 
     private func drawBackground(_ ctx: inout GraphicsContext, size: CGSize) {
         let rect = CGRect(origin: .zero, size: size)
-        let base = isDark ? Color(red: 0.067, green: 0.071, blue: 0.086) : Color(red: 0.965, green: 0.967, blue: 0.976)
+        let base = OBColor.canvas(colorScheme)
         ctx.fill(Path(rect), with: .color(base))
 
-        // Soft center glow.
-        let center = CGPoint(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
-        let glow = isDark ? Color(red: 0.36, green: 0.42, blue: 1.0).opacity(0.10) : Color(red: 0.36, green: 0.42, blue: 1.0).opacity(0.06)
-        ctx.fill(Path(rect), with: .radialGradient(
-            Gradient(colors: [glow, .clear]),
-            center: center, startRadius: 0, endRadius: max(size.width, size.height) * 0.6
-        ))
-
-        // Dot grid that pans with the canvas.
+        // Architectural dot grid that pans with the canvas.
         let spacing = 28 * scale
         guard spacing >= 10 else { return }
         let originX = (size.width / 2 + offset.width).truncatingRemainder(dividingBy: spacing)
         let originY = (size.height / 2 + offset.height).truncatingRemainder(dividingBy: spacing)
-        let dot: CGFloat = max(1, 1.3 * min(scale, 1.4))
+        let dot: CGFloat = max(1, 1.25 * min(scale, 1.4))
         var dots = Path()
         var x = originX - spacing
         while x < size.width + spacing {
@@ -355,7 +348,7 @@ struct KnowledgeGraphCanvasView: View {
             }
             x += spacing
         }
-        ctx.fill(dots, with: .color(isDark ? .white.opacity(0.06) : .black.opacity(0.07)))
+        ctx.fill(dots, with: .color(isDark ? .white.opacity(0.065) : .black.opacity(0.075)))
     }
 
     private func controlPoint(from p0: CGPoint, to p2: CGPoint) -> CGPoint {
@@ -417,8 +410,8 @@ struct KnowledgeGraphCanvasView: View {
             head.closeSubpath()
             ctx.fill(head, with: .color(c1.opacity(opacity)))
 
-            // Traveling pulse along active edges.
-            if isActive {
+            // Traveling pulse along active edges (disabled when Reduce Motion is enabled).
+            if isActive && !reduceMotion {
                 let phase = Double(abs(edge.id.hashValue % 1000)) / 1000
                 let t = CGFloat((time * 0.55 + phase).truncatingRemainder(dividingBy: 1))
                 let pulse = bezier(p0, c, p2, t)
@@ -468,8 +461,8 @@ struct KnowledgeGraphCanvasView: View {
                            with: .color(c.opacity(haloOpacity)))
             }
 
-            // Pulsing ring around the selected node.
-            if isSelected {
+            // Subtle ring around the selected node.
+            if isSelected && !reduceMotion {
                 let wave = CGFloat((time * 0.8).truncatingRemainder(dividingBy: 1))
                 let wr = r + 4 + wave * r * 1.4
                 layerCtx.stroke(Path(ellipseIn: CGRect(x: p.x - wr, y: p.y - wr, width: wr * 2, height: wr * 2)),
@@ -686,6 +679,7 @@ struct KnowledgeGraphCanvasView: View {
         }
         .buttonStyle(.plain)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     @ViewBuilder
@@ -709,15 +703,16 @@ struct KnowledgeGraphCanvasView: View {
                     }
                     Spacer()
                     Button {
-                        withAnimation(.easeOut(duration: 0.2)) { selectedNoteID = nil }
+                        withAnimation(OBMotion.resolve(OBMotion.panel, reduceMotion: reduceMotion)) { selectedNoteID = nil }
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 20)
+                            .frame(width: 22, height: 22)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Close note preview")
                 }
 
                 let preview = Self.preview(of: note.content)
@@ -754,7 +749,7 @@ struct KnowledgeGraphCanvasView: View {
                     Label("Open Note", systemImage: "doc.text")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.obPrimary)
             }
             .frame(width: 300)
             .padding(16)

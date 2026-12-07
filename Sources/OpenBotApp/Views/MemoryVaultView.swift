@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MemoryVaultView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.colorScheme) private var scheme
 
     @State private var searchText: String = ""
     @State private var showNewNoteSheet: Bool = false
@@ -33,19 +34,12 @@ struct MemoryVaultView: View {
 
         VStack(spacing: 0) {
             vaultHeaderBar
-            Divider()
+            Rectangle()
+                .fill(OBColor.border(scheme))
+                .frame(height: 1)
 
             if state.memoryGraph.notes.isEmpty {
-                ContentUnavailableView {
-                    Label("Memory Vault Not Initialized", systemImage: "brain.head.profile")
-                } description: {
-                    Text("Create a local Obsidian Vault — the agent will store knowledge in Markdown files with [[wikilinks]] and tags.")
-                } actions: {
-                    Button("Initialize Obsidian Vault") {
-                        state.initializeMemoryVault()
-                    }
-                    .buttonStyle(.glassProminent)
-                }
+                emptyVaultState
             } else if showGraphMode {
                 KnowledgeGraphCanvasView(
                     graph: state.memoryGraph,
@@ -58,17 +52,20 @@ struct MemoryVaultView: View {
             } else {
                 HSplitView {
                     notesSidebar
-                        .frame(minWidth: 230, idealWidth: 260, maxWidth: 320)
+                        .frame(minWidth: 236, idealWidth: 268, maxWidth: 320)
 
                     noteInspector
-                        .frame(minWidth: 380, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
+        .background(OBColor.canvas(scheme))
         .sheet(isPresented: $showNewNoteSheet) {
             newNoteModal
         }
     }
+
+    // MARK: - Top Bar
 
     private var vaultHeaderBar: some View {
         @Bindable var bindable = state
@@ -77,197 +74,337 @@ struct MemoryVaultView: View {
             Toggle("Memory Plugin", isOn: $bindable.config.memoryVaultPlugin.enabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
+                .accessibilityLabel("Enable Memory Vault Plugin")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Obsidian Vault · \(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links")
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 Text(state.config.memoryVaultPlugin.vaultPath)
-                    .font(.caption)
+                    .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
 
-            Spacer()
+            Spacer(minLength: 12)
 
-            Picker("Mode", selection: $showGraphMode) {
+            Picker("View Mode", selection: $showGraphMode) {
                 Label("Notes", systemImage: "doc.text").tag(false)
-                Label("Knowledge Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(true)
+                Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(true)
             }
             .pickerStyle(.segmented)
-            .frame(width: 210)
+            .labelsHidden()
+            .frame(width: 176)
 
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        showNewNoteSheet = true
-                    } label: {
-                        Label("New", systemImage: "plus")
-                    }
-                    .buttonStyle(.glass)
-
-                    Button {
-                        state.initializeMemoryVault()
-                    } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(.glass)
-
-                    Button {
-                        let expanded = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
-                        NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
-                    } label: {
-                        Label("Finder", systemImage: "folder")
-                    }
-                    .buttonStyle(.glass)
+            HStack(spacing: 6) {
+                Button {
+                    showNewNoteSheet = true
+                } label: {
+                    Label("New Note", systemImage: "plus")
                 }
+                .buttonStyle(.obPrimary(compact: true))
+
+                Button {
+                    state.initializeMemoryVault()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.obSecondary(compact: true))
+                .help("Reload vault from disk")
+                .accessibilityLabel("Reload vault from disk")
+
+                Button {
+                    let expanded = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
+                    NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .buttonStyle(.obSecondary(compact: true))
+                .help("Open vault folder in Finder")
+                .accessibilityLabel("Open vault folder in Finder")
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
+        .background(OBColor.surface(scheme))
     }
+
+    // MARK: - Empty State
+
+    private var emptyVaultState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "brain.head.profile")
+                .font(.system(size: 34, weight: .regular))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            Text("Memory Vault Not Initialized")
+                .font(.system(size: 17, weight: .semibold))
+                .tracking(-0.2)
+
+            Text("Create a local Obsidian Vault so the agent stores durable knowledge as Markdown notes with [[wikilinks]] and #tags.")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+
+            Button("Initialize Obsidian Vault") {
+                state.initializeMemoryVault()
+            }
+            .buttonStyle(.obPrimary)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(32)
+    }
+
+    // MARK: - Notes Sidebar
 
     private var notesSidebar: some View {
         @Bindable var bindable = state
 
         return VStack(spacing: 0) {
-            TextField("Search notes and #tags", text: $searchText)
-                .textFieldStyle(.roundedBorder)
-                .padding(10)
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                TextField("Search notes and #tags", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(OBColor.surface(scheme))
+
+            Rectangle()
+                .fill(OBColor.divider(scheme))
+                .frame(height: 1)
 
             List(filteredNotes, selection: $bindable.selectedNoteID) { note in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(note.title)
-                        .font(.subheadline.weight(.medium))
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+
                     HStack(spacing: 6) {
                         if !note.outgoingLinks.isEmpty {
                             Text("→ \(note.outgoingLinks.count)")
-                                .font(.caption2)
+                                .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         let incoming = state.memoryGraph.backlinks(for: note.id).count
                         if incoming > 0 {
                             Text("← \(incoming)")
-                                .font(.caption2)
+                                .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         ForEach(note.tags.prefix(2), id: \.self) { tag in
                             Text("#\(tag)")
-                                .font(.caption2)
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 3)
                 .tag(note.id)
             }
+            .listStyle(.inset)
         }
     }
+
+    // MARK: - Note Inspector
 
     @ViewBuilder
     private var noteInspector: some View {
         if let note = selectedNote {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HStack {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Text(note.title)
-                            .font(.title2.weight(.semibold))
+                            .font(.system(size: 20, weight: .semibold))
+                            .tracking(-0.3)
+
                         Spacer()
+
                         Text(note.fileURL.lastPathComponent)
-                            .font(.caption)
+                            .font(.system(size: 11.5, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
 
                     if !note.tags.isEmpty {
                         HStack(spacing: 6) {
                             ForEach(note.tags, id: \.self) { tag in
-                                Text("#\(tag)")
-                                    .font(.caption)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(.quaternary, in: Capsule())
+                                OBTag(text: "#\(tag)")
                             }
                         }
                     }
 
                     Text(note.content)
-                        .font(.system(.body, design: .monospaced))
+                        .font(.system(size: 13, design: .monospaced))
+                        .lineSpacing(4)
                         .textSelection(.enabled)
                         .padding(16)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+                        .background(
+                            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+                                .fill(OBColor.surface(scheme))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+                                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                        )
 
+                    let incoming = state.memoryGraph.backlinks(for: note.id)
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Outgoing Links (\(note.outgoingLinks.count))")
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                                .tracking(0.4)
+
                             if note.outgoingLinks.isEmpty {
-                                Text("No outgoing [[links]]").font(.caption).foregroundStyle(.tertiary)
+                                Text("No outgoing [[wikilinks]]")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.tertiary)
                             } else {
                                 ForEach(note.outgoingLinks, id: \.self) { target in
                                     Button("[[\(target)]]") {
                                         state.selectedNoteID = target
                                     }
                                     .buttonStyle(.link)
+                                    .font(.system(size: 12.5))
                                 }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        let incoming = state.memoryGraph.backlinks(for: note.id)
+                        Rectangle()
+                            .fill(OBColor.divider(scheme))
+                            .frame(width: 1)
+
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Backlinks (\(incoming.count))")
-                                .font(.caption.weight(.semibold))
+                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                                .tracking(0.4)
+
                             if incoming.isEmpty {
-                                Text("No backlinks yet").font(.caption).foregroundStyle(.tertiary)
+                                Text("No backlinks yet")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.tertiary)
                             } else {
                                 ForEach(incoming, id: \.self) { source in
                                     Button("← \(source)") {
                                         state.selectedNoteID = source
                                     }
                                     .buttonStyle(.link)
+                                    .font(.system(size: 12.5))
                                 }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(14)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(16)
+                    .background(
+                        RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+                            .fill(OBColor.surface(scheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                    )
                 }
                 .padding(24)
             }
+            .background(OBColor.canvas(scheme))
         } else {
             ContentUnavailableView("Select a Note", systemImage: "doc.text")
+                .background(OBColor.canvas(scheme))
         }
     }
+
+    // MARK: - New Note Modal
 
     private var newNoteModal: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("New Note in Obsidian Vault")
-                .font(.headline)
+                .font(.system(size: 16, weight: .semibold))
+                .tracking(-0.2)
 
-            TextField("Note title", text: $newNoteTitle)
-                .textFieldStyle(.roundedBorder)
-            TextField("Folder (e.g., People, Projects, Events)", text: $newNoteFolder)
-                .textFieldStyle(.roundedBorder)
-            TextField("Comma-separated tags", text: $newNoteTags)
-                .textFieldStyle(.roundedBorder)
-            TextField("Link to notes, comma-separated ([[wikilinks]])", text: $newNoteLinks)
-                .textFieldStyle(.roundedBorder)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Title")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextField("Note title", text: $newNoteTitle)
+                    .textFieldStyle(.roundedBorder)
+            }
 
-            TextEditor(text: $newNoteBody)
-                .font(.body)
-                .frame(height: 150)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Folder")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("People, Projects, Events", text: $newNoteFolder)
+                        .textFieldStyle(.roundedBorder)
+                }
 
-            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Tags (comma-separated)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("openbot, notes", text: $newNoteTags)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Linked Notes ([[wikilinks]], comma-separated)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextField("Memory Index", text: $newNoteLinks)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Content (Markdown)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextEditor(text: $newNoteBody)
+                    .font(.system(size: 13, design: .monospaced))
+                    .frame(height: 150)
+                    .padding(6)
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                    )
+            }
+
+            HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") {
                     showNewNoteSheet = false
                 }
-                Button("Create") {
+                .buttonStyle(.obSecondary)
+
+                Button("Create Note") {
                     let tags = newNoteTags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                     let links = newNoteLinks.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                     state.createMemoryNote(title: newNoteTitle, folder: newNoteFolder, body: newNoteBody, tags: tags, links: links)
@@ -275,11 +412,12 @@ struct MemoryVaultView: View {
                     newNoteBody = ""
                     showNewNoteSheet = false
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.obPrimary)
                 .disabled(newNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .padding(.top, 4)
         }
-        .padding(24)
-        .frame(width: 480)
+        .padding(22)
+        .frame(width: 490)
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SkillsView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.colorScheme) private var scheme
 
     private enum ViewMode: String, CaseIterable {
         case installed = "Installed"
@@ -41,6 +42,11 @@ struct SkillsView: View {
     @State private var draftAlwaysActive: Bool = false
     @State private var isDirty: Bool = false
 
+    private let catalogColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
     private var filteredSkills: [AgentSkill] {
         guard !searchText.isEmpty else { return state.skills }
         let q = searchText.lowercased()
@@ -60,29 +66,21 @@ struct SkillsView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
+            Rectangle()
+                .fill(OBColor.border(scheme))
+                .frame(height: 1)
 
             if let msg = state.skillsStatusMessage, !msg.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "info.circle")
-                        .foregroundStyle(.secondary)
-                    Text(msg)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button {
-                        state.skillsStatusMessage = nil
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption2)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                OBInlineNotice(message: msg, tone: .info) {
+                    state.skillsStatusMessage = nil
                 }
                 .padding(.horizontal, 18)
-                .padding(.vertical, 8)
-                .background(.background.secondary.opacity(0.6))
-                Divider()
+                .padding(.vertical, 10)
+                .background(OBColor.canvas(scheme))
+
+                Rectangle()
+                    .fill(OBColor.divider(scheme))
+                    .frame(height: 1)
             }
 
             switch mode {
@@ -94,6 +92,7 @@ struct SkillsView: View {
                 chatCommandsContent
             }
         }
+        .background(OBColor.canvas(scheme))
         .sheet(isPresented: $showCreateSheet) {
             createSkillSheet
         }
@@ -118,6 +117,7 @@ struct SkillsView: View {
             Toggle("Skills System", isOn: $bindable.config.skillsPlugin.enabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
+                .accessibilityLabel("Enable Skills System")
                 .onChange(of: state.config.skillsPlugin.enabled) { _, _ in
                     state.saveConfig()
                 }
@@ -125,15 +125,15 @@ struct SkillsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 let activeCount = state.skills.filter(\.isEnabled).count
                 Text("Agent Skills · \(activeCount) active of \(state.skills.count)")
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 Text(state.config.skillsPlugin.skillsDirectoryPath)
-                    .font(.caption)
+                    .font(.system(size: 11.5, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
 
-            Spacer()
+            Spacer(minLength: 10)
 
             Picker("Mode", selection: $mode) {
                 ForEach(ViewMode.allCases, id: \.self) { m in
@@ -141,46 +141,48 @@ struct SkillsView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 310)
+            .labelsHidden()
+            .frame(width: 280)
 
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button {
-                        showCreateSheet = true
-                    } label: {
-                        Label("Create", systemImage: "plus")
-                    }
-                    .buttonStyle(.glass)
-
-                    Button {
-                        showInstallSheet = true
-                    } label: {
-                        Label("Install", systemImage: "square.and.arrow.down")
-                    }
-                    .buttonStyle(.glassProminent)
-
-                    Button {
-                        state.reloadSkills()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .buttonStyle(.glass)
-                    .help("Reload skills from disk")
-
-                    Button {
-                        let expanded = (state.config.skillsPlugin.skillsDirectoryPath as NSString).expandingTildeInPath
-                        try? FileManager.default.createDirectory(atPath: expanded, withIntermediateDirectories: true)
-                        NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
-                    } label: {
-                        Image(systemName: "folder")
-                    }
-                    .buttonStyle(.glass)
-                    .help("Open skills folder in Finder")
+            HStack(spacing: 6) {
+                Button {
+                    showCreateSheet = true
+                } label: {
+                    Label("Create", systemImage: "plus")
                 }
+                .buttonStyle(.obSecondary(compact: true))
+
+                Button {
+                    showInstallSheet = true
+                } label: {
+                    Label("Install", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.obPrimary(compact: true))
+
+                Button {
+                    state.reloadSkills()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.obSecondary(compact: true))
+                .help("Reload skills from disk")
+                .accessibilityLabel("Reload skills from disk")
+
+                Button {
+                    let expanded = (state.config.skillsPlugin.skillsDirectoryPath as NSString).expandingTildeInPath
+                    try? FileManager.default.createDirectory(atPath: expanded, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
+                } label: {
+                    Image(systemName: "folder")
+                }
+                .buttonStyle(.obSecondary(compact: true))
+                .help("Open skills folder in Finder")
+                .accessibilityLabel("Open skills folder in Finder")
             }
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.vertical, 11)
+        .background(OBColor.surface(scheme))
     }
 
     // MARK: - Installed Skills Split View
@@ -188,32 +190,46 @@ struct SkillsView: View {
     @ViewBuilder
     private var installedSkillsContent: some View {
         if state.skills.isEmpty {
-            ContentUnavailableView {
-                Label("No Skills Installed Yet", systemImage: "wand.and.stars")
-            } description: {
-                Text("Install ready-made skills from the built-in catalog, import a SKILL.md via URL/Git, or create your own. Every skill immediately becomes a `/<id>` command in Telegram.")
-            } actions: {
-                HStack(spacing: 12) {
+            VStack(spacing: 14) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 34, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                Text("No Skills Installed Yet")
+                    .font(.system(size: 17, weight: .semibold))
+                    .tracking(-0.2)
+
+                Text("Install starter skills from the catalog, import a SKILL.md via URL or Git, or author your own. Every enabled skill becomes a /<id> command in Telegram.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
+
+                HStack(spacing: 8) {
                     Button("Open Catalog") {
                         mode = .catalog
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
 
                     Button("Create Skill") {
                         showCreateSheet = true
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.obSecondary)
 
                     Button("Install from URL / File") {
                         showInstallSheet = true
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.obSecondary)
                 }
+                .padding(.top, 4)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(32)
         } else {
             HSplitView {
                 skillsSidebar
-                    .frame(minWidth: 250, idealWidth: 280, maxWidth: 340)
+                    .frame(minWidth: 248, idealWidth: 276, maxWidth: 330)
 
                 skillInspector
                     .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
@@ -225,36 +241,55 @@ struct SkillsView: View {
         @Bindable var bindable = state
 
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
                 TextField("Search skills...", text: $searchText)
                     .textFieldStyle(.plain)
-            }
-            .padding(10)
-            .background(.background.secondary)
+                    .font(.system(size: 12.5))
 
-            Divider()
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(OBColor.surface(scheme))
+
+            Rectangle()
+                .fill(OBColor.divider(scheme))
+                .frame(height: 1)
 
             List(filteredSkills, selection: $bindable.selectedSkillID) { skill in
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Text(skill.name)
-                                .font(.subheadline.weight(.medium))
+                                .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(skill.isEnabled ? .primary : .secondary)
                                 .lineLimit(1)
 
                             if skill.alwaysActive && skill.isEnabled {
                                 Image(systemName: "pin.fill")
-                                    .font(.caption2)
-                                    .foregroundStyle(.orange)
-                                    .help("Always active in prompt")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(OBColor.warning)
+                                    .help("Always active in system prompt")
                             }
                         }
 
                         Text("/\(skill.id)")
-                            .font(.caption.monospaced())
+                            .font(.system(size: 11.5, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
 
@@ -267,26 +302,30 @@ struct SkillsView: View {
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .labelsHidden()
+                    .accessibilityLabel("Enable \(skill.name)")
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 3)
                 .tag(skill.id)
             }
             .listStyle(.inset)
 
-            Divider()
+            Rectangle()
+                .fill(OBColor.divider(scheme))
+                .frame(height: 1)
 
             Toggle(isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Agent can create skills")
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 12, weight: .medium))
                     Text("When requested in Telegram chat")
-                        .font(.caption2)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
             }
             .toggleStyle(.switch)
             .controlSize(.small)
             .padding(12)
+            .background(OBColor.surface(scheme))
             .onChange(of: state.config.skillsPlugin.allowAgentSelfCreateSkills) { _, _ in
                 state.saveConfig()
             }
@@ -298,19 +337,18 @@ struct SkillsView: View {
         if let skill = selectedSkill {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .top) {
+                    HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
                                 Text(skill.name)
-                                    .font(.title3.weight(.semibold))
-                                Text("/\(skill.id)")
-                                    .font(.caption.monospaced())
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(.quaternary, in: Capsule())
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .tracking(-0.25)
+
+                                OBTag(text: "/\(skill.id)", monospaced: true)
                             }
+
                             Text("Source: \(skill.source.displayName) · v\(skill.version) · \(skill.skillFilePath)")
-                                .font(.caption)
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -318,88 +356,97 @@ struct SkillsView: View {
 
                         Spacer()
 
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Button {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: skill.skillFilePath)])
                             } label: {
                                 Label("SKILL.md", systemImage: "doc.text")
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.obSecondary(compact: true))
 
                             Button(role: .destructive) {
                                 state.deleteSkill(id: skill.id)
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.obDestructive(compact: true))
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
+                    OBSection("Skill Definition") {
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text("Name")
-                                    .font(.caption.weight(.medium))
+                                    .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
                                 TextField("Skill name", text: $draftName)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: draftName) { _, _ in isDirty = true }
                             }
+                            .frame(maxWidth: .infinity)
 
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text("Triggers (comma-separated)")
-                                    .font(.caption.weight(.medium))
+                                    .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
                                 TextField("review, git diff, audit", text: $draftTriggers)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: draftTriggers) { _, _ in isDirty = true }
                             }
+                            .frame(maxWidth: .infinity)
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Description (when the agent should apply this skill)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                        OBDivider()
+
+                        OBFieldGroup(label: "Description (when the agent should apply this skill)") {
                             TextField("Short description...", text: $draftDescription)
                                 .textFieldStyle(.roundedBorder)
                                 .onChange(of: draftDescription) { _, _ in isDirty = true }
                         }
 
-                        HStack(spacing: 16) {
-                            VStack(alignment: .leading, spacing: 4) {
+                        OBDivider()
+
+                        HStack(alignment: .center, spacing: 16) {
+                            VStack(alignment: .leading, spacing: 6) {
                                 Text("Tags (comma-separated)")
-                                    .font(.caption.weight(.medium))
+                                    .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
                                 TextField("dev, productivity", text: $draftTags)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: draftTags) { _, _ in isDirty = true }
                             }
+                            .frame(maxWidth: .infinity)
 
                             Toggle("Always active in prompt", isOn: $draftAlwaysActive)
                                 .toggleStyle(.switch)
-                                .padding(.top, 16)
+                                .padding(.top, 18)
                                 .onChange(of: draftAlwaysActive) { _, _ in isDirty = true }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Instructions (Markdown)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                        OBDivider()
+
+                        OBFieldGroup(label: "Instructions (Markdown)") {
                             TextEditor(text: $draftInstructions)
-                                .font(.system(.body, design: .monospaced))
+                                .font(.system(size: 12.5, design: .monospaced))
                                 .frame(minHeight: 260)
                                 .padding(6)
-                                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .background(OBColor.canvas(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(.quaternary, lineWidth: 1)
+                                    RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                        .strokeBorder(OBColor.border(scheme), lineWidth: 1)
                                 )
                                 .onChange(of: draftInstructions) { _, _ in isDirty = true }
                         }
 
+                        OBDivider()
+
                         HStack {
-                            Text("Telegram invocation: `/\(skill.id) [prompt]` or `/use \(skill.id)`")
-                                .font(.caption)
+                            Text("Telegram invocation: /\(skill.id) [prompt] or /use \(skill.id)")
+                                .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(.secondary)
 
                             Spacer()
@@ -415,15 +462,23 @@ struct SkillsView: View {
                                 state.saveEditedSkill(updated)
                                 isDirty = false
                             }
-                            .buttonStyle(.glassProminent)
+                            .buttonStyle(.obPrimary)
                             .disabled(!isDirty)
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
                     }
                 }
                 .padding(24)
             }
+            .background(OBColor.canvas(scheme))
         } else {
-            ContentUnavailableView("Select a Skill", systemImage: "wand.and.stars", description: Text("Choose a skill from the list on the left to view and edit it."))
+            ContentUnavailableView(
+                "Select a Skill",
+                systemImage: "wand.and.stars",
+                description: Text("Choose a skill from the sidebar to inspect or edit its SKILL.md.")
+            )
+            .background(OBColor.canvas(scheme))
         }
     }
 
@@ -432,82 +487,91 @@ struct SkillsView: View {
     private var presetsCatalogContent: some View {
         let installedIDs = Set(state.skills.map(\.id))
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("OpenBot Starter Skills Catalog")
-                        .font(.title3.weight(.semibold))
-                    Text("One-click local install to \(state.config.skillsPlugin.skillsDirectoryPath) in standard SKILL.md format. Any skill can be edited after installation.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+        return OBPageContainer {
+            OBPageHeader(
+                title: "Starter Skills Catalog",
+                subtitle: "One-click local install to \(state.config.skillsPlugin.skillsDirectoryPath) in standard SKILL.md format."
+            )
 
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 16)], spacing: 16) {
-                    ForEach(state.skillPresetsCatalog) { preset in
-                        let isInstalled = installedIDs.contains(preset.id)
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(alignment: .top, spacing: 12) {
-                                Image(systemName: preset.iconName)
-                                    .font(.title2)
-                                    .frame(width: 40, height: 40)
-                                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            LazyVGrid(columns: catalogColumns, spacing: 12) {
+                ForEach(state.skillPresetsCatalog) { preset in
+                    let isInstalled = installedIDs.contains(preset.id)
+                    VStack(alignment: .leading, spacing: 11) {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: preset.iconName)
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 34, height: 34)
+                                .background(
+                                    RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                        .fill(OBColor.surfaceSubtle(scheme))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                        .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+                                )
+                                .accessibilityHidden(true)
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(preset.name)
-                                        .font(.headline)
-                                    HStack(spacing: 6) {
-                                        Text("/\(preset.id)")
-                                            .font(.caption.monospaced())
-                                            .foregroundStyle(.secondary)
-                                        Text("· \(preset.category)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(preset.name)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                HStack(spacing: 5) {
+                                    Text("/\(preset.id)")
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                    Text("· \(preset.category)")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
                                 }
-
-                                Spacer()
                             }
 
-                            Text(preset.description)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                        }
 
-                            HStack {
+                        Text(preset.description)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 2)
+
+                        HStack {
+                            HStack(spacing: 5) {
                                 ForEach(preset.tags.prefix(3), id: \.self) { tag in
-                                    Text("#\(tag)")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(.quaternary.opacity(0.7), in: Capsule())
+                                    OBTag(text: "#\(tag)")
                                 }
+                            }
 
-                                Spacer()
+                            Spacer()
 
-                                if isInstalled {
-                                    Button("Reinstall") {
-                                        state.installSkillPreset(preset.id)
-                                        mode = .installed
-                                    }
-                                    .buttonStyle(.glass)
-                                    .controlSize(.small)
-                                } else {
-                                    Button("Install") {
-                                        state.installSkillPreset(preset.id)
-                                        mode = .installed
-                                    }
-                                    .buttonStyle(.glassProminent)
-                                    .controlSize(.small)
+                            if isInstalled {
+                                Button("Reinstall") {
+                                    state.installSkillPreset(preset.id)
+                                    mode = .installed
                                 }
+                                .buttonStyle(.obSecondary(compact: true))
+                            } else {
+                                Button("Install") {
+                                    state.installSkillPreset(preset.id)
+                                    mode = .installed
+                                }
+                                .buttonStyle(.obPrimary(compact: true))
                             }
                         }
-                        .padding(16)
-                        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
+                    .padding(15)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(
+                        RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+                            .fill(OBColor.surface(scheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                    )
                 }
             }
-            .padding(24)
         }
     }
 
@@ -516,143 +580,145 @@ struct SkillsView: View {
     private var chatCommandsContent: some View {
         let grouped = Dictionary(grouping: state.chatCommandsCatalog, by: \.category)
         let categories = ["Conversation", "Skills", "Memory", "System"]
+        let enabledSkills = state.skills.filter(\.isEnabled)
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Telegram Chat Slash Commands")
-                        .font(.title3.weight(.semibold))
-                    Text("Execute instantly in chat with the agent without extra LLM calls. Every enabled skill is also available as its own `/<skill-id>` command.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+        return OBPageContainer {
+            OBPageHeader(
+                title: "Telegram Chat Slash Commands",
+                subtitle: "Execute immediately in chat without extra LLM overhead. Every enabled skill also registers as /<skill-id>."
+            )
 
-                ForEach(categories, id: \.self) { category in
-                    if let items = grouped[category], !items.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(category)
-                                .font(.headline)
+            ForEach(categories, id: \.self) { category in
+                if let items = grouped[category], !items.isEmpty {
+                    OBSection(category) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, cmd in
+                            if index > 0 { OBDivider() }
+                            HStack(alignment: .top, spacing: 16) {
+                                Text(cmd.usage)
+                                    .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                    .frame(width: 260, alignment: .leading)
+                                    .textSelection(.enabled)
 
-                            VStack(spacing: 8) {
-                                ForEach(items) { cmd in
-                                    HStack(alignment: .top, spacing: 14) {
-                                        Text(cmd.usage)
-                                            .font(.callout.monospaced().weight(.medium))
-                                            .frame(width: 280, alignment: .leading)
-                                            .textSelection(.enabled)
-
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(cmd.summary)
-                                                .font(.callout)
-                                            if !cmd.aliases.isEmpty {
-                                                Text("Aliases: \(cmd.aliases.joined(separator: ", "))")
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                        }
-                                        Spacer()
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(cmd.summary)
+                                        .font(.system(size: 12.5))
+                                    if !cmd.aliases.isEmpty {
+                                        Text("Aliases: \(cmd.aliases.joined(separator: ", "))")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.secondary)
                                     }
-                                    .padding(12)
-                                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
-                            }
-                        }
-                    }
-                }
 
-                let enabledSkills = state.skills.filter(\.isEnabled)
-                if !enabledSkills.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Your Skill Commands")
-                            .font(.headline)
-
-                        VStack(spacing: 8) {
-                            ForEach(enabledSkills) { skill in
-                                HStack(alignment: .top, spacing: 14) {
-                                    Text("/\(skill.id) [prompt]")
-                                        .font(.callout.monospaced().weight(.medium))
-                                        .frame(width: 280, alignment: .leading)
-                                        .textSelection(.enabled)
-                                    Text("\(skill.name) — \(skill.description)")
-                                        .font(.callout)
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                }
-                                .padding(12)
-                                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                Spacer()
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
                         }
                     }
                 }
             }
-            .padding(24)
+
+            if !enabledSkills.isEmpty {
+                OBSection("Active Skill Commands") {
+                    ForEach(Array(enabledSkills.enumerated()), id: \.element.id) { index, skill in
+                        if index > 0 { OBDivider() }
+                        HStack(alignment: .top, spacing: 16) {
+                            Text("/\(skill.id) [prompt]")
+                                .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                .frame(width: 260, alignment: .leading)
+                                .textSelection(.enabled)
+
+                            Text("\(skill.name) — \(skill.description)")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 11)
+                    }
+                }
+            }
         }
     }
 
     // MARK: - Create Skill Sheet
 
     private var createSkillSheet: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             Text("Create New Skill")
-                .font(.title3.weight(.semibold))
+                .font(.system(size: 16, weight: .semibold))
+                .tracking(-0.2)
 
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("Name")
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
                     TextField("e.g., Morning Briefing", text: $newName)
                         .textFieldStyle(.roundedBorder)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("ID / Command (optional)")
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
                     TextField("daily-briefing", text: $newSlug)
                         .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text("Description (when to apply)")
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
                 TextField("Briefly describe what this skill does...", text: $newDescription)
                     .textFieldStyle(.roundedBorder)
             }
 
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("Triggers (comma-separated)")
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
                     TextField("briefing, summary", text: $newTriggers)
                         .textFieldStyle(.roundedBorder)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("Tags (comma-separated)")
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
                     TextField("productivity, daily", text: $newTags)
                         .textFieldStyle(.roundedBorder)
                 }
             }
 
             Toggle("Always active in system prompt", isOn: $newAlwaysActive)
+                .toggleStyle(.switch)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text("Instructions (Markdown)")
-                    .font(.caption.weight(.medium))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
                 TextEditor(text: $newInstructions)
-                    .font(.system(.body, design: .monospaced))
+                    .font(.system(size: 12.5, design: .monospaced))
                     .frame(minHeight: 180)
                     .padding(6)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                    )
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
                 Button("Cancel") {
                     showCreateSheet = false
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.obSecondary)
 
                 Button("Create Skill") {
                     state.createSkill(
@@ -674,26 +740,27 @@ struct SkillsView: View {
                     showCreateSheet = false
                     mode = .installed
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.obPrimary)
                 .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .padding(.top, 4)
         }
-        .padding(24)
+        .padding(22)
         .frame(width: 580)
     }
 
     // MARK: - Install Skill Sheet
 
     private var installSkillSheet: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("Install Skill")
-                .font(.title3.weight(.semibold))
+                .font(.system(size: 16, weight: .semibold))
+                .tracking(-0.2)
 
-            // 1. URL / Git
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("From URL (SKILL.md, GitHub blob) or Git repository")
-                    .font(.subheadline.weight(.medium))
-                HStack(spacing: 10) {
+                    .font(.system(size: 12.5, weight: .semibold))
+                HStack(spacing: 8) {
                     TextField("https://github.com/user/repo or .../SKILL.md", text: $installURLInput)
                         .textFieldStyle(.roundedBorder)
 
@@ -706,54 +773,57 @@ struct SkillsView: View {
                             mode = .installed
                         }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
                     .disabled(installURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.isInstallingSkill)
                 }
             }
 
             Divider()
 
-            // 2. Local file or folder
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("From local folder or SKILL.md file")
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 12.5, weight: .semibold))
                 HStack {
-                    Text("Supports importing from ~/.agents/skills, ~/.claude/skills, or any folder containing SKILL.md.")
-                        .font(.caption)
+                    Text("Imports from ~/.agents/skills, ~/.claude/skills, or any folder containing SKILL.md.")
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Choose in Finder...") {
                         pickLocalSkill()
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.obSecondary)
                 }
             }
 
             Divider()
 
-            // 3. Paste raw SKILL.md
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Paste raw SKILL.md")
-                        .font(.subheadline.weight(.medium))
+                        .font(.system(size: 12.5, weight: .semibold))
                     Spacer()
                     TextField("slug (optional)", text: $installRawSlug)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 170)
+                        .font(.system(size: 12, design: .monospaced))
                 }
 
                 TextEditor(text: $installRawMarkdown)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.system(size: 12, design: .monospaced))
                     .frame(height: 150)
                     .padding(6)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 8))
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                    )
 
-                HStack {
+                HStack(spacing: 8) {
                     Spacer()
                     Button("Cancel") {
                         showInstallSheet = false
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.obSecondary)
 
                     Button("Install from Text") {
                         state.installSkillFromRawMarkdown(
@@ -765,12 +835,12 @@ struct SkillsView: View {
                         showInstallSheet = false
                         mode = .installed
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
                     .disabled(installRawMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
-        .padding(24)
+        .padding(22)
         .frame(width: 600)
     }
 
