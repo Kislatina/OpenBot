@@ -822,14 +822,26 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         import array
         import asyncio
         import base64
+        from collections import deque
         import datetime
         import json
+        import math
         import os
         import signal
+        import socket
         import sys
         import tempfile
         import time
+        import warnings
         from urllib.parse import urlencode, urlparse, urlunparse, parse_qsl
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                import audioop
+            HAS_AUDIOOP = True
+        except Exception:
+            audioop = None
+            HAS_AUDIOOP = False
         import telethon
         from telethon import TelegramClient, events
         from telethon.tl.functions.account import SetPrivacyRequest, UpdateStatusRequest
@@ -886,14 +898,24 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             WEBSOCKETS_IMPORT_ERROR = str(_ws_err)
 
         PREFIX = "OPENBOT_AGENT_JSON:"
-        # Native WebRTC/Opus sample rate in Telegram — 48 kHz mono s16le (20 ms = 1920 bytes)
+        # Native WebRTC/ntgcalls AudioSink clock — 48 kHz mono s16le in 10 ms frames (480 samples = 960 bytes)
         TG_SAMPLE_RATE = 48000
         CHANNELS = 1
-        FRAME_DURATION_S = 0.02
-        FRAME_BYTES = int(TG_SAMPLE_RATE * CHANNELS * 2 * FRAME_DURATION_S)  # 1920 bytes
+        FRAME_DURATION_MS = 10
+        FRAME_DURATION_S = FRAME_DURATION_MS / 1000.0
+        FRAME_SAMPLES = (TG_SAMPLE_RATE * FRAME_DURATION_MS) // 1000  # 480 samples
+        FRAME_BYTES = FRAME_SAMPLES * CHANNELS * 2  # 960 bytes
         SILENCE_FRAME = bytes(FRAME_BYTES)
-        PREBUFFER_FRAMES = 6  # 120 ms jitter buffer before starting an utterance
-        PREBUFFER_BYTES = FRAME_BYTES * PREBUFFER_FRAMES
+        INITIAL_PREBUFFER_MS = 140
+        MIN_RESUME_PREBUFFER_MS = 80
+        MAX_PREBUFFER_MS = 240
+        MAX_OUTBOUND_BUFFER_BYTES = TG_SAMPLE_RATE * CHANNELS * 2 * 30  # 30s safety cap
+        FADE_IN_SAMPLES = 144   # 3 ms smooth half-cosine ramp-in at 48 kHz
+        FADE_OUT_SAMPLES = 240  # 5 ms smooth half-cosine ramp-out at 48 kHz
+        SOFT_LIMIT_THRESHOLD = 26000  # ~-2.0 dBFS knee
+        SOFT_LIMIT_CEILING = 29500    # ~-0.9 dBFS ceiling (prevents Opus/AEC clipping)
+        INBOUND_BATCH_FRAMES = 4      # 40 ms chunks (25 WS messages/sec)
+        INBOUND_BATCH_BYTES = FRAME_BYTES * INBOUND_BATCH_FRAMES
 
 
         def emit(obj: dict) -> None:
@@ -927,47 +949,339 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             return (first + " " + last).strip()
 
 
-        def downsample_48k_to_24k(pcm_bytes: bytes) -> bytes:
-            if not pcm_bytes:
+        def apply_soft_limiter(pcm_bytes: bytes) -> bytes:
+            \"\"\"Prevent digital clipping and Opus/AEC overload using a smooth soft-knee limiter.\"\"\"
+            n_bytes = len(pcm_bytes) - (len(pcm_bytes) % 2)
+            if n_bytes <= 0:
                 return b""
-            src = array.array("h")
-            src.frombytes(pcm_bytes[: len(pcm_bytes) - (len(pcm_bytes) % 2)])
-            n = len(src)
-            if n < 2:
-                return b""
-            out = array.array("h", ((src[i] + src[i + 1]) >> 1 for i in range(0, n - 1, 2)))
+            if n_bytes != len(pcm_bytes):
+                pcm_bytes = pcm_bytes[:n_bytes]
+            if HAS_AUDIOOP:
+                try:
+                    if audioop.max(pcm_bytes, 2) <= SOFT_LIMIT_THRESHOLD:
+                        return pcm_bytes
+                except Exception:
+                    pass
+            samples = array.array("h")
+            samples.frombytes(pcm_bytes)
+            peak = max((abs(s) for s in samples), default=0)
+            if peak <= SOFT_LIMIT_THRESHOLD:
+                return pcm_bytes
+            knee = float(SOFT_LIMIT_THRESHOLD)
+            headroom = float(SOFT_LIMIT_CEILING - SOFT_LIMIT_THRESHOLD)
+            out = array.array("h", samples)
+            for i, s in enumerate(samples):
+                a = abs(s)
+                if a > SOFT_LIMIT_THRESHOLD:
+                    excess = (a - knee) / headroom
+                    limited = knee + headroom * math.tanh(excess)
+                    val = int(round(limited))
+                    if val > 32767:
+                        val = 32767
+                    out[i] = val if s >= 0 else -val
             return out.tobytes()
 
 
-        def downsample_48k_to_16k(pcm_bytes: bytes) -> bytes:
-            if not pcm_bytes:
-                return b""
-            src = array.array("h")
-            src.frombytes(pcm_bytes[: len(pcm_bytes) - (len(pcm_bytes) % 2)])
-            n = len(src)
-            if n < 3:
-                return b""
-            out = array.array("h", ((src[i] + src[i + 1] + src[i + 2]) // 3 for i in range(0, n - 2, 3)))
+        def apply_fade(pcm_bytes: bytes, fade_in: bool, ramp_samples: int) -> bytes:
+            \"\"\"Apply a click-free half-cosine fade-in or fade-out to mono s16le PCM.\"\"\"
+            n_bytes = len(pcm_bytes) - (len(pcm_bytes) % 2)
+            if n_bytes <= 0 or ramp_samples <= 1:
+                return pcm_bytes[:max(0, n_bytes)]
+            samples = array.array("h")
+            samples.frombytes(pcm_bytes[:n_bytes])
+            n = len(samples)
+            k = min(ramp_samples, n)
+            if k <= 1:
+                return pcm_bytes[:n_bytes]
+            denom = float(k - 1)
+            if fade_in:
+                for i in range(k):
+                    gain = 0.5 * (1.0 - math.cos(math.pi * (i / denom)))
+                    samples[i] = int(round(samples[i] * gain))
+            else:
+                start = n - k
+                for i in range(k):
+                    gain = 0.5 * (1.0 + math.cos(math.pi * (i / denom)))
+                    samples[start + i] = int(round(samples[start + i] * gain))
+            return samples.tobytes()
+
+
+        def make_fade_out_from_sample(last_sample: int, ramp_samples: int = FADE_OUT_SAMPLES) -> bytes:
+            \"\"\"Generate a single 10 ms frame that smoothly decays from last_sample to 0.\"\"\"
+            if last_sample == 0:
+                return SILENCE_FRAME
+            k = min(max(2, ramp_samples), FRAME_SAMPLES)
+            denom = float(k - 1)
+            out = array.array("h", [0] * FRAME_SAMPLES)
+            for i in range(k):
+                gain = 0.5 * (1.0 + math.cos(math.pi * (i / denom)))
+                out[i] = int(round(last_sample * gain))
             return out.tobytes()
 
 
-        def upsample_24k_to_48k(pcm_bytes: bytes) -> bytes:
-            if not pcm_bytes:
-                return b""
-            src = array.array("h")
-            src.frombytes(pcm_bytes[: len(pcm_bytes) - (len(pcm_bytes) % 2)])
-            n = len(src)
-            if n == 0:
-                return b""
-            out = array.array("h")
-            for i in range(n - 1):
-                s0 = src[i]
-                s1 = src[i + 1]
-                out.append(s0)
-                out.append((s0 + s1) >> 1)
-            out.append(src[-1])
-            out.append(src[-1])
-            return out.tobytes()
+        class PCMResampler:
+            \"\"\"Stateful mono s16le resampler with C-speed audioop.ratecv and odd-byte alignment safety.\"\"\"
+
+            def __init__(self, in_rate: int, out_rate: int):
+                self.in_rate = int(in_rate)
+                self.out_rate = int(out_rate)
+                self._state = None
+                self._odd_byte = b""
+                self._prev_sample: int | None = None
+
+            def set_rates(self, in_rate: int, out_rate: int) -> None:
+                in_r = int(in_rate)
+                out_r = int(out_rate)
+                if in_r != self.in_rate or out_r != self.out_rate:
+                    self.in_rate = in_r
+                    self.out_rate = out_r
+                    self.reset()
+
+            def reset(self) -> None:
+                self._state = None
+                self._odd_byte = b""
+                self._prev_sample = None
+
+            def process(self, pcm_bytes: bytes) -> bytes:
+                if not pcm_bytes:
+                    return b""
+                if self._odd_byte:
+                    pcm_bytes = self._odd_byte + pcm_bytes
+                    self._odd_byte = b""
+                if len(pcm_bytes) % 2 == 1:
+                    self._odd_byte = pcm_bytes[-1:]
+                    pcm_bytes = pcm_bytes[:-1]
+                if not pcm_bytes:
+                    return b""
+                if self.in_rate == self.out_rate:
+                    return pcm_bytes
+                if HAS_AUDIOOP:
+                    converted, self._state = audioop.ratecv(
+                        pcm_bytes, 2, 1, self.in_rate, self.out_rate, self._state
+                    )
+                    return converted
+                # Stateful pure-Python fallback (for Python 3.13+ without audioop)
+                src = array.array("h")
+                src.frombytes(pcm_bytes)
+                n = len(src)
+                if n == 0:
+                    return b""
+                if self.in_rate == 48000 and self.out_rate == 24000:
+                    out = array.array("h", ((src[i] + src[i + 1]) >> 1 for i in range(0, n - 1, 2)))
+                    return out.tobytes()
+                if self.in_rate == 48000 and self.out_rate == 16000:
+                    out = array.array("h", ((src[i] + src[i + 1] + src[i + 2]) // 3 for i in range(0, n - 2, 3)))
+                    return out.tobytes()
+                ratio = self.in_rate / float(self.out_rate)
+                out_len = max(1, int(round(n / ratio)))
+                out = array.array("h")
+                prev = self._prev_sample if self._prev_sample is not None else src[0]
+                for j in range(out_len):
+                    pos = j * ratio
+                    idx = int(pos)
+                    frac = pos - idx
+                    s0 = prev if idx == 0 and frac < 0.0 else src[min(idx, n - 1)]
+                    s1 = src[min(idx + 1, n - 1)]
+                    val = int(round(s0 + (s1 - s0) * frac))
+                    if val > 32767:
+                        val = 32767
+                    elif val < -32768:
+                        val = -32768
+                    out.append(val)
+                self._prev_sample = src[-1]
+                return out.tobytes()
+
+
+        class OutboundAudioBuffer:
+            \"\"\"O(1) jitter-buffered 10 ms PCM16 frame queue with adaptive prebuffering and click-free ramps.\"\"\"
+
+            def __init__(self, initial_prebuffer_ms: int = INITIAL_PREBUFFER_MS):
+                self._chunks: deque[bytes] = deque()
+                self._head_offset = 0
+                self._total_bytes = 0
+                self._odd_byte = b""
+                self._playing = False
+                self._utterance_eof = False
+                self._recovering_underrun = False
+                self._need_fade_in = True
+                self._last_sample = 0
+                self._pending_fade_frame: bytes | None = None
+                self.prebuffer_ms = initial_prebuffer_ms
+                self.underrun_count = 0
+                self.frames_audio = 0
+                self.frames_silence = 0
+
+            @property
+            def buffered_bytes(self) -> int:
+                return self._total_bytes
+
+            @property
+            def is_playing(self) -> bool:
+                return self._playing or self._pending_fade_frame is not None
+
+            def _prebuffer_bytes(self) -> int:
+                ms = MIN_RESUME_PREBUFFER_MS if self._recovering_underrun else self.prebuffer_ms
+                frames = max(2, ms // FRAME_DURATION_MS)
+                return frames * FRAME_BYTES
+
+            def push(self, pcm_bytes: bytes) -> None:
+                if not pcm_bytes:
+                    return
+                if self._odd_byte:
+                    pcm_bytes = self._odd_byte + pcm_bytes
+                    self._odd_byte = b""
+                if len(pcm_bytes) % 2 == 1:
+                    self._odd_byte = pcm_bytes[-1:]
+                    pcm_bytes = pcm_bytes[:-1]
+                if not pcm_bytes:
+                    return
+                cleaned = apply_soft_limiter(pcm_bytes)
+                if not cleaned:
+                    return
+                self._utterance_eof = False
+                self._chunks.append(cleaned)
+                self._total_bytes += len(cleaned)
+                while self._total_bytes > MAX_OUTBOUND_BUFFER_BYTES and self._chunks:
+                    dropped = self._chunks.popleft()
+                    self._total_bytes -= (len(dropped) - self._head_offset)
+                    self._head_offset = 0
+
+            def mark_eof(self) -> None:
+                self._utterance_eof = True
+
+            def interrupt(self) -> None:
+                self._chunks.clear()
+                self._head_offset = 0
+                self._total_bytes = 0
+                self._odd_byte = b""
+                self._utterance_eof = False
+                self._recovering_underrun = False
+                if self._playing and self._last_sample != 0:
+                    self._pending_fade_frame = make_fade_out_from_sample(self._last_sample, FADE_OUT_SAMPLES)
+                self._playing = False
+                self._need_fade_in = True
+                self._last_sample = 0
+
+            def clear_immediate(self) -> None:
+                self._chunks.clear()
+                self._head_offset = 0
+                self._total_bytes = 0
+                self._odd_byte = b""
+                self._playing = False
+                self._utterance_eof = False
+                self._recovering_underrun = False
+                self._need_fade_in = True
+                self._last_sample = 0
+                self._pending_fade_frame = None
+
+            def _read_bytes(self, count: int) -> bytes:
+                if count <= 0 or self._total_bytes <= 0:
+                    return b""
+                to_read = min(count, self._total_bytes)
+                parts: list[bytes] = []
+                remaining = to_read
+                while remaining > 0 and self._chunks:
+                    head = self._chunks[0]
+                    avail = len(head) - self._head_offset
+                    if avail <= remaining:
+                        parts.append(head[self._head_offset:] if self._head_offset else head)
+                        self._chunks.popleft()
+                        self._head_offset = 0
+                        remaining -= avail
+                    else:
+                        end = self._head_offset + remaining
+                        parts.append(head[self._head_offset:end])
+                        self._head_offset = end
+                        remaining = 0
+                self._total_bytes -= to_read
+                return parts[0] if len(parts) == 1 else b"".join(parts)
+
+            def pop_frame(self) -> bytes:
+                if self._pending_fade_frame is not None:
+                    frame = self._pending_fade_frame
+                    self._pending_fade_frame = None
+                    self.frames_audio += 1
+                    return frame
+
+                if not self._playing:
+                    if self._total_bytes >= self._prebuffer_bytes() or (self._utterance_eof and self._total_bytes > 0):
+                        self._playing = True
+                        self._recovering_underrun = False
+                        self._need_fade_in = True
+
+                if not self._playing:
+                    self.frames_silence += 1
+                    return SILENCE_FRAME
+
+                if self._total_bytes >= FRAME_BYTES:
+                    chunk = self._read_bytes(FRAME_BYTES)
+                    if self._need_fade_in:
+                        chunk = apply_fade(chunk, fade_in=True, ramp_samples=FADE_IN_SAMPLES)
+                        self._need_fade_in = False
+                    if self._utterance_eof and self._total_bytes == 0:
+                        chunk = apply_fade(chunk, fade_in=False, ramp_samples=FADE_OUT_SAMPLES)
+                        self._playing = False
+                        self._utterance_eof = False
+                        self._last_sample = 0
+                    else:
+                        self._last_sample = int.from_bytes(chunk[-2:], "little", signed=True)
+                    self.frames_audio += 1
+                    return chunk
+
+                if self._total_bytes > 0 and self._utterance_eof:
+                    tail = self._read_bytes(self._total_bytes)
+                    if self._need_fade_in:
+                        tail = apply_fade(tail, fade_in=True, ramp_samples=FADE_IN_SAMPLES)
+                        self._need_fade_in = False
+                    tail = apply_fade(tail, fade_in=False, ramp_samples=FADE_OUT_SAMPLES)
+                    chunk = tail + bytes(FRAME_BYTES - len(tail))
+                    self._playing = False
+                    self._utterance_eof = False
+                    self._last_sample = 0
+                    self.frames_audio += 1
+                    return chunk
+
+                # Mid-utterance underrun: smooth fade-out from last sample + adaptive jitter buffer bump
+                self.underrun_count += 1
+                self.prebuffer_ms = min(MAX_PREBUFFER_MS, self.prebuffer_ms + 20)
+                self._playing = False
+                self._recovering_underrun = True
+                self._need_fade_in = True
+                if self._last_sample != 0:
+                    frame = make_fade_out_from_sample(self._last_sample, FADE_OUT_SAMPLES)
+                    self._last_sample = 0
+                    self.frames_audio += 1
+                    return frame
+                self.frames_silence += 1
+                return SILENCE_FRAME
+
+
+        def configure_ws_low_latency(ws) -> None:
+            \"\"\"Enable TCP_NODELAY on the WebSocket transport so audio packets never stall in Nagle's buffer.\"\"\"
+            try:
+                transport = getattr(ws, "transport", None)
+                sock = transport.get_extra_info("socket") if transport is not None else None
+                if sock is not None:
+                    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except Exception:
+                pass
+
+
+        def extract_negotiated_sample_rates(session_obj: dict, default_in: int, default_out: int) -> tuple[int, int]:
+            \"\"\"Read actual input/output PCM sample rates negotiated by the Realtime server.\"\"\"
+            in_rate = default_in
+            out_rate = default_out
+            if not isinstance(session_obj, dict):
+                return in_rate, out_rate
+            audio_cfg = session_obj.get("audio")
+            if isinstance(audio_cfg, dict):
+                in_fmt = (audio_cfg.get("input") or {}).get("format") if isinstance(audio_cfg.get("input"), dict) else None
+                out_fmt = (audio_cfg.get("output") or {}).get("format") if isinstance(audio_cfg.get("output"), dict) else None
+                if isinstance(in_fmt, dict) and isinstance(in_fmt.get("rate"), (int, float)) and int(in_fmt["rate"]) >= 8000:
+                    in_rate = int(in_fmt["rate"])
+                if isinstance(out_fmt, dict) and isinstance(out_fmt.get("rate"), (int, float)) and int(out_fmt["rate"]) >= 8000:
+                    out_rate = int(out_fmt["rate"])
+            return in_rate, out_rate
 
 
         def append_query_params(url: str, extra: dict) -> str:
@@ -1091,12 +1405,21 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 self.closed = False
                 self.ws = None
                 self.ws_ready = asyncio.Event()
-                self.outbound_pcm = bytearray()
-                self.playing_utterance = False
-                self.utterance_eof = False
+                self.session_confirmed = asyncio.Event()
+                self.outbound = OutboundAudioBuffer(initial_prebuffer_ms=INITIAL_PREBUFFER_MS)
+                default_in, default_out = self._default_provider_rates()
+                self.negotiated_input_rate = default_in
+                self.negotiated_output_rate = default_out
+                self.in_resampler = PCMResampler(TG_SAMPLE_RATE, default_in)
+                self.out_resampler = PCMResampler(default_out, TG_SAMPLE_RATE)
+                self.active_response_id: str | None = None
+                self.suppressed_response_ids: set[str] = set()
                 self.pending_hangup_reason: str | None = None
                 self.handled_tool_call_ids: set[str] = set()
-                self.inbound_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=300)
+                # Bound inbound queue to ~500 ms (50 x 10 ms frames) to prevent latency buildup
+                self.inbound_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=50)
+                self.inbound_frames_received = 0
+                self._logged_inbound_frame_size = False
                 self.transcript_lines: list[str] = []
                 self._assistant_buf: list[str] = []
                 self._tasks: list[asyncio.Task] = []
@@ -1105,8 +1428,37 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             def provider(self) -> str:
                 return str(self.call_cfg.get("realtime_provider") or "xai_grok_realtime")
 
+            def _default_provider_rates(self) -> tuple[int, int]:
+                p = self.provider
+                if p == "xai_grok_realtime":
+                    return TG_SAMPLE_RATE, TG_SAMPLE_RATE
+                if p == "gemini_live":
+                    return 16000, 24000
+                return 24000, 24000
+
+            def _apply_negotiated_rates(self, in_rate: int, out_rate: int) -> None:
+                if in_rate != self.negotiated_input_rate or out_rate != self.negotiated_output_rate:
+                    self.negotiated_input_rate = in_rate
+                    self.negotiated_output_rate = out_rate
+                    self.in_resampler.set_rates(TG_SAMPLE_RATE, in_rate)
+                    self.out_resampler.set_rates(out_rate, TG_SAMPLE_RATE)
+                    emit({
+                        "event": "log",
+                        "message": f"Realtime audio rates negotiated: in={in_rate}Hz, out={out_rate}Hz (Telegram={TG_SAMPLE_RATE}Hz, 10ms frames).",
+                    })
+
             def enqueue_inbound_audio(self, pcm_bytes: bytes) -> None:
                 if self.closed or not pcm_bytes:
+                    return
+                self.inbound_frames_received += 1
+                if not self._logged_inbound_frame_size:
+                    self._logged_inbound_frame_size = True
+                    emit({
+                        "event": "log",
+                        "message": f"Telegram VoIP inbound audio active: first frame {len(pcm_bytes)} bytes (expected {FRAME_BYTES} bytes @ {TG_SAMPLE_RATE}Hz 10ms).",
+                    })
+                # Drop pre-handshake mic audio so stale silence/noise does not interrupt the opening greeting
+                if not self.ws_ready.is_set():
                     return
                 if self.inbound_queue.full():
                     try:
@@ -1118,18 +1470,19 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 except asyncio.QueueFull:
                     pass
 
-            def enqueue_outbound_audio(self, pcm_bytes: bytes, source_rate: int = TG_SAMPLE_RATE) -> None:
+            def enqueue_outbound_audio(self, pcm_bytes: bytes, source_rate: int | None = None) -> None:
                 if self.closed or not pcm_bytes:
                     return
-                if source_rate == 24000:
-                    pcm_bytes = upsample_24k_to_48k(pcm_bytes)
-                self.utterance_eof = False
-                self.outbound_pcm.extend(pcm_bytes)
+                rate = int(source_rate) if source_rate else self.negotiated_output_rate
+                if rate != self.out_resampler.in_rate:
+                    self.out_resampler.set_rates(rate, TG_SAMPLE_RATE)
+                resampled = self.out_resampler.process(pcm_bytes)
+                if resampled:
+                    self.outbound.push(resampled)
 
             def clear_outbound_audio(self) -> None:
-                self.outbound_pcm.clear()
-                self.playing_utterance = False
-                self.utterance_eof = False
+                self.outbound.interrupt()
+                self.out_resampler.reset()
 
             def build_transcript(self) -> str:
                 if self._assistant_buf:
@@ -1160,32 +1513,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 next_tick = loop.time()
                 try:
                     while not self.closed:
-                        # Jitter buffer: accumulate 120 ms of audio before starting a new utterance
-                        # so WebSocket network jitter does not cause audio dropouts.
-                        if not self.playing_utterance:
-                            if len(self.outbound_pcm) >= PREBUFFER_BYTES or (self.utterance_eof and len(self.outbound_pcm) > 0):
-                                self.playing_utterance = True
-
-                        if self.playing_utterance:
-                            if len(self.outbound_pcm) >= FRAME_BYTES:
-                                chunk = bytes(self.outbound_pcm[:FRAME_BYTES])
-                                del self.outbound_pcm[:FRAME_BYTES]
-                            elif len(self.outbound_pcm) > 0 and self.utterance_eof:
-                                tail = bytes(self.outbound_pcm)
-                                self.outbound_pcm.clear()
-                                chunk = tail + bytes(FRAME_BYTES - len(tail))
-                                self.playing_utterance = False
-                                self.utterance_eof = False
-                            elif len(self.outbound_pcm) == 0:
-                                self.playing_utterance = False
-                                chunk = SILENCE_FRAME
-                            else:
-                                # Wait for a full 20ms frame without interrupting the WebRTC heartbeat
-                                chunk = SILENCE_FRAME
-                        else:
-                            # Continuous silence stream every 20 ms keeps WebRTC/Opus stable without clicks
-                            chunk = SILENCE_FRAME
-
+                        chunk = self.outbound.pop_frame()
                         try:
                             await self._push_frame_fast(chunk)
                         except Exception as exc:
@@ -1194,11 +1522,16 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             break
 
                         next_tick += FRAME_DURATION_S
-                        delay = next_tick - loop.time()
+                        now = loop.time()
+                        delay = next_tick - now
                         if delay > 0:
                             await asyncio.sleep(delay)
-                        elif delay < -0.15:
-                            next_tick = loop.time()
+                        elif delay < -0.03:
+                            # Resync smoothly instead of bursting frames into ntgcalls after OS jitter
+                            next_tick = now
+                        else:
+                            # Yield to the event loop even when catching up by <= 30 ms
+                            await asyncio.sleep(0)
                 except asyncio.CancelledError:
                     pass
 
@@ -1211,7 +1544,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 deadline = time.monotonic() + 7.0
                 await asyncio.sleep(0.5)
                 while not self.closed and time.monotonic() < deadline:
-                    if len(self.outbound_pcm) == 0 and not self.playing_utterance:
+                    if self.outbound.buffered_bytes == 0 and not self.outbound.is_playing:
                         break
                     await asyncio.sleep(0.15)
                 await asyncio.sleep(0.45)
@@ -1347,19 +1680,22 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         headers["Authorization"] = f"Bearer {api_key}"
 
                 try:
-                    emit({"event": "log", "message": f"Connecting to Realtime Voice ({provider}, 48kHz)..."})
+                    emit({"event": "log", "message": f"Connecting to Realtime Voice ({provider}, 48kHz/10ms, no-deflate, TCP_NODELAY)..."})
                     async with websockets.connect(
                         ws_url,
                         additional_headers=headers if headers else None,
+                        compression=None,
                         ping_interval=20,
                         ping_timeout=20,
                         max_size=None,
+                        max_queue=64,
                     ) as ws:
+                        configure_ws_low_latency(ws)
                         self.ws = ws
                         await self._send_session_init(ws, provider, model, voice)
-                        self.ws_ready.set()
-                        emit({"event": "log", "message": f"Realtime Voice connected ({provider}, voice {voice}, tools active)."})
+                        emit({"event": "log", "message": f"Realtime Voice connected ({provider}, voice {voice}, awaiting session confirm)."})
 
+                        starter_task = asyncio.create_task(self._start_after_handshake(ws, provider))
                         sender_task = asyncio.create_task(self._inbound_audio_forwarder(ws, provider))
                         try:
                             async for raw_msg in ws:
@@ -1376,15 +1712,30 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                                     continue
                                 await self._handle_realtime_event(ws, ev, provider)
                         finally:
+                            starter_task.cancel()
                             sender_task.cancel()
-                            try:
-                                await sender_task
-                            except Exception:
-                                pass
+                            for t in (starter_task, sender_task):
+                                try:
+                                    await t
+                                except Exception:
+                                    pass
                 except asyncio.CancelledError:
                     pass
                 except Exception as exc:
                     emit({"event": "log", "message": f"Realtime Voice WebSocket error: {type(exc).__name__}: {exc}"})
+
+            async def _start_after_handshake(self, ws, provider: str) -> None:
+                try:
+                    await asyncio.wait_for(self.session_confirmed.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    emit({
+                        "event": "log",
+                        "message": f"Realtime session confirm timed out (using rates in={self.negotiated_input_rate}Hz, out={self.negotiated_output_rate}Hz).",
+                    })
+                if self.closed:
+                    return
+                self.ws_ready.set()
+                await self._send_opening_greeting(ws, provider)
 
             async def _send_session_init(self, ws, provider: str, model: str, voice: str) -> None:
                 if provider == "gemini_live":
@@ -1415,17 +1766,6 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         }
                     }
                     await ws.send(json.dumps(setup_msg))
-                    opening = (
-                        f"The user just answered your outgoing call. Call purpose: {self.purpose}. Greet them and get straight to the point."
-                        if self.is_outgoing
-                        else "The user called you on Telegram and you just picked up. Greet them briefly and naturally."
-                    )
-                    await ws.send(json.dumps({
-                        "clientContent": {
-                            "turns": [{"role": "user", "parts": [{"text": opening}]}],
-                            "turnComplete": True,
-                        }
-                    }))
                     return
 
                 if provider == "xai_grok_realtime":
@@ -1435,9 +1775,9 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         "instructions": self.instructions,
                         "turn_detection": {
                             "type": "server_vad",
-                            "threshold": 0.6,
+                            "threshold": 0.65,
                             "prefix_padding_ms": 300,
-                            "silence_duration_ms": 650,
+                            "silence_duration_ms": 600,
                         },
                         "audio": {
                             "input": {"format": {"type": "audio/pcm", "rate": TG_SAMPLE_RATE}},
@@ -1452,16 +1792,35 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         "instructions": self.instructions,
                         "input_audio_format": "pcm16",
                         "output_audio_format": "pcm16",
+                        "input_audio_noise_reduction": {"type": "near_field"},
+                        "input_audio_transcription": {"model": "gpt-4o-mini-transcribe"},
                         "turn_detection": {
                             "type": "server_vad",
-                            "threshold": 0.6,
+                            "threshold": 0.65,
                             "prefix_padding_ms": 300,
-                            "silence_duration_ms": 650,
+                            "silence_duration_ms": 600,
+                            "create_response": True,
+                            "interrupt_response": True,
                         },
                         "tools": VOICE_TOOLS_SPEC,
                     }
 
                 await ws.send(json.dumps({"type": "session.update", "session": session_obj}))
+
+            async def _send_opening_greeting(self, ws, provider: str) -> None:
+                if provider == "gemini_live":
+                    opening = (
+                        f"The user just answered your outgoing call. Call purpose: {self.purpose}. Greet them and get straight to the point."
+                        if self.is_outgoing
+                        else "The user called you on Telegram and you just picked up. Greet them briefly and naturally."
+                    )
+                    await ws.send(json.dumps({
+                        "clientContent": {
+                            "turns": [{"role": "user", "parts": [{"text": opening}]}],
+                            "turnComplete": True,
+                        }
+                    }))
+                    return
 
                 opening = (
                     f"The user just answered your outgoing call. Call purpose: {self.purpose}. Greet them and get straight to the point."
@@ -1479,45 +1838,37 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 await ws.send(json.dumps({"type": "response.create"}))
 
             async def _inbound_audio_forwarder(self, ws, provider: str) -> None:
+                await self.ws_ready.wait()
                 buf = bytearray()
-                chunk_target = FRAME_BYTES * 5  # ~100ms chunks at 48kHz
                 try:
                     while not self.closed:
+                        timed_out = False
                         try:
-                            pcm = await asyncio.wait_for(self.inbound_queue.get(), timeout=0.12)
+                            pcm = await asyncio.wait_for(self.inbound_queue.get(), timeout=0.06)
                             buf.extend(pcm)
                         except asyncio.TimeoutError:
+                            timed_out = True
                             if not buf:
                                 continue
 
-                        if len(buf) >= chunk_target or (buf and self.inbound_queue.empty()):
+                        # Batch clean 40 ms chunks (or flush on 60 ms timeout); never flush every 10 ms frame
+                        if len(buf) >= INBOUND_BATCH_BYTES or (timed_out and len(buf) > 0):
                             raw = bytes(buf)
                             buf.clear()
+                            payload_pcm = self.in_resampler.process(raw)
+                            if not payload_pcm:
+                                continue
+                            b64 = base64.b64encode(payload_pcm).decode("ascii")
                             if provider == "gemini_live":
-                                raw_16k = downsample_48k_to_16k(raw)
-                                if not raw_16k:
-                                    continue
-                                b64 = base64.b64encode(raw_16k).decode("ascii")
                                 await ws.send(json.dumps({
                                     "realtimeInput": {
                                         "mediaChunks": [{
-                                            "mimeType": "audio/pcm;rate=16000",
+                                            "mimeType": f"audio/pcm;rate={self.negotiated_input_rate}",
                                             "data": b64,
                                         }]
                                     }
                                 }))
-                            elif provider == "xai_grok_realtime":
-                                # Native 48 kHz PCM directly to xAI without resampling
-                                b64 = base64.b64encode(raw).decode("ascii")
-                                await ws.send(json.dumps({
-                                    "type": "input_audio_buffer.append",
-                                    "audio": b64,
-                                }))
                             else:
-                                raw_24k = downsample_48k_to_24k(raw)
-                                if not raw_24k:
-                                    continue
-                                b64 = base64.b64encode(raw_24k).decode("ascii")
                                 await ws.send(json.dumps({
                                     "type": "input_audio_buffer.append",
                                     "audio": b64,
@@ -1530,6 +1881,12 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
             async def _handle_realtime_event(self, ws, ev: dict, provider: str) -> None:
                 if provider == "gemini_live":
+                    if "setupComplete" in ev:
+                        self.session_confirmed.set()
+                        emit({
+                            "event": "log",
+                            "message": f"Gemini Live session confirmed (in={self.negotiated_input_rate}Hz, out={self.negotiated_output_rate}Hz).",
+                        })
                     tool_call = ev.get("toolCall") or {}
                     for fc in tool_call.get("functionCalls") or []:
                         fc_id = str(fc.get("id") or "")
@@ -1553,7 +1910,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         if text_part:
                             self._assistant_buf.append(text_part)
                     if sc.get("turnComplete"):
-                        self.utterance_eof = True
+                        self.outbound.mark_eof()
                         if self._assistant_buf:
                             msg = "".join(self._assistant_buf).strip()
                             if msg:
@@ -1562,19 +1919,56 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     return
 
                 ev_type = ev.get("type") or ""
-                if ev_type in ("response.output_audio.delta", "response.audio.delta"):
+                if ev_type == "session.updated":
+                    sess = ev.get("session") or {}
+                    in_r, out_r = extract_negotiated_sample_rates(
+                        sess, self.negotiated_input_rate, self.negotiated_output_rate
+                    )
+                    self._apply_negotiated_rates(in_r, out_r)
+                    if not self.session_confirmed.is_set():
+                        self.session_confirmed.set()
+                        emit({
+                            "event": "log",
+                            "message": f"Realtime session confirmed (in={self.negotiated_input_rate}Hz, out={self.negotiated_output_rate}Hz, audioop={HAS_AUDIOOP}).",
+                        })
+                elif ev_type == "session.created":
+                    sess = ev.get("session") or {}
+                    in_r, out_r = extract_negotiated_sample_rates(
+                        sess, self.negotiated_input_rate, self.negotiated_output_rate
+                    )
+                    self._apply_negotiated_rates(in_r, out_r)
+                elif ev_type == "response.created":
+                    resp = ev.get("response") or {}
+                    rid = resp.get("id")
+                    if rid:
+                        self.active_response_id = str(rid)
+                elif ev_type in ("response.output_audio.delta", "response.audio.delta"):
+                    rid = ev.get("response_id")
+                    if rid and str(rid) in self.suppressed_response_ids:
+                        return
                     delta = ev.get("delta")
                     if delta:
                         try:
-                            src_rate = TG_SAMPLE_RATE if provider == "xai_grok_realtime" else 24000
-                            self.enqueue_outbound_audio(base64.b64decode(delta), source_rate=src_rate)
+                            self.enqueue_outbound_audio(base64.b64decode(delta), source_rate=self.negotiated_output_rate)
                         except Exception:
                             pass
                 elif ev_type in ("response.output_audio.done", "response.audio.done"):
-                    self.utterance_eof = True
+                    rid = ev.get("response_id")
+                    if not (rid and str(rid) in self.suppressed_response_ids):
+                        self.outbound.mark_eof()
                 elif ev_type == "input_audio_buffer.speech_started":
-                    # User interrupted the agent — clear playback buffer
+                    # User interrupted the agent — smooth 5 ms fade-out and suppress in-flight stragglers
+                    if self.active_response_id:
+                        self.suppressed_response_ids.add(self.active_response_id)
+                        if len(self.suppressed_response_ids) > 32:
+                            self.suppressed_response_ids.clear()
+                            self.suppressed_response_ids.add(self.active_response_id)
                     self.clear_outbound_audio()
+                    if self.active_response_id and ws is not None and not self.closed:
+                        try:
+                            await ws.send(json.dumps({"type": "response.cancel"}))
+                        except Exception:
+                            pass
                 elif ev_type == "response.function_call_arguments.done":
                     call_id = str(ev.get("call_id") or "")
                     name = str(ev.get("name") or "")
@@ -1592,7 +1986,12 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     if delta:
                         self._assistant_buf.append(delta)
                 elif ev_type in ("response.output_audio_transcript.done", "response.audio_transcript.done", "response.done"):
-                    self.utterance_eof = True
+                    self.outbound.mark_eof()
+                    if ev_type == "response.done":
+                        resp = ev.get("response") or {}
+                        rid = resp.get("id")
+                        if rid and str(rid) == self.active_response_id:
+                            self.active_response_id = None
                     if self._assistant_buf:
                         msg = "".join(self._assistant_buf).strip()
                         if msg:
@@ -1604,14 +2003,24 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         self.transcript_lines.append(f"User: {transcript}")
                 elif ev_type == "error":
                     err_obj = ev.get("error") or ev
-                    emit({"event": "log", "message": f"Realtime API error: {err_obj}"})
+                    # Ignore benign cancellation races when user interrupts right as a response finishes
+                    err_code = str(err_obj.get("code") or "") if isinstance(err_obj, dict) else ""
+                    if err_code != "response_cancel_not_active":
+                        emit({"event": "log", "message": f"Realtime API error: {err_obj}"})
 
             async def close(self, reason: str = "Ended", leave_telegram: bool = False) -> None:
                 if self.closed:
                     return
                 self.closed = True
-                self.outbound_pcm.clear()
-                self.playing_utterance = False
+                ping_ms = None
+                try:
+                    binding = getattr(self.calls_client, "_binding", None)
+                    if binding is not None:
+                        ping_ms = binding.ping(self.chat_id)
+                except Exception:
+                    ping_ms = None
+
+                self.outbound.clear_immediate()
 
                 if self.ws is not None:
                     try:
@@ -1637,6 +2046,16 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         pass
 
                 duration = max(0, int(time.monotonic() - self.started_at))
+                ping_str = f", tg_ping={ping_ms}ms" if ping_ms is not None else ""
+                emit({
+                    "event": "log",
+                    "message": (
+                        f"Call audio telemetry: dur={duration}s, out_audio={self.outbound.frames_audio}f, "
+                        f"out_silence={self.outbound.frames_silence}f, in_frames={self.inbound_frames_received}, "
+                        f"underruns={self.outbound.underrun_count}, jitter_buf={self.outbound.prebuffer_ms}ms, "
+                        f"rates={self.negotiated_input_rate}/{self.negotiated_output_rate}Hz{ping_str}."
+                    ),
+                })
                 transcript = self.build_transcript()
                 emit({
                     "event": "call_ended",
