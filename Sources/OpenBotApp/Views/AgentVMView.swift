@@ -22,7 +22,7 @@ struct AgentVMView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.vmState.label)
                             .font(.headline)
-                        Text("Apple Virtualization.framework · Хост: \(state.vmReadiness.hostCPUCount) CPU / \(state.vmReadiness.hostMemoryGB) ГБ RAM")
+                        Text("Apple Virtualization.framework · Host: \(state.vmReadiness.hostCPUCount) CPU / \(state.vmReadiness.hostMemoryGB) GB RAM")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -37,19 +37,19 @@ struct AgentVMView: View {
                                     if case .downloadingImage = state.vmState {
                                         ProgressView().controlSize(.small)
                                     } else {
-                                        Text("Установить Ubuntu ARM64")
+                                        Text("Install Ubuntu ARM64")
                                     }
                                 }
                                 .buttonStyle(.glassProminent)
                                 .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil)
                             } else {
-                                Button("Переустановить VM") {
+                                Button("Reinstall VM") {
                                     Task { await state.reinstallAgentVM() }
                                 }
                                 .buttonStyle(.glass)
                                 .disabled(state.vmState.isBusy || state.vmState.isRunning)
 
-                                Button("Обновить cloud-init") {
+                                Button("Refresh cloud-init") {
                                     state.prepareAgentVM()
                                 }
                                 .buttonStyle(.glass)
@@ -63,36 +63,36 @@ struct AgentVMView: View {
                                     if state.isInstallingVMDesktop {
                                         HStack(spacing: 4) {
                                             ProgressView().controlSize(.small)
-                                            Text("Установка GUI...")
+                                            Text("Installing GUI...")
                                         }
                                     } else {
-                                        Text("Установить GUI")
+                                        Text("Install GUI")
                                     }
                                 }
                                 .buttonStyle(.glass)
                                 .disabled(state.isInstallingVMDesktop)
 
-                                Button("Пауза (0% CPU)") {
+                                Button("Pause (0% CPU)") {
                                     Task { await state.pauseAgentVM() }
                                 }
                                 .buttonStyle(.glass)
 
-                                Button("Остановить", role: .destructive) {
+                                Button("Stop", role: .destructive) {
                                     Task { await state.stopAgentVM() }
                                 }
                                 .buttonStyle(.glass)
                             } else if state.vmState.isPaused {
-                                Button("Разбудить") {
+                                Button("Resume") {
                                     Task { await state.resumeAgentVM() }
                                 }
                                 .buttonStyle(.glassProminent)
 
-                                Button("Остановить", role: .destructive) {
+                                Button("Stop", role: .destructive) {
                                     Task { await state.stopAgentVM() }
                                 }
                                 .buttonStyle(.glass)
                             } else {
-                                Button("Запустить VM") {
+                                Button("Start VM") {
                                     Task { await state.startAgentVM() }
                                 }
                                 .buttonStyle(.glassProminent)
@@ -104,7 +104,7 @@ struct AgentVMView: View {
 
                 if !state.vmReadiness.entitlementPresent {
                     Label(
-                        "Процесс запущен без entitlement com.apple.security.virtualization. Соберите и откройте OpenBot.app (./scripts/build-app.sh), а не `swift run`.",
+                        "Process is running without the com.apple.security.virtualization entitlement. Build and open OpenBot.app (./scripts/build-app.sh) instead of `swift run`.",
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.caption)
@@ -125,24 +125,24 @@ struct AgentVMView: View {
                     readinessPill("Ubuntu OS", ok: state.vmReadiness.bootableOSImagePresent || state.vmReadiness.kernelPresent)
                     readinessPill("cloud-init ISO", ok: state.vmReadiness.cloudInitISOPresent)
                     if state.vmState.isActive {
-                        readinessPill("GUI готов", ok: state.vmGuestStatus.isDesktopReady)
+                        readinessPill("GUI Ready", ok: state.vmGuestStatus.isDesktopReady)
                     } else {
                         readinessPill("Rosetta Linux", ok: state.vmReadiness.rosettaAvailable)
                     }
                 }
             } header: {
-                Text("Изолированная Linux VM для агента")
+                Text("Isolated Linux VM for Agent")
             } footer: {
                 if !state.vmReadiness.bootableOSImagePresent && !state.vmReadiness.kernelPresent {
                     if state.vmReadiness.qemuImgPath == nil {
-                        Text("Для установки Ubuntu 24.04 ARM64 нужен qemu-img. Установите его в терминале: brew install qemu, затем нажмите «Установить Ubuntu ARM64».")
+                        Text("Installing Ubuntu 24.04 ARM64 requires qemu-img. Install it in Terminal: brew install qemu, then click \"Install Ubuntu ARM64\".")
                     } else {
-                        Text("Нажмите «Установить Ubuntu ARM64» — OpenBot автоматически скачает официальный Ubuntu 24.04 LTS ARM64 (~600 МБ), сконвертирует в загрузочный UEFI-диск и соберёт cloud-init ISO (cidata.iso) с vsock-агентом.")
+                        Text("Click \"Install Ubuntu ARM64\" — OpenBot will automatically download the official Ubuntu 24.04 LTS ARM64 image (~600 MB), convert it to a bootable UEFI disk, and build a cloud-init ISO (cidata.iso) with the vsock agent.")
                     }
                 }
             }
 
-            // MARK: - Human Takeover (Перехват управления в любой момент)
+            // MARK: - Human Takeover
             Section {
                 HStack(spacing: 12) {
                     Image(systemName: state.vmControlMode.isHumanInControl ? "hand.raised.fill" : "cpu")
@@ -151,14 +151,14 @@ struct AgentVMView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(state.vmControlMode.label)
                             .font(.subheadline.weight(.semibold))
-                        Text("При перехвате агент мгновенно ставится на паузу, а вы получаете прямой экран Linux VM с клавиатурой, мышью и общим буфером обмена (SPICE) — можно спокойно залогиниться в свой аккаунт или пройти 2FA.")
+                        Text("Taking over pauses the agent immediately and gives you direct access to the Linux VM display with keyboard, mouse, and shared clipboard (SPICE) — so you can sign in to accounts or complete 2FA.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
 
                     if state.vmControlMode.isHumanInControl {
-                        Button("Открыть экран VM") {
+                        Button("Open VM Display") {
                             forceShowRawScreen = false
                             if state.vmState.isPaused {
                                 Task { await state.resumeAgentVM() }
@@ -169,63 +169,63 @@ struct AgentVMView: View {
                         }
                         .buttonStyle(.glass)
 
-                        Button("Вернуть агенту") {
+                        Button("Return to Agent") {
                             state.releaseVMControlToAgent()
                         }
                         .buttonStyle(.glassProminent)
                     } else {
-                        Button("Перехватить управление") {
+                        Button("Take Over Control") {
                             forceShowRawScreen = false
-                            state.takeOverVMControl(reason: "Вход в аккаунт / ручные действия")
+                            state.takeOverVMControl(reason: "Account login / manual actions")
                         }
                         .buttonStyle(.glassProminent)
                     }
                 }
             } header: {
-                Text("Перехват управления (Human Takeover)")
+                Text("Human Takeover")
             }
 
             // MARK: - Compute & Storage
-            Section("Ресурсы и сеть") {
-                Toggle("Включить плагин Linux VM", isOn: $bindable.config.agentVMPlugin.enabled)
+            Section("Resources & Network") {
+                Toggle("Enable Linux VM Plugin", isOn: $bindable.config.agentVMPlugin.enabled)
                     .onChange(of: state.config.agentVMPlugin.enabled) { _, _ in state.saveConfig() }
 
-                TextField("Имя VM", text: $bindable.config.agentVMPlugin.vmName)
+                TextField("VM Name", text: $bindable.config.agentVMPlugin.vmName)
                     .textFieldStyle(.roundedBorder)
 
-                Stepper("vCPU: \(state.config.agentVMPlugin.cpuCount) ядер", value: $bindable.config.agentVMPlugin.cpuCount, in: 1...max(2, state.vmReadiness.hostCPUCount))
-                Stepper("Оперативная память: \(state.config.agentVMPlugin.memoryGB) ГБ", value: $bindable.config.agentVMPlugin.memoryGB, in: 2...max(4, state.vmReadiness.hostMemoryGB / 2))
-                Stepper("Размер диска rootfs.img: \(state.config.agentVMPlugin.diskSizeGB) ГБ (sparse)", value: $bindable.config.agentVMPlugin.diskSizeGB, in: 8...128, step: 4)
+                Stepper("vCPU: \(state.config.agentVMPlugin.cpuCount) cores", value: $bindable.config.agentVMPlugin.cpuCount, in: 1...max(2, state.vmReadiness.hostCPUCount))
+                Stepper("Memory: \(state.config.agentVMPlugin.memoryGB) GB", value: $bindable.config.agentVMPlugin.memoryGB, in: 2...max(4, state.vmReadiness.hostMemoryGB / 2))
+                Stepper("rootfs.img Disk Size: \(state.config.agentVMPlugin.diskSizeGB) GB (sparse)", value: $bindable.config.agentVMPlugin.diskSizeGB, in: 8...128, step: 4)
 
-                Toggle("Умный автосон при простое (0% CPU · мгновенное пробуждение)", isOn: $bindable.config.agentVMPlugin.smartAutoPauseEnabled)
+                Toggle("Smart auto-pause when idle (0% CPU · instant wake)", isOn: $bindable.config.agentVMPlugin.smartAutoPauseEnabled)
                     .onChange(of: state.config.agentVMPlugin.smartAutoPauseEnabled) { _, _ in state.saveConfig() }
 
                 if state.config.agentVMPlugin.smartAutoPauseEnabled {
                     Stepper(
-                        "Засыпать через: \(state.config.agentVMPlugin.idlePauseMinutes) мин бездействия",
+                        "Pause after: \(state.config.agentVMPlugin.idlePauseMinutes) min idle",
                         value: $bindable.config.agentVMPlugin.idlePauseMinutes,
                         in: 1...30
                     )
                 }
 
-                Picker("Сетевой режим", selection: $bindable.config.agentVMPlugin.networkMode) {
+                Picker("Network Mode", selection: $bindable.config.agentVMPlugin.networkMode) {
                     ForEach(AgentVMNetworkMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
 
                 HStack {
-                    TextField("Общий /workspace (VirtioFS)", text: $bindable.config.agentVMPlugin.sharedWorkspacePath)
+                    TextField("Shared /workspace (VirtioFS)", text: $bindable.config.agentVMPlugin.sharedWorkspacePath)
                         .textFieldStyle(.roundedBorder)
-                    Button("Открыть") {
+                    Button("Open") {
                         NSWorkspace.shared.open(URL(fileURLWithPath: state.config.agentVMPlugin.sharedWorkspacePath))
                     }
                 }
 
                 HStack {
-                    TextField("Хранилище образов VM", text: $bindable.config.agentVMPlugin.vmStoragePath)
+                    TextField("VM Image Storage", text: $bindable.config.agentVMPlugin.vmStoragePath)
                         .textFieldStyle(.roundedBorder)
-                    Button("Открыть") {
+                    Button("Open") {
                         NSWorkspace.shared.open(URL(fileURLWithPath: state.config.agentVMPlugin.vmStoragePath))
                     }
                 }
@@ -233,29 +233,29 @@ struct AgentVMView: View {
 
             // MARK: - Agent Capabilities Inside VM
             Section {
-                Toggle("Выполнение shell-команд через vsock-агент (порт \(AgentVMPlugin.vsockAgentPort))", isOn: $bindable.config.agentVMPlugin.capabilities.allowShellExecution)
-                Toggle("Python 3 + uv (быстрый запуск скриптов и инструментов)", isOn: $bindable.config.agentVMPlugin.capabilities.installPythonAndUV)
+                Toggle("Execute shell commands via vsock agent (port \(AgentVMPlugin.vsockAgentPort))", isOn: $bindable.config.agentVMPlugin.capabilities.allowShellExecution)
+                Toggle("Python 3 + uv (fast script and tool execution)", isOn: $bindable.config.agentVMPlugin.capabilities.installPythonAndUV)
                 Toggle("Node.js 22 LTS + npm", isOn: $bindable.config.agentVMPlugin.capabilities.installNodeAndNPM)
-                Toggle("Git + ripgrep + fd + tree (работа с кодом и репозиториями)", isOn: $bindable.config.agentVMPlugin.capabilities.installGitAndRipgrep)
-                Toggle("Playwright + headless Chromium (веб-автоматизация и парсинг)", isOn: $bindable.config.agentVMPlugin.capabilities.installBrowserAutomation)
-                Toggle("FFmpeg + ImageMagick + Poppler (аудио, видео, PDF)", isOn: $bindable.config.agentVMPlugin.capabilities.installFFmpegAndMediaTools)
-                Toggle("Интерактивный рабочий стол (экран 1440×900, клавиатура, мышь, SPICE-буфер обмена для перехвата)", isOn: $bindable.config.agentVMPlugin.capabilities.enableInteractiveDesktopTakeover)
-                Toggle("Проброс Obsidian Vault в /vault (строго Read-Only)", isOn: $bindable.config.agentVMPlugin.capabilities.mountObsidianVaultReadOnly)
-                Toggle("Rosetta 2 для запуска x86_64 бинарников в ARM64 Linux", isOn: $bindable.config.agentVMPlugin.capabilities.enableRosettaX86Translation)
-                Toggle("Проверять команды внутри VM через Command Risk Guard", isOn: $bindable.config.agentVMPlugin.enforceRiskGuardInsideVM)
+                Toggle("Git + ripgrep + fd + tree (code & repositories)", isOn: $bindable.config.agentVMPlugin.capabilities.installGitAndRipgrep)
+                Toggle("Playwright + headless Chromium (web automation & scraping)", isOn: $bindable.config.agentVMPlugin.capabilities.installBrowserAutomation)
+                Toggle("FFmpeg + ImageMagick + Poppler (audio, video, PDF)", isOn: $bindable.config.agentVMPlugin.capabilities.installFFmpegAndMediaTools)
+                Toggle("Interactive desktop (1440×900 display, keyboard, mouse, SPICE clipboard for takeover)", isOn: $bindable.config.agentVMPlugin.capabilities.enableInteractiveDesktopTakeover)
+                Toggle("Mount Obsidian Vault at /vault (strictly Read-Only)", isOn: $bindable.config.agentVMPlugin.capabilities.mountObsidianVaultReadOnly)
+                Toggle("Rosetta 2 for running x86_64 binaries in ARM64 Linux", isOn: $bindable.config.agentVMPlugin.capabilities.enableRosettaX86Translation)
+                Toggle("Check commands inside VM with Command Risk Guard", isOn: $bindable.config.agentVMPlugin.enforceRiskGuardInsideVM)
             } header: {
-                Text("Функционал агента внутри VM")
+                Text("Agent Capabilities Inside VM")
             } footer: {
-                Text("При подготовке VM генерируется openbot-vm-bootstrap.sh, который автоматически ставит выбранный стек инструментов, монтирует /workspace и поднимает vsock exec-демон.")
+                Text("Preparing the VM generates openbot-vm-bootstrap.sh, which automatically installs the selected tool stack, mounts /workspace, and starts the vsock exec daemon.")
             }
 
             // MARK: - Live Command Execution in VM
-            Section("Выполнение команды в VM (vsock + Risk Guard)") {
+            Section("Execute Command in VM (vsock + Risk Guard)") {
                 HStack {
-                    TextField("Команда для Linux VM", text: $bindable.vmCommandInput)
+                    TextField("Command for Linux VM", text: $bindable.vmCommandInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
-                    Button("Выполнить") {
+                    Button("Run") {
                         Task { await state.runCommandInAgentVM() }
                     }
                     .buttonStyle(.glass)
@@ -266,13 +266,13 @@ struct AgentVMView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Label(
-                                result.executed ? "Exit code: \(result.exitCode)" : "Не выполнено",
+                                result.executed ? "Exit code: \(result.exitCode)" : "Not executed",
                                 systemImage: result.executed && result.exitCode == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                             )
                             .foregroundStyle(result.executed && result.exitCode == 0 ? .green : .orange)
                             Spacer()
                             if let risk = result.riskAssessment {
-                                Text("Риск: \(risk.level.displayName)")
+                                Text("Risk: \(risk.level.displayName)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -315,7 +315,7 @@ struct AgentVMView: View {
         .sheet(isPresented: $bindable.isVMTakeoverSheetPresented) {
             VStack(spacing: 0) {
                 HStack {
-                    Label("Перехват управления Linux VM · Агент на паузе", systemImage: "hand.raised.fill")
+                    Label("Linux VM Control Takeover · Agent Paused", systemImage: "hand.raised.fill")
                         .font(.headline)
                         .foregroundStyle(.orange)
                     Spacer()
@@ -326,16 +326,16 @@ struct AgentVMView: View {
                             if state.isInstallingVMDesktop {
                                 HStack(spacing: 4) {
                                     ProgressView().controlSize(.small)
-                                    Text("Установка XFCE + Firefox...")
+                                    Text("Installing XFCE + Firefox...")
                                 }
                             } else {
-                                Text("Установить рабочий стол (GUI)")
+                                Text("Install Desktop (GUI)")
                             }
                         }
                         .buttonStyle(.glass)
                         .disabled(state.isInstallingVMDesktop)
                     }
-                    Button("Вернуть управление агенту") {
+                    Button("Return Control to Agent") {
                         state.releaseVMControlToAgent()
                     }
                     .buttonStyle(.glassProminent)
@@ -386,7 +386,7 @@ struct AgentVMView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "clock")
                         .font(.caption)
-                    Text("Прошло времени:")
+                    Text("Elapsed:")
                         .font(.caption)
                     Text(startedAt, style: .timer)
                         .font(.caption.monospacedDigit())
@@ -394,13 +394,13 @@ struct AgentVMView: View {
                 .foregroundStyle(.secondary)
             }
 
-            Text("Экран откроется автоматически сразу после того, как загрузится графический рабочий стол XFCE4 и браузер.")
+            Text("The display will open automatically as soon as the XFCE4 desktop and browser finish loading.")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
 
-            Button("Показать экран до завершения загрузки") {
+            Button("Show display before boot finishes") {
                 forceShowRawScreen = true
             }
             .buttonStyle(.link)
@@ -416,7 +416,7 @@ struct AgentVMView: View {
             Image(systemName: "terminal")
                 .font(.system(size: 40))
                 .foregroundStyle(.orange)
-            Text("VM сейчас работает в консольном режиме (без GUI)")
+            Text("VM is currently running in console mode (no GUI)")
                 .font(.title3.weight(.semibold))
             Text(detail)
                 .font(.callout)
@@ -431,16 +431,16 @@ struct AgentVMView: View {
                     if state.isInstallingVMDesktop {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("Установка XFCE4 + Firefox...")
+                            Text("Installing XFCE4 + Firefox...")
                         }
                     } else {
-                        Text("Установить рабочий стол (XFCE4 + Firefox)")
+                        Text("Install Desktop (XFCE4 + Firefox)")
                     }
                 }
                 .buttonStyle(.glassProminent)
                 .disabled(state.isInstallingVMDesktop)
 
-                Button("Открыть консольный экран") {
+                Button("Open Console Screen") {
                     forceShowRawScreen = true
                 }
                 .buttonStyle(.glass)
@@ -456,7 +456,7 @@ struct AgentVMView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 38))
                 .foregroundStyle(.red)
-            Text("Не удалось автоматически запустить графический экран")
+            Text("Failed to automatically start the graphical display")
                 .font(.title3.weight(.semibold))
             Text(detail)
                 .font(.callout)
@@ -465,13 +465,13 @@ struct AgentVMView: View {
                 .frame(maxWidth: 520)
 
             HStack(spacing: 12) {
-                Button("Повторить установку GUI") {
+                Button("Retry GUI Installation") {
                     Task { await state.installVMDesktop() }
                 }
                 .buttonStyle(.glassProminent)
                 .disabled(state.isInstallingVMDesktop)
 
-                Button("Открыть экран принудительно") {
+                Button("Force Open Display") {
                     forceShowRawScreen = true
                 }
                 .buttonStyle(.glass)
@@ -487,16 +487,16 @@ struct AgentVMView: View {
             Image(systemName: "desktopcomputer.and.macbook")
                 .font(.system(size: 40))
                 .foregroundStyle(.secondary)
-            Text("Linux VM сейчас не запущена")
+            Text("Linux VM is not currently running")
                 .font(.title3.weight(.semibold))
-            Text("Управление уже перехвачено (агент на паузе). Запустите VM — как только система загрузит графический рабочий стол XFCE4 и браузер, экран откроется автоматически.")
+            Text("Control has already been taken over (agent is paused). Start the VM — once the XFCE4 desktop and browser finish loading, the display will open automatically.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 520)
 
             if state.vmReadiness.readyToBoot {
-                Button("Запустить VM и открыть экран") {
+                Button("Start VM and Open Display") {
                     forceShowRawScreen = false
                     Task { await state.startAgentVM() }
                 }
@@ -534,7 +534,7 @@ struct AgentVMView: View {
 }
 
 #if canImport(Virtualization)
-/// Нативный экран Linux VM на базе Apple `VZVirtualMachineView` с поддержкой клавиатуры, мыши и динамического ресайза.
+/// Native Linux VM display powered by Apple `VZVirtualMachineView` with keyboard, mouse, and dynamic resize support.
 private struct VirtualMachineDisplayRepresentable: NSViewRepresentable {
     let virtualMachine: VZVirtualMachine
 

@@ -6,9 +6,9 @@ struct SkillsView: View {
     @Environment(AppState.self) private var state
 
     private enum ViewMode: String, CaseIterable {
-        case installed = "Установленные"
-        case catalog = "Каталог"
-        case commands = "Команды чата"
+        case installed = "Installed"
+        case catalog = "Catalog"
+        case commands = "Chat Commands"
     }
 
     @State private var mode: ViewMode = .installed
@@ -25,7 +25,7 @@ struct SkillsView: View {
     @State private var newTriggers: String = ""
     @State private var newTags: String = ""
     @State private var newAlwaysActive: Bool = false
-    @State private var newInstructions: String = "# Новый скилл\n\n1. Шаг первый\n2. Шаг второй\n"
+    @State private var newInstructions: String = "# New Skill\n\n1. First step\n2. Second step\n"
 
     // Install Skill Form
     @State private var installURLInput: String = ""
@@ -115,7 +115,7 @@ struct SkillsView: View {
         @Bindable var bindable = state
 
         return HStack(spacing: 12) {
-            Toggle("Система скиллов", isOn: $bindable.config.skillsPlugin.enabled)
+            Toggle("Skills System", isOn: $bindable.config.skillsPlugin.enabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .onChange(of: state.config.skillsPlugin.enabled) { _, _ in
@@ -124,7 +124,7 @@ struct SkillsView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 let activeCount = state.skills.filter(\.isEnabled).count
-                Text("Скиллы агента · \(activeCount) активных из \(state.skills.count)")
+                Text("Agent Skills · \(activeCount) active of \(state.skills.count)")
                     .font(.subheadline.weight(.medium))
                 Text(state.config.skillsPlugin.skillsDirectoryPath)
                     .font(.caption)
@@ -135,7 +135,7 @@ struct SkillsView: View {
 
             Spacer()
 
-            Picker("Режим", selection: $mode) {
+            Picker("Mode", selection: $mode) {
                 ForEach(ViewMode.allCases, id: \.self) { m in
                     Text(m.rawValue).tag(m)
                 }
@@ -148,14 +148,14 @@ struct SkillsView: View {
                     Button {
                         showCreateSheet = true
                     } label: {
-                        Label("Создать", systemImage: "plus")
+                        Label("Create", systemImage: "plus")
                     }
                     .buttonStyle(.glass)
 
                     Button {
                         showInstallSheet = true
                     } label: {
-                        Label("Установить", systemImage: "square.and.arrow.down")
+                        Label("Install", systemImage: "square.and.arrow.down")
                     }
                     .buttonStyle(.glassProminent)
 
@@ -165,7 +165,7 @@ struct SkillsView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(.glass)
-                    .help("Перечитать скиллы с диска")
+                    .help("Reload skills from disk")
 
                     Button {
                         let expanded = (state.config.skillsPlugin.skillsDirectoryPath as NSString).expandingTildeInPath
@@ -175,7 +175,7 @@ struct SkillsView: View {
                         Image(systemName: "folder")
                     }
                     .buttonStyle(.glass)
-                    .help("Открыть папку скиллов в Finder")
+                    .help("Open skills folder in Finder")
                 }
             }
         }
@@ -189,22 +189,22 @@ struct SkillsView: View {
     private var installedSkillsContent: some View {
         if state.skills.isEmpty {
             ContentUnavailableView {
-                Label("Скиллы ещё не установлены", systemImage: "wand.and.stars")
+                Label("No Skills Installed Yet", systemImage: "wand.and.stars")
             } description: {
-                Text("Установите готовые скиллы из встроенного каталога, импортируйте SKILL.md по URL/Git или создайте свой. Каждый скилл сразу становится командой `/<id>` в Telegram.")
+                Text("Install ready-made skills from the built-in catalog, import a SKILL.md via URL/Git, or create your own. Every skill immediately becomes a `/<id>` command in Telegram.")
             } actions: {
                 HStack(spacing: 12) {
-                    Button("Открыть каталог") {
+                    Button("Open Catalog") {
                         mode = .catalog
                     }
                     .buttonStyle(.glassProminent)
 
-                    Button("Создать скилл") {
+                    Button("Create Skill") {
                         showCreateSheet = true
                     }
                     .buttonStyle(.glass)
 
-                    Button("Установить по URL / файлу") {
+                    Button("Install from URL / File") {
                         showInstallSheet = true
                     }
                     .buttonStyle(.glass)
@@ -228,7 +228,7 @@ struct SkillsView: View {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("Поиск скиллов...", text: $searchText)
+                TextField("Search skills...", text: $searchText)
                     .textFieldStyle(.plain)
             }
             .padding(10)
@@ -249,7 +249,7 @@ struct SkillsView: View {
                                 Image(systemName: "pin.fill")
                                     .font(.caption2)
                                     .foregroundStyle(.orange)
-                                    .help("Всегда активен в промпте")
+                                    .help("Always active in prompt")
                             }
                         }
 
@@ -277,9 +277,9 @@ struct SkillsView: View {
 
             Toggle(isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Агент может создавать скиллы")
+                    Text("Agent can create skills")
                         .font(.caption.weight(.medium))
-                    Text("По просьбе в Telegram-чате")
+                    Text("When requested in Telegram chat")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -309,7 +309,7 @@ struct SkillsView: View {
                                     .padding(.vertical, 3)
                                     .background(.quaternary, in: Capsule())
                             }
-                            Text("Источник: \(skill.source.displayName) · v\(skill.version) · \(skill.skillFilePath)")
+                            Text("Source: \(skill.source.displayName) · v\(skill.version) · \(skill.skillFilePath)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
@@ -329,7 +329,7 @@ struct SkillsView: View {
                             Button(role: .destructive) {
                                 state.deleteSkill(id: skill.id)
                             } label: {
-                                Label("Удалить", systemImage: "trash")
+                                Label("Delete", systemImage: "trash")
                             }
                             .buttonStyle(.glass)
                         }
@@ -338,36 +338,36 @@ struct SkillsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Название")
+                                Text("Name")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
-                                TextField("Название скилла", text: $draftName)
+                                TextField("Skill name", text: $draftName)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: draftName) { _, _ in isDirty = true }
                             }
 
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Триггеры (через запятую)")
+                                Text("Triggers (comma-separated)")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
-                                TextField("ревью, git diff, review", text: $draftTriggers)
+                                TextField("review, git diff, audit", text: $draftTriggers)
                                     .textFieldStyle(.roundedBorder)
                                     .onChange(of: draftTriggers) { _, _ in isDirty = true }
                             }
                         }
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Описание (когда агенту применять скилл)")
+                            Text("Description (when the agent should apply this skill)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
-                            TextField("Краткое описание...", text: $draftDescription)
+                            TextField("Short description...", text: $draftDescription)
                                 .textFieldStyle(.roundedBorder)
                                 .onChange(of: draftDescription) { _, _ in isDirty = true }
                         }
 
                         HStack(spacing: 16) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Теги (через запятую)")
+                                Text("Tags (comma-separated)")
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
                                 TextField("dev, productivity", text: $draftTags)
@@ -375,14 +375,14 @@ struct SkillsView: View {
                                     .onChange(of: draftTags) { _, _ in isDirty = true }
                             }
 
-                            Toggle("Всегда активен в промпте", isOn: $draftAlwaysActive)
+                            Toggle("Always active in prompt", isOn: $draftAlwaysActive)
                                 .toggleStyle(.switch)
                                 .padding(.top, 16)
                                 .onChange(of: draftAlwaysActive) { _, _ in isDirty = true }
                         }
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Инструкции (Markdown)")
+                            Text("Instructions (Markdown)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                             TextEditor(text: $draftInstructions)
@@ -398,13 +398,13 @@ struct SkillsView: View {
                         }
 
                         HStack {
-                            Text("Вызов в Telegram: `/\(skill.id) [запрос]` или `/use \(skill.id)`")
+                            Text("Telegram invocation: `/\(skill.id) [prompt]` or `/use \(skill.id)`")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
 
                             Spacer()
 
-                            Button("Сохранить изменения") {
+                            Button("Save Changes") {
                                 var updated = skill
                                 updated.name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
                                 updated.description = draftDescription.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -423,7 +423,7 @@ struct SkillsView: View {
                 .padding(24)
             }
         } else {
-            ContentUnavailableView("Выберите скилл", systemImage: "wand.and.stars", description: Text("Выберите скилл в списке слева для просмотра и редактирования."))
+            ContentUnavailableView("Select a Skill", systemImage: "wand.and.stars", description: Text("Choose a skill from the list on the left to view and edit it."))
         }
     }
 
@@ -435,9 +435,9 @@ struct SkillsView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Каталог стартовых скиллов OpenBot")
+                    Text("OpenBot Starter Skills Catalog")
                         .font(.title3.weight(.semibold))
-                    Text("Устанавливаются в один клик локально в \(state.config.skillsPlugin.skillsDirectoryPath) в стандартном формате SKILL.md. После установки любой скилл можно редактировать.")
+                    Text("One-click local install to \(state.config.skillsPlugin.skillsDirectoryPath) in standard SKILL.md format. Any skill can be edited after installation.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -486,14 +486,14 @@ struct SkillsView: View {
                                 Spacer()
 
                                 if isInstalled {
-                                    Button("Переустановить") {
+                                    Button("Reinstall") {
                                         state.installSkillPreset(preset.id)
                                         mode = .installed
                                     }
                                     .buttonStyle(.glass)
                                     .controlSize(.small)
                                 } else {
-                                    Button("Установить") {
+                                    Button("Install") {
                                         state.installSkillPreset(preset.id)
                                         mode = .installed
                                     }
@@ -515,14 +515,14 @@ struct SkillsView: View {
 
     private var chatCommandsContent: some View {
         let grouped = Dictionary(grouping: state.chatCommandsCatalog, by: \.category)
-        let categories = ["Диалог", "Скиллы", "Память", "Система"]
+        let categories = ["Conversation", "Skills", "Memory", "System"]
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Slash-команды в Telegram-чате")
+                    Text("Telegram Chat Slash Commands")
                         .font(.title3.weight(.semibold))
-                    Text("Работают мгновенно в переписке с агентом без лишних вызовов LLM. Каждый включённый скилл также доступен как отдельная команда `/<id-скилла>`.")
+                    Text("Execute instantly in chat with the agent without extra LLM calls. Every enabled skill is also available as its own `/<skill-id>` command.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -545,7 +545,7 @@ struct SkillsView: View {
                                             Text(cmd.summary)
                                                 .font(.callout)
                                             if !cmd.aliases.isEmpty {
-                                                Text("Алиасы: \(cmd.aliases.joined(separator: ", "))")
+                                                Text("Aliases: \(cmd.aliases.joined(separator: ", "))")
                                                     .font(.caption)
                                                     .foregroundStyle(.secondary)
                                             }
@@ -563,13 +563,13 @@ struct SkillsView: View {
                 let enabledSkills = state.skills.filter(\.isEnabled)
                 if !enabledSkills.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Команды ваших скиллов")
+                        Text("Your Skill Commands")
                             .font(.headline)
 
                         VStack(spacing: 8) {
                             ForEach(enabledSkills) { skill in
                                 HStack(alignment: .top, spacing: 14) {
-                                    Text("/\(skill.id) [запрос]")
+                                    Text("/\(skill.id) [prompt]")
                                         .font(.callout.monospaced().weight(.medium))
                                         .frame(width: 280, alignment: .leading)
                                         .textSelection(.enabled)
@@ -593,19 +593,19 @@ struct SkillsView: View {
 
     private var createSkillSheet: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Создать новый скилл")
+            Text("Create New Skill")
                 .font(.title3.weight(.semibold))
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Название")
+                    Text("Name")
                         .font(.caption.weight(.medium))
-                    TextField("Например: Утренний брифинг", text: $newName)
+                    TextField("e.g., Morning Briefing", text: $newName)
                         .textFieldStyle(.roundedBorder)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("ID / Команда (опционально)")
+                    Text("ID / Command (optional)")
                         .font(.caption.weight(.medium))
                     TextField("daily-briefing", text: $newSlug)
                         .textFieldStyle(.roundedBorder)
@@ -613,32 +613,32 @@ struct SkillsView: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Описание (когда применять)")
+                Text("Description (when to apply)")
                     .font(.caption.weight(.medium))
-                TextField("Кратко опишите задачу скилла...", text: $newDescription)
+                TextField("Briefly describe what this skill does...", text: $newDescription)
                     .textFieldStyle(.roundedBorder)
             }
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Триггеры (через запятую)")
+                    Text("Triggers (comma-separated)")
                         .font(.caption.weight(.medium))
-                    TextField("брифинг, сводка", text: $newTriggers)
+                    TextField("briefing, summary", text: $newTriggers)
                         .textFieldStyle(.roundedBorder)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Теги (через запятую)")
+                    Text("Tags (comma-separated)")
                         .font(.caption.weight(.medium))
                     TextField("productivity, daily", text: $newTags)
                         .textFieldStyle(.roundedBorder)
                 }
             }
 
-            Toggle("Всегда активен в системном промпте", isOn: $newAlwaysActive)
+            Toggle("Always active in system prompt", isOn: $newAlwaysActive)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Инструкции (Markdown)")
+                Text("Instructions (Markdown)")
                     .font(.caption.weight(.medium))
                 TextEditor(text: $newInstructions)
                     .font(.system(.body, design: .monospaced))
@@ -649,12 +649,12 @@ struct SkillsView: View {
 
             HStack {
                 Spacer()
-                Button("Отмена") {
+                Button("Cancel") {
                     showCreateSheet = false
                 }
                 .buttonStyle(.glass)
 
-                Button("Создать скилл") {
+                Button("Create Skill") {
                     state.createSkill(
                         slug: newSlug.isEmpty ? nil : newSlug,
                         name: newName,
@@ -670,7 +670,7 @@ struct SkillsView: View {
                     newTriggers = ""
                     newTags = ""
                     newAlwaysActive = false
-                    newInstructions = "# Новый скилл\n\n1. Шаг первый\n2. Шаг второй\n"
+                    newInstructions = "# New Skill\n\n1. First step\n2. Second step\n"
                     showCreateSheet = false
                     mode = .installed
                 }
@@ -686,18 +686,18 @@ struct SkillsView: View {
 
     private var installSkillSheet: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Установить скилл")
+            Text("Install Skill")
                 .font(.title3.weight(.semibold))
 
             // 1. URL / Git
             VStack(alignment: .leading, spacing: 8) {
-                Text("По URL (SKILL.md, GitHub blob) или Git-репозиторию")
+                Text("From URL (SKILL.md, GitHub blob) or Git repository")
                     .font(.subheadline.weight(.medium))
                 HStack(spacing: 10) {
-                    TextField("https://github.com/user/repo или .../SKILL.md", text: $installURLInput)
+                    TextField("https://github.com/user/repo or .../SKILL.md", text: $installURLInput)
                         .textFieldStyle(.roundedBorder)
 
-                    Button(state.isInstallingSkill ? "Загрузка..." : "Установить") {
+                    Button(state.isInstallingSkill ? "Downloading..." : "Install") {
                         let urlText = installURLInput
                         Task {
                             await state.installSkillFromURLOrGit(urlText)
@@ -715,14 +715,14 @@ struct SkillsView: View {
 
             // 2. Local file or folder
             VStack(alignment: .leading, spacing: 8) {
-                Text("Из локальной папки или файла SKILL.md")
+                Text("From local folder or SKILL.md file")
                     .font(.subheadline.weight(.medium))
                 HStack {
-                    Text("Поддерживает импорт из ~/.agents/skills, ~/.claude/skills или любой папки со SKILL.md.")
+                    Text("Supports importing from ~/.agents/skills, ~/.claude/skills, or any folder containing SKILL.md.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Выбрать в Finder...") {
+                    Button("Choose in Finder...") {
                         pickLocalSkill()
                     }
                     .buttonStyle(.glass)
@@ -734,10 +734,10 @@ struct SkillsView: View {
             // 3. Paste raw SKILL.md
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Вставить готовый SKILL.md")
+                    Text("Paste raw SKILL.md")
                         .font(.subheadline.weight(.medium))
                     Spacer()
-                    TextField("slug (опционально)", text: $installRawSlug)
+                    TextField("slug (optional)", text: $installRawSlug)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 170)
                 }
@@ -750,12 +750,12 @@ struct SkillsView: View {
 
                 HStack {
                     Spacer()
-                    Button("Отмена") {
+                    Button("Cancel") {
                         showInstallSheet = false
                     }
                     .buttonStyle(.glass)
 
-                    Button("Установить из текста") {
+                    Button("Install from Text") {
                         state.installSkillFromRawMarkdown(
                             installRawMarkdown,
                             preferredSlug: installRawSlug.isEmpty ? nil : installRawSlug
@@ -807,8 +807,8 @@ struct SkillsView: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "Установить"
-        panel.message = "Выберите файл SKILL.md или папку со скиллами"
+        panel.prompt = "Install"
+        panel.message = "Choose a SKILL.md file or a folder containing skills"
         if panel.runModal() == .OK, let url = panel.url {
             state.installSkillFromLocalPath(url.path)
             showInstallSheet = false

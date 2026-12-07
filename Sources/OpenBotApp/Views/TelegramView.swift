@@ -36,7 +36,7 @@ struct TelegramView: View {
                     }
                     Spacer()
                     if state.secondaryTGState.isConnected {
-                        Button("Отключить", role: .destructive) {
+                        Button("Disconnect", role: .destructive) {
                             Task { await state.disconnectSecondaryTelegram() }
                         }
                     }
@@ -54,33 +54,33 @@ struct TelegramView: View {
 
                 HStack {
                     SecureField(
-                        state.hasSecondaryTGHash ? "API Hash сохранён в Keychain" : "API Hash вторичного аккаунта",
+                        state.hasSecondaryTGHash ? "API Hash saved in Keychain" : "Secondary account API Hash",
                         text: $secondaryAPIHashInput
                     )
                     .textFieldStyle(.roundedBorder)
 
-                    Button("В Keychain") {
+                    Button("Save to Keychain") {
                         state.saveSecret(secondaryAPIHashInput, for: .secondaryTelegramAPIHash)
                         secondaryAPIHashInput = ""
                     }
                     .disabled(secondaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
-                TextField("Номер телефона аккаунта агента (+...)", text: $bindable.config.secondaryTelegram.phoneNumber)
+                TextField("Agent account phone number (+...)", text: $bindable.config.secondaryTelegram.phoneNumber)
                     .textFieldStyle(.roundedBorder)
 
-                TextField("Ваш @username или ID (кому агент пишет и звонит)", text: $bindable.config.secondaryTelegram.ownerUsernameOrID)
+                TextField("Your @username or ID (who the agent messages & calls)", text: $bindable.config.secondaryTelegram.ownerUsernameOrID)
                     .textFieldStyle(.roundedBorder)
 
-                Toggle("Проактивные сообщения", isOn: $bindable.config.secondaryTelegram.allowProactiveMessages)
+                Toggle("Proactive messages", isOn: $bindable.config.secondaryTelegram.allowProactiveMessages)
                     .onChange(of: state.config.secondaryTelegram.allowProactiveMessages) { _, _ in
                         state.saveConfig()
                     }
-                Toggle("Исходящие звонки пользователю", isOn: $bindable.config.secondaryTelegram.allowOutgoingCalls)
+                Toggle("Outgoing calls to user", isOn: $bindable.config.secondaryTelegram.allowOutgoingCalls)
                     .onChange(of: state.config.secondaryTelegram.allowOutgoingCalls) { _, _ in
                         state.saveConfig()
                     }
-                Toggle("Принимать входящие звонки от пользователя", isOn: $bindable.config.secondaryTelegram.allowIncomingCalls)
+                Toggle("Accept incoming calls from user", isOn: $bindable.config.secondaryTelegram.allowIncomingCalls)
                     .onChange(of: state.config.secondaryTelegram.allowIncomingCalls) { _, _ in
                         state.saveConfig()
                     }
@@ -95,20 +95,20 @@ struct TelegramView: View {
                             .fill(agentStatusColor)
                             .frame(width: 9, height: 9)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Живой агент Telegram: \(state.telegramAgentState.label)")
+                            Text("Live Telegram Agent: \(state.telegramAgentState.label)")
                                 .font(.subheadline.weight(.medium))
-                            Text("Когда агент запущен, аккаунт постоянно держит статус «в сети» (online), отвечает на сообщения и голосовые, а также принимает и совершает звонки для \(state.config.secondaryTelegram.ownerUsernameOrID.isEmpty ? "всех личных чатов" : state.config.secondaryTelegram.ownerUsernameOrID).")
+                            Text("While running, the account stays continuously online, replies to messages and voice notes, and handles voice calls for \(state.config.secondaryTelegram.ownerUsernameOrID.isEmpty ? "all private chats" : state.config.secondaryTelegram.ownerUsernameOrID).")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
                         if state.telegramAgentState.isRunning || state.telegramAgentState.isBusy {
-                            Button("Остановить (офлайн)") {
+                            Button("Stop (Offline)") {
                                 state.stopTelegramAgent()
                             }
                             .buttonStyle(.glass)
                         } else {
-                            Button("Запустить (в сети)") {
+                            Button("Start (Online)") {
                                 state.startTelegramAgent()
                             }
                             .buttonStyle(.glassProminent)
@@ -119,18 +119,18 @@ struct TelegramView: View {
                         HStack(spacing: 10) {
                             Image(systemName: state.telegramCallState.isInCall ? "phone.connection.fill" : "phone.fill")
                                 .foregroundStyle(state.telegramCallState.isInCall ? .green : .secondary)
-                            Text("Звонки: \(state.telegramCallState.label)")
+                            Text("Calls: \(state.telegramCallState.label)")
                                 .font(.caption)
                                 .foregroundStyle(state.telegramCallState.isInCall ? .primary : .secondary)
                             Spacer()
                             if state.telegramCallState.isInCall {
-                                Button("Завершить звонок", role: .destructive) {
+                                Button("End Call", role: .destructive) {
                                     Task { await state.endActiveTelegramCall() }
                                 }
                                 .buttonStyle(.glass)
                             } else {
-                                Button("Позвонить мне") {
-                                    Task { await state.initiateCallToOwner(purpose: "Тестовый звонок из OpenBot, спросить как дела") }
+                                Button("Call Me") {
+                                    Task { await state.initiateCallToOwner(purpose: "Test call from OpenBot to check in") }
                                 }
                                 .buttonStyle(.glass)
                                 .disabled(!state.config.secondaryTelegram.allowOutgoingCalls || !state.realtimeValidation.isReady)
@@ -152,7 +152,7 @@ struct TelegramView: View {
                 }
             } header: {
                 HStack {
-                    Text("Вторичный аккаунт Telegram (аккаунт агента)")
+                    Text("Secondary Telegram Account (Agent Account)")
                     Spacer()
                     Text("CORE")
                         .font(.caption2.weight(.semibold))
@@ -161,12 +161,12 @@ struct TelegramView: View {
                         .background(.quaternary, in: Capsule())
                 }
             } footer: {
-                Text("Отдельный Telegram-аккаунт для агента (реальный MTProto). Код подтверждения обычно приходит в чат «Telegram» на устройстве, где уже открыт этот аккаунт. Сессия хранится в ~/Library/Application Support/OpenBot/sessions.")
+                Text("Dedicated Telegram account for the agent (real MTProto). The verification code usually arrives in the 'Telegram' chat on a device where this account is already signed in. Sessions are stored in ~/Library/Application Support/OpenBot/sessions.")
             }
 
             // MARK: - Primary Account Context Plugin (Optional)
             Section {
-                Toggle("Включить плагин основного аккаунта", isOn: $bindable.config.primaryTelegramPlugin.enabled)
+                Toggle("Enable Primary Account Plugin", isOn: $bindable.config.primaryTelegramPlugin.enabled)
                     .onChange(of: state.config.primaryTelegramPlugin.enabled) { _, enabled in
                         if !enabled {
                             Task { await state.disconnectPrimaryTelegram() }
@@ -190,7 +190,7 @@ struct TelegramView: View {
                         }
                         Spacer()
                         if state.primaryTGState.isConnected {
-                            Button("Отключить", role: .destructive) {
+                            Button("Disconnect", role: .destructive) {
                                 Task { await state.disconnectPrimaryTelegram() }
                             }
                         }
@@ -203,44 +203,44 @@ struct TelegramView: View {
                             .textSelection(.enabled)
                     }
 
-                    Toggle("Строгий режим «только чтение» (Read-Only)", isOn: $bindable.config.primaryTelegramPlugin.readOnlyEnforced)
+                    Toggle("Strict Read-Only Mode", isOn: $bindable.config.primaryTelegramPlugin.readOnlyEnforced)
 
-                    TextField("API ID основного аккаунта", text: $bindable.config.primaryTelegramPlugin.apiID)
+                    TextField("Primary account API ID", text: $bindable.config.primaryTelegramPlugin.apiID)
                         .textFieldStyle(.roundedBorder)
 
                     HStack {
                         SecureField(
-                            state.hasPrimaryTGHash ? "API Hash сохранён в Keychain" : "API Hash основного аккаунта",
+                            state.hasPrimaryTGHash ? "API Hash saved in Keychain" : "Primary account API Hash",
                             text: $primaryAPIHashInput
                         )
                         .textFieldStyle(.roundedBorder)
 
-                        Button("В Keychain") {
+                        Button("Save to Keychain") {
                             state.saveSecret(primaryAPIHashInput, for: .primaryTelegramAPIHash)
                             primaryAPIHashInput = ""
                         }
                         .disabled(primaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
-                    TextField("Номер телефона основного аккаунта (+...)", text: $bindable.config.primaryTelegramPlugin.phoneNumber)
+                    TextField("Primary account phone number (+...)", text: $bindable.config.primaryTelegramPlugin.phoneNumber)
                         .textFieldStyle(.roundedBorder)
 
                     Stepper(
-                        "Глубина контекста на чат: \(state.config.primaryTelegramPlugin.maxContextMessagesPerChat) сообщений",
+                        "Context depth per chat: \(state.config.primaryTelegramPlugin.maxContextMessagesPerChat) messages",
                         value: $bindable.config.primaryTelegramPlugin.maxContextMessagesPerChat,
                         in: 10...300,
                         step: 10
                     )
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Исключённые чаты и папки (агент их никогда не читает)")
+                        Text("Excluded chats & folders (never read by the agent)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
 
                         HStack {
-                            TextField("Например: Банки, Избранное", text: $excludedChatInput)
+                            TextField("e.g., Banks, Saved Messages", text: $excludedChatInput)
                                 .textFieldStyle(.roundedBorder)
-                            Button("Добавить") {
+                            Button("Add") {
                                 let trimmed = excludedChatInput.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !trimmed.isEmpty else { return }
                                 if !state.config.primaryTelegramPlugin.excludedChatFilters.contains(trimmed) {
@@ -275,25 +275,25 @@ struct TelegramView: View {
                 }
             } header: {
                 HStack {
-                    Text("Основной аккаунт Telegram (контекст)")
+                    Text("Primary Telegram Account (Context)")
                     Spacer()
-                    Text("ПЛАГИН")
+                    Text("PLUGIN")
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(.quaternary, in: Capsule())
                 }
             } footer: {
-                Text("Опциональный плагин: позволяет агенту понимать контекст ваших основных переписок. По умолчанию работает строго в read-only режиме.")
+                Text("Optional plugin: lets the agent understand context from your main conversations. Runs in strict read-only mode by default.")
             }
 
             // MARK: - Live Task Progress in Telegram
             Section {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Формат выполнения задач в чате")
+                        Text("In-Chat Task Execution Format")
                             .font(.subheadline.weight(.medium))
-                        Text("1) Короткий ответ «Хорошо, пару минут — сделаю и сообщу» → 2) Второе сообщение редактируется в реальном времени (фаза + последние 3 команды) → 3) После завершения временный статус удаляется.")
+                        Text("1) Quick ack \"Sure, give me a couple of minutes — I'll get on it and report back\" → 2) Second message edits live (phase + last 3 commands) → 3) Temporary status deletes automatically when done.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -304,7 +304,7 @@ struct TelegramView: View {
                         if state.isSimulatingTelegramTask {
                             ProgressView().controlSize(.small)
                         } else {
-                            Label("Тест лайв-статуса", systemImage: "play.fill")
+                            Label("Test Live Status", systemImage: "play.fill")
                         }
                     }
                     .buttonStyle(.glass)
@@ -319,7 +319,7 @@ struct TelegramView: View {
                                     .font(.callout)
                                     .textSelection(.enabled)
                                 if msg.editCount > 0 {
-                                    Text("отредактировано \(msg.editCount) раз · удалится после завершения")
+                                    Text("edited \(msg.editCount) times · auto-deletes on completion")
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
@@ -331,7 +331,7 @@ struct TelegramView: View {
                     }
                 }
             } header: {
-                Text("Живой прогресс задач в Telegram")
+                Text("Live Task Progress in Telegram")
             }
         }
         .formStyle(.grouped)
@@ -363,14 +363,14 @@ struct TelegramView: View {
         case .awaitingCode(_, _, let delivery, let length):
             VStack(alignment: .leading, spacing: 8) {
                 if let delivery, !delivery.isEmpty {
-                    Text(length != nil ? "\(delivery) (\(length!) цифр)" : delivery)
+                    Text(length != nil ? "\(delivery) (\(length!) digits)" : delivery)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    TextField("Код из Telegram", text: $secondaryCodeInput)
+                    TextField("Telegram code", text: $secondaryCodeInput)
                         .textFieldStyle(.roundedBorder)
-                    Button("Подтвердить код") {
+                    Button("Verify Code") {
                         let code = secondaryCodeInput
                         secondaryCodeInput = ""
                         Task { await state.submitSecondaryTelegramCode(code) }
@@ -378,12 +378,12 @@ struct TelegramView: View {
                     .buttonStyle(.glassProminent)
                     .disabled(secondaryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Button("Повторить код") {
+                    Button("Resend Code") {
                         Task { await state.startSecondaryTelegramAuth(forceSMS: false) }
                     }
                     .buttonStyle(.glass)
 
-                    Button("Отмена") {
+                    Button("Cancel") {
                         secondaryCodeInput = ""
                         state.cancelSecondaryTelegramAuth()
                     }
@@ -392,14 +392,14 @@ struct TelegramView: View {
         case .awaitingTwoFactorPassword(_, let hint):
             VStack(alignment: .leading, spacing: 8) {
                 if let hint, !hint.isEmpty {
-                    Text("Подсказка пароля 2FA: \(hint)")
+                    Text("2FA password hint: \(hint)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    SecureField("Облачный пароль 2FA", text: $secondary2FAInput)
+                    SecureField("2FA cloud password", text: $secondary2FAInput)
                         .textFieldStyle(.roundedBorder)
-                    Button("Войти") {
+                    Button("Sign In") {
                         let pwd = secondary2FAInput
                         secondary2FAInput = ""
                         Task { await state.submitSecondaryTelegram2FA(pwd) }
@@ -407,7 +407,7 @@ struct TelegramView: View {
                     .buttonStyle(.glassProminent)
                     .disabled(secondary2FAInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Button("Отмена") {
+                    Button("Cancel") {
                         secondary2FAInput = ""
                         state.cancelSecondaryTelegramAuth()
                     }
@@ -416,7 +416,7 @@ struct TelegramView: View {
         case .connected:
             EmptyView()
         default:
-            Button("Подключить вторичный аккаунт") {
+            Button("Connect Secondary Account") {
                 let pendingHash = secondaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !pendingHash.isEmpty {
                     state.saveSecret(pendingHash, for: .secondaryTelegramAPIHash)
@@ -436,14 +436,14 @@ struct TelegramView: View {
         case .awaitingCode(_, _, let delivery, let length):
             VStack(alignment: .leading, spacing: 8) {
                 if let delivery, !delivery.isEmpty {
-                    Text(length != nil ? "\(delivery) (\(length!) цифр)" : delivery)
+                    Text(length != nil ? "\(delivery) (\(length!) digits)" : delivery)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    TextField("Код из Telegram", text: $primaryCodeInput)
+                    TextField("Telegram code", text: $primaryCodeInput)
                         .textFieldStyle(.roundedBorder)
-                    Button("Подтвердить код") {
+                    Button("Verify Code") {
                         let code = primaryCodeInput
                         primaryCodeInput = ""
                         Task { await state.submitPrimaryTelegramCode(code) }
@@ -451,12 +451,12 @@ struct TelegramView: View {
                     .buttonStyle(.glassProminent)
                     .disabled(primaryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Button("Повторить код") {
+                    Button("Resend Code") {
                         Task { await state.startPrimaryTelegramAuth(forceSMS: false) }
                     }
                     .buttonStyle(.glass)
 
-                    Button("Отмена") {
+                    Button("Cancel") {
                         primaryCodeInput = ""
                         state.cancelPrimaryTelegramAuth()
                     }
@@ -465,14 +465,14 @@ struct TelegramView: View {
         case .awaitingTwoFactorPassword(_, let hint):
             VStack(alignment: .leading, spacing: 8) {
                 if let hint, !hint.isEmpty {
-                    Text("Подсказка пароля 2FA: \(hint)")
+                    Text("2FA password hint: \(hint)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    SecureField("Облачный пароль 2FA", text: $primary2FAInput)
+                    SecureField("2FA cloud password", text: $primary2FAInput)
                         .textFieldStyle(.roundedBorder)
-                    Button("Войти") {
+                    Button("Sign In") {
                         let pwd = primary2FAInput
                         primary2FAInput = ""
                         Task { await state.submitPrimaryTelegram2FA(pwd) }
@@ -480,7 +480,7 @@ struct TelegramView: View {
                     .buttonStyle(.glassProminent)
                     .disabled(primary2FAInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Button("Отмена") {
+                    Button("Cancel") {
                         primary2FAInput = ""
                         state.cancelPrimaryTelegramAuth()
                     }
@@ -489,7 +489,7 @@ struct TelegramView: View {
         case .connected:
             EmptyView()
         default:
-            Button("Подключить основной аккаунт (read-only)") {
+            Button("Connect Primary Account (read-only)") {
                 let pendingHash = primaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !pendingHash.isEmpty {
                     state.saveSecret(pendingHash, for: .primaryTelegramAPIHash)

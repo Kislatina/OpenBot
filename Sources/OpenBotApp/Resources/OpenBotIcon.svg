@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
   <defs>
-    <!-- Благородный тёмный фон в стиле Apple macOS Space Black / Titanium -->
+    <!-- Refined dark background inspired by Apple macOS Space Black / Titanium -->
     <linearGradient id="appleBg" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#2C2F36"/>
       <stop offset="38%" stop-color="#1A1C21"/>
       <stop offset="100%" stop-color="#0E1014"/>
     </linearGradient>
 
-    <!-- Мягкий студийный свет сверху (Apple HIG top-down lighting) -->
+    <!-- Soft top studio light (Apple HIG top-down lighting) -->
     <radialGradient id="studioTopLight" cx="50%" cy="6%" r="74%">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
       <stop offset="52%" stop-color="#FFFFFF" stop-opacity="0.04"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
 
-    <!-- Матовый стеклянный диск внутри кольца (как циферблат Apple Watch / HomePod) -->
+    <!-- Frosted glass disc inside the ring (like an Apple Watch / HomePod dial) -->
     <linearGradient id="innerDialFill" x1="512" y1="276" x2="512" y2="748" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.09"/>
       <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.03"/>
@@ -27,7 +27,7 @@
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
     </linearGradient>
 
-    <!-- Полированный титаново-алюминиевый градиент кольца "Open" -->
+    <!-- Polished titanium-aluminum gradient for the "Open" ring -->
     <linearGradient id="appleRingGrad" x1="512" y1="184" x2="512" y2="840" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="38%" stop-color="#EEF1F6"/>
@@ -35,14 +35,14 @@
       <stop offset="100%" stop-color="#9CA5B4"/>
     </linearGradient>
 
-    <!-- Выпуклый стеклянный градиент для глаз агента -->
+    <!-- Convex glass gradient for the agent eyes -->
     <linearGradient id="appleEyeGrad" x1="512" y1="422" x2="512" y2="602" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
       <stop offset="55%" stop-color="#F1F5FA"/>
       <stop offset="100%" stop-color="#C9D5E6"/>
     </linearGradient>
 
-    <!-- Apple System Blue стеклянная сфера-индикатор -->
+    <!-- Apple System Blue glass indicator orb -->
     <radialGradient id="appleBlueOrb" cx="38%" cy="30%" r="70%">
       <stop offset="0%" stop-color="#93E2FF"/>
       <stop offset="38%" stop-color="#32ADE6"/>
@@ -50,13 +50,13 @@
       <stop offset="100%" stop-color="#0055CC"/>
     </radialGradient>
 
-    <!-- Мягкое верхнее отражение на стеклянной сфере -->
+    <!-- Soft top reflection on the glass orb -->
     <linearGradient id="orbHighlight" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
 
-    <!-- Apple-style мягкие многослойные тени (ambient + contact, без грязи) -->
+    <!-- Apple-style soft multi-layer shadows (ambient + contact) -->
     <filter id="ringElevation" x="-22%" y="-22%" width="144%" height="144%">
       <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.52"/>
       <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.34"/>
@@ -73,16 +73,16 @@
     </filter>
   </defs>
 
-  <!-- 1. Базовая поверхность Apple Space Black + верхний студийный свет -->
+  <!-- 1. Base Apple Space Black surface + top studio light -->
   <rect width="1024" height="1024" fill="url(#appleBg)"/>
   <rect width="1024" height="1024" fill="url(#studioTopLight)"/>
 
-  <!-- 2. Центральная матовая стеклянная подложка (Liquid Glass dial) -->
+  <!-- 2. Central frosted glass backing (Liquid Glass dial) -->
   <circle cx="512" cy="512" r="236" fill="url(#innerDialFill)" stroke="url(#innerDialEdge)" stroke-width="2.5"/>
 
-  <!-- 3. Разомкнутое кольцо "Open" в стиле полированного алюминия / стекла Apple -->
-  <!-- r = 286, длина окружности = 1796.99. Дуга 288° = 1437.59, зазор 72° = 359.40.
-       rotate(-9): центр зазора строго в -45° -> (714.2, 309.8) -->
+  <!-- 3. Open ring in polished Apple aluminum / glass style -->
+  <!-- r = 286, circumference = 1796.99. 288° arc = 1437.59, 72° gap = 359.40.
+       rotate(-9): gap center at -45° -> (714.2, 309.8) -->
   <g filter="url(#ringElevation)">
     <circle
       cx="512"
@@ -96,7 +96,7 @@
     />
   </g>
 
-  <!-- Верхний тонкий блик-фаска на кольце для объёма материала -->
+  <!-- Subtle top specular bevel on the ring for material depth -->
   <circle
     cx="512"
     cy="512"
@@ -109,22 +109,22 @@
     transform="rotate(-175 512 512)"
   />
 
-  <!-- 4. Физическая стеклянная сфера Apple System Blue ровно в центре разрыва (-45°) -->
+  <!-- 4. Physical Apple System Blue glass orb centered in the gap (-45°) -->
   <g filter="url(#orbElevation)">
     <circle cx="714" cy="310" r="38" fill="url(#appleBlueOrb)"/>
-    <!-- Тонкий ободок преломления сферы -->
+    <!-- Subtle refraction rim on the orb -->
     <circle cx="714" cy="310" r="37" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="2"/>
   </g>
-  <!-- Аккуратный стеклянный блик сверху сферы -->
+  <!-- Crisp glass highlight at the top of the orb -->
   <ellipse cx="707" cy="295" rx="16" ry="10" transform="rotate(-22 707 295)" fill="url(#orbHighlight)"/>
 
-  <!-- 5. Выпуклые стеклянные "глаза" агента (более мягкие и живые пропорции Apple) -->
+  <!-- 5. Convex glass agent "eyes" (soft Apple-style proportions) -->
   <g filter="url(#eyeElevation)">
     <rect x="404" y="424" width="72" height="176" rx="36" fill="url(#appleEyeGrad)"/>
     <rect x="548" y="424" width="72" height="176" rx="36" fill="url(#appleEyeGrad)"/>
   </g>
 
-  <!-- Деликатные верхние блики на линзах "глаз" -->
+  <!-- Delicate top highlights on the "eye" lenses -->
   <rect x="422" y="438" width="36" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.72"/>
   <rect x="566" y="438" width="36" height="16" rx="8" fill="#FFFFFF" fill-opacity="0.72"/>
 </svg>

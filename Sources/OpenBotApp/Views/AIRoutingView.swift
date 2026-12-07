@@ -14,7 +14,7 @@ struct AIRoutingView: View {
         Form {
             // MARK: - Main Brain (OpenRouter / LLM)
             Section {
-                Picker("Провайдер", selection: $bindable.config.ai.provider) {
+                Picker("Provider", selection: $bindable.config.ai.provider) {
                     ForEach(AIProviderKind.allCases) { provider in
                         Text(provider.displayName).tag(provider)
                     }
@@ -29,33 +29,33 @@ struct AIRoutingView: View {
                 if state.config.ai.provider != .ollama {
                     HStack {
                         SecureField(
-                            state.hasAIKey ? "Ключ сохранён в Keychain (введите новый для замены)" : "sk-or-v1-...",
+                            state.hasAIKey ? "Key saved in Keychain (enter a new one to replace)" : "sk-or-v1-...",
                             text: $aiAPIKeyInput
                         )
                         .textFieldStyle(.roundedBorder)
 
-                        Button("Сохранить в Keychain") {
+                        Button("Save to Keychain") {
                             state.saveSecret(aiAPIKeyInput, for: .aiProviderAPIKey)
                             aiAPIKeyInput = ""
                         }
                         .disabled(aiAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if state.hasAIKey {
-                            Button("Удалить", role: .destructive) {
+                            Button("Delete", role: .destructive) {
                                 state.deleteSecret(for: .aiProviderAPIKey)
                             }
                         }
                     }
                 }
 
-                TextField("Основная модель (чат и планирование)", text: $bindable.config.ai.primaryModel)
+                TextField("Primary model (chat & planning)", text: $bindable.config.ai.primaryModel)
                     .textFieldStyle(.roundedBorder)
 
-                TextField("Фоновая модель (память и саммаризация)", text: $bindable.config.ai.backgroundModel)
+                TextField("Background model (memory & summarization)", text: $bindable.config.ai.backgroundModel)
                     .textFieldStyle(.roundedBorder)
 
                 HStack {
-                    TextField("Decision-модель (оценка рисков и действий)", text: $bindable.config.ai.riskEvaluatorModel)
+                    TextField("Decision model (risk & action evaluation)", text: $bindable.config.ai.riskEvaluatorModel)
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: state.config.ai.riskEvaluatorModel) { _, newValue in
                             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -75,7 +75,7 @@ struct AIRoutingView: View {
                 }
 
                 if !state.fetchedModels.isEmpty {
-                    Picker("Выбрать из загруженных моделей", selection: $bindable.config.ai.primaryModel) {
+                    Picker("Select from loaded models", selection: $bindable.config.ai.primaryModel) {
                         ForEach(state.fetchedModels.prefix(80)) { model in
                             Text(model.id).tag(model.id)
                         }
@@ -89,7 +89,7 @@ struct AIRoutingView: View {
                         if state.isCheckingAI {
                             ProgressView().controlSize(.small)
                         } else {
-                            Text("Проверить подключение")
+                            Text("Test Connection")
                         }
                     }
                     .buttonStyle(.glassProminent)
@@ -101,7 +101,7 @@ struct AIRoutingView: View {
                         if state.isCheckingDecision {
                             ProgressView().controlSize(.small)
                         } else {
-                            Text("Проверить Decision")
+                            Text("Test Decision")
                         }
                     }
                     .buttonStyle(.glass)
@@ -126,7 +126,7 @@ struct AIRoutingView: View {
                     .foregroundStyle(dHealth.isConnected ? .green : .orange)
                 }
 
-                DisclosureGroup("Дополнительно для Decision-модели (если нужен отдельный провайдер или ключ)") {
+                DisclosureGroup("Advanced Decision Model settings (separate provider or key)") {
                     Picker("Decision API", selection: $bindable.config.decisionModel.provider) {
                         ForEach(DecisionProviderKind.allCases) { provider in
                             Text(provider.displayName).tag(provider)
@@ -145,42 +145,42 @@ struct AIRoutingView: View {
 
                     HStack {
                         SecureField(
-                            state.hasDecisionKey ? "Отдельный Decision-ключ в Keychain" : "По умолчанию используется основной ключ OpenRouter",
+                            state.hasDecisionKey ? "Separate Decision key saved in Keychain" : "Uses the primary OpenRouter key by default",
                             text: $decisionAPIKeyInput
                         )
                         .textFieldStyle(.roundedBorder)
 
-                        Button("В Keychain") {
+                        Button("Save to Keychain") {
                             state.saveSecret(decisionAPIKeyInput, for: .decisionModelAPIKey)
                             decisionAPIKeyInput = ""
                         }
                         .disabled(decisionAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if state.hasDecisionKey {
-                            Button("Удалить", role: .destructive) {
+                            Button("Delete", role: .destructive) {
                                 state.deleteSecret(for: .decisionModelAPIKey)
                             }
                         }
                     }
 
                     HStack {
-                        Text("Порог уверенности: \(Int((state.config.decisionModel.confidenceThreshold * 100).rounded()))%")
+                        Text("Confidence threshold: \(Int((state.config.decisionModel.confidenceThreshold * 100).rounded()))%")
                         Slider(value: $bindable.config.decisionModel.confidenceThreshold, in: 0.50...0.99, step: 0.01)
                     }
                 }
                 .font(.callout)
             } header: {
-                Text("Основной AI-роутинг (текст, планирование, память, Decision)")
+                Text("Primary AI Routing (Text, Planning, Memory, Decision)")
             } footer: {
-                Text("Decision-модель (например liquid/d1.3-ultra через OpenRouter /api/alpha/decisions) оценивает риски команд и действий на ПК без генерации текста. Детальные правила защиты настраиваются в разделе «Безопасность».")
+                Text("A Decision model (e.g. liquid/d1.3-ultra via OpenRouter /api/alpha/decisions) evaluates command and desktop action risks without generating text. Detailed protection rules are configured in Security.")
             }
 
             // MARK: - Live Test Chat
-            Section("Быстрый тест ответа") {
+            Section("Quick Response Test") {
                 HStack {
-                    TextField("Тестовый запрос", text: $bindable.testPromptInput)
+                    TextField("Test prompt", text: $bindable.testPromptInput)
                         .textFieldStyle(.roundedBorder)
-                    Button("Отправить") {
+                    Button("Send") {
                         Task { await state.runTestChatPrompt() }
                     }
                     .buttonStyle(.glass)
@@ -188,7 +188,7 @@ struct AIRoutingView: View {
                 }
 
                 if state.isRunningTestPrompt {
-                    ProgressView("Ожидание ответа...")
+                    ProgressView("Waiting for response...")
                         .controlSize(.small)
                 } else if !state.testPromptReply.isEmpty {
                     Text(state.testPromptReply)
@@ -202,13 +202,13 @@ struct AIRoutingView: View {
 
             // MARK: - Realtime Voice Calls (Decoupled Provider!)
             Section {
-                Toggle("Включить голосовые Realtime-звонки", isOn: $bindable.config.realtimeVoice.enabled)
+                Toggle("Enable Realtime Voice Calls", isOn: $bindable.config.realtimeVoice.enabled)
                     .onChange(of: state.config.realtimeVoice.enabled) { _, _ in
                         state.refreshRealtimeValidation()
                     }
 
                 if state.config.realtimeVoice.enabled {
-                    Picker("Провайдер звонков", selection: $bindable.config.realtimeVoice.provider) {
+                    Picker("Call Provider", selection: $bindable.config.realtimeVoice.provider) {
                         ForEach(RealtimeVoiceProvider.allCases) { provider in
                             Text(provider.displayName).tag(provider)
                         }
@@ -223,10 +223,10 @@ struct AIRoutingView: View {
                     TextField("WebSocket Endpoint", text: $bindable.config.realtimeVoice.endpointURL)
                         .textFieldStyle(.roundedBorder)
 
-                    TextField("Realtime модель", text: $bindable.config.realtimeVoice.model)
+                    TextField("Realtime Model", text: $bindable.config.realtimeVoice.model)
                         .textFieldStyle(.roundedBorder)
 
-                    Picker("Голос", selection: $bindable.config.realtimeVoice.voice) {
+                    Picker("Voice", selection: $bindable.config.realtimeVoice.voice) {
                         ForEach(state.config.realtimeVoice.provider.defaultVoices, id: \.self) { voice in
                             Text(voice).tag(voice)
                         }
@@ -234,25 +234,25 @@ struct AIRoutingView: View {
 
                     HStack {
                         SecureField(
-                            state.hasRealtimeKey ? "Отдельный Realtime ключ сохранён в Keychain" : "API-ключ провайдера звонков (например xAI / OpenAI)",
+                            state.hasRealtimeKey ? "Separate Realtime key saved in Keychain" : "Call provider API key (e.g. xAI / OpenAI)",
                             text: $realtimeAPIKeyInput
                         )
                         .textFieldStyle(.roundedBorder)
 
-                        Button("Сохранить в Keychain") {
+                        Button("Save to Keychain") {
                             state.saveSecret(realtimeAPIKeyInput, for: .realtimeVoiceAPIKey)
                             realtimeAPIKeyInput = ""
                         }
                         .disabled(realtimeAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if state.hasRealtimeKey {
-                            Button("Удалить", role: .destructive) {
+                            Button("Delete", role: .destructive) {
                                 state.deleteSecret(for: .realtimeVoiceAPIKey)
                             }
                         }
                     }
 
-                    Picker("Политика эскалации", selection: $bindable.config.realtimeVoice.escalationPolicy) {
+                    Picker("Escalation Policy", selection: $bindable.config.realtimeVoice.escalationPolicy) {
                         ForEach(CallEscalationPolicy.allCases) { policy in
                             Text(policy.displayName).tag(policy)
                         }
@@ -260,20 +260,20 @@ struct AIRoutingView: View {
 
                     if state.config.realtimeVoice.escalationPolicy == .messageThenCallIfUrgent {
                         Stepper(
-                            "Звонить, если нет ответа: \(state.config.realtimeVoice.escalationDelayMinutes) мин",
+                            "Call if no reply after: \(state.config.realtimeVoice.escalationDelayMinutes) min",
                             value: $bindable.config.realtimeVoice.escalationDelayMinutes,
                             in: 1...120
                         )
                     }
 
-                    Toggle("Тихие часы (не звонить ночью)", isOn: $bindable.config.realtimeVoice.quietHours.enabled)
+                    Toggle("Quiet Hours (no calls at night)", isOn: $bindable.config.realtimeVoice.quietHours.enabled)
 
                     if state.config.realtimeVoice.quietHours.enabled {
                         HStack(spacing: 16) {
-                            Stepper("С \(state.config.realtimeVoice.quietHours.startHour):00", value: $bindable.config.realtimeVoice.quietHours.startHour, in: 0...23)
-                            Stepper("До \(state.config.realtimeVoice.quietHours.endHour):00", value: $bindable.config.realtimeVoice.quietHours.endHour, in: 0...23)
+                            Stepper("From \(state.config.realtimeVoice.quietHours.startHour):00", value: $bindable.config.realtimeVoice.quietHours.startHour, in: 0...23)
+                            Stepper("Until \(state.config.realtimeVoice.quietHours.endHour):00", value: $bindable.config.realtimeVoice.quietHours.endHour, in: 0...23)
                         }
-                        Toggle("Разрешать критические звонки в тихие часы", isOn: $bindable.config.realtimeVoice.quietHours.allowCriticalCalls)
+                        Toggle("Allow critical calls during quiet hours", isOn: $bindable.config.realtimeVoice.quietHours.allowCriticalCalls)
                     }
 
                     Label(
@@ -284,9 +284,9 @@ struct AIRoutingView: View {
                     .foregroundStyle(state.realtimeValidation.isReady ? .green : .secondary)
                 }
             } header: {
-                Text("Realtime-звонки (независимый провайдер)")
+                Text("Realtime Voice Calls (Independent Provider)")
             } footer: {
-                Text("Вы можете использовать OpenRouter для текстового мышления и одновременно подключить xAI Grok Realtime или OpenAI Realtime со своим ключом исключительно для живых звонков.")
+                Text("You can use OpenRouter for text reasoning while connecting xAI Grok Realtime or OpenAI Realtime with its own key exclusively for live voice calls.")
             }
         }
         .formStyle(.grouped)

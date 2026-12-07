@@ -12,10 +12,10 @@ struct LocalVoiceSTTView: View {
         Form {
             // MARK: - Model & Environment Status
             Section {
-                Toggle("Включить локальную обработку голосовых", isOn: $bindable.config.localVoiceSTTPlugin.enabled)
+                Toggle("Enable local voice processing", isOn: $bindable.config.localVoiceSTTPlugin.enabled)
                     .onChange(of: state.config.localVoiceSTTPlugin.enabled) { _, _ in state.saveConfig() }
 
-                Picker("Локальная модель STT", selection: $bindable.config.localVoiceSTTPlugin.modelPreset) {
+                Picker("Local STT Model", selection: $bindable.config.localVoiceSTTPlugin.modelPreset) {
                     ForEach(LocalSTTModelPreset.allCases) { preset in
                         Text(preset.displayName).tag(preset)
                     }
@@ -28,7 +28,7 @@ struct LocalVoiceSTTView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                TextField("Кастомный HuggingFace ID (опционально)", text: $bindable.config.localVoiceSTTPlugin.customModelID)
+                TextField("Custom HuggingFace ID (optional)", text: $bindable.config.localVoiceSTTPlugin.customModelID)
                     .textFieldStyle(.roundedBorder)
 
                 HStack(spacing: 10) {
@@ -36,7 +36,7 @@ struct LocalVoiceSTTView: View {
                     envPill("ffmpeg", ok: state.sttEnvironment.ffmpegPath != nil)
                     envPill("uv / python3", ok: state.sttEnvironment.uvPath != nil || state.sttEnvironment.pythonPath != nil)
                     envPill(state.config.localVoiceSTTPlugin.modelPreset.backendPackage, ok: state.sttEnvironment.backendInstalled)
-                    envPill("Веса локально", ok: state.sttEnvironment.modelCachedLocally)
+                    envPill("Weights cached", ok: state.sttEnvironment.modelCachedLocally)
                 }
 
                 HStack(spacing: 12) {
@@ -47,7 +47,7 @@ struct LocalVoiceSTTView: View {
                             ProgressView().controlSize(.small)
                         } else {
                             Label(
-                                state.sttEnvironment.backendInstalled ? "Обновить окружение и веса" : "Установить Parakeet v3 / MLX",
+                                state.sttEnvironment.backendInstalled ? "Update Environment & Weights" : "Install Parakeet v3 / MLX",
                                 systemImage: "arrow.down.circle"
                             )
                         }
@@ -55,7 +55,7 @@ struct LocalVoiceSTTView: View {
                     .buttonStyle(.glassProminent)
                     .disabled(state.isInstallingSTT || !state.sttEnvironment.canInstall)
 
-                    Button("Проверить среду") {
+                    Button("Check Environment") {
                         state.refreshSTTEnvironment()
                     }
                     .buttonStyle(.glass)
@@ -68,32 +68,32 @@ struct LocalVoiceSTTView: View {
                         .textSelection(.enabled)
                 }
             } header: {
-                Text("Локальное распознавание речи (100% офлайн на Mac)")
+                Text("Local Speech Recognition (100% Offline on Mac)")
             } footer: {
-                Text("Голосовые сообщения пользователя из Telegram (.ogg/.opus) расшифровываются локально на Apple Silicon через MLX без отправки аудио в облако.")
+                Text("Incoming Telegram voice messages (.ogg/.opus) are transcribed locally on Apple Silicon via MLX without sending audio to the cloud.")
             }
 
             // MARK: - Pipeline Options
-            Section("Интеграция с агентом") {
-                Toggle("Автоматически расшифровывать входящие голосовые из Telegram", isOn: $bindable.config.localVoiceSTTPlugin.autoTranscribeTelegramVoice)
-                Toggle("Сохранять расшифровки голосовых в Obsidian Vault (папка Voice/)", isOn: $bindable.config.localVoiceSTTPlugin.saveTranscriptsToMemory)
+            Section("Agent Integration") {
+                Toggle("Automatically transcribe incoming Telegram voice messages", isOn: $bindable.config.localVoiceSTTPlugin.autoTranscribeTelegramVoice)
+                Toggle("Save voice transcripts to Obsidian Vault (Voice/ folder)", isOn: $bindable.config.localVoiceSTTPlugin.saveTranscriptsToMemory)
 
-                Picker("Язык распознавания", selection: $bindable.config.localVoiceSTTPlugin.languageHint) {
-                    Text("Автоопределение").tag("auto")
-                    Text("Русский (ru)").tag("ru")
+                Picker("Recognition language", selection: $bindable.config.localVoiceSTTPlugin.languageHint) {
+                    Text("Auto-detect").tag("auto")
+                    Text("Russian (ru)").tag("ru")
                     Text("English (en)").tag("en")
                 }
 
                 if state.config.localVoiceSTTPlugin.modelPreset.isParakeet {
-                    Picker("Режим декодирования Parakeet", selection: $bindable.config.localVoiceSTTPlugin.decodingMode) {
-                        Text("Greedy (максимальная скорость)").tag("greedy")
-                        Text("Beam Search (повышенная точность)").tag("beam")
+                    Picker("Parakeet decoding mode", selection: $bindable.config.localVoiceSTTPlugin.decodingMode) {
+                        Text("Greedy (maximum speed)").tag("greedy")
+                        Text("Beam Search (higher accuracy)").tag("beam")
                     }
                 }
             }
 
             // MARK: - Live Audio Test
-            Section("Тест локальной расшифровки голосового") {
+            Section("Local Voice Transcription Test") {
                 HStack {
                     Button {
                         isImporterPresented = true
@@ -101,14 +101,14 @@ struct LocalVoiceSTTView: View {
                         if state.isTranscribingVoice {
                             ProgressView().controlSize(.small)
                         } else {
-                            Label("Выбрать аудиофайл (.ogg, .m4a, .wav, .mp3)", systemImage: "waveform")
+                            Label("Choose Audio File (.ogg, .m4a, .wav, .mp3)", systemImage: "waveform")
                         }
                     }
                     .buttonStyle(.glass)
                     .disabled(state.isTranscribingVoice || !state.sttEnvironment.isReadyToTranscribe)
 
                     if !state.sttEnvironment.isReadyToTranscribe {
-                        Text("Сначала установите окружение выше")
+                        Text("Install the environment above first")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -121,12 +121,12 @@ struct LocalVoiceSTTView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Text("Обработка: \(String(format: "%.2f", transcript.processingSeconds)) с · Аудио: \(String(format: "%.1f", transcript.durationSeconds)) с")
+                            Text("Processing: \(String(format: "%.2f", transcript.processingSeconds)) s · Audio: \(String(format: "%.1f", transcript.durationSeconds)) s")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
 
-                        Text(transcript.text.isEmpty ? "(пустая расшифровка)" : transcript.text)
+                        Text(transcript.text.isEmpty ? "(empty transcript)" : transcript.text)
                             .font(.body)
                             .textSelection(.enabled)
                     }
@@ -138,7 +138,7 @@ struct LocalVoiceSTTView: View {
 
             // MARK: - Install Logs
             if !state.sttInstallLogs.isEmpty {
-                Section("Лог установки окружения и модели") {
+                Section("Environment & Model Installation Log") {
                     ScrollView {
                         Text(state.sttInstallLogs)
                             .font(.system(.caption, design: .monospaced))

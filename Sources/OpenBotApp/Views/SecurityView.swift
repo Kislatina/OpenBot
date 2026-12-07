@@ -15,9 +15,9 @@ struct SecurityView: View {
                         .font(.title2)
                         .foregroundStyle(state.config.security.commandRiskCheckEnabled ? .green : .red)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Встроенный модуль ядра (не плагин)")
+                        Text("Built-in Core Module (Not a Plugin)")
                             .font(.headline)
-                        Text("Оценивает риск каждой терминальной команды до её запуска на вашем Mac. Его нельзя удалить как плагин, но можно временно отключить с подтверждением.")
+                        Text("Evaluates the risk of every terminal command before running it on your Mac. It cannot be removed like a plugin, but can be temporarily disabled with confirmation.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -25,7 +25,7 @@ struct SecurityView: View {
                 .padding(.vertical, 4)
 
                 Toggle(
-                    "Проверять риск каждой терминальной команды",
+                    "Check risk of every terminal command",
                     isOn: Binding(
                         get: { state.config.security.commandRiskCheckEnabled },
                         set: { newValue in
@@ -40,49 +40,49 @@ struct SecurityView: View {
                     )
                 )
 
-                Toggle("Дополнительный LLM-аудит команд (через модель оценки рисков)", isOn: $bindable.config.security.useLLMRiskEvaluator)
+                Toggle("Additional LLM command audit (via risk evaluation model)", isOn: $bindable.config.security.useLLMRiskEvaluator)
                     .disabled(!state.config.security.commandRiskCheckEnabled)
 
-                Toggle("Авто-одобрение строго безопасных read-only команд (ls, pwd, git status)", isOn: $bindable.config.security.autoApproveSafeReadOnly)
+                Toggle("Auto-approve strictly safe read-only commands (ls, pwd, git status)", isOn: $bindable.config.security.autoApproveSafeReadOnly)
                     .disabled(!state.config.security.commandRiskCheckEnabled)
                     .onChange(of: state.config.security.autoApproveSafeReadOnly) { _, _ in
                         state.evaluateTestCommandLocally()
                     }
             } header: {
-                Text("Защита локального терминала и действий на ПК")
+                Text("Local Terminal & Desktop Action Protection")
             }
 
-            Section("Что контролирует Decision-модель (\(state.config.ai.riskEvaluatorModel))") {
-                Toggle("Терминальные команды напрямую на Mac", isOn: $bindable.config.decisionModel.useForCommandRisk)
-                Toggle("Изменение и удаление файлов на Mac", isOn: $bindable.config.decisionModel.useForHostFileChanges)
-                Toggle("Управление приложениями и системой macOS", isOn: $bindable.config.decisionModel.useForHostAppControl)
-                Toggle("Логины, 2FA, пароли и оплаты (перехват управления)", isOn: $bindable.config.decisionModel.useForCredentialsAndLogins)
-                Toggle("Внешние сообщения, звонки и публикации", isOn: $bindable.config.decisionModel.useForProactiveRouting)
-                Toggle("Чувствительные действия и браузер в Linux VM", isOn: $bindable.config.decisionModel.useForVMActions)
+            Section("What the Decision Model Controls (\(state.config.ai.riskEvaluatorModel))") {
+                Toggle("Terminal commands directly on Mac", isOn: $bindable.config.decisionModel.useForCommandRisk)
+                Toggle("File modifications and deletions on Mac", isOn: $bindable.config.decisionModel.useForHostFileChanges)
+                Toggle("macOS app and system control", isOn: $bindable.config.decisionModel.useForHostAppControl)
+                Toggle("Logins, 2FA, passwords, and payments (human takeover)", isOn: $bindable.config.decisionModel.useForCredentialsAndLogins)
+                Toggle("External messages, calls, and posts", isOn: $bindable.config.decisionModel.useForProactiveRouting)
+                Toggle("Sensitive actions and browser in Linux VM", isOn: $bindable.config.decisionModel.useForVMActions)
             }
             .disabled(!state.config.security.commandRiskCheckEnabled)
 
-            Section("Интерактивный тестер Decision Guard (ПК и Linux VM)") {
-                Picker("Категория действия агента", selection: $bindable.testActionCategory) {
+            Section("Interactive Decision Guard Tester (Mac & Linux VM)") {
+                Picker("Agent action category", selection: $bindable.testActionCategory) {
                     ForEach(AgentActionCategory.allCases) { cat in
                         Text(cat.displayName).tag(cat)
                     }
                 }
 
                 HStack {
-                    TextField("Опишите действие или команду агента", text: $bindable.testCommandInput)
+                    TextField("Describe an agent action or command", text: $bindable.testCommandInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
                         .onChange(of: state.testCommandInput) { _, _ in
                             state.evaluateTestCommandLocally()
                         }
 
-                    Button("Эвристика") {
+                    Button("Heuristic") {
                         state.evaluateTestCommandLocally()
                     }
                     .buttonStyle(.glass)
 
-                    Button("Decision-аудит") {
+                    Button("Decision Audit") {
                         Task { await state.evaluateTestCommandWithLLM() }
                     }
                     .buttonStyle(.glassProminent)
@@ -90,7 +90,7 @@ struct SecurityView: View {
                 }
 
                 if state.isEvaluatingRisk {
-                    ProgressView("Decision-модель оценивает риск и вердикт...")
+                    ProgressView("Decision model is evaluating risk and verdict...")
                         .controlSize(.small)
                 } else if let result = state.latestRiskAssessment {
                     VStack(alignment: .leading, spacing: 10) {
@@ -110,7 +110,7 @@ struct SecurityView: View {
 
                             Spacer()
 
-                            Text(result.evaluatedByLLM ? "Эвристика + Decision API" : "Локальная эвристика")
+                            Text(result.evaluatedByLLM ? "Heuristic + Decision API" : "Local Heuristic")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -119,9 +119,9 @@ struct SecurityView: View {
                             .font(.callout)
 
                         if result.verdict == .handoverToHuman {
-                            Button("Перехватить управление Linux VM") {
+                            Button("Take Over Linux VM Control") {
                                 state.selectedSection = .agentVM
-                                state.takeOverVMControl(reason: "Требуется вход / 2FA по решению Decision Guard")
+                                state.takeOverVMControl(reason: "Login / 2FA required per Decision Guard")
                             }
                             .buttonStyle(.glassProminent)
                         }
@@ -133,15 +133,15 @@ struct SecurityView: View {
             }
         }
         .formStyle(.grouped)
-        .alert("Отключить проверку рисков команд?", isPresented: $showDisableConfirmAlert) {
-            Button("Отмена", role: .cancel) {}
-            Button("Отключить на свой риск", role: .destructive) {
+        .alert("Disable command risk checking?", isPresented: $showDisableConfirmAlert) {
+            Button("Cancel", role: .cancel) {}
+            Button("Disable at My Own Risk", role: .destructive) {
                 state.config.security.commandRiskCheckEnabled = false
                 state.saveConfig()
                 state.evaluateTestCommandLocally()
             }
         } message: {
-            Text("Без проверки рисков агент сможет выполнять команды в терминале без предварительной оценки угроз. Вы уверены?")
+            Text("Without risk checking, the agent will be able to execute terminal commands without prior threat evaluation. Are you sure?")
         }
     }
 

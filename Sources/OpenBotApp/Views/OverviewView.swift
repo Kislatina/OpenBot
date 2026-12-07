@@ -12,7 +12,7 @@ struct OverviewView: View {
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 16) {
                     statusCard(
-                        title: "AI Мозг",
+                        title: "AI Brain",
                         subtitle: state.config.ai.provider.displayName,
                         detail: state.config.ai.primaryModel,
                         icon: "cpu",
@@ -21,17 +21,17 @@ struct OverviewView: View {
                     )
 
                     statusCard(
-                        title: "Realtime Звонки",
+                        title: "Realtime Calls",
                         subtitle: state.config.realtimeVoice.provider.displayName,
-                        detail: state.realtimeValidation.isReady ? "Голос: \(state.config.realtimeVoice.voice)" : "Требуется настройка",
+                        detail: state.realtimeValidation.isReady ? "Voice: \(state.config.realtimeVoice.voice)" : "Setup required",
                         icon: "phone.badge.waveform",
                         isReady: state.realtimeValidation.isReady,
                         actionSection: .aiAndCalls
                     )
 
                     statusCard(
-                        title: "Вторичный Telegram",
-                        subtitle: state.telegramAgentState.isRunning ? "Агент в сети (Online)" : "Основной канал агента",
+                        title: "Secondary Telegram",
+                        subtitle: state.telegramAgentState.isRunning ? "Agent Online" : "Primary agent channel",
                         detail: state.secondaryTGState.isConnected ? state.telegramAgentState.label : state.secondaryTGState.label,
                         icon: "paperplane.fill",
                         isReady: state.secondaryTGState.isConnected && state.telegramAgentState.isRunning,
@@ -39,52 +39,52 @@ struct OverviewView: View {
                     )
 
                     statusCard(
-                        title: "Основной Telegram",
-                        subtitle: "Плагин контекста (read-only)",
-                        detail: state.config.primaryTelegramPlugin.enabled ? state.primaryTGState.label : "Плагин выключен",
+                        title: "Primary Telegram",
+                        subtitle: "Context plugin (read-only)",
+                        detail: state.config.primaryTelegramPlugin.enabled ? state.primaryTGState.label : "Plugin disabled",
                         icon: "person.crop.circle",
                         isReady: state.config.primaryTelegramPlugin.enabled && state.primaryTGState.isConnected,
                         actionSection: .telegram
                     )
 
                     statusCard(
-                        title: "Память (Obsidian)",
-                        subtitle: "Граф долгосрочной памяти",
-                        detail: "\(state.memoryGraph.notes.count) заметок · \(state.memoryGraph.edges.count) связей",
+                        title: "Memory (Obsidian)",
+                        subtitle: "Long-term memory graph",
+                        detail: "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links",
                         icon: "brain.head.profile",
                         isReady: !state.memoryGraph.notes.isEmpty,
                         actionSection: .memory
                     )
 
                     statusCard(
-                        title: "Скиллы и команды",
-                        subtitle: "Модульные инструкции SKILL.md",
-                        detail: state.skills.isEmpty ? "Каталог готов · /help в чате" : "\(state.skills.filter(\.isEnabled).count) активных из \(state.skills.count)",
+                        title: "Skills & Commands",
+                        subtitle: "Modular SKILL.md instructions",
+                        detail: state.skills.isEmpty ? "Catalog ready · /help in chat" : "\(state.skills.filter(\.isEnabled).count) active of \(state.skills.count)",
                         icon: "wand.and.stars",
                         isReady: state.config.skillsPlugin.enabled && !state.skills.filter(\.isEnabled).isEmpty,
                         actionSection: .skills
                     )
 
                     statusCard(
-                        title: "Decision-модель",
+                        title: "Decision Model",
                         subtitle: state.config.decisionModel.provider.displayName,
-                        detail: state.config.decisionModel.enabled ? state.config.decisionModel.model : "Выключена (single forward pass)",
+                        detail: state.config.decisionModel.enabled ? state.config.decisionModel.model : "Disabled (single forward pass)",
                         icon: "dial.high",
                         isReady: state.config.decisionModel.enabled && (state.hasDecisionKey || state.config.decisionModel.provider == .customDecisionAPI),
                         actionSection: .aiAndCalls
                     )
 
                     statusCard(
-                        title: "Локальные голосовые",
-                        subtitle: "Parakeet v3 / MLX офлайн",
-                        detail: state.sttEnvironment.isReadyToTranscribe ? "Готов: \(state.config.localVoiceSTTPlugin.activeModelID)" : "Требуется установка окружения",
+                        title: "Local Voice STT",
+                        subtitle: "Parakeet v3 / MLX offline",
+                        detail: state.sttEnvironment.isReadyToTranscribe ? "Ready: \(state.config.localVoiceSTTPlugin.activeModelID)" : "Environment setup required",
                         icon: "waveform.badge.mic",
                         isReady: state.sttEnvironment.isReadyToTranscribe,
                         actionSection: .localVoice
                     )
 
                     statusCard(
-                        title: "Linux VM агента",
+                        title: "Agent Linux VM",
                         subtitle: "Apple Virtualization.framework",
                         detail: state.vmState.label,
                         icon: "desktopcomputer.and.macbook",
@@ -93,9 +93,9 @@ struct OverviewView: View {
                     )
 
                     statusCard(
-                        title: "Безопасность терминала",
-                        subtitle: "Встроенный модуль ядра",
-                        detail: state.config.security.commandRiskCheckEnabled ? "Оценка рисков активна" : "Проверка отключена",
+                        title: "Terminal Security",
+                        subtitle: "Built-in core module",
+                        detail: state.config.security.commandRiskCheckEnabled ? "Risk evaluation active" : "Check disabled",
                         icon: "shield.lefthalf.filled",
                         isReady: state.config.security.commandRiskCheckEnabled,
                         actionSection: .security
@@ -118,7 +118,7 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("OpenBot")
                     .font(.title2.weight(.semibold))
-                Text("Локальный проактивный агент на macOS. Настройте подключения ниже — секреты хранятся только в системном Keychain.")
+                Text("Local proactive AI agent for macOS. Configure connections below — secrets are stored only in the macOS Keychain.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -127,12 +127,12 @@ struct OverviewView: View {
 
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
-                    Button("Проверить AI") {
+                    Button("Check AI") {
                         Task { await state.verifyAIConnection() }
                     }
                     .buttonStyle(.glass)
 
-                    Button("Настроить Telegram") {
+                    Button("Configure Telegram") {
                         state.selectedSection = .telegram
                     }
                     .buttonStyle(.glassProminent)
@@ -209,9 +209,9 @@ struct OverviewView: View {
                 .font(.title3)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Серверный компаньон 24/7 — в дорожной карте")
+                Text("24/7 Server Companion — On the Roadmap")
                     .font(.subheadline.weight(.medium))
-                Text("Конфигурация AI, Realtime-звонков, вторичного Telegram и Obsidian Vault сразу проектируются с поддержкой синхронизации на сервер. Подробности — в OPENBOT_PLAN.nn.")
+                Text("AI configuration, Realtime calls, secondary Telegram, and Obsidian Vault are designed from the start for server sync. See OPENBOT_PLAN.nn for details.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

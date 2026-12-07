@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Force-directed simulation
 
-/// Небольшая d3-подобная физика: отталкивание узлов, пружины по связям и мягкая гравитация к центру.
+/// Lightweight d3-style physics: node repulsion, link springs, and gentle center gravity.
 @MainActor
 @Observable
 final class ForceGraphSimulation {
@@ -36,7 +36,7 @@ final class ForceGraphSimulation {
             if let existing = positions[id] {
                 next[id] = existing
             } else {
-                // Спираль по золотому углу — ровный стартовый разброс без хаоса.
+                // Golden-angle spiral — even initial spread without chaos.
                 let angle = Double(index) * 2.399963
                 let radius = 36.0 * sqrt(Double(index) + 1)
                 next[id] = CGPoint(x: cos(angle) * radius, y: sin(angle) * radius)
@@ -51,7 +51,7 @@ final class ForceGraphSimulation {
         ticksSinceReset = 0
         alpha = 1
 
-        // При первом показе прогреваем раскладку заранее, чтобы граф не «взрывался» на глазах.
+        // Warm up the layout on first display so the graph doesn't explode in view.
         if isFirstLayout && ids.count <= 400 {
             for _ in 0..<140 { tick() }
         }
@@ -89,7 +89,7 @@ final class ForceGraphSimulation {
         var index: [String: Int] = [:]
         for (i, id) in nodeIDs.enumerated() { index[id] = i }
 
-        // Пружины по связям.
+        // Link springs.
         for (source, target) in links {
             guard let s = index[source], let t = index[target] else { continue }
             var dx = (xs[t] + vxs[t]) - (xs[s] + vxs[s])
@@ -105,7 +105,7 @@ final class ForceGraphSimulation {
             vys[s] += dy * 0.5
         }
 
-        // Отталкивание всех узлов друг от друга.
+        // Pairwise node repulsion.
         if count > 1 {
             for i in 0..<(count - 1) {
                 for j in (i + 1)..<count {
@@ -125,7 +125,7 @@ final class ForceGraphSimulation {
             }
         }
 
-        // Гравитация к центру + интегрирование.
+        // Center gravity + integration.
         for i in 0..<count {
             vxs[i] += -xs[i] * gravity * alpha
             vys[i] += -ys[i] * gravity * alpha
@@ -177,13 +177,13 @@ struct KnowledgeGraphCanvasView: View {
     }
 
     private static let palette: [Color] = [
-        Color(red: 0.46, green: 0.58, blue: 1.00), // индиго
-        Color(red: 0.72, green: 0.48, blue: 1.00), // фиолетовый
-        Color(red: 0.24, green: 0.84, blue: 0.78), // бирюзовый
-        Color(red: 1.00, green: 0.45, blue: 0.62), // розовый
-        Color(red: 1.00, green: 0.73, blue: 0.32), // янтарный
-        Color(red: 0.46, green: 0.86, blue: 0.50), // зелёный
-        Color(red: 0.38, green: 0.78, blue: 1.00), // голубой
+        Color(red: 0.46, green: 0.58, blue: 1.00), // indigo
+        Color(red: 0.72, green: 0.48, blue: 1.00), // purple
+        Color(red: 0.24, green: 0.84, blue: 0.78), // teal
+        Color(red: 1.00, green: 0.45, blue: 0.62), // pink
+        Color(red: 1.00, green: 0.73, blue: 0.32), // amber
+        Color(red: 0.46, green: 0.86, blue: 0.50), // green
+        Color(red: 0.38, green: 0.78, blue: 1.00), // sky blue
     ]
 
     // MARK: Derived data
@@ -331,7 +331,7 @@ struct KnowledgeGraphCanvasView: View {
         let base = isDark ? Color(red: 0.067, green: 0.071, blue: 0.086) : Color(red: 0.965, green: 0.967, blue: 0.976)
         ctx.fill(Path(rect), with: .color(base))
 
-        // Мягкое свечение в центре.
+        // Soft center glow.
         let center = CGPoint(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
         let glow = isDark ? Color(red: 0.36, green: 0.42, blue: 1.0).opacity(0.10) : Color(red: 0.36, green: 0.42, blue: 1.0).opacity(0.06)
         ctx.fill(Path(rect), with: .radialGradient(
@@ -339,7 +339,7 @@ struct KnowledgeGraphCanvasView: View {
             center: center, startRadius: 0, endRadius: max(size.width, size.height) * 0.6
         ))
 
-        // Точечная сетка, движется вместе с полотном.
+        // Dot grid that pans with the canvas.
         let spacing = 28 * scale
         guard spacing >= 10 else { return }
         let originX = (size.width / 2 + offset.width).truncatingRemainder(dividingBy: spacing)
@@ -403,7 +403,7 @@ struct KnowledgeGraphCanvasView: View {
             }
             ctx.stroke(path, with: shading, style: StrokeStyle(lineWidth: isActive ? 1.8 : 1.1, lineCap: .round))
 
-            // Стрелка направления связи.
+            // Link direction arrowhead.
             let r2 = baseRadius(for: edge.targetID, in: d) * scale
             let dirX = p2.x - c.x, dirY = p2.y - c.y
             let len = max(hypot(dirX, dirY), 0.001)
@@ -417,7 +417,7 @@ struct KnowledgeGraphCanvasView: View {
             head.closeSubpath()
             ctx.fill(head, with: .color(c1.opacity(opacity)))
 
-            // Бегущий импульс по активным связям.
+            // Traveling pulse along active edges.
             if isActive {
                 let phase = Double(abs(edge.id.hashValue % 1000)) / 1000
                 let t = CGFloat((time * 0.55 + phase).truncatingRemainder(dividingBy: 1))
@@ -438,7 +438,7 @@ struct KnowledgeGraphCanvasView: View {
         _ ctx: inout GraphicsContext, size: CGSize, d: Derived,
         positions: [String: CGPoint], focusID: String?, focusSet: Set<String>?, time: TimeInterval
     ) {
-        // Сфокусированные узлы рисуем поверх остальных.
+        // Draw focused nodes on top of others.
         let ordered = graph.notes.map(\.id).sorted { a, b in
             let fa = focusSet?.contains(a) ?? false
             let fb = focusSet?.contains(b) ?? false
@@ -458,7 +458,7 @@ struct KnowledgeGraphCanvasView: View {
             var layerCtx = ctx
             layerCtx.opacity = nodeOpacity
 
-            // Ореол.
+            // Halo.
             let haloScale: CGFloat = (isSelected || isHovered) ? 2.1 : 1.55
             let haloOpacity: Double = (isSelected || isHovered) ? 0.75 : (isDark ? 0.32 : 0.22)
             layerCtx.drawLayer { layer in
@@ -468,7 +468,7 @@ struct KnowledgeGraphCanvasView: View {
                            with: .color(c.opacity(haloOpacity)))
             }
 
-            // Пульсирующее кольцо у выбранного узла.
+            // Pulsing ring around the selected node.
             if isSelected {
                 let wave = CGFloat((time * 0.8).truncatingRemainder(dividingBy: 1))
                 let wr = r + 4 + wave * r * 1.4
@@ -476,7 +476,7 @@ struct KnowledgeGraphCanvasView: View {
                                 with: .color(c.opacity(0.55 * (1 - Double(wave)))), lineWidth: 1.5)
             }
 
-            // Сам узел — объёмный градиент.
+            // Node body — 3D radial gradient.
             let body = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
             layerCtx.fill(body, with: .radialGradient(
                 Gradient(colors: [c.mix(with: .white, by: 0.55), c, c.mix(with: .black, by: 0.25)]),
@@ -626,7 +626,7 @@ struct KnowledgeGraphCanvasView: View {
 
     private func legend(_ d: Derived) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Папки")
+            Text("Folders")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
@@ -655,18 +655,18 @@ struct KnowledgeGraphCanvasView: View {
 
     private var controls: some View {
         HStack(spacing: 2) {
-            controlButton("minus", help: "Отдалить") { zoom(by: 1 / 1.25) }
+            controlButton("minus", help: "Zoom Out") { zoom(by: 1 / 1.25) }
             Text("\(Int((scale * 100).rounded()))%")
                 .font(.caption.monospacedDigit().weight(.medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 44)
-            controlButton("plus", help: "Приблизить") { zoom(by: 1.25) }
+            controlButton("plus", help: "Zoom In") { zoom(by: 1.25) }
             Divider().frame(height: 16).padding(.horizontal, 4)
-            controlButton("scope", help: "Вписать граф в окно") {
+            controlButton("scope", help: "Fit Graph to Window") {
                 userAdjustedViewport = false
                 fitToView(animated: true)
             }
-            controlButton("wand.and.rays", help: "Перестроить раскладку") {
+            controlButton("wand.and.rays", help: "Rebuild Layout") {
                 userAdjustedViewport = false
                 sim.scramble()
             }
@@ -742,8 +742,8 @@ struct KnowledgeGraphCanvasView: View {
                 }
 
                 HStack {
-                    Label("\(outgoing) связей", systemImage: "point.3.connected.trianglepath.dotted")
-                    Label("\(d.incoming[id] ?? 0) входящих", systemImage: "arrow.down.left")
+                    Label("\(outgoing) links", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label("\(d.incoming[id] ?? 0) incoming", systemImage: "arrow.down.left")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -751,7 +751,7 @@ struct KnowledgeGraphCanvasView: View {
                 Button {
                     onOpenNote(id)
                 } label: {
-                    Label("Открыть заметку", systemImage: "doc.text")
+                    Label("Open Note", systemImage: "doc.text")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glassProminent)
@@ -763,9 +763,9 @@ struct KnowledgeGraphCanvasView: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
         } else {
             HStack(spacing: 14) {
-                Label("Клик — выбрать", systemImage: "cursorarrow.click")
-                Label("Перетаскивание — двигать", systemImage: "hand.draw")
-                Label("Щипок — масштаб", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label("Click to select", systemImage: "cursorarrow.click")
+                Label("Drag to move", systemImage: "hand.draw")
+                Label("Pinch to zoom", systemImage: "arrow.up.left.and.arrow.down.right")
             }
             .font(.caption)
             .foregroundStyle(.secondary)

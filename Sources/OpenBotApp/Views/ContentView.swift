@@ -9,11 +9,11 @@ struct ContentView: View {
 
         NavigationSplitView {
             List(selection: $bindableState.selectedSection) {
-                Section("Основное") {
+                Section("General") {
                     sidebarRow(.overview)
                 }
 
-                Section("Подключения") {
+                Section("Connections") {
                     sidebarRow(.aiAndCalls, badge: state.hasAIKey ? "OK" : nil)
                     sidebarRow(.telegram, badge: state.secondaryTGState.isConnected ? "ON" : nil)
                     sidebarRow(.localVoice, badge: state.sttEnvironment.isReadyToTranscribe ? "MLX" : nil)
@@ -21,7 +21,7 @@ struct ContentView: View {
                     sidebarRow(.skills, badge: state.skills.isEmpty ? nil : "\(state.skills.filter(\.isEnabled).count)")
                 }
 
-                Section("Система") {
+                Section("System") {
                     sidebarRow(.agentVM, badge: state.vmState.isRunning ? "RUN" : (state.vmReadiness.storagePrepared ? "VM" : nil))
                     sidebarRow(.security, badge: state.config.security.commandRiskCheckEnabled ? "ON" : "OFF")
                     sidebarRow(.plugins)
@@ -45,7 +45,7 @@ struct ContentView: View {
                         Button {
                             state.saveConfig()
                         } label: {
-                            Label("Сохранить", systemImage: "checkmark.circle")
+                            Label("Save", systemImage: "checkmark.circle")
                         }
                         .buttonStyle(.glass)
                     }

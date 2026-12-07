@@ -8,9 +8,9 @@ struct PluginsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Модульная система плагинов")
+                    Text("Modular Plugin System")
                         .font(.title3.weight(.semibold))
-                    Text("Каждый плагин помечен статусом совместимости с будущей серверной частью (24/7), чтобы функции можно было зеркалировать без переписывания ядра.")
+                    Text("Each plugin is tagged with its compatibility status for a future 24/7 server backend, so features can be mirrored without rewriting the core.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -39,7 +39,7 @@ struct PluginsView: View {
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
 
-                            Label("Сервер 24/7: \(plugin.serverMirror.rawValue)", systemImage: "cloud")
+                            Label("24/7 Server: \(plugin.serverMirror.rawValue)", systemImage: "cloud")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

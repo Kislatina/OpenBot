@@ -8,9 +8,9 @@ struct MemoryVaultView: View {
     @State private var searchText: String = ""
     @State private var showNewNoteSheet: Bool = false
     @State private var newNoteTitle: String = ""
-    @State private var newNoteFolder: String = "Проекты"
+    @State private var newNoteFolder: String = "Projects"
     @State private var newNoteTags: String = "openbot"
-    @State private var newNoteLinks: String = "Индекс памяти"
+    @State private var newNoteLinks: String = "Memory Index"
     @State private var newNoteBody: String = ""
     @State private var showGraphMode: Bool = false
 
@@ -37,11 +37,11 @@ struct MemoryVaultView: View {
 
             if state.memoryGraph.notes.isEmpty {
                 ContentUnavailableView {
-                    Label("Хранилище памяти не инициализировано", systemImage: "brain.head.profile")
+                    Label("Memory Vault Not Initialized", systemImage: "brain.head.profile")
                 } description: {
-                    Text("Создайте локальный Obsidian Vault — агент будет хранить знания в Markdown-файлах со связями [[wikilinks]] и тегами.")
+                    Text("Create a local Obsidian Vault — the agent will store knowledge in Markdown files with [[wikilinks]] and tags.")
                 } actions: {
-                    Button("Инициализировать Obsidian Vault") {
+                    Button("Initialize Obsidian Vault") {
                         state.initializeMemoryVault()
                     }
                     .buttonStyle(.glassProminent)
@@ -74,12 +74,12 @@ struct MemoryVaultView: View {
         @Bindable var bindable = state
 
         return HStack(spacing: 12) {
-            Toggle("Плагин памяти", isOn: $bindable.config.memoryVaultPlugin.enabled)
+            Toggle("Memory Plugin", isOn: $bindable.config.memoryVaultPlugin.enabled)
                 .toggleStyle(.switch)
                 .labelsHidden()
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Obsidian Vault · \(state.memoryGraph.notes.count) заметок · \(state.memoryGraph.edges.count) связей")
+                Text("Obsidian Vault · \(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links")
                     .font(.subheadline.weight(.medium))
                 Text(state.config.memoryVaultPlugin.vaultPath)
                     .font(.caption)
@@ -90,9 +90,9 @@ struct MemoryVaultView: View {
 
             Spacer()
 
-            Picker("Режим", selection: $showGraphMode) {
-                Label("Заметки", systemImage: "doc.text").tag(false)
-                Label("Граф связей", systemImage: "point.3.connected.trianglepath.dotted").tag(true)
+            Picker("Mode", selection: $showGraphMode) {
+                Label("Notes", systemImage: "doc.text").tag(false)
+                Label("Knowledge Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(true)
             }
             .pickerStyle(.segmented)
             .frame(width: 210)
@@ -102,14 +102,14 @@ struct MemoryVaultView: View {
                     Button {
                         showNewNoteSheet = true
                     } label: {
-                        Label("Новая", systemImage: "plus")
+                        Label("New", systemImage: "plus")
                     }
                     .buttonStyle(.glass)
 
                     Button {
                         state.initializeMemoryVault()
                     } label: {
-                        Label("Обновить", systemImage: "arrow.clockwise")
+                        Label("Refresh", systemImage: "arrow.clockwise")
                     }
                     .buttonStyle(.glass)
 
@@ -131,7 +131,7 @@ struct MemoryVaultView: View {
         @Bindable var bindable = state
 
         return VStack(spacing: 0) {
-            TextField("Поиск по заметкам и #тегам", text: $searchText)
+            TextField("Search notes and #tags", text: $searchText)
                 .textFieldStyle(.roundedBorder)
                 .padding(10)
 
@@ -199,11 +199,11 @@ struct MemoryVaultView: View {
 
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Исходящие связи (\(note.outgoingLinks.count))")
+                            Text("Outgoing Links (\(note.outgoingLinks.count))")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             if note.outgoingLinks.isEmpty {
-                                Text("Нет исходящих [[ссылок]]").font(.caption).foregroundStyle(.tertiary)
+                                Text("No outgoing [[links]]").font(.caption).foregroundStyle(.tertiary)
                             } else {
                                 ForEach(note.outgoingLinks, id: \.self) { target in
                                     Button("[[\(target)]]") {
@@ -217,11 +217,11 @@ struct MemoryVaultView: View {
 
                         let incoming = state.memoryGraph.backlinks(for: note.id)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Обратные связи / Backlinks (\(incoming.count))")
+                            Text("Backlinks (\(incoming.count))")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             if incoming.isEmpty {
-                                Text("Пока никто не ссылается").font(.caption).foregroundStyle(.tertiary)
+                                Text("No backlinks yet").font(.caption).foregroundStyle(.tertiary)
                             } else {
                                 ForEach(incoming, id: \.self) { source in
                                     Button("← \(source)") {
@@ -239,22 +239,22 @@ struct MemoryVaultView: View {
                 .padding(24)
             }
         } else {
-            ContentUnavailableView("Выберите заметку", systemImage: "doc.text")
+            ContentUnavailableView("Select a Note", systemImage: "doc.text")
         }
     }
 
     private var newNoteModal: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Новая заметка в Obsidian Vault")
+            Text("New Note in Obsidian Vault")
                 .font(.headline)
 
-            TextField("Название заметки", text: $newNoteTitle)
+            TextField("Note title", text: $newNoteTitle)
                 .textFieldStyle(.roundedBorder)
-            TextField("Папка (например: Люди, Проекты, События)", text: $newNoteFolder)
+            TextField("Folder (e.g., People, Projects, Events)", text: $newNoteFolder)
                 .textFieldStyle(.roundedBorder)
-            TextField("Теги через запятую", text: $newNoteTags)
+            TextField("Comma-separated tags", text: $newNoteTags)
                 .textFieldStyle(.roundedBorder)
-            TextField("Связать с заметками через запятую ([[wikilinks]])", text: $newNoteLinks)
+            TextField("Link to notes, comma-separated ([[wikilinks]])", text: $newNoteLinks)
                 .textFieldStyle(.roundedBorder)
 
             TextEditor(text: $newNoteBody)
@@ -264,10 +264,10 @@ struct MemoryVaultView: View {
 
             HStack {
                 Spacer()
-                Button("Отмена") {
+                Button("Cancel") {
                     showNewNoteSheet = false
                 }
-                Button("Создать") {
+                Button("Create") {
                     let tags = newNoteTags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                     let links = newNoteLinks.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                     state.createMemoryNote(title: newNoteTitle, folder: newNoteFolder, body: newNoteBody, tags: tags, links: links)

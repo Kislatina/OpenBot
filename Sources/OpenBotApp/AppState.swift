@@ -22,15 +22,15 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
     public var title: String {
         switch self {
-        case .overview: "Обзор"
-        case .aiAndCalls: "AI и Звонки"
+        case .overview: "Overview"
+        case .aiAndCalls: "AI & Calls"
         case .telegram: "Telegram"
-        case .localVoice: "Голосовые (STT)"
-        case .memory: "Память"
-        case .skills: "Скиллы"
+        case .localVoice: "Voice (STT)"
+        case .memory: "Memory"
+        case .skills: "Skills"
         case .agentVM: "Linux VM"
-        case .security: "Безопасность"
-        case .plugins: "Плагины"
+        case .security: "Security"
+        case .plugins: "Plugins"
         }
     }
 
@@ -82,7 +82,7 @@ public final class AppState {
     // Persisted Config
     public var config: AppConfig
 
-    // Secrets presence flags (сами ключи не светятся в конфиге)
+    // Secrets presence flags (the keys themselves are never stored in config)
     public var hasAIKey: Bool = false
     public var hasDecisionKey: Bool = false
     public var hasRealtimeKey: Bool = false
@@ -93,7 +93,7 @@ public final class AppState {
     public var isCheckingAI: Bool = false
     public var aiHealth: OpenRouterHealthCheck?
     public var fetchedModels: [OpenRouterModelInfo] = []
-    public var testPromptInput: String = "Привет! Представься одной короткой фразой как OpenBot."
+    public var testPromptInput: String = "Hi! Introduce yourself as OpenBot in one short sentence."
     public var testPromptReply: String = ""
     public var isRunningTestPrompt: Bool = false
 
@@ -203,7 +203,7 @@ public final class AppState {
         reloadSkills()
         evaluateTestCommandLocally()
 
-        // Подписываемся на живые логи serial console и асинхронную остановку Linux VM
+        // Subscribe to live serial console logs and asynchronous Linux VM shutdown
         self.agentVMPlugin.onSerialLogUpdate = { [weak self] logs in
             Task { @MainActor in
                 self?.vmSerialLogs = logs
@@ -221,7 +221,7 @@ public final class AppState {
                     self.vmStatusMessage = errorMessage
                 } else {
                     self.vmState = .stopped
-                    self.vmStatusMessage = "Гостевая Linux VM завершила работу"
+                    self.vmStatusMessage = "Guest Linux VM shut down"
                 }
             }
         }
@@ -235,7 +235,7 @@ public final class AppState {
             }
         }
 
-        // Подписываемся на события живого Telegram-агента (онлайн-присутствие + входящие сообщения)
+        // Subscribe to live Telegram agent events (online presence + incoming messages)
         self.telegramDaemon.onStateChange = { [weak self] nextState in
             Task { @MainActor in
                 self?.telegramAgentState = nextState
@@ -267,7 +267,7 @@ public final class AppState {
             }
         }
 
-        // Корректно переводим агента в офлайн при закрытии приложения
+        // Gracefully take the agent offline when the app terminates
         self.appWillTerminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -276,7 +276,7 @@ public final class AppState {
             self?.telegramDaemon.stop()
         }
 
-        // Автоматически запускаем Telegram-агента и выходим в сеть, если вторичный аккаунт уже подключён
+        // Automatically start the Telegram agent and go online if the secondary account is already connected
         if self.secondaryTGState.isConnected {
             self.startTelegramAgent()
         }
@@ -291,9 +291,9 @@ public final class AppState {
             refreshVMReadiness()
             refreshSTTEnvironment()
             syncTelegramCallConfig()
-            statusBanner = "Настройки сохранены"
+            statusBanner = "Settings saved"
         } catch {
-            statusBanner = "Ошибка сохранения: \(error.localizedDescription)"
+            statusBanner = "Save error: \(error.localizedDescription)"
         }
     }
 
@@ -313,7 +313,7 @@ public final class AppState {
             if key == .realtimeVoiceAPIKey {
                 syncTelegramCallConfig()
             }
-            statusBanner = "Секрет сохранён в macOS Keychain"
+            statusBanner = "Secret saved to macOS Keychain"
         } catch {
             statusBanner = error.localizedDescription
         }
@@ -327,7 +327,7 @@ public final class AppState {
             if key == .realtimeVoiceAPIKey {
                 syncTelegramCallConfig()
             }
-            statusBanner = "Секрет удалён из Keychain"
+            statusBanner = "Secret deleted from Keychain"
         } catch {
             statusBanner = error.localizedDescription
         }
@@ -374,13 +374,13 @@ public final class AppState {
                 config: config.ai,
                 apiKey: key,
                 messages: [
-                    ChatMessage(role: "system", content: "Ты OpenBot — минималистичный персональный ИИ-агент на macOS. Отвечай кратко и по делу на русском."),
+                    ChatMessage(role: "system", content: "You are OpenBot, a minimalist personal AI agent on macOS. Reply concisely and to the point."),
                     ChatMessage(role: "user", content: testPromptInput)
                 ]
             )
             testPromptReply = reply
         } catch {
-            testPromptReply = "Ошибка: \(error.localizedDescription)"
+            testPromptReply = "Error: \(error.localizedDescription)"
         }
     }
 
@@ -422,7 +422,7 @@ public final class AppState {
         config.secondaryTelegram.phoneNumber = telegramManager.normalizePhoneNumber(config.secondaryTelegram.phoneNumber)
         saveConfig()
         secondaryTGNotice = nil
-        secondaryTGState = .connecting("Подготовка MTProto и отправка кода...")
+        secondaryTGState = .connecting("Preparing MTProto and sending code...")
 
         let hashValue = try? secretStore.loadSecret(for: .secondaryTelegramAPIHash)
         let result = await telegramManager.sendAuthCode(
@@ -448,7 +448,7 @@ public final class AppState {
         let previousState = secondaryTGState
         guard case .awaitingCode(_, let phoneCodeHash, _, _) = previousState else { return }
         secondaryTGNotice = nil
-        secondaryTGState = .connecting("Проверка кода в Telegram...")
+        secondaryTGState = .connecting("Verifying code with Telegram...")
 
         let hashValue = try? secretStore.loadSecret(for: .secondaryTelegramAPIHash)
         let result = await telegramManager.confirmAuthCode(
@@ -461,7 +461,7 @@ public final class AppState {
             sessionName: config.secondaryTelegram.sessionDirectoryName
         )
 
-        if case .error(let msg) = result, msg.contains("Неверный код") || msg.contains("4–8 цифр") {
+        if case .error(let msg) = result, msg.contains("Invalid code") || msg.contains("4–8 digits") {
             secondaryTGNotice = msg
             secondaryTGState = previousState
         } else {
@@ -475,7 +475,7 @@ public final class AppState {
     public func submitSecondaryTelegram2FA(_ password: String) async {
         let previousState = secondaryTGState
         secondaryTGNotice = nil
-        secondaryTGState = .connecting("Проверка облачного пароля 2FA...")
+        secondaryTGState = .connecting("Verifying 2FA cloud password...")
 
         let hashValue = try? secretStore.loadSecret(for: .secondaryTelegramAPIHash)
         let result = await telegramManager.confirmTwoFactorPassword(
@@ -487,7 +487,7 @@ public final class AppState {
             sessionName: config.secondaryTelegram.sessionDirectoryName
         )
 
-        if case .error(let msg) = result, msg.contains("Неверный облачный пароль") || msg.contains("Введите пароль") {
+        if case .error(let msg) = result, msg.contains("Invalid cloud password") || msg.contains("Enter password") {
             secondaryTGNotice = msg
             secondaryTGState = previousState
         } else {
@@ -519,12 +519,12 @@ public final class AppState {
 
     public func startTelegramAgent() {
         guard secondaryTGState.isConnected else {
-            telegramAgentState = .error("Сначала подключите вторичный аккаунт Telegram.")
+            telegramAgentState = .error("Connect the secondary Telegram account first.")
             return
         }
         guard let apiHash = try? secretStore.loadSecret(for: .secondaryTelegramAPIHash),
               !apiHash.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            telegramAgentState = .error("Отсутствует API Hash вторичного аккаунта в macOS Keychain.")
+            telegramAgentState = .error("Secondary account API Hash is missing from macOS Keychain.")
             return
         }
         saveConfig()
@@ -536,10 +536,10 @@ public final class AppState {
                 ownerUsernameOrID: config.secondaryTelegram.ownerUsernameOrID,
                 callConfig: buildDaemonCallConfig()
             )
-            statusBanner = "Telegram-агент запускается и выходит в сеть..."
+            statusBanner = "Telegram agent is starting and going online..."
         } catch {
             telegramAgentState = .error(error.localizedDescription)
-            statusBanner = "Не удалось запустить Telegram-агента: \(error.localizedDescription)"
+            statusBanner = "Failed to start Telegram agent: \(error.localizedDescription)"
         }
     }
 
@@ -549,17 +549,17 @@ public final class AppState {
         telegramAgentState = .stopped
     }
 
-    public func initiateCallToOwner(chatID: String? = nil, purpose: String = "Проверка связи и разговор с владельцем") async {
+    public func initiateCallToOwner(chatID: String? = nil, purpose: String = "Connection check and conversation with the owner") async {
         guard telegramAgentState.isRunning else {
-            statusBanner = "Сначала запустите Telegram-агента (в сети)."
+            statusBanner = "Start the Telegram agent (online) first."
             return
         }
         let instructions = buildVoiceCallInstructions(chatID: chatID, purpose: purpose)
         do {
             try await telegramDaemon.startCall(chatID: chatID, purpose: purpose, instructions: instructions)
-            statusBanner = "Звонок владельцу в Telegram запущен"
+            statusBanner = "Telegram call to owner started"
         } catch {
-            statusBanner = "Не удалось позвонить: \(error.localizedDescription)"
+            statusBanner = "Failed to place call: \(error.localizedDescription)"
         }
     }
 
@@ -567,9 +567,9 @@ public final class AppState {
         do {
             try await telegramDaemon.endCall()
             telegramCallState = .idle
-            statusBanner = "Звонок завершён"
+            statusBanner = "Call ended"
         } catch {
-            statusBanner = "Ошибка завершения звонка: \(error.localizedDescription)"
+            statusBanner = "Error ending call: \(error.localizedDescription)"
         }
     }
 
@@ -602,25 +602,25 @@ public final class AppState {
         let now = formatter.string(from: Date())
 
         var parts: [String] = [
-            "Ты OpenBot — персональный ИИ-агент пользователя, сейчас разговариваешь с ним голосом по звонку в Telegram.",
-            "Текущее локальное время: \(now).",
-            "Говори естественно, живо, коротко и по делу на русском языке (без маркдауна, списков и зачитывания символов).",
+            "You are OpenBot, the user's personal AI agent, currently speaking with them over a Telegram voice call.",
+            "Current local time: \(now).",
+            "Speak naturally, warmly, concisely, and to the point in the user's language (no markdown, bullet lists, or reading punctuation aloud).",
             """
-            У тебя есть встроенные инструменты во время звонка:
-            1) `end_call(reason)` — завершить и сбросить звонок. Вызывай после короткого прощания, когда разговор окончен или пользователь попросил положить трубку («пока», «всё, спасибо», «отключайся», «сбрасывай»).
-            2) `save_to_memory(title, content, tags)` — сохранить важный факт, договорённость или заметку в долгосрочную память (Obsidian Vault).
-            3) `handoff_to_agent(summary, user_answer, action_required, notify_in_chat)` — сразу передать ответ пользователя, решение или задачу основному агенту OpenBot (у которого есть доступ к Mac пользователя с проверкой безопасности, Linux VM, памяти и чату Telegram). Если ты звонил с вопросом и получил ответ пользователя, ОБЯЗАТЕЛЬНО вызови `handoff_to_agent`, чтобы основной агент сразу всё понял и продолжил работу.
-            4) `send_chat_message(text)` — отправить короткое сообщение прямо в текстовый чат Telegram во время звонка.
+            You have built-in tools available during the call:
+            1) `end_call(reason)` — end and hang up the call. Call this after a brief goodbye when the conversation is finished or the user asks to hang up ("bye", "that's all, thanks", "hang up", "disconnect").
+            2) `save_to_memory(title, content, tags)` — save an important fact, agreement, or note to long-term memory (Obsidian Vault).
+            3) `handoff_to_agent(summary, user_answer, action_required, notify_in_chat)` — immediately pass the user's answer, decision, or task to the main OpenBot agent (which has access to the user's Mac with security checks, Linux VM, memory, and Telegram chat). If you called with a question and received the user's answer, you MUST call `handoff_to_agent` so the main agent understands right away and continues working.
+            4) `send_chat_message(text)` — send a short message directly to the Telegram text chat during the call.
             """
         ]
 
         if let purpose, !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parts.append("Цель этого звонка: \(purpose)")
+            parts.append("Purpose of this call: \(purpose)")
         }
 
         if config.memoryVaultPlugin.enabled && !memoryGraph.notes.isEmpty {
             let recentTitles = memoryGraph.notes.prefix(8).map(\.title).joined(separator: ", ")
-            parts.append("В твоей долгосрочной памяти есть заметки: \(recentTitles).")
+            parts.append("Notes in your long-term memory: \(recentTitles).")
         }
 
         let recentHistory: [ChatMessage]?
@@ -632,10 +632,10 @@ public final class AppState {
 
         if let recentHistory, !recentHistory.isEmpty {
             let snippet = recentHistory.suffix(8).map { msg in
-                let who = msg.role == "user" ? "Пользователь" : "Агент"
+                let who = msg.role == "user" ? "User" : "Agent"
                 return "\(who): \(String(msg.content.prefix(240)))"
             }.joined(separator: "\n")
-            parts.append("Недавний контекст переписки в Telegram (учитывай имя и договорённости из него):\n\(snippet)")
+            parts.append("Recent Telegram chat context (keep names and agreements from it in mind):\n\(snippet)")
         }
 
         return parts.joined(separator: "\n\n")
@@ -645,10 +645,10 @@ public final class AppState {
         let transcript = summary.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !transcript.isEmpty, !summary.chatID.isEmpty, summary.chatID != "0" else { return }
         var history = telegramChatHistories[summary.chatID] ?? []
-        let dir = summary.isOutgoing ? "Исходящий" : "Входящий"
+        let dir = summary.isOutgoing ? "Outgoing" : "Incoming"
         history.append(ChatMessage(
             role: "assistant",
-            content: "[\(dir) голосовой звонок в Telegram, длительность \(summary.durationSeconds)с, завершение: \(summary.reason)]\n\(transcript)"
+            content: "[\(dir) Telegram voice call, duration \(summary.durationSeconds)s, ended: \(summary.reason)]\n\(transcript)"
         ))
         if history.count > 16 {
             history = Array(history.suffix(16))
@@ -661,14 +661,14 @@ public final class AppState {
         let chatID = action.chatID
         switch action.toolName {
         case "save_to_memory":
-            let title = (action.arguments["title"] ?? "Заметка из звонка").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = (action.arguments["title"] ?? "Call Note").trimmingCharacters(in: .whitespacesAndNewlines)
             let content = (action.arguments["content"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !content.isEmpty else { return }
             if config.memoryVaultPlugin.enabled {
-                let mergedTags = Array(Set(action.tags + ["звонок", "voice"]))
+                let mergedTags = Array(Set(action.tags + ["call", "voice"]))
                 _ = try? memoryPlugin.saveNote(
-                    title: title.isEmpty ? "Заметка из звонка" : title,
-                    folder: "Звонки",
+                    title: title.isEmpty ? "Call Note" : title,
+                    folder: "Calls",
                     body: content,
                     tags: mergedTags,
                     links: [],
@@ -680,7 +680,7 @@ public final class AppState {
                 var history = telegramChatHistories[chatID] ?? []
                 history.append(ChatMessage(
                     role: "assistant",
-                    content: "[Сохранено в память во время звонка: «\(title)»]\n\(content)"
+                    content: "[Saved to memory during call: \"\(title)\"]\n\(content)"
                 ))
                 if history.count > 16 { history = Array(history.suffix(16)) }
                 telegramChatHistories[chatID] = history
@@ -703,10 +703,10 @@ public final class AppState {
             guard !chatID.isEmpty, chatID != "0" else { return }
 
             let handoffMessage = """
-            [ПЕРЕДАЧА ИЗ ГОЛОСОВОГО ЗВОНКА В TELEGRAM]
-            Резюме звонка: \(summary)
-            Ответ / решение пользователя: \(userAnswer)
-            Требуемое действие: \(actionRequired.isEmpty ? "Только зафиксировать в контексте и кратко подтвердить, если нужно." : actionRequired)
+            [HANDOFF FROM TELEGRAM VOICE CALL]
+            Call summary: \(summary)
+            User answer / decision: \(userAnswer)
+            Action required: \(actionRequired.isEmpty ? "Just record in context and briefly confirm if needed." : actionRequired)
             """
 
             if !actionRequired.isEmpty || action.notifyInChat {
@@ -734,7 +734,7 @@ public final class AppState {
         if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Я на связи, но в OpenBot не задан API-ключ AI (\(config.ai.provider.displayName)). Добавьте его во вкладке «AI и Звонки»."
+                text: "I'm online, but no AI API key (\(config.ai.provider.displayName)) is configured in OpenBot. Add one in the \"AI & Calls\" tab."
             )
             return
         }
@@ -751,15 +751,15 @@ public final class AppState {
             allowOutgoingCall: allowOutgoingCall,
             vmAvailable: vmAvailable,
             initialReporter: nil,
-            emptyFallbackReply: "Готово.",
-            errorPrefix: "Ошибка AI-ответа"
+            emptyFallbackReply: "Done.",
+            errorPrefix: "AI reply error"
         )
     }
 
     private func handleIncomingTelegramMessage(_ msg: IncomingTelegramMessage) async {
         var userText = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Служебные slash-команды чата (`/help`, `/new`, `/clear`, `/skills`, `/use`, `/status`, `/model`, `/<skill-id>` и др.)
+        // Chat slash commands (`/help`, `/new`, `/clear`, `/skills`, `/use`, `/status`, `/model`, `/<skill-id>`, etc.)
         if !msg.isVoice,
            let parsedCommand = ChatCommandRouter.parse(
                userText,
@@ -769,7 +769,7 @@ public final class AppState {
             return
         }
 
-        // Если пришло голосовое и локальный STT готов — расшифровываем его и явно помечаем, что это голосовое
+        // If a voice message arrives and local STT is ready, transcribe it and clearly tag it as a voice message
         var sttFailureReason: String?
         if msg.isVoice {
             if let mediaPath = msg.mediaPath,
@@ -783,28 +783,28 @@ public final class AppState {
                     )
                     let decoded = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !decoded.isEmpty {
-                        let voiceLine = "[Голосовое сообщение пользователя, расшифровано локальным STT]: \(decoded)"
+                        let voiceLine = "[User voice message, transcribed by local STT]: \(decoded)"
                         userText = userText.isEmpty ? voiceLine : "\(userText)\n\(voiceLine)"
                     } else {
-                        sttFailureReason = "Локальный STT не распознал речь в голосовом сообщении (тишина или неразборчивый звук)."
+                        sttFailureReason = "Local STT could not recognize speech in the voice message (silence or unintelligible audio)."
                     }
                 } catch {
-                    sttFailureReason = "Ошибка локального STT: \(error.localizedDescription)"
+                    sttFailureReason = "Local STT error: \(error.localizedDescription)"
                 }
             } else {
-                sttFailureReason = "Локальный STT ещё не установлен или выключен в разделе «Голосовые (STT)»."
+                sttFailureReason = "Local STT is not installed yet or is disabled in \"Voice (STT)\"."
             }
         }
 
         if userText.isEmpty {
             _ = try? await telegramDaemon.sendMessage(
                 chatID: msg.chatID,
-                text: sttFailureReason ?? "Получил голосовое, но не удалось его расшифровать."
+                text: sttFailureReason ?? "Received a voice message, but could not transcribe it."
             )
             return
         }
 
-        // Проверяем, не ждёт ли этот чат подтверждения команды на Mac пользователя
+        // Check if this chat is waiting for confirmation of a command on the user's Mac
         if let pending = pendingHostCommands[msg.chatID] {
             let isExpired = Date().timeIntervalSince(pending.createdAt) > 300
             if isExpired {
@@ -816,7 +816,7 @@ public final class AppState {
                     let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
                     _ = try? await rep.beginTask(
                         chatID: msg.chatID,
-                        ackText: "Подтверждено — выполняю на Mac...",
+                        ackText: "Confirmed — running on Mac...",
                         initialPhase: .runningCommand,
                         detail: "macOS"
                     )
@@ -842,17 +842,17 @@ public final class AppState {
                         allowOutgoingCall: pending.allowOutgoingCall,
                         vmAvailable: vmAvailable,
                         initialReporter: rep,
-                        emptyFallbackReply: result.exitCode == 0 ? "Готово, команда выполнена на Mac." : "Команда завершилась с кодом \(result.exitCode).",
-                        errorPrefix: "Ошибка AI-ответа"
+                        emptyFallbackReply: result.exitCode == 0 ? "Done, command executed on Mac." : "Command exited with code \(result.exitCode).",
+                        errorPrefix: "AI reply error"
                     )
                     return
 
                 case .reject:
                     pendingHostCommands.removeValue(forKey: msg.chatID)
-                    let cancelText = "Команда на Mac отменена."
+                    let cancelText = "Mac command cancelled."
                     _ = try? await telegramDaemon.sendMessage(chatID: msg.chatID, text: cancelText)
                     appendChatHistory(chatID: msg.chatID, role: "user", content: userText)
-                    appendChatHistory(chatID: msg.chatID, role: "assistant", content: "Команда `\(pending.command)` отменена пользователем.")
+                    appendChatHistory(chatID: msg.chatID, role: "assistant", content: "Command `\(pending.command)` was cancelled by the user.")
                     syncTelegramCallConfig(chatID: msg.chatID)
                     return
 
@@ -866,7 +866,7 @@ public final class AppState {
         if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
             _ = try? await telegramDaemon.sendMessage(
                 chatID: msg.chatID,
-                text: "Я на связи, но в OpenBot не задан API-ключ AI (\(config.ai.provider.displayName)). Добавьте его во вкладке «AI и Звонки»."
+                text: "I'm online, but no AI API key (\(config.ai.provider.displayName)) is configured in OpenBot. Add one in the \"AI & Calls\" tab."
             )
             return
         }
@@ -885,8 +885,8 @@ public final class AppState {
             allowOutgoingCall: true,
             vmAvailable: vmAvailable,
             initialReporter: nil,
-            emptyFallbackReply: "Готово.",
-            errorPrefix: "Ошибка AI-ответа"
+            emptyFallbackReply: "Done.",
+            errorPrefix: "AI reply error"
         )
     }
 
@@ -933,10 +933,10 @@ public final class AppState {
                     maxTokens: 1200
                 )
 
-                // 1. Исходящий голосовой звонок в Telegram
+                // 1. Outgoing Telegram voice call
                 if allowOutgoingCall, let callPurpose = extractCallOwnerPurpose(from: reply) {
                     let textOutsideTag = stripBlock(named: "CALL_OWNER", from: reply)
-                    let ackMessage = textOutsideTag.isEmpty ? "Набираю тебя в Telegram..." : textOutsideTag
+                    let ackMessage = textOutsideTag.isEmpty ? "Calling you on Telegram..." : textOutsideTag
                     if let reporter {
                         _ = try? await reporter.finishTask(finalReply: ackMessage)
                     } else {
@@ -955,13 +955,13 @@ public final class AppState {
                     } catch {
                         _ = try? await telegramDaemon.sendMessage(
                             chatID: chatID,
-                            text: "Не удалось дозвониться в Telegram: \(error.localizedDescription)"
+                            text: "Could not reach you on Telegram: \(error.localizedDescription)"
                         )
                     }
                     return
                 }
 
-                // 2. Выполнение команды на Mac пользователя с обязательной проверкой безопасности
+                // 2. Execute command on the user's Mac with mandatory security check
                 if let hostCommand = extractHostExecCommand(from: reply), step < 4 {
                     let assessment = await hostCommandExecutor.evaluate(
                         command: hostCommand,
@@ -975,7 +975,7 @@ public final class AppState {
                     if assessment.verdict == .block || assessment.level == .critical {
                         let blockedOutput = """
                         [HOST_BLOCKED risk=\(assessment.level.rawValue) verdict=\(assessment.verdict.rawValue)]
-                        Команда заблокирована встроенным модулем безопасности: \(assessment.summary)
+                        Command blocked by the built-in security module: \(assessment.summary)
                         """
                         workingMessages.append(ChatMessage(role: "assistant", content: reply))
                         workingMessages.append(ChatMessage(role: "user", content: blockedOutput))
@@ -994,12 +994,12 @@ public final class AppState {
                             createdAt: Date()
                         )
                         let confirmPrompt = """
-                        🛡 Проверка безопасности (Mac)
-                        Команда: `\(hostCommand)`
-                        Оценка: \(assessment.level.displayName) · \(assessment.verdict.displayName)
-                        Причина: \(assessment.summary)
+                        🛡 Security Check (Mac)
+                        Command: `\(hostCommand)`
+                        Assessment: \(assessment.level.displayName) · \(assessment.verdict.displayName)
+                        Reason: \(assessment.summary)
 
-                        Ответь «да» чтобы выполнить, или «нет» чтобы отменить.
+                        Reply "yes" to run, or "no" to cancel.
                         """
                         if let reporter {
                             _ = try await reporter.finishTask(finalReply: confirmPrompt)
@@ -1015,7 +1015,7 @@ public final class AppState {
                         let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
                         _ = try? await rep.beginTask(
                             chatID: chatID,
-                            ackText: "Принял, выполняю на Mac...",
+                            ackText: "Got it, running on Mac...",
                             initialPhase: .runningCommand,
                             detail: "macOS"
                         )
@@ -1039,15 +1039,15 @@ public final class AppState {
                     continue
                 }
 
-                // 3. Выполнение команды в изолированной Linux VM
+                // 3. Execute command in the isolated Linux VM
                 if vmAvailable, let vmCommand = extractVMExecCommand(from: reply), step < 4 {
                     if reporter == nil {
                         let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
                         _ = try? await rep.beginTask(
                             chatID: chatID,
-                            ackText: "Принял, выполняю в Linux VM...",
+                            ackText: "Got it, running in Linux VM...",
                             initialPhase: .workingInVM,
-                            detail: "Запускаю команду"
+                            detail: "Running command"
                         )
                         reporter = rep
                     }
@@ -1079,7 +1079,7 @@ public final class AppState {
                     continue
                 }
 
-                // 4. Загрузка полных инструкций скилла по запросу агента (progressive disclosure)
+                // 4. Load full skill instructions on agent request (progressive disclosure)
                 if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < 4 {
                     let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
                     if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID }) {
@@ -1091,12 +1091,12 @@ public final class AppState {
                         workingMessages.append(ChatMessage(role: "user", content: skillPayload))
                     } else {
                         workingMessages.append(ChatMessage(role: "assistant", content: reply))
-                        workingMessages.append(ChatMessage(role: "user", content: "[SKILL_NOT_FOUND id=\(normalizedID)] Скилл не найден или выключен."))
+                        workingMessages.append(ChatMessage(role: "user", content: "[SKILL_NOT_FOUND id=\(normalizedID)] Skill not found or disabled."))
                     }
                     continue
                 }
 
-                // 5. Создание нового скилла самим агентом по просьбе пользователя
+                // 5. Create a new skill by the agent itself upon user request
                 if config.skillsPlugin.enabled,
                    config.skillsPlugin.allowAgentSelfCreateSkills,
                    let rawSkillSpec = extractBlock(named: "SKILL_CREATE", from: reply),
@@ -1113,10 +1113,10 @@ public final class AppState {
                         )
                         reloadSkills()
                         selectedSkillID = created.id
-                        skillsStatusMessage = "Агент создал скилл «\(created.name)» (/\(created.id))"
-                        resultFeedback = "[SKILL_CREATED id=\(created.id) name=\"\(created.name)\" command=\"/\(created.id)\"] Скилл успешно создан и установлен в \(created.skillFilePath)."
+                        skillsStatusMessage = "Agent created skill \"\(created.name)\" (/\(created.id))"
+                        resultFeedback = "[SKILL_CREATED id=\(created.id) name=\"\(created.name)\" command=\"/\(created.id)\"] Skill successfully created and installed at \(created.skillFilePath)."
                     } catch {
-                        resultFeedback = "[SKILL_CREATE_ERROR] Не удалось создать скилл: \(error.localizedDescription)"
+                        resultFeedback = "[SKILL_CREATE_ERROR] Failed to create skill: \(error.localizedDescription)"
                     }
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: resultFeedback))
@@ -1163,69 +1163,69 @@ public final class AppState {
         let now = formatter.string(from: Date())
 
         var parts: [String] = [
-            "Ты OpenBot — персональный ИИ-агент пользователя на macOS, общающийся через собственный Telegram-аккаунт.",
-            "Текущее локальное время: \(now).",
-            "Отвечай естественно, кратко и по делу на языке собеседника (обычно на русском). Не используй лишнюю воду."
+            "You are OpenBot, the user's personal AI agent on macOS, communicating via your own dedicated Telegram account.",
+            "Current local time: \(now).",
+            "Reply naturally, concisely, and to the point in the user's language. Avoid unnecessary filler."
         ]
 
-        // Возможность слышать голосовые сообщения (Parakeet / MLX STT)
+        // Ability to hear voice messages (Parakeet / MLX STT)
         if config.localVoiceSTTPlugin.enabled && sttEnvironment.isReadyToTranscribe {
             parts.append("""
-            Входящие голосовые сообщения пользователя из Telegram автоматически расшифровываются локальным STT (Parakeet/MLX) и приходят тебе с пометкой `[Голосовое сообщение пользователя, расшифровано локальным STT]: ...`.
-            Всегда воспринимай такие сообщения как настоящие голосовые, которые ты услышал и понял — никогда не говори, что голосового не было.
+            Incoming Telegram voice messages from the user are automatically transcribed by local STT (Parakeet/MLX) and arrive tagged as `[User voice message, transcribed by local STT]: ...`.
+            Always treat these as real voice messages that you heard and understood — never claim no voice message was received.
             """)
         }
 
-        // Возможность совершать и принимать голосовые звонки в Telegram (PyTgCalls + Realtime Voice)
+        // Ability to place and receive Telegram voice calls (PyTgCalls + Realtime Voice)
         let realtimeReady = realtimeValidation.isReady
         if config.secondaryTelegram.allowOutgoingCalls && realtimeReady {
             parts.append("""
-            У тебя ЕСТЬ встроенная возможность совершать и принимать реальные голосовые звонки в Telegram (VoIP + \(config.realtimeVoice.provider.displayName), голос \(config.realtimeVoice.voice)).
-            - Когда пользователь просит позвонить ему («позвони», «набери», «перезвони») ИЛИ когда нужно срочно передать важную информацию голосом, выведи блок:
+            You HAVE built-in capability to make and receive real Telegram voice calls (VoIP + \(config.realtimeVoice.provider.displayName), voice \(config.realtimeVoice.voice)).
+            - When the user asks you to call them ("call me", "ring me", "give me a call") OR when you urgently need to convey important information by voice, output the block:
             [[CALL_OWNER]]
-            <краткая цель звонка и что именно нужно сказать пользователю>
+            <brief purpose of the call and what to tell the user>
             [[/CALL_OWNER]]
-            - Система сразу наберёт пользователя в Telegram и соединит тебя с ним голосом.
-            - Никогда не говори, что ты не умеешь звонить или что для звонков нужен Twilio.
+            - The system will immediately dial the user on Telegram and connect you by voice.
+            - Never say you cannot make calls or that Twilio is required.
             """)
         } else if config.secondaryTelegram.allowOutgoingCalls {
             parts.append("""
-            Голосовые звонки в Telegram встроены в OpenBot, но сейчас голосовой модуль не готов: \(realtimeValidation.summary)
-            Если пользователь просит позвонить — честно скажи, что звонки встроены в OpenBot, но нужно включить Realtime Voice и добавить API-ключ во вкладке «AI и Звонки».
+            Telegram voice calls are built into OpenBot, but the voice module is not ready yet: \(realtimeValidation.summary)
+            If the user asks you to call — honestly tell them that calls are built into OpenBot, and they just need to enable Realtime Voice and add an API key in the "AI & Calls" tab.
             """)
         }
 
         if config.secondaryTelegram.allowIncomingCalls {
-            parts.append("Когда пользователь сам звонит тебе в Telegram, ты автоматически поднимаешь трубку и общаешься с ним голосом.")
+            parts.append("When the user calls you on Telegram, you automatically pick up and talk with them by voice.")
         }
 
-        // Доступ к выполнению команд напрямую на Mac пользователя с проверкой безопасности
+        // Direct command execution on the user's Mac with security evaluation
         parts.append("""
-        У тебя ЕСТЬ доступ к выполнению команд напрямую на Mac пользователя (macOS) через встроенный модуль проверки рисков (CommandRiskEvaluator / Decision Guard).
-        - Используй [[HOST_EXEC]], когда пользователь просит что-то сделать на его Mac: открыть сайт или приложение (`open https://youtube.com`, `open -a Safari`), найти или проверить файлы на Mac, выполнить локальную утилиту, управлять системой macOS и т.п.
-        - Когда нужно выполнить команду на Mac, выведи ТОЛЬКО блок:
+        You HAVE access to run commands directly on the user's Mac (macOS) through the built-in risk evaluation module (CommandRiskEvaluator / Decision Guard).
+        - Use [[HOST_EXEC]] when the user asks you to do something on their Mac: open a website or app (`open https://youtube.com`, `open -a Safari`), find or inspect files on the Mac, run a local CLI tool, control macOS, etc.
+        - When you need to execute a command on the Mac, output ONLY the block:
         [[HOST_EXEC]]
-        <zsh-команда для macOS>
+        <zsh command for macOS>
         [[/HOST_EXEC]]
-        - Перед запуском OpenBot автоматически проверит команду на безопасность и при необходимости сам запросит подтверждение у пользователя в этом чате.
-        - Никогда не говори, что у тебя нет доступа к Mac пользователя или что у тебя есть только облачная Linux-машина — ты запущен локально прямо на Mac пользователя.
-        - После получения [HOST_RESULT] или [HOST_BLOCKED] дай пользователю короткий и понятный итоговый ответ.
+        - Before running it, OpenBot automatically checks the command for safety and, if needed, asks the user for confirmation in this chat.
+        - Never claim you don't have access to the user's Mac or that you only have a cloud Linux machine — you are running locally right on the user's Mac.
+        - After receiving [HOST_RESULT] or [HOST_BLOCKED], give the user a short, clear final response.
         """)
 
         if vmAvailable {
             parts.append("""
-            Также у тебя есть доступ к изолированной локальной Ubuntu Linux VM (/workspace) для автономных задач, скриптов и экспериментов.
-            Если задачу лучше выполнить в изолированной Linux VM, выведи ТОЛЬКО блок:
+            You also have access to an isolated local Ubuntu Linux VM (/workspace) for autonomous tasks, scripts, and experiments.
+            If a task is better executed inside the isolated Linux VM, output ONLY the block:
             [[VM_EXEC]]
-            <bash-команда>
+            <bash command>
             [[/VM_EXEC]]
-            После получения [VM_RESULT] дай пользователю понятный итоговый ответ. Если команда не нужна — отвечай сразу обычным текстом.
+            After receiving [VM_RESULT], give the user a clear final response. If no command is needed, reply directly with plain text.
             """)
         }
 
         if config.memoryVaultPlugin.enabled && !memoryGraph.notes.isEmpty {
             let recentTitles = memoryGraph.notes.prefix(8).map(\.title).joined(separator: ", ")
-            parts.append("В твоей долгосрочной памяти (Obsidian Vault) сейчас есть заметки: \(recentTitles).")
+            parts.append("Your long-term memory (Obsidian Vault) currently contains these notes: \(recentTitles).")
         }
 
         if config.skillsPlugin.enabled {
@@ -1273,7 +1273,7 @@ public final class AppState {
         }
         let purpose = String(text[startRange.upperBound..<endRange.lowerBound])
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return purpose.isEmpty ? "Поговорить с пользователем" : purpose
+        return purpose.isEmpty ? "Talk with the user" : purpose
     }
 
     private func stripBlock(named tag: String, from text: String) -> String {
@@ -1314,7 +1314,7 @@ public final class AppState {
             primaryTGState = .disconnected
             return
         }
-        primaryTGState = .connecting("Подготовка MTProto и отправка кода...")
+        primaryTGState = .connecting("Preparing MTProto and sending code...")
         let hashValue = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
         let result = await telegramManager.sendAuthCode(
             role: .primaryContextPlugin,
@@ -1336,7 +1336,7 @@ public final class AppState {
         let previousState = primaryTGState
         guard case .awaitingCode(_, let phoneCodeHash, _, _) = previousState else { return }
         primaryTGNotice = nil
-        primaryTGState = .connecting("Проверка кода в Telegram...")
+        primaryTGState = .connecting("Verifying code with Telegram...")
 
         let hashValue = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
         let result = await telegramManager.confirmAuthCode(
@@ -1349,7 +1349,7 @@ public final class AppState {
             sessionName: config.primaryTelegramPlugin.sessionDirectoryName
         )
 
-        if case .error(let msg) = result, msg.contains("Неверный код") || msg.contains("4–8 цифр") {
+        if case .error(let msg) = result, msg.contains("Invalid code") || msg.contains("4–8 digits") {
             primaryTGNotice = msg
             primaryTGState = previousState
         } else {
@@ -1360,7 +1360,7 @@ public final class AppState {
     public func submitPrimaryTelegram2FA(_ password: String) async {
         let previousState = primaryTGState
         primaryTGNotice = nil
-        primaryTGState = .connecting("Проверка облачного пароля 2FA...")
+        primaryTGState = .connecting("Verifying 2FA cloud password...")
 
         let hashValue = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
         let result = await telegramManager.confirmTwoFactorPassword(
@@ -1372,7 +1372,7 @@ public final class AppState {
             sessionName: config.primaryTelegramPlugin.sessionDirectoryName
         )
 
-        if case .error(let msg) = result, msg.contains("Неверный облачный пароль") || msg.contains("Введите пароль") {
+        if case .error(let msg) = result, msg.contains("Invalid cloud password") || msg.contains("Enter password") {
             primaryTGNotice = msg
             primaryTGState = previousState
         } else {
@@ -1396,7 +1396,7 @@ public final class AppState {
         primaryTGState = .disconnected
     }
 
-    /// Демонстрация живого статуса задачи в Telegram (подтверждение → редактируемое сообщение с последними 3 командами → автоудаление → итог).
+    /// Demo of live task progress in Telegram (ack -> editable message with last 3 commands -> auto-delete -> final summary).
     public func runTelegramLiveProgressDemo() async {
         guard !isSimulatingTelegramTask else { return }
         isSimulatingTelegramTask = true
@@ -1412,9 +1412,9 @@ public final class AppState {
         do {
             _ = try await reporter.beginTask(
                 chatID: "owner",
-                ackText: "Хорошо, пару минут — сделаю и сообщу.",
+                ackText: "Sure, give me a couple of minutes — I'll get on it and report back.",
                 initialPhase: .thinking,
-                detail: "Разбираю задачу"
+                detail: "Analyzing the task"
             )
             await syncMessages()
             try? await Task.sleep(for: .milliseconds(700))
@@ -1437,7 +1437,7 @@ public final class AppState {
             try await reporter.updateCommand(id: c3, state: .succeeded)
             await syncMessages()
 
-            // 4-я команда вытесняет 1-ю — в сообщении всегда ровно последние 3 действия
+            // The 4th command evicts the 1st — the message always shows the last 3 actions
             let c4 = try await reporter.recordCommand("rg 'ERROR' /workspace/logs/app.log", state: .running, phase: .finalizing)
             await syncMessages()
             try? await Task.sleep(for: .milliseconds(700))
@@ -1445,10 +1445,10 @@ public final class AppState {
             await syncMessages()
             try? await Task.sleep(for: .milliseconds(500))
 
-            _ = try await reporter.finishTask(finalReply: "Готово! Проверил логи за 24 часа: критических ошибок нет, отчёт сохранён в /workspace/report.md.")
+            _ = try await reporter.finishTask(finalReply: "Done! Checked the last 24 hours of logs: no critical errors found, report saved to /workspace/report.md.")
             await syncMessages()
         } catch {
-            statusBanner = "Ошибка симуляции Telegram: \(error.localizedDescription)"
+            statusBanner = "Telegram simulation error: \(error.localizedDescription)"
         }
     }
 
@@ -1458,10 +1458,10 @@ public final class AppState {
         saveConfig()
         do {
             let url = try memoryPlugin.initializeVault(at: config.memoryVaultPlugin.vaultPath)
-            memoryStatusMessage = "Vault готов: \(url.path)"
+            memoryStatusMessage = "Vault ready: \(url.path)"
             reloadMemoryVault()
         } catch {
-            memoryStatusMessage = "Ошибка инициализации Vault: \(error.localizedDescription)"
+            memoryStatusMessage = "Vault initialization error: \(error.localizedDescription)"
         }
     }
 
@@ -1473,7 +1473,7 @@ public final class AppState {
                 selectedNoteID = graph.notes.first?.id
             }
         } catch {
-            memoryStatusMessage = "Ошибка чтения Vault: \(error.localizedDescription)"
+            memoryStatusMessage = "Vault read error: \(error.localizedDescription)"
         }
     }
 
@@ -1489,9 +1489,9 @@ public final class AppState {
             )
             reloadMemoryVault()
             selectedNoteID = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            memoryStatusMessage = "Заметка «\(title)» сохранена"
+            memoryStatusMessage = "Note \"\(title)\" saved"
         } catch {
-            memoryStatusMessage = "Ошибка сохранения заметки: \(error.localizedDescription)"
+            memoryStatusMessage = "Note save error: \(error.localizedDescription)"
         }
     }
 
@@ -1502,7 +1502,7 @@ public final class AppState {
         vmSerialLogs = agentVMPlugin.readSerialLogs()
         if !vmState.isActive && !vmState.isBusy {
             if case .error = vmState {
-                // Не затираем последнюю ошибку при обновлении готовности
+                // Keep the last error visible when refreshing readiness
             } else {
                 vmState = vmReadiness.readyToBoot ? .stopped : .notProvisioned
             }
@@ -1517,7 +1517,7 @@ public final class AppState {
                 config: config.agentVMPlugin,
                 obsidianVaultPath: vaultPath
             )
-            vmStatusMessage = "Скрипты, /workspace и cloud-init (cidata.iso) обновлены в \(artifacts.storageDirectory.path)"
+            vmStatusMessage = "Scripts, /workspace, and cloud-init (cidata.iso) updated in \(artifacts.storageDirectory.path)"
             refreshVMReadiness()
         } catch {
             vmState = .error(error.localizedDescription)
@@ -1528,8 +1528,8 @@ public final class AppState {
     public func downloadAndInstallUbuntuVM() async {
         guard !vmState.isBusy && !vmState.isRunning else { return }
         saveConfig()
-        vmState = .downloadingImage("Подготовка к скачиванию Ubuntu 24.04 LTS ARM64...")
-        vmStatusMessage = "Скачивание официального образа Ubuntu 24.04 LTS ARM64..."
+        vmState = .downloadingImage("Preparing to download Ubuntu 24.04 LTS ARM64...")
+        vmStatusMessage = "Downloading official Ubuntu 24.04 LTS ARM64 image..."
 
         do {
             let vaultPath = config.memoryVaultPlugin.enabled ? config.memoryVaultPlugin.vaultPath : nil
@@ -1543,7 +1543,7 @@ public final class AppState {
                 }
             }
             vmState = .stopped
-            vmStatusMessage = "Готово! Образ Ubuntu 24.04 LTS ARM64 (\(config.agentVMPlugin.diskSizeGB) ГБ) и cloud-init установлены в \(artifacts.storageDirectory.path)."
+            vmStatusMessage = "Done! Ubuntu 24.04 LTS ARM64 image (\(config.agentVMPlugin.diskSizeGB) GB) and cloud-init installed in \(artifacts.storageDirectory.path)."
             refreshVMReadiness()
         } catch {
             vmState = .error(error.localizedDescription)
@@ -1551,8 +1551,8 @@ public final class AppState {
         }
     }
 
-    /// Полностью переустанавливает Linux VM: останавливает текущую, удаляет старый образ диска и EFI,
-    /// заново скачивает Ubuntu 24.04 LTS ARM64 и собирает свежий cloud-init (cidata.iso) с автоустановкой GUI.
+    /// Fully reinstalls the Linux VM: stops the current one, removes the old disk image and EFI state,
+    /// re-downloads Ubuntu 24.04 LTS ARM64, and builds a fresh cloud-init (cidata.iso) with automatic GUI setup.
     public func reinstallAgentVM() async {
         guard !vmState.isBusy else { return }
         if vmState.isActive {
@@ -1588,11 +1588,11 @@ public final class AppState {
         saveConfig()
         vmState = .starting
         vmBootStartedAt = Date()
-        vmGuestStatus = .bootingSystem(detail: "Запуск гипервизора Apple Virtualization и UEFI...")
-        vmStatusMessage = "Запуск Linux VM..."
+        vmGuestStatus = .bootingSystem(detail: "Starting Apple Virtualization hypervisor and UEFI...")
+        vmStatusMessage = "Starting Linux VM..."
         do {
             let vaultPath = config.memoryVaultPlugin.enabled ? config.memoryVaultPlugin.vaultPath : nil
-            // Убеждаемся, что cidata.iso и скрипты свежие перед стартом
+            // Ensure cidata.iso and scripts are up to date before starting
             if !vmReadiness.cloudInitISOPresent {
                 _ = try? agentVMPlugin.prepareStorageAndScripts(
                     config: config.agentVMPlugin,
@@ -1601,9 +1601,9 @@ public final class AppState {
             }
             try await agentVMPlugin.startVM(config: config.agentVMPlugin, obsidianVaultPath: vaultPath)
             vmState = .running(startedAt: Date())
-            vmGuestStatus = .bootingSystem(detail: "Загрузка ядра Linux, сети и vsock-агента...")
+            vmGuestStatus = .bootingSystem(detail: "Booting Linux kernel, network, and vsock agent...")
             vmSerialLogs = agentVMPlugin.readSerialLogs()
-            vmStatusMessage = "Linux VM запущена — выполняется загрузка ОС и графического рабочего стола..."
+            vmStatusMessage = "Linux VM started — booting OS and graphical desktop..."
             startVMReadinessMonitor()
             startVMIdleMonitor()
         } catch {
@@ -1623,8 +1623,8 @@ public final class AppState {
             vmState = .paused(since: Date())
             vmSerialLogs = agentVMPlugin.readSerialLogs()
             vmStatusMessage = automatic
-                ? "VM переведена в умный автосон (0% CPU). Проснётся мгновенно по задаче или открытию экрана."
-                : "VM на аппаратной паузе (0% CPU). Все окна и вкладки сохранены в памяти."
+                ? "VM entered smart auto-pause (0% CPU). Will wake instantly on a task or when opening the display."
+                : "VM hardware-paused (0% CPU). All windows and tabs are preserved in memory."
         } catch {
             vmStatusMessage = error.localizedDescription
         }
@@ -1636,7 +1636,7 @@ public final class AppState {
             try await agentVMPlugin.resumeVM()
             vmState = .running(startedAt: Date())
             vmSerialLogs = agentVMPlugin.readSerialLogs()
-            vmStatusMessage = "Linux VM пробуждена"
+            vmStatusMessage = "Linux VM resumed"
             startVMIdleMonitor()
             if !vmGuestStatus.isDesktopReady {
                 startVMReadinessMonitor()
@@ -1649,8 +1649,8 @@ public final class AppState {
     public func installVMDesktop() async {
         guard vmState.isActive, !isInstallingVMDesktop else { return }
         isInstallingVMDesktop = true
-        vmGuestStatus = .installingDesktop(detail: "Установка XFCE4, LightDM и браузера Firefox (~1–2 мин)...")
-        vmStatusMessage = "Установка оконного рабочего стола (XFCE4 + Firefox + xdotool + SPICE)... (~1–2 мин)"
+        vmGuestStatus = .installingDesktop(detail: "Installing XFCE4, LightDM, and Firefox (~1–2 min)...")
+        vmStatusMessage = "Installing desktop environment (XFCE4 + Firefox + xdotool + SPICE)... (~1–2 min)"
         startVMReadinessMonitor()
         defer { isInstallingVMDesktop = false }
 
@@ -1663,14 +1663,14 @@ public final class AppState {
                     expectGUI: config.agentVMPlugin.capabilities.enableInteractiveDesktopTakeover
                 )
                 vmGuestStatus = freshStatus
-                vmStatusMessage = "Оконный рабочий стол XFCE4 + Firefox установлен и запущен!"
+                vmStatusMessage = "XFCE4 + Firefox desktop installed and running!"
             } else {
-                let errDetail = "Установка рабочего стола завершилась с кодом \(result.exitCode): \(result.stderr.suffix(220))"
+                let errDetail = "Desktop installation exited with code \(result.exitCode): \(result.stderr.suffix(220))"
                 vmGuestStatus = .error(errDetail)
                 vmStatusMessage = errDetail
             }
         } catch {
-            let errDetail = "Не удалось установить рабочий стол: \(error.localizedDescription)"
+            let errDetail = "Failed to install desktop: \(error.localizedDescription)"
             vmGuestStatus = .error(errDetail)
             vmStatusMessage = errDetail
         }
@@ -1686,7 +1686,7 @@ public final class AppState {
             vmGuestStatus = .offline
             vmBootStartedAt = nil
             vmSerialLogs = agentVMPlugin.readSerialLogs()
-            vmStatusMessage = "Linux VM остановлена"
+            vmStatusMessage = "Linux VM stopped"
         } catch {
             vmState = .error(error.localizedDescription)
             vmGuestStatus = .error(error.localizedDescription)
@@ -1709,9 +1709,9 @@ public final class AppState {
                 )
                 guard !Task.isCancelled else { return }
 
-                // Если идёт ручная установка GUI через кнопку — не перезаписываем статус на cliOnly
+                // Don't overwrite .installingDesktop with .cliOnly while a manual GUI install is running
                 if self.isInstallingVMDesktop, case .cliOnly = status {
-                    // оставляем .installingDesktop
+                    // keep .installingDesktop
                 } else {
                     self.vmGuestStatus = status
                 }
@@ -1720,9 +1720,9 @@ public final class AppState {
                 case .desktopReady(let browser, let toolsInstalling):
                     let browserLabel = browser.map { " · \($0.capitalized)" } ?? ""
                     if toolsInstalling {
-                        self.vmStatusMessage = "Рабочий стол XFCE4\(browserLabel) готов (CLI-инструменты доустанавливаются в фоне)"
+                        self.vmStatusMessage = "XFCE4\(browserLabel) desktop ready (CLI tools finishing installation in background)"
                     } else {
-                        self.vmStatusMessage = "Рабочий стол XFCE4\(browserLabel) готов (автосон через \(self.config.agentVMPlugin.idlePauseMinutes) мин простоя)"
+                        self.vmStatusMessage = "XFCE4\(browserLabel) desktop ready (auto-pause after \(self.config.agentVMPlugin.idlePauseMinutes) min idle)"
                         return
                     }
                     try? await Task.sleep(for: .seconds(5))
@@ -1739,7 +1739,7 @@ public final class AppState {
                     self.vmStatusMessage = detail
                     try? await Task.sleep(for: .seconds(4))
                 case .error(let detail):
-                    self.vmStatusMessage = "Ошибка GUI: \(detail)"
+                    self.vmStatusMessage = "GUI error: \(detail)"
                     return
                 case .offline:
                     return
@@ -1792,12 +1792,12 @@ public final class AppState {
         vmSerialLogs = agentVMPlugin.readSerialLogs()
     }
 
-    public func takeOverVMControl(reason: String = "Ручной вход в аккаунт / 2FA") {
+    public func takeOverVMControl(reason: String = "Manual account login / 2FA") {
         vmControlMode = agentVMPlugin.takeOverControl(reason: reason)
         agentVMPlugin.recordActivity()
         vmSerialLogs = agentVMPlugin.readSerialLogs()
         isVMTakeoverSheetPresented = true
-        statusBanner = "Управление Linux VM передано вам — агент на паузе"
+        statusBanner = "Linux VM control handed over to you — agent is paused"
         if vmState.isPaused {
             Task { await resumeAgentVM() }
         } else if vmState.isRunning && !vmGuestStatus.isDesktopReady {
@@ -1810,7 +1810,7 @@ public final class AppState {
         agentVMPlugin.recordActivity()
         vmSerialLogs = agentVMPlugin.readSerialLogs()
         isVMTakeoverSheetPresented = false
-        statusBanner = "Управление Linux VM возвращено агенту"
+        statusBanner = "Linux VM control returned to the agent"
     }
 
     #if canImport(Virtualization)
@@ -1829,7 +1829,7 @@ public final class AppState {
         guard !isInstallingSTT else { return }
         isInstallingSTT = true
         sttInstallLogs = ""
-        sttStatusMessage = "Установка локального окружения и модели \(config.localVoiceSTTPlugin.activeModelID)..."
+        sttStatusMessage = "Installing local environment and model \(config.localVoiceSTTPlugin.activeModelID)..."
         saveConfig()
         defer {
             isInstallingSTT = false
@@ -1846,30 +1846,30 @@ public final class AppState {
                 }
             }
             sttEnvironment = updated
-            sttStatusMessage = "Готово! Локальная модель \(updated.activeModelID) установлена."
+            sttStatusMessage = "Done! Local model \(updated.activeModelID) installed."
         } catch {
-            sttStatusMessage = "Ошибка установки: \(error.localizedDescription)"
+            sttStatusMessage = "Installation error: \(error.localizedDescription)"
         }
     }
 
     public func transcribeLocalAudioFile(url: URL) async {
         guard !isTranscribingVoice else { return }
         isTranscribingVoice = true
-        sttStatusMessage = "Локальная расшифровка \(url.lastPathComponent)..."
+        sttStatusMessage = "Transcribing \(url.lastPathComponent) locally..."
         defer { isTranscribingVoice = false }
 
         do {
             let result = try await localSTTPlugin.transcribeAudio(at: url, config: config.localVoiceSTTPlugin)
             latestTranscript = result
-            sttStatusMessage = "Расшифровано за \(String(format: "%.2f", result.processingSeconds)) с (\(result.modelID))."
+            sttStatusMessage = "Transcribed in \(String(format: "%.2f", result.processingSeconds)) s (\(result.modelID))."
 
             if config.localVoiceSTTPlugin.saveTranscriptsToMemory && config.memoryVaultPlugin.enabled && !result.text.isEmpty {
                 let formatter = ISO8601DateFormatter()
-                let title = "Голосовое \(url.deletingPathExtension().lastPathComponent)"
+                let title = "Voice \(url.deletingPathExtension().lastPathComponent)"
                 _ = try? memoryPlugin.saveNote(
                     title: title,
                     folder: "Voice",
-                    body: "Файл: `\(url.lastPathComponent)`\nМодель: `\(result.modelID)`\nДата: \(formatter.string(from: Date()))\n\n\(result.text)",
+                    body: "File: `\(url.lastPathComponent)`\nModel: `\(result.modelID)`\nDate: \(formatter.string(from: Date()))\n\n\(result.text)",
                     tags: ["voice", "stt", "local"],
                     links: [],
                     inVaultAt: config.memoryVaultPlugin.vaultPath
@@ -1934,7 +1934,7 @@ public final class AppState {
                 selectedSkillID = loaded.first?.id
             }
         } catch {
-            skillsStatusMessage = "Ошибка чтения скиллов: \(error.localizedDescription)"
+            skillsStatusMessage = "Failed to load skills: \(error.localizedDescription)"
         }
     }
 
@@ -1966,7 +1966,7 @@ public final class AppState {
             }
             reloadSkills()
             selectedSkillID = created.id
-            skillsStatusMessage = "Скилл «\(created.name)» создан (/\(created.id))"
+            skillsStatusMessage = "Skill \"\(created.name)\" created (/\(created.id))"
         } catch {
             skillsStatusMessage = error.localizedDescription
         }
@@ -1979,9 +1979,9 @@ public final class AppState {
             saveConfig()
             reloadSkills()
             selectedSkillID = saved.id
-            skillsStatusMessage = "Скилл «\(saved.name)» сохранён"
+            skillsStatusMessage = "Skill \"\(saved.name)\" saved"
         } catch {
-            skillsStatusMessage = "Ошибка сохранения скилла: \(error.localizedDescription)"
+            skillsStatusMessage = "Failed to save skill: \(error.localizedDescription)"
         }
     }
 
@@ -1995,7 +1995,7 @@ public final class AppState {
             }
             saveConfig()
             reloadSkills()
-            skillsStatusMessage = "Скилл «\(id)» удалён"
+            skillsStatusMessage = "Skill \"\(id)\" deleted"
         } catch {
             skillsStatusMessage = error.localizedDescription
         }
@@ -2036,7 +2036,7 @@ public final class AppState {
             saveConfig()
             reloadSkills()
             selectedSkillID = installed.id
-            skillsStatusMessage = "Установлен скилл «\(installed.name)» (/\(installed.id))"
+            skillsStatusMessage = "Installed skill \"\(installed.name)\" (/\(installed.id))"
         } catch {
             skillsStatusMessage = error.localizedDescription
         }
@@ -2045,7 +2045,7 @@ public final class AppState {
     public func installSkillFromURLOrGit(_ rawURL: String) async {
         guard !isInstallingSkill else { return }
         isInstallingSkill = true
-        skillsStatusMessage = "Загрузка и установка скилла..."
+        skillsStatusMessage = "Downloading and installing skill..."
         defer { isInstallingSkill = false }
 
         do {
@@ -2092,7 +2092,7 @@ public final class AppState {
             )
             reloadSkills()
             selectedSkillID = installed.id
-            skillsStatusMessage = "Установлен скилл «\(installed.name)» (/\(installed.id))"
+            skillsStatusMessage = "Installed skill \"\(installed.name)\" (/\(installed.id))"
         } catch {
             skillsStatusMessage = error.localizedDescription
         }
@@ -2116,7 +2116,7 @@ public final class AppState {
             syncTelegramCallConfig(chatID: chatID)
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Начат новый диалог: история очищена, активные скиллы и ожидания сброшены."
+                text: "Started a new conversation: history cleared, active skills and pending approvals reset."
             )
 
         case .clearHistory:
@@ -2124,22 +2124,22 @@ public final class AppState {
             pendingHostCommands.removeValue(forKey: chatID)
             syncTelegramCallConfig(chatID: chatID)
             let pinnedCount = activeChatSkills[chatID]?.count ?? 0
-            let suffix = pinnedCount > 0 ? " Активные скиллы (\(pinnedCount)) сохранены." : ""
+            let suffix = pinnedCount > 0 ? " Active skills (\(pinnedCount)) preserved." : ""
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "История диалога очищена.\(suffix)"
+                text: "Conversation history cleared.\(suffix)"
             )
 
         case .cancel:
             if let pending = pendingHostCommands.removeValue(forKey: chatID) {
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Отменена ожидающая команда на Mac: `\(pending.command)`."
+                    text: "Cancelled pending Mac command: `\(pending.command)`."
                 )
             } else {
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Нет активных команд, ожидающих подтверждения."
+                    text: "No active commands waiting for confirmation."
                 )
             }
 
@@ -2153,15 +2153,15 @@ public final class AppState {
             let alwaysOn = enabledSkills.filter(\.alwaysActive).map(\.id)
             let activeSummary = Array(Set(pinned + alwaysOn)).sorted().map { "/\($0)" }.joined(separator: ", ")
             let text = """
-            Статус OpenBot:
+            OpenBot Status:
             • AI: \(config.ai.provider.displayName) · `\(config.ai.primaryModel)`
-            • Фоновая модель: `\(config.ai.backgroundModel)`
+            • Background model: `\(config.ai.backgroundModel)`
             • Linux VM: \(vmState.label)
-            • Локальный STT: \(sttEnvironment.isReadyToTranscribe ? "Готов (\(config.localVoiceSTTPlugin.activeModelID))" : "Не настроен")
-            • Память (Obsidian): \(config.memoryVaultPlugin.enabled ? "\(memoryGraph.notes.count) заметок, \(memoryGraph.edges.count) связей" : "Выключена")
-            • Скиллы: \(enabledSkills.count) вкл. / \(skills.count) всего\(activeSummary.isEmpty ? "" : " (активны: \(activeSummary))")
-            • Безопасность Mac: \(config.security.commandRiskCheckEnabled ? "Включена" : "Выключена")
-            • Контекст чата: \(historyCount) сообщ.
+            • Local STT: \(sttEnvironment.isReadyToTranscribe ? "Ready (\(config.localVoiceSTTPlugin.activeModelID))" : "Not configured")
+            • Memory (Obsidian): \(config.memoryVaultPlugin.enabled ? "\(memoryGraph.notes.count) notes, \(memoryGraph.edges.count) links" : "Disabled")
+            • Skills: \(enabledSkills.count) enabled / \(skills.count) total\(activeSummary.isEmpty ? "" : " (active: \(activeSummary))")
+            • Mac Security: \(config.security.commandRiskCheckEnabled ? "Enabled" : "Disabled")
+            • Chat context: \(historyCount) msgs
             """
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: text)
 
@@ -2170,11 +2170,11 @@ public final class AppState {
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
                     text: """
-                    Текущие модели (\(config.ai.provider.displayName)):
-                    • Основная: `\(config.ai.primaryModel)`
-                    • Фоновая: `\(config.ai.backgroundModel)`
+                    Current models (\(config.ai.provider.displayName)):
+                    • Primary: `\(config.ai.primaryModel)`
+                    • Background: `\(config.ai.backgroundModel)`
 
-                    Чтобы переключить основную модель, напишите:
+                    To switch the primary model, send:
                     `/model anthropic/claude-sonnet-4`
                     """
                 )
@@ -2185,12 +2185,12 @@ public final class AppState {
             saveConfig()
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Основная модель переключена на `\(cleaned)` и сохранена."
+                text: "Primary model switched to `\(cleaned)` and saved."
             )
 
         case .memory(let query):
             guard config.memoryVaultPlugin.enabled else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Плагин памяти (Obsidian Vault) выключен в настройках.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Memory plugin (Obsidian Vault) is disabled in settings.")
                 return
             }
             reloadMemoryVault()
@@ -2202,7 +2202,7 @@ public final class AppState {
                     || $0.tags.contains(where: { $0.lowercased().contains(q) })
                 }
                 if matches.isEmpty {
-                    _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "В Obsidian Vault ничего не найдено по запросу «\(query)».")
+                    _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Nothing found in Obsidian Vault for \"\(query)\".")
                 } else {
                     let list = matches.prefix(8).map { note in
                         let snippet = note.content.replacingOccurrences(of: "\n", with: " ").prefix(90)
@@ -2210,26 +2210,26 @@ public final class AppState {
                     }.joined(separator: "\n")
                     _ = try? await telegramDaemon.sendMessage(
                         chatID: chatID,
-                        text: "Найдено в памяти (\(matches.count)):\n\(list)"
+                        text: "Found in memory (\(matches.count)):\n\(list)"
                     )
                 }
             } else {
                 let recent = memoryGraph.notes.prefix(8).map { "• \($0.title)" }.joined(separator: "\n")
-                let body = recent.isEmpty ? "Заметок пока нет." : "Недавние заметки:\n\(recent)"
+                let body = recent.isEmpty ? "No notes yet." : "Recent notes:\n\(recent)"
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Obsidian Vault: \(memoryGraph.notes.count) заметок, \(memoryGraph.edges.count) связей.\n\(body)\n\nПоиск: `/memory <запрос>` · Сохранить: `/remember <текст>`"
+                    text: "Obsidian Vault: \(memoryGraph.notes.count) notes, \(memoryGraph.edges.count) links.\n\(body)\n\nSearch: `/memory <query>` · Save: `/remember <text>`"
                 )
             }
 
         case .remember(let text):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Использование: `/remember <факт или заметка>`")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Usage: `/remember <fact or note>`")
                 return
             }
             guard config.memoryVaultPlugin.enabled else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Плагин памяти (Obsidian Vault) выключен.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Memory plugin (Obsidian Vault) is disabled.")
                 return
             }
             let formatter = DateFormatter()
@@ -2246,9 +2246,9 @@ public final class AppState {
                     inVaultAt: config.memoryVaultPlugin.vaultPath
                 )
                 reloadMemoryVault()
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Сохранено в Obsidian Vault: «\(title)».")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Saved to Obsidian Vault: \"\(title)\".")
             } catch {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Не удалось сохранить заметку: \(error.localizedDescription)")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Failed to save note: \(error.localizedDescription)")
             }
 
         case .vm(let sub):
@@ -2256,10 +2256,10 @@ public final class AppState {
             case .status:
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Linux VM: \(vmState.label)\nРежим управления: \(vmControlMode.label)\nКоманды: `/vm start`, `/vm pause`, `/vm resume`, `/vm stop`"
+                    text: "Linux VM: \(vmState.label)\nControl mode: \(vmControlMode.label)\nCommands: `/vm start`, `/vm pause`, `/vm resume`, `/vm stop`"
                 )
             case .start:
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Запускаю Linux VM...")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Starting Linux VM...")
                 await startAgentVM()
                 _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Linux VM: \(vmState.label)")
             case .pause:
@@ -2269,14 +2269,14 @@ public final class AppState {
                 await resumeAgentVM()
                 _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Linux VM: \(vmState.label)")
             case .stop:
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Останавливаю Linux VM...")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Stopping Linux VM...")
                 await stopAgentVM()
                 _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Linux VM: \(vmState.label)")
             }
 
         case .call(let purpose):
-            let finalPurpose = purpose?.isEmpty == false ? purpose! : "Разговор по запросу владельца (/call)"
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Набираю тебя в Telegram...")
+            let finalPurpose = purpose?.isEmpty == false ? purpose! : "Owner-requested call (/call)"
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Calling you on Telegram...")
             await initiateCallToOwner(chatID: chatID, purpose: finalPurpose)
 
         case .skills(let sub):
@@ -2284,20 +2284,20 @@ public final class AppState {
 
         case .useSkill(let id, let prompt):
             guard config.skillsPlugin.enabled else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Система скиллов выключена в настройках OpenBot.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Skills system is disabled in OpenBot settings.")
                 return
             }
             guard let skill = skills.first(where: { $0.id.lowercased() == id.lowercased() }) else {
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Скилл `\(id)` не найден. Посмотрите список через `/skills` или каталог через `/skills catalog`."
+                    text: "Skill `\(id)` not found. Check installed skills with `/skills` or browse the catalog with `/skills catalog`."
                 )
                 return
             }
             guard skill.isEnabled else {
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Скилл `\(skill.id)` выключен. Включите его: `/skills enable \(skill.id)`."
+                    text: "Skill `\(skill.id)` is disabled. Enable it with: `/skills enable \(skill.id)`."
                 )
                 return
             }
@@ -2311,33 +2311,33 @@ public final class AppState {
             } else {
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Скилл «\(skill.name)» (`/\(skill.id)`) активирован для этого чата.\nЧтобы снять: `/use off`."
+                    text: "Skill \"\(skill.name)\" (`/\(skill.id)`) activated for this chat.\nTo deactivate: `/use off`."
                 )
             }
 
         case .unuseSkill(let id):
             if let id, !id.isEmpty {
                 activeChatSkills[chatID]?.removeAll { $0.lowercased() == id.lowercased() }
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Скилл `\(id)` откреплён от этого чата.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Skill `\(id)` unpinned from this chat.")
             } else {
                 activeChatSkills.removeValue(forKey: chatID)
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Все активные скиллы этого чата сняты.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "All active skills cleared for this chat.")
             }
 
         case .invokeSkill(let id, let prompt):
             guard let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == id.lowercased() }) else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Скилл `\(id)` не найден или выключен.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Skill `\(id)` not found or disabled.")
                 return
             }
             let effectivePrompt = (prompt?.isEmpty == false)
                 ? prompt!
-                : "Выполни скилл «\(skill.name)» (/\(skill.id)) согласно его инструкциям."
+                : "Execute skill \"\(skill.name)\" (/\(skill.id)) according to its instructions."
             await executeMainAgentTurn(chatID: chatID, userMessage: effectivePrompt, allowOutgoingCall: true, extraSkillIDs: [skill.id])
 
         case .unknown(let cmd):
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Неизвестная команда `\(cmd)`. Напишите `/help` для списка команд или `/skills` для списка скиллов."
+                text: "Unknown command `\(cmd)`. Send `/help` for available commands or `/skills` to list skills."
             )
         }
     }
@@ -2349,11 +2349,11 @@ public final class AppState {
             let pinned = Set(activeChatSkills[chatID] ?? [])
             if skills.isEmpty {
                 let text = """
-                Скиллы пока не установлены.
-                • Посмотреть встроенный каталог: `/skills catalog`
-                • Установить готовый скилл: `/skills install daily-briefing`
-                • Установить по URL/Git: `/skills install <url>`
-                • Создать свой: `/skills new <id> | <название> | <описание>`
+                No skills installed yet.
+                • Browse built-in catalog: `/skills catalog`
+                • Install a preset skill: `/skills install daily-briefing`
+                • Install from URL/Git: `/skills install <url>`
+                • Create your own: `/skills new <id> | <name> | <description>`
                 """
                 _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: text)
                 return
@@ -2361,21 +2361,21 @@ public final class AppState {
             let lines = skills.map { s -> String in
                 let status: String
                 if !s.isEnabled {
-                    status = "[выкл]"
+                    status = "[off]"
                 } else if s.alwaysActive {
-                    status = "[всегда]"
+                    status = "[always]"
                 } else if pinned.contains(s.id) {
-                    status = "[активен]"
+                    status = "[active]"
                 } else {
-                    status = "[готов]"
+                    status = "[ready]"
                 }
                 return "• `/\(s.id)` \(status) — \(s.name): \(String(s.description.prefix(80)))"
             }.joined(separator: "\n")
             let text = """
-            Установленные скиллы (\(skills.count)):
+            Installed skills (\(skills.count)):
             \(lines)
 
-            Управление: `/use <id>`, `/skills catalog`, `/skills install <пресет|URL>`, `/skills info <id>`
+            Manage: `/use <id>`, `/skills catalog`, `/skills install <preset|URL>`, `/skills info <id>`
             """
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: text)
 
@@ -2386,10 +2386,10 @@ public final class AppState {
                 return "• `\(preset.id)`\(mark) (\(preset.category)) — \(preset.name): \(preset.description)"
             }.joined(separator: "\n")
             let text = """
-            Встроенный каталог скиллов OpenBot:
+            Built-in OpenBot Skills Catalog:
             \(lines)
 
-            Установить любой: `/skills install <id>` (например `/skills install daily-briefing`)
+            Install any skill: `/skills install <id>` (e.g. `/skills install daily-briefing`)
             """
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: text)
 
@@ -2397,44 +2397,44 @@ public final class AppState {
             guard !target.isEmpty else {
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Укажите пресет или URL/Git: `/skills install daily-briefing` или `/skills install https://.../SKILL.md`"
+                    text: "Specify a preset or URL/Git: `/skills install daily-briefing` or `/skills install https://.../SKILL.md`"
                 )
                 return
             }
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Устанавливаю скилл `\(target)`...")
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Installing skill `\(target)`...")
             await installSkillFromURLOrGit(target)
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: skillsStatusMessage ?? "Готово.")
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: skillsStatusMessage ?? "Done.")
 
         case .enable(let id):
             guard skills.contains(where: { $0.id.lowercased() == id }) else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Скилл `\(id)` не найден.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Skill `\(id)` not found.")
                 return
             }
             setSkillEnabled(id, enabled: true)
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Скилл `/\(id)` включён.")
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Skill `/\(id)` enabled.")
 
         case .disable(let id):
             guard skills.contains(where: { $0.id.lowercased() == id }) else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Скилл `\(id)` не найден.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Skill `\(id)` not found.")
                 return
             }
             setSkillEnabled(id, enabled: false)
             activeChatSkills[chatID]?.removeAll { $0.lowercased() == id }
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Скилл `/\(id)` выключен.")
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Skill `/\(id)` disabled.")
 
         case .info(let id):
             guard let skill = skills.first(where: { $0.id.lowercased() == id }) else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Скилл `\(id)` не найден.")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Skill `\(id)` not found.")
                 return
             }
             let preview = String(skill.instructions.prefix(600))
             let text = """
-            Скилл: \(skill.name) (`/\(skill.id)`)
-            Статус: \(skill.isEnabled ? (skill.alwaysActive ? "Включён (всегда активен)" : "Включён") : "Выключен")
-            Источник: \(skill.source.displayName) · v\(skill.version)
-            Описание: \(skill.description)
+            Skill: \(skill.name) (`/\(skill.id)`)
+            Status: \(skill.isEnabled ? (skill.alwaysActive ? "Enabled (always active)" : "Enabled") : "Disabled")
+            Source: \(skill.source.displayName) · v\(skill.version)
+            Description: \(skill.description)
 
-            Инструкции:
+            Instructions:
             \(preview)\(skill.instructions.count > 600 ? "..." : "")
             """
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: text)
@@ -2446,24 +2446,24 @@ public final class AppState {
             guard parts.count >= 2, !parts[0].isEmpty else {
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
-                    text: "Формат: `/skills new <id> | <название> | <описание и инструкции>`\nИли просто попросите агента обычным текстом: «Создай скилл для ...»"
+                    text: "Format: `/skills new <id> | <name> | <description and instructions>`\nOr just ask the agent in plain text: \"Create a skill for ...\""
                 )
                 return
             }
             let slug = parts[0]
             let name = parts[1].isEmpty ? slug : parts[1]
-            let desc = parts.count >= 3 && !parts[2].isEmpty ? parts[2] : "Пользовательский скилл \(name)"
+            let desc = parts.count >= 3 && !parts[2].isEmpty ? parts[2] : "Custom skill \(name)"
             let body = parts.count >= 4 && !parts[3].isEmpty ? parts[3] : "# \(name)\n\n\(desc)"
             createSkill(slug: slug, name: name, description: desc, instructions: body)
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: skillsStatusMessage ?? "Скилл создан.")
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: skillsStatusMessage ?? "Skill created.")
 
         case .delete(let id):
             guard !id.isEmpty else {
-                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Укажите ID скилла: `/skills delete <id>`")
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Specify a skill ID: `/skills delete <id>`")
                 return
             }
             deleteSkill(id: id)
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: skillsStatusMessage ?? "Скилл удалён.")
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: skillsStatusMessage ?? "Skill deleted.")
         }
     }
 
@@ -2472,14 +2472,14 @@ public final class AppState {
         guard current.count >= 4 else {
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Контекст и так компактный (\(current.count) сообщ.)."
+                text: "Context is already compact (\(current.count) msgs)."
             )
             return
         }
 
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
         if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Не задан API-ключ AI для сжатия контекста.")
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "No AI API key configured for context compaction.")
             return
         }
 
@@ -2490,7 +2490,7 @@ public final class AppState {
         }
 
         let transcript = current.map { msg in
-            let who = msg.role == "user" ? "Пользователь" : "Агент"
+            let who = msg.role == "user" ? "User" : "Agent"
             return "\(who): \(String(msg.content.prefix(500)))"
         }.joined(separator: "\n")
 
@@ -2499,23 +2499,23 @@ public final class AppState {
                 config: summaryConfig,
                 apiKey: aiKey,
                 messages: [
-                    ChatMessage(role: "system", content: "Сожми историю диалога в краткое структурированное резюме (факты, договорённости, открытые задачи) на русском языке, до 800 символов."),
+                    ChatMessage(role: "system", content: "Compress the conversation history into a concise structured summary (facts, agreements, open tasks) under 800 characters."),
                     ChatMessage(role: "user", content: transcript)
                 ],
                 maxTokens: 400
             )
             telegramChatHistories[chatID] = [
-                ChatMessage(role: "assistant", content: "[Сжатое резюме предыдущего диалога]\n\(summary)")
+                ChatMessage(role: "assistant", content: "[Compacted summary of previous conversation]\n\(summary)")
             ]
             syncTelegramCallConfig(chatID: chatID)
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Контекст сжат (\(current.count) → 1 резюме):\n\n\(summary)"
+                text: "Context compacted (\(current.count) → 1 summary):\n\n\(summary)"
             )
         } catch {
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Не удалось сжать контекст: \(error.localizedDescription)"
+                text: "Failed to compact context: \(error.localizedDescription)"
             )
         }
     }
