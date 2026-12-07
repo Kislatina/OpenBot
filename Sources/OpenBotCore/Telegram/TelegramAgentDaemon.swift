@@ -40,6 +40,7 @@ public struct IncomingTelegramMessage: Equatable, Sendable {
     public let text: String
     public let isVoice: Bool
     public let mediaPath: String?
+    public let isOwner: Bool
 
     public init(
         chatID: String,
@@ -49,7 +50,8 @@ public struct IncomingTelegramMessage: Equatable, Sendable {
         messageID: String,
         text: String,
         isVoice: Bool = false,
-        mediaPath: String? = nil
+        mediaPath: String? = nil,
+        isOwner: Bool = true
     ) {
         self.chatID = chatID
         self.senderID = senderID
@@ -59,6 +61,7 @@ public struct IncomingTelegramMessage: Equatable, Sendable {
         self.text = text
         self.isVoice = isVoice
         self.mediaPath = mediaPath
+        self.isOwner = isOwner
     }
 }
 
@@ -139,6 +142,8 @@ public struct TelegramCallToolAction: Equatable, Sendable {
 public struct TelegramDaemonCallConfig: Equatable, Sendable {
     public let allowIncomingCalls: Bool
     public let allowOutgoingCalls: Bool
+    public let restrictCallsToOwnerOnly: Bool
+    public let enforceTelegramCallPrivacy: Bool
     public let realtimeEnabled: Bool
     public let realtimeProvider: String
     public let realtimeEndpointURL: String
@@ -150,6 +155,8 @@ public struct TelegramDaemonCallConfig: Equatable, Sendable {
     public init(
         allowIncomingCalls: Bool = true,
         allowOutgoingCalls: Bool = true,
+        restrictCallsToOwnerOnly: Bool = true,
+        enforceTelegramCallPrivacy: Bool = true,
         realtimeEnabled: Bool = false,
         realtimeProvider: String = "xai_grok_realtime",
         realtimeEndpointURL: String = "wss://api.x.ai/v1/realtime",
@@ -160,6 +167,8 @@ public struct TelegramDaemonCallConfig: Equatable, Sendable {
     ) {
         self.allowIncomingCalls = allowIncomingCalls
         self.allowOutgoingCalls = allowOutgoingCalls
+        self.restrictCallsToOwnerOnly = restrictCallsToOwnerOnly
+        self.enforceTelegramCallPrivacy = enforceTelegramCallPrivacy
         self.realtimeEnabled = realtimeEnabled
         self.realtimeProvider = realtimeProvider
         self.realtimeEndpointURL = realtimeEndpointURL
@@ -173,6 +182,8 @@ public struct TelegramDaemonCallConfig: Equatable, Sendable {
         [
             "allow_incoming_calls": allowIncomingCalls,
             "allow_outgoing_calls": allowOutgoingCalls,
+            "restrict_calls_to_owner_only": restrictCallsToOwnerOnly,
+            "enforce_telegram_call_privacy": enforceTelegramCallPrivacy,
             "realtime_enabled": realtimeEnabled,
             "realtime_provider": realtimeProvider,
             "realtime_endpoint_url": realtimeEndpointURL,
@@ -526,6 +537,54 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         ])
     }
 
+    // MARK: - Profile Identity, Privacy & User Blocking
+
+    public func setProfilePhoto(imagePath: String) async throws {
+        _ = try await sendCommand([
+            "cmd": "set_profile_photo",
+            "image_path": imagePath
+        ])
+    }
+
+    public func setProfileBirthday(day: Int, month: Int, year: Int?) async throws {
+        var payload: [String: Any] = [
+            "cmd": "set_profile_birthday",
+            "day": day,
+            "month": month
+        ]
+        if let year {
+            payload["year"] = year
+        }
+        _ = try await sendCommand(payload)
+    }
+
+    public func clearProfileBirthday() async throws {
+        _ = try await sendCommand([
+            "cmd": "set_profile_birthday",
+            "clear": true
+        ])
+    }
+
+    public func syncCallPrivacy() async throws {
+        _ = try await sendCommand([
+            "cmd": "sync_call_privacy"
+        ])
+    }
+
+    public func blockUser(userID: Int64) async throws {
+        _ = try await sendCommand([
+            "cmd": "block_user",
+            "user_id": userID
+        ])
+    }
+
+    public func unblockUser(userID: Int64) async throws {
+        _ = try await sendCommand([
+            "cmd": "unblock_user",
+            "user_id": userID
+        ])
+    }
+
     // MARK: - Internal IPC
 
     private func sendCommand(_ payload: [String: Any]) async throws -> [String: Any] {
@@ -637,8 +696,10 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             let msgText = (obj["text"] as? String) ?? ""
             let isVoice = (obj["is_voice"] as? Bool) ?? false
             let mediaPath = obj["media_path"] as? String
+            let isOwner = (obj["is_owner"] as? Bool) ?? false
             let who = senderUsername.map { "@\($0)" } ?? senderName ?? "ID \(senderID)"
-            appendLog("Incoming from \(who): \(isVoice ? "[voice]" : String(msgText.prefix(80)))")
+            let roleTag = isOwner ? "owner" : "external"
+            appendLog("Incoming (\(roleTag)) from \(who): \(isVoice ? "[voice]" : String(msgText.prefix(80)))")
             let incoming = IncomingTelegramMessage(
                 chatID: chatID,
                 senderID: senderID,
@@ -647,7 +708,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 messageID: msgID,
                 text: msgText,
                 isVoice: isVoice,
-                mediaPath: mediaPath
+                mediaPath: mediaPath,
+                isOwner: isOwner
             )
             onIncomingMessage?(incoming)
 
@@ -750,6 +812,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         import array
         import asyncio
         import base64
+        import datetime
         import json
         import os
         import signal
@@ -757,11 +820,34 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         import tempfile
         import time
         from urllib.parse import urlencode, urlparse, urlunparse, parse_qsl
+        import telethon
         from telethon import TelegramClient, events
-        from telethon.tl.functions.account import UpdateStatusRequest
+        from telethon.tl.functions.account import SetPrivacyRequest, UpdateStatusRequest
         from telethon.tl.functions.channels import ReadMessageContentsRequest as ChannelReadMessageContentsRequest
+        from telethon.tl.functions.contacts import BlockRequest, UnblockRequest
         from telethon.tl.functions.messages import ReadMessageContentsRequest, SetTypingRequest
-        from telethon.tl.types import InputChannel, InputPeerChannel, SendMessageTypingAction
+        from telethon.tl.functions.phone import DiscardCallRequest
+        from telethon.tl.functions.photos import UploadProfilePhotoRequest
+        from telethon.tl.types import (
+            InputChannel,
+            InputPeerChannel,
+            InputPhoneCall,
+            InputPrivacyKeyPhoneCall,
+            InputPrivacyKeyPhoneP2P,
+            InputPrivacyValueAllowUsers,
+            InputPrivacyValueDisallowAll,
+            PhoneCallDiscardReasonBusy,
+            PhoneCallRequested,
+            SendMessageTypingAction,
+            UpdatePhoneCall,
+        )
+
+        try:
+            from telethon.tl.functions.account import UpdateBirthdayRequest
+            from telethon.tl.types import Birthday
+            HAS_BIRTHDAY_API = True
+        except Exception:
+            HAS_BIRTHDAY_API = False
 
         try:
             from ntgcalls import FrameData, StreamDevice
@@ -811,12 +897,15 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         def sender_matches_owner(sender, sender_id: int, owner_filter: str) -> bool:
             raw = (owner_filter or "").strip()
             if not raw:
-                return True
+                # Fail-closed: never grant owner privileges when owner_filter is unset
+                return False
             target = normalize_handle(raw)
             if not target:
-                return True
+                return False
             if str(sender_id) == target:
                 return True
+            if sender is None:
+                return False
             username = normalize_handle(getattr(sender, "username", "") or "")
             if username and username == target:
                 return True
@@ -1621,6 +1710,51 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             except Exception as exc:
                 emit({"event": "log", "message": f"Failed to set online status: {exc}"})
 
+            last_privacy_signature = None
+
+            async def sync_call_privacy(force: bool = False) -> None:
+                nonlocal last_privacy_signature
+                if not call_cfg.get("enforce_telegram_call_privacy", True):
+                    return
+                allow_in = bool(call_cfg.get("allow_incoming_calls", True))
+                owner_only = bool(call_cfg.get("restrict_calls_to_owner_only", True))
+                sig = (allow_in, owner_only, owner_filter, last_owner_chat_id)
+                if not force and sig == last_privacy_signature:
+                    return
+                try:
+                    if not allow_in:
+                        rules = [InputPrivacyValueDisallowAll()]
+                        desc = "Disallow all incoming calls"
+                    elif owner_only:
+                        target = last_owner_chat_id or (owner_filter.strip() if owner_filter else None)
+                        owner_input = None
+                        if target:
+                            try:
+                                resolved = int(target) if isinstance(target, str) and target.lstrip("-").isdigit() else target
+                                owner_input = await client.get_input_entity(resolved)
+                            except Exception:
+                                owner_input = None
+                        if owner_input is not None:
+                            rules = [InputPrivacyValueAllowUsers(users=[owner_input]), InputPrivacyValueDisallowAll()]
+                            desc = "Allow calls from owner only"
+                        else:
+                            # Fail-closed until owner entity can be resolved
+                            rules = [InputPrivacyValueDisallowAll()]
+                            desc = "Disallow all calls (owner entity unresolved; fail-closed)"
+                    else:
+                        return
+                    await client(SetPrivacyRequest(key=InputPrivacyKeyPhoneCall(), rules=rules))
+                    try:
+                        await client(SetPrivacyRequest(key=InputPrivacyKeyPhoneP2P(), rules=rules))
+                    except Exception:
+                        pass
+                    last_privacy_signature = sig
+                    emit({"event": "log", "message": f"Telegram call privacy synced: {desc}."})
+                except Exception as priv_exc:
+                    emit({"event": "log", "message": f"Failed to sync Telegram call privacy: {priv_exc}"})
+
+            await sync_call_privacy(force=True)
+
             emit({
                 "event": "ready",
                 "user_id": my_id,
@@ -1695,8 +1829,12 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             pass
                         return
 
-                    if caller is not None and not sender_matches_owner(caller, chat_id, owner_filter):
-                        emit({"event": "log", "message": f"Incoming call from {caller_name} ignored (not owner {owner_filter})."})
+                    if caller is None or (call_cfg.get("restrict_calls_to_owner_only", True) and not sender_matches_owner(caller, chat_id, owner_filter)):
+                        emit({"event": "log", "message": f"Incoming call from {caller_name} actively declined (not verified owner)."})
+                        try:
+                            await calls_client.leave_call(chat_id)
+                        except Exception:
+                            pass
                         return
 
                     emit({
@@ -1763,6 +1901,34 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     else:
                         emit({"event": "call_state", "state": "idle", "chat_id": str(update.chat_id)})
 
+            @client.on(events.Raw(types=UpdatePhoneCall))
+            async def on_raw_phone_call(update):
+                try:
+                    phone_call = getattr(update, "phone_call", None)
+                    if not isinstance(phone_call, PhoneCallRequested):
+                        return
+                    admin_id = getattr(phone_call, "admin_id", 0) or 0
+                    allow_in = bool(call_cfg.get("allow_incoming_calls", True))
+                    owner_only = bool(call_cfg.get("restrict_calls_to_owner_only", True))
+                    caller_entity = None
+                    try:
+                        caller_entity = await client.get_entity(admin_id)
+                    except Exception:
+                        caller_entity = None
+                    is_allowed_caller = allow_in and (
+                        (not owner_only) or (caller_entity is not None and sender_matches_owner(caller_entity, admin_id, owner_filter))
+                    )
+                    if not is_allowed_caller:
+                        await client(DiscardCallRequest(
+                            peer=InputPhoneCall(id=phone_call.id, access_hash=phone_call.access_hash),
+                            duration=0,
+                            reason=PhoneCallDiscardReasonBusy(),
+                            connection_id=0,
+                        ))
+                        emit({"event": "log", "message": f"Raw incoming call from ID {admin_id} discarded (blocked by call policy)."})
+                except Exception as raw_call_exc:
+                    emit({"event": "log", "message": f"Raw phone call handler error: {raw_call_exc}"})
+
             @client.on(events.NewMessage(incoming=True))
             async def on_new_message(event):
                 nonlocal last_owner_chat_id
@@ -1775,17 +1941,33 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     sender = await event.get_sender()
                     if getattr(sender, "bot", False):
                         return
-                    if not sender_matches_owner(sender, sender_id, owner_filter):
-                        sender_un = getattr(sender, "username", None) or str(sender_id)
+
+                    is_owner = sender_matches_owner(sender, sender_id, owner_filter)
+                    text = event.raw_text or ""
+                    is_voice = bool(event.message and event.message.voice)
+
+                    if not is_owner:
+                        if not text.strip() and not is_voice:
+                            return
+                        # Zero-trust: do NOT send read ack, typing indicator, or download media for non-owners
                         emit({
-                            "event": "log",
-                            "message": f"Ignored message from {sender_un} (does not match owner {owner_filter}).",
+                            "event": "incoming_message",
+                            "chat_id": str(event.chat_id),
+                            "sender_id": sender_id,
+                            "sender_username": getattr(sender, "username", None),
+                            "sender_name": format_sender_name(sender) or None,
+                            "message_id": str(event.id),
+                            "text": text[:4000],
+                            "is_voice": is_voice,
+                            "media_path": None,
+                            "is_owner": False,
                         })
                         return
 
-                    last_owner_chat_id = int(event.chat_id)
-                    text = event.raw_text or ""
-                    is_voice = bool(event.message and event.message.voice)
+                    if last_owner_chat_id != int(event.chat_id):
+                        last_owner_chat_id = int(event.chat_id)
+                        asyncio.create_task(sync_call_privacy(force=False))
+
                     media_path = None
                     if is_voice:
                         try:
@@ -1800,7 +1982,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     if not text.strip() and not is_voice:
                         return
 
-                    # Mark message as read and show typing indicator
+                    # Mark message as read and show typing indicator for owner
                     try:
                         await client.send_read_acknowledge(event.chat_id, event.message)
                         await client(UpdateStatusRequest(offline=False))
@@ -1818,6 +2000,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         "text": text,
                         "is_voice": is_voice,
                         "media_path": media_path,
+                        "is_owner": True,
                     })
                 except Exception as exc:
                     emit({"event": "log", "message": f"Error handling incoming message: {exc}"})
@@ -1856,6 +2039,65 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         new_cfg = req.get("call_config")
                         if isinstance(new_cfg, dict):
                             call_cfg.update(new_cfg)
+                        await sync_call_privacy(force=False)
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        return
+
+                    if cmd == "sync_call_privacy":
+                        await sync_call_privacy(force=True)
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        return
+
+                    if cmd == "set_profile_photo":
+                        image_path = str(req.get("image_path") or "").strip()
+                        if not image_path or not os.path.isfile(image_path) or os.path.islink(image_path):
+                            raise RuntimeError("Invalid or missing profile photo file.")
+                        ext = os.path.splitext(image_path)[1].lower()
+                        if ext not in (".png", ".jpg", ".jpeg"):
+                            raise RuntimeError(f"Unsupported profile photo format: {ext}")
+                        if os.path.getsize(image_path) > 5 * 1024 * 1024:
+                            raise RuntimeError("Profile photo exceeds 5 MB limit.")
+                        uploaded = await client.upload_file(image_path)
+                        await client(UploadProfilePhotoRequest(file=uploaded))
+                        emit({"event": "log", "message": "Agent Telegram profile photo updated to OpenBot logo."})
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        return
+
+                    if cmd == "set_profile_birthday":
+                        if not HAS_BIRTHDAY_API:
+                            ver = getattr(telethon, "__version__", "unknown")
+                            raise RuntimeError(f"Telethon {ver} does not support UpdateBirthdayRequest (upgrade Telethon >= 1.35).")
+                        if bool(req.get("clear", False)):
+                            await client(UpdateBirthdayRequest(birthday=None))
+                            emit({"event": "log", "message": "Agent Telegram birthday cleared."})
+                            emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                            return
+                        day = int(req.get("day", 0))
+                        month = int(req.get("month", 0))
+                        raw_year = req.get("year")
+                        year = int(raw_year) if raw_year is not None else None
+                        datetime.date(year or 2000, month, day)
+                        bday = Birthday(day=day, month=month, year=year)
+                        await client(UpdateBirthdayRequest(birthday=bday))
+                        emit({"event": "log", "message": f"Agent Telegram birthday updated ({day:02d}.{month:02d}{f'.{year}' if year else ''})."})
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        return
+
+                    if cmd == "block_user":
+                        raw_uid = req.get("user_id")
+                        peer = int(raw_uid) if str(raw_uid).lstrip("-").isdigit() else raw_uid
+                        input_peer = await client.get_input_entity(peer)
+                        await client(BlockRequest(id=input_peer))
+                        emit({"event": "log", "message": f"Blocked Telegram user {raw_uid}."})
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        return
+
+                    if cmd == "unblock_user":
+                        raw_uid = req.get("user_id")
+                        peer = int(raw_uid) if str(raw_uid).lstrip("-").isdigit() else raw_uid
+                        input_peer = await client.get_input_entity(peer)
+                        await client(UnblockRequest(id=input_peer))
+                        emit({"event": "log", "message": f"Unblocked Telegram user {raw_uid}."})
                         emit({"event": "cmd_result", "req_id": req_id, "ok": True})
                         return
 
