@@ -71,6 +71,12 @@ public enum LoopsSubcommand: Equatable, Sendable {
     case clear
 }
 
+public enum SubagentsSubcommand: Equatable, Sendable {
+    case list
+    case cancel(id: String)
+    case cancelAll
+}
+
 public enum SocialMediaSubcommand: Equatable, Sendable {
     case help
     case analyze(url: String)
@@ -97,6 +103,7 @@ public enum ChatCommand: Equatable, Sendable {
     case invokeSkill(id: String, prompt: String?)
     case memory(query: String?)
     case remember(text: String)
+    case sessionSearch(query: String?)
     case mail(query: String?)
     case calendar(days: Int?)
     case notes(query: String?)
@@ -106,6 +113,7 @@ public enum ChatCommand: Equatable, Sendable {
     case call(purpose: String?)
     case users(UsersSubcommand)
     case loops(LoopsSubcommand)
+    case subagents(SubagentsSubcommand)
     case unknown(command: String)
 }
 
@@ -181,6 +189,13 @@ public enum ChatCommandRouter {
             summary: "Quickly save a fact or idea to the Obsidian Vault",
             category: "Memory"
         ),
+        ChatCommandDescriptor(
+            id: "history",
+            usage: "/history <query>",
+            aliases: ["/search"],
+            summary: "Full-text search across past chat sessions and proactive runs (SQLite FTS5)",
+            category: "Memory"
+        ),
 
         // Personal Connectors
         ChatCommandDescriptor(
@@ -252,7 +267,14 @@ public enum ChatCommandRouter {
             id: "loops",
             usage: "/loops [list|pause|resume|delete|run|clear]",
             aliases: ["/loop", "/schedule"],
-            summary: "List and manage proactive background loops, timers, and scheduled tasks",
+            summary: "List and manage proactive background loops, timers, webhooks, and scheduled tasks",
+            category: "System"
+        ),
+        ChatCommandDescriptor(
+            id: "agents",
+            usage: "/agents [list|cancel <id>|cancelall]",
+            aliases: ["/subagents"],
+            summary: "Inspect or cancel isolated background subagents",
             category: "System"
         ),
         ChatCommandDescriptor(
@@ -316,6 +338,9 @@ public enum ChatCommandRouter {
         case "remember":
             return .remember(text: rawArgument)
 
+        case "history", "search":
+            return .sessionSearch(query: rawArgument.isEmpty ? nil : rawArgument)
+
         case "mail", "email", "inbox":
             return .mail(query: rawArgument.isEmpty ? nil : rawArgument)
 
@@ -339,6 +364,9 @@ public enum ChatCommandRouter {
 
         case "loops", "loop", "schedule":
             return .loops(parseLoopsSubcommand(rawArgument))
+
+        case "agents", "subagents", "workers":
+            return .subagents(parseSubagentsSubcommand(rawArgument))
 
         case "vm":
             let sub = rawArgument.split(separator: " ", maxSplits: 1).first.map { String($0).lowercased() } ?? "status"
@@ -493,6 +521,22 @@ public enum ChatCommandRouter {
         }
     }
 
+    private static func parseSubagentsSubcommand(_ rawArgument: String) -> SubagentsSubcommand {
+        let trimmed = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .list }
+        let (sub, rest) = splitFirstToken(trimmed)
+        switch sub.lowercased() {
+        case "list", "ls", "status":
+            return .list
+        case "cancel", "stop", "kill":
+            return rest.isEmpty ? .list : .cancel(id: rest)
+        case "cancelall", "stopall", "killall":
+            return .cancelAll
+        default:
+            return .list
+        }
+    }
+
     private static func splitFirstToken(_ text: String) -> (first: String, rest: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let spaceIdx = trimmed.firstIndex(where: { $0.isWhitespace }) else {
@@ -526,6 +570,7 @@ public enum ChatCommandRouter {
             "Memory & System:",
             "• /memory [query] — overview or search in Obsidian Vault",
             "• /remember <text> — quickly save a note to memory",
+            "• /history <query> — full-text search across past sessions (SQLite FTS5, alias `/search`)",
             "• /mail [query] — recent or searched emails (Apple Mail + Gmail)",
             "• /calendar [days] — upcoming events (Apple Calendar + Google Calendar)",
             "• /notes [query] — list or search Apple Notes",
@@ -535,7 +580,8 @@ public enum ChatCommandRouter {
             "• /model [id] — show or switch the AI model",
             "• /vm [status|start|pause|resume|stop] — control the Linux VM",
             "• /call [purpose] — call you via Telegram voice",
-            "• /loops [list|pause|resume|delete|run|clear] — manage proactive loops & timers",
+            "• /loops [list|pause|resume|delete|run|clear] — manage proactive loops, timers & webhooks",
+            "• /agents [list|cancel <id>|cancelall] — manage background subagents",
             "• /users [approve|revoke|deny|block|tier|limit|note|reset] — manage external users & access"
         ]
 
