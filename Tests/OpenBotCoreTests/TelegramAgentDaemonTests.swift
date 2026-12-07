@@ -29,4 +29,31 @@ struct TelegramAgentDaemonTests {
 
         #expect(proc.terminationStatus == 0)
     }
+
+    @Test("Daemon script enforces fail-closed owner matching, call privacy, call blocking, avatar and birthday APIs")
+    func testDaemonScriptHardeningAndIdentity() {
+        let daemon = TelegramAgentDaemon()
+        let script = daemon.generateDaemonScript()
+
+        // Fail-closed numeric-only owner matching
+        #expect(script.contains("def parse_numeric_owner_id(owner_filter: str)"))
+        #expect(script.contains("Usernames can be released and re-registered by attackers"))
+        // Verified MTProto call privacy, P2P block & raw call discard
+        #expect(script.contains("call_privacy_synced = False"))
+        #expect(script.contains("SetPrivacyRequest(key=InputPrivacyKeyPhoneCall()"))
+        #expect(script.contains("SetPrivacyRequest(key=InputPrivacyKeyPhoneP2P()"))
+        #expect(script.contains("p2p_rules = [InputPrivacyValueDisallowAll()]"))
+        #expect(script.contains("DiscardCallRequest("))
+        // Non-owner message gating
+        #expect(script.contains("\"is_owner\": False"))
+        #expect(script.contains("\"is_owner\": True"))
+        // Profile identity (with path confinement) & blocking commands
+        #expect(script.contains("if cmd == \"set_profile_photo\":"))
+        #expect(script.contains("os.path.commonpath([real_image_path, d]) == d"))
+        #expect(script.contains("UploadProfilePhotoRequest(file=uploaded)"))
+        #expect(script.contains("if cmd == \"set_profile_birthday\":"))
+        #expect(script.contains("UpdateBirthdayRequest(birthday=bday)"))
+        #expect(script.contains("if cmd == \"block_user\":"))
+        #expect(script.contains("BlockRequest(id=input_peer)"))
+    }
 }
