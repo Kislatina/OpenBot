@@ -71,6 +71,16 @@ public enum LoopsSubcommand: Equatable, Sendable {
     case clear
 }
 
+public enum SocialMediaSubcommand: Equatable, Sendable {
+    case help
+    case analyze(url: String)
+    case comments(url: String)
+    case transcript(url: String)
+    case channel(target: String)
+    case audio(url: String)
+    case save(url: String)
+}
+
 // MARK: - Parsed Chat Command
 
 public enum ChatCommand: Equatable, Sendable {
@@ -90,6 +100,8 @@ public enum ChatCommand: Equatable, Sendable {
     case mail(query: String?)
     case calendar(days: Int?)
     case notes(query: String?)
+    case youtube(SocialMediaSubcommand)
+    case tiktok(SocialMediaSubcommand)
     case vm(VMSubcommand)
     case call(purpose: String?)
     case users(UsersSubcommand)
@@ -191,6 +203,22 @@ public enum ChatCommandRouter {
             aliases: [],
             summary: "List or search Apple Notes",
             category: "Connectors"
+        ),
+
+        // Media Intelligence (YouTube & TikTok)
+        ChatCommandDescriptor(
+            id: "youtube",
+            usage: "/youtube [comments|transcript|channel|audio|save] <url or @handle>",
+            aliases: ["/yt"],
+            summary: "Analyze YouTube video context, comments, captions/STT transcript, channel, or export audio/video",
+            category: "Media"
+        ),
+        ChatCommandDescriptor(
+            id: "tiktok",
+            usage: "/tiktok [comments|transcript|channel|audio|save] <url or @handle>",
+            aliases: ["/tt"],
+            summary: "Analyze TikTok video context, comments, local STT speech transcript, creator profile, or save media",
+            category: "Media"
         ),
         ChatCommandDescriptor(
             id: "status",
@@ -296,6 +324,12 @@ public enum ChatCommandRouter {
 
         case "notes":
             return .notes(query: rawArgument.isEmpty ? nil : rawArgument)
+
+        case "youtube", "yt":
+            return .youtube(parseSocialMediaSubcommand(rawArgument))
+
+        case "tiktok", "tt":
+            return .tiktok(parseSocialMediaSubcommand(rawArgument))
 
         case "call":
             return .call(purpose: rawArgument.isEmpty ? nil : rawArgument)
@@ -495,6 +529,8 @@ public enum ChatCommandRouter {
             "• /mail [query] — recent or searched emails (Apple Mail + Gmail)",
             "• /calendar [days] — upcoming events (Apple Calendar + Google Calendar)",
             "• /notes [query] — list or search Apple Notes",
+            "• /youtube [comments|transcript|channel|audio|save] <url|@handle> — YouTube analysis & export (`/yt`)",
+            "• /tiktok [comments|transcript|channel|audio|save] <url|@handle> — TikTok analysis, STT & export (`/tt`)",
             "• /status — OpenBot status (AI, VM, STT, memory, skills)",
             "• /model [id] — show or switch the AI model",
             "• /vm [status|start|pause|resume|stop] — control the Linux VM",
@@ -514,5 +550,37 @@ public enum ChatCommandRouter {
         }
 
         return lines.joined(separator: "\n")
+    }
+
+    private static func parseSocialMediaSubcommand(_ rawArgument: String) -> SocialMediaSubcommand {
+        let trimmed = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .help }
+
+        let (first, rest) = splitFirstToken(trimmed)
+        let sub = first.lowercased()
+        let target = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        switch sub {
+        case "help", "h", "?":
+            return .help
+        case "comments", "comment":
+            return target.isEmpty ? .help : .comments(url: target)
+        case "transcript", "transcribe", "stt", "captions":
+            return target.isEmpty ? .help : .transcript(url: target)
+        case "channel", "profile", "creator":
+            return target.isEmpty ? .help : .channel(target: target)
+        case "audio", "export_audio", "mp3", "m4a":
+            return target.isEmpty ? .help : .audio(url: target)
+        case "save", "download", "video", "dl":
+            return target.isEmpty ? .help : .save(url: target)
+        case "analyze", "info", "full":
+            return target.isEmpty ? .help : .analyze(url: target)
+        default:
+            // Direct URL or @handle shorthand: `/yt https://...` or `/tt @creator`
+            if trimmed.hasPrefix("@") {
+                return .channel(target: trimmed)
+            }
+            return .analyze(url: trimmed)
+        }
     }
 }
