@@ -11,13 +11,13 @@ public protocol TelegramMessagingTransport: Sendable {
 // MARK: - Live Agent Task Progress Models
 
 public enum AgentExecutionPhase: String, Codable, Equatable, Sendable {
-    case thinking = "Думает"
-    case planning = "Планирует шаги"
-    case runningCommand = "Выполняет команду"
-    case readingMemory = "Ищет в памяти"
-    case transcribingVoice = "Расшифровывает голосовое"
-    case workingInVM = "Работает в Linux VM"
-    case finalizing = "Готовит ответ"
+    case thinking = "Thinking"
+    case planning = "Planning steps"
+    case runningCommand = "Running command"
+    case readingMemory = "Searching memory"
+    case transcribingVoice = "Transcribing voice"
+    case workingInVM = "Working in Linux VM"
+    case finalizing = "Preparing response"
 
     public var emoji: String {
         switch self {
@@ -96,11 +96,11 @@ public struct TelegramLiveProgressSnapshot: Equatable, Sendable {
     }
 }
 
-/// Управляет «живым» отображением прогресса выполнения задачи агента в Telegram:
-/// 1. Отправляет короткое подтверждение («Хорошо, пару минут — сделаю и сообщу»).
-/// 2. Отправляет второе статус-сообщение и постоянно редактирует его по мере работы:
-///    показывает текущее состояние (думает / выполняет / в VM) и последние 3 команды.
-/// 3. После завершения задачи удаляет временное статус-сообщение и отправляет финальный ответ.
+/// Manages live task execution progress updates in Telegram:
+/// 1. Sends a short acknowledgement ("Got it, give me a couple of minutes — I'll handle it and let you know.").
+/// 2. Sends a second status message and continuously edits it while working:
+///    shows the current state (thinking / running / in VM) and the last 3 commands.
+/// 3. Deletes the temporary status message upon completion and sends the final reply.
 public actor TelegramLiveProgressReporter {
     private let transport: TelegramMessagingTransport
     private let maxVisibleCommands: Int
@@ -126,11 +126,11 @@ public actor TelegramLiveProgressReporter {
         self.minEditIntervalSeconds = max(0, minEditIntervalSeconds)
     }
 
-    /// Шаг 1: Агент получил задачу — отвечает пользователю и создаёт редактируемое статус-сообщение.
+    /// Step 1: The agent received a task — replies to the user and creates an editable status message.
     @discardableResult
     public func beginTask(
         chatID: String,
-        ackText: String = "Хорошо, пару минут — сделаю и сообщу.",
+        ackText: String = "Got it, give me a couple of minutes — I'll handle it and let you know.",
         initialPhase: AgentExecutionPhase = .thinking,
         detail: String? = nil
     ) async throws -> TelegramLiveProgressSnapshot {
@@ -154,7 +154,7 @@ public actor TelegramLiveProgressReporter {
         return currentSnapshot()
     }
 
-    /// Обновляет текущую фазу работы агента («думает», «в Linux VM», «ищет в памяти» и т.д.).
+    /// Updates the current agent execution phase ("thinking", "in Linux VM", "searching memory", etc.).
     @discardableResult
     public func updatePhase(
         _ newPhase: AgentExecutionPhase,
@@ -168,7 +168,7 @@ public actor TelegramLiveProgressReporter {
         return currentSnapshot()
     }
 
-    /// Добавляет новую команду в ленту (в сообщении всегда отображаются только последние `maxVisibleCommands`, по умолчанию 3).
+    /// Appends a new command to the feed (only the latest `maxVisibleCommands` are shown, default 3).
     @discardableResult
     public func recordCommand(
         _ command: String,
@@ -188,7 +188,7 @@ public actor TelegramLiveProgressReporter {
         return entry.id
     }
 
-    /// Обновляет статус ранее добавленной команды (например `running` -> `succeeded` / `failed`).
+    /// Updates the state of a previously recorded command (e.g. `running` -> `succeeded` / `failed`).
     public func updateCommand(id: UUID, state: CommandStepState) async throws {
         guard !isFinished else { return }
         if let idx = commands.firstIndex(where: { $0.id == id }) {
@@ -197,7 +197,7 @@ public actor TelegramLiveProgressReporter {
         }
     }
 
-    /// Шаг 3: Задача завершена — временное статус-сообщение удаляется, отправляется итоговый ответ.
+    /// Step 3: Task finished — deletes the temporary status message and sends the final reply.
     @discardableResult
     public func finishTask(finalReply: String) async throws -> String {
         if let statusID = statusMessageID {
@@ -208,7 +208,7 @@ public actor TelegramLiveProgressReporter {
         return try await transport.sendMessage(chatID: chatID, text: finalReply)
     }
 
-    /// Аварийное завершение: также удаляет временное статус-сообщение и отправляет понятную ошибку.
+    /// Failure path: also deletes the temporary status message and sends a clear error message.
     @discardableResult
     public func failTask(errorText: String) async throws -> String {
         if let statusID = statusMessageID {
@@ -216,7 +216,7 @@ public actor TelegramLiveProgressReporter {
             statusMessageID = nil
         }
         isFinished = true
-        return try await transport.sendMessage(chatID: chatID, text: "Не удалось завершить задачу: \(errorText)")
+        return try await transport.sendMessage(chatID: chatID, text: "Failed to complete task: \(errorText)")
     }
 
     public func currentSnapshot() -> TelegramLiveProgressSnapshot {
@@ -244,7 +244,7 @@ public actor TelegramLiveProgressReporter {
 
         if !commands.isEmpty {
             lines.append("")
-            lines.append("Последние действия (\(commands.count)/\(maxVisibleCommands)):")
+            lines.append("Recent actions (\(commands.count)/\(maxVisibleCommands)):")
             for item in commands.suffix(maxVisibleCommands) {
                 let compact = item.command
                     .trimmingCharacters(in: .whitespacesAndNewlines)

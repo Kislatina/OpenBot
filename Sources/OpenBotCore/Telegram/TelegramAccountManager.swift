@@ -26,23 +26,23 @@ public enum TelegramConnectionState: Equatable, Sendable {
 
     public var label: String {
         switch self {
-        case .disconnected: "Не подключён"
+        case .disconnected: "Disconnected"
         case .connecting(let step): step
-        case .missingCredentials(let reason): "Нужны данные: \(reason)"
+        case .missingCredentials(let reason): "Missing credentials: \(reason)"
         case .awaitingCode(let phone, _, let delivery, _):
             if let delivery, !delivery.isEmpty {
-                "Ожидается код (\(phone)) — \(delivery)"
+                "Awaiting code (\(phone)) — \(delivery)"
             } else {
-                "Ожидается код из Telegram (\(phone))"
+                "Awaiting Telegram code (\(phone))"
             }
         case .awaitingTwoFactorPassword(let phone, let hint):
             if let hint, !hint.isEmpty {
-                "Ожидается 2FA-пароль (\(phone), подсказка: \(hint))"
+                "Awaiting 2FA password (\(phone), hint: \(hint))"
             } else {
-                "Ожидается 2FA-пароль (\(phone))"
+                "Awaiting 2FA password (\(phone))"
             }
-        case .connected(let phone, let mode): "Подключён (\(phone)) — \(mode)"
-        case .error(let msg): "Ошибка: \(msg)"
+        case .connected(let phone, let mode): "Connected (\(phone)) — \(mode)"
+        case .error(let msg): "Error: \(msg)"
         }
     }
 }
@@ -57,7 +57,7 @@ public struct TelegramValidationIssue: Equatable, Sendable {
     }
 }
 
-/// Метаданные активной сессии на диске (без API Hash и секретов — секреты только в macOS Keychain).
+/// Metadata for an active session stored on disk (without API Hash or secrets — secrets live only in macOS Keychain).
 public struct TelegramSessionMetadata: Codable, Equatable, Sendable {
     public let role: TelegramAccountRole
     public let phoneNumber: String
@@ -103,9 +103,9 @@ private struct TelegramBridgeResponse: Decodable {
     let phone: String?
 }
 
-/// Менеджер подключения Telegram-аккаунтов (вторичный Core + основной Read-Only плагин).
-/// Использует реальный MTProto (Telethon в изолированном Python-окружении через `uv` / `venv`)
-/// для отправки кода подтверждения, автоматического определения 2FA (SRP) и хранения сессии вне git.
+/// Manages Telegram account connections (secondary Core agent + primary Read-Only context plugin).
+/// Uses real MTProto (Telethon in an isolated Python environment via `uv` / `venv`)
+/// to send verification codes, automatically detect 2FA (SRP), and store session files outside git.
 public final class TelegramAccountManager: Sendable {
     private let baseSessionDirectory: URL
     private let runtimeDirectory: URL
@@ -160,7 +160,7 @@ public final class TelegramAccountManager: Sendable {
 
     // MARK: - Validation
 
-    /// Нормализует телефон к E.164 (убирает пробелы, дефисы, скобки).
+    /// Normalizes a phone number to E.164 format (strips spaces, hyphens, parentheses).
     public func normalizePhoneNumber(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -169,7 +169,7 @@ public final class TelegramAccountManager: Sendable {
         return hasPlus ? "+\(digits)" : digits
     }
 
-    /// Проверяет корректность API Hash (Telegram выдаёт 32-символьную hex-строку на my.telegram.org).
+    /// Validates an API Hash (Telegram issues a 32-character hex string at my.telegram.org).
     public func isValidAPIHash(_ value: String?) -> Bool {
         guard let value else { return false }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -189,24 +189,24 @@ public final class TelegramAccountManager: Sendable {
 
         let trimmedID = apiID.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedID.isEmpty || Int(trimmedID) == nil || (Int(trimmedID) ?? 0) <= 0 {
-            issues.append(TelegramValidationIssue(field: "API ID", message: "API ID должен быть положительным числом (получается на my.telegram.org)."))
+            issues.append(TelegramValidationIssue(field: "API ID", message: "API ID must be a positive integer (obtainable at my.telegram.org)."))
         }
 
         if !apiHashPresent {
-            issues.append(TelegramValidationIssue(field: "API Hash", message: "Укажите API Hash и нажмите «В Keychain» (хранится безопасно в macOS Keychain)."))
+            issues.append(TelegramValidationIssue(field: "API Hash", message: "Enter API Hash and click \"Save to Keychain\" (stored securely in macOS Keychain)."))
         } else if let apiHashValue, !isValidAPIHash(apiHashValue) {
-            issues.append(TelegramValidationIssue(field: "API Hash", message: "API Hash должен состоять из 32 hex-символов (проверьте значение с my.telegram.org)."))
+            issues.append(TelegramValidationIssue(field: "API Hash", message: "API Hash must be 32 hex characters (check the value at my.telegram.org)."))
         }
 
         let normalizedPhone = normalizePhoneNumber(phoneNumber)
         if !normalizedPhone.hasPrefix("+") || normalizedPhone.count < 8 || normalizedPhone.count > 16 {
-            issues.append(TelegramValidationIssue(field: "Телефон", message: "Введите номер в международном формате E.164, например +79991234567."))
+            issues.append(TelegramValidationIssue(field: "Phone", message: "Enter a phone number in international E.164 format, e.g. +15551234567."))
         }
 
         if let other = otherAccountPhone {
             let normalizedOther = normalizePhoneNumber(other)
             if !normalizedPhone.isEmpty && !normalizedOther.isEmpty && normalizedPhone == normalizedOther {
-                issues.append(TelegramValidationIssue(field: "Телефон", message: "Вторичный аккаунт агента и основной аккаунт не могут использовать один и тот же номер телефона."))
+                issues.append(TelegramValidationIssue(field: "Phone", message: "The secondary agent account and primary account cannot use the same phone number."))
             }
         }
 
@@ -215,8 +215,8 @@ public final class TelegramAccountManager: Sendable {
 
     // MARK: - Session Restoration
 
-    /// Восстанавливает состояние подключения при перезапуске приложения.
-    /// Если `requireRealSessionFile` == true (по умолчанию для продакшна), проверяет наличие реального файла `telethon.session`.
+    /// Restores connection state on app restart.
+    /// When `requireRealSessionFile` == true (default for production), verifies that `telethon.session` exists on disk.
     public func restoreConnectionState(
         role: TelegramAccountRole,
         apiID: String,
@@ -251,7 +251,7 @@ public final class TelegramAccountManager: Sendable {
 
     // MARK: - Real MTProto Authorization (Telethon Bridge)
 
-    /// Отправляет реальный запрос `auth.sendCode` на серверы Telegram (MTProto).
+    /// Sends a real `auth.sendCode` request to Telegram servers (MTProto).
     public func sendAuthCode(
         role: TelegramAccountRole,
         apiID: String,
@@ -277,14 +277,14 @@ public final class TelegramAccountManager: Sendable {
 
         guard let numericAPIID = Int(apiID.trimmingCharacters(in: .whitespacesAndNewlines)),
               let validHash = trimmedHash else {
-            return .missingCredentials("Проверьте API ID и API Hash.")
+            return .missingCredentials("Check your API ID and API Hash.")
         }
 
         let dir = sessionDirectory(for: sessionName)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
-            return .error("Не удалось создать директорию сессии: \(error.localizedDescription)")
+            return .error("Failed to create session directory: \(error.localizedDescription)")
         }
 
         do {
@@ -293,7 +293,7 @@ public final class TelegramAccountManager: Sendable {
             return .error(error.localizedDescription)
         }
 
-        onProgress?("Подключение к серверам Telegram и отправка кода...")
+        onProgress?("Connecting to Telegram servers and sending verification code...")
         let normalizedPhone = normalizePhoneNumber(phoneNumber)
         let payload: [String: Any] = [
             "action": "send_code",
@@ -329,15 +329,15 @@ public final class TelegramAccountManager: Sendable {
                 )
 
             default:
-                return .error(resp.message ?? "Telegram отклонил запрос кода (\(resp.status)).")
+                return .error(resp.message ?? "Telegram rejected the code request (\(resp.status)).")
             }
         } catch {
             return .error(error.localizedDescription)
         }
     }
 
-    /// Подтверждает реальный одноразовый код из Telegram через MTProto `auth.signIn`.
-    /// Автоматически определяет наличие 2FA (облачного пароля) по ответу Telegram.
+    /// Confirms a real one-time Telegram code via MTProto `auth.signIn`.
+    /// Automatically detects 2FA (cloud password) requirement from Telegram's response.
     public func confirmAuthCode(
         _ code: String,
         role: TelegramAccountRole,
@@ -349,13 +349,13 @@ public final class TelegramAccountManager: Sendable {
     ) async -> TelegramConnectionState {
         let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines).filter(\.isNumber)
         guard cleaned.count >= 4, cleaned.count <= 8 else {
-            return .error("Код подтверждения должен состоять из 4–8 цифр.")
+            return .error("Invalid code: verification code must be 4–8 digits.")
         }
 
         guard let numericAPIID = Int(apiID.trimmingCharacters(in: .whitespacesAndNewlines)),
               let validHash = apiHash?.trimmingCharacters(in: .whitespacesAndNewlines),
               !validHash.isEmpty else {
-            return .missingCredentials("Отсутствует API ID или API Hash в Keychain.")
+            return .missingCredentials("Missing API ID or API Hash in Keychain.")
         }
 
         let normalizedPhone = normalizePhoneNumber(phoneNumber)
@@ -392,14 +392,14 @@ public final class TelegramAccountManager: Sendable {
                 )
 
             default:
-                return .error(resp.message ?? "Не удалось подтвердить код (\(resp.status)).")
+                return .error(resp.message ?? "Failed to verify code (\(resp.status)).")
             }
         } catch {
             return .error(error.localizedDescription)
         }
     }
 
-    /// Подтверждает 2FA-пароль (облачный пароль Telegram) по протоколу SRP.
+    /// Confirms a Telegram 2FA (cloud) password using SRP.
     public func confirmTwoFactorPassword(
         _ password: String,
         role: TelegramAccountRole,
@@ -409,13 +409,13 @@ public final class TelegramAccountManager: Sendable {
         sessionName: String
     ) async -> TelegramConnectionState {
         guard !password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return .error("Введите пароль двухфакторной аутентификации.")
+            return .error("Enter password for two-factor authentication.")
         }
 
         guard let numericAPIID = Int(apiID.trimmingCharacters(in: .whitespacesAndNewlines)),
               let validHash = apiHash?.trimmingCharacters(in: .whitespacesAndNewlines),
               !validHash.isEmpty else {
-            return .missingCredentials("Отсутствует API ID или API Hash в Keychain.")
+            return .missingCredentials("Missing API ID or API Hash in Keychain.")
         }
 
         let normalizedPhone = normalizePhoneNumber(phoneNumber)
@@ -445,14 +445,14 @@ public final class TelegramAccountManager: Sendable {
                 return .connected(phoneNumber: normalizedPhone, modeDescription: mode)
 
             default:
-                return .error(resp.message ?? "Неверный облачный пароль 2FA.")
+                return .error(resp.message ?? "Invalid cloud password (2FA).")
             }
         } catch {
             return .error(error.localizedDescription)
         }
     }
 
-    /// Проверяет живую сессию Telegram на сервере (`is_user_authorized` + `get_me`).
+    /// Verifies a live Telegram session on the server (`is_user_authorized` + `get_me`).
     public func verifyLiveSession(
         role: TelegramAccountRole,
         apiID: String,
@@ -496,7 +496,7 @@ public final class TelegramAccountManager: Sendable {
         }
     }
 
-    /// Корректно завершает сессию на стороне Telegram (`log_out`) и удаляет локальные файлы сессии.
+    /// Cleanly logs out on Telegram's side (`log_out`) and removes local session files.
     public func disconnectAsync(apiID: String, apiHash: String?, sessionName: String) async {
         if FileManager.default.fileExists(atPath: telethonSessionFileURL(for: sessionName).path),
            FileManager.default.fileExists(atPath: venvPythonURL.path),
@@ -516,7 +516,7 @@ public final class TelegramAccountManager: Sendable {
 
     // MARK: - Synchronous Helpers (Local Validation & Unit Tests)
 
-    /// Локальная валидация и подготовка директории сессии (без сетевого запроса — используется в тестах).
+    /// Local validation and session directory preparation (no network request — used in unit tests).
     public func beginAuthorization(
         role: TelegramAccountRole,
         apiID: String,
@@ -541,14 +541,14 @@ public final class TelegramAccountManager: Sendable {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         } catch {
-            return .error("Не удалось создать директорию сессии: \(error.localizedDescription)")
+            return .error("Failed to create session directory: \(error.localizedDescription)")
         }
 
         let normalizedPhone = normalizePhoneNumber(phoneNumber)
         return .awaitingCode(phoneNumber: normalizedPhone)
     }
 
-    /// Локальная проверка формата кода (используется в оффлайн юнит-тестах).
+    /// Local code format check (used in offline unit tests).
     public func submitAuthCode(
         _ code: String,
         role: TelegramAccountRole,
@@ -559,7 +559,7 @@ public final class TelegramAccountManager: Sendable {
     ) -> TelegramConnectionState {
         let cleaned = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleaned.count >= 4, cleaned.count <= 8, cleaned.allSatisfy(\.isNumber) else {
-            return .error("Код подтверждения должен состоять из 4–8 цифр.")
+            return .error("Invalid code: verification code must be 4–8 digits.")
         }
 
         let normalizedPhone = normalizePhoneNumber(phoneNumber)
@@ -581,7 +581,7 @@ public final class TelegramAccountManager: Sendable {
         sessionName: String? = nil
     ) -> TelegramConnectionState {
         guard !password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return .error("Введите пароль двухфакторной аутентификации.")
+            return .error("Enter password for two-factor authentication.")
         }
         let normalizedPhone = normalizePhoneNumber(phoneNumber)
         if let sessionName {
@@ -590,7 +590,7 @@ public final class TelegramAccountManager: Sendable {
         return .connected(phoneNumber: normalizedPhone, modeDescription: modeDescription(for: role))
     }
 
-    /// Удаляет локальные файлы сессии.
+    /// Removes local session files.
     public func disconnect(sessionName: String) {
         let fm = FileManager.default
         try? fm.removeItem(at: metadataURL(for: sessionName))
@@ -634,17 +634,17 @@ public final class TelegramAccountManager: Sendable {
         def describe_code_type(code_type) -> tuple[str, str]:
             name = type(code_type).__name__ if code_type else "Unknown"
             mapping = {
-                "SentCodeTypeApp": ("app", "Код отправлен в приложение Telegram на другом устройстве (чат «Telegram»)"),
-                "SentCodeTypeSms": ("sms", "Код отправлен по SMS"),
-                "SentCodeTypeCall": ("call", "Telegram позвонит на номер и продиктует код"),
-                "SentCodeTypeFlashCall": ("call", "Входящий звонок-сброс от Telegram"),
-                "SentCodeTypeMissedCall": ("call", "Входящий пропущенный звонок от Telegram"),
-                "SentCodeTypeFragmentSms": ("fragment", "Код отправлен через Fragment"),
-                "SentCodeTypeEmailCode": ("email", "Код отправлен на привязанный email"),
-                "SentCodeTypeSetUpEmailRequired": ("email", "Требуется привязка email в официальном приложении Telegram"),
-                "SentCodeTypeFirebaseSms": ("sms", "Код отправлен по SMS (Firebase)"),
+                "SentCodeTypeApp": ("app", "Code sent to the Telegram app on another device (\"Telegram\" chat)"),
+                "SentCodeTypeSms": ("sms", "Code sent via SMS"),
+                "SentCodeTypeCall": ("call", "Telegram will call your number and dictate the code"),
+                "SentCodeTypeFlashCall": ("call", "Incoming flash call from Telegram"),
+                "SentCodeTypeMissedCall": ("call", "Incoming missed call from Telegram"),
+                "SentCodeTypeFragmentSms": ("fragment", "Code sent via Fragment"),
+                "SentCodeTypeEmailCode": ("email", "Code sent to your linked email"),
+                "SentCodeTypeSetUpEmailRequired": ("email", "Email setup required in the official Telegram app"),
+                "SentCodeTypeFirebaseSms": ("sms", "Code sent via SMS (Firebase)"),
             }
-            return mapping.get(name, (name.lower(), f"Код отправлен ({name})"))
+            return mapping.get(name, (name.lower(), f"Code sent ({name})"))
 
         def user_info(me) -> dict:
             first = getattr(me, "first_name", "") or ""
@@ -670,8 +670,8 @@ public final class TelegramAccountManager: Sendable {
                 device_model="Mac",
                 system_version="macOS",
                 app_version="OpenBot 0.1.0",
-                lang_code="ru",
-                system_lang_code="ru",
+                lang_code="en",
+                system_lang_code="en",
                 connection_retries=2,
                 timeout=20,
             )
@@ -741,42 +741,42 @@ public final class TelegramAccountManager: Sendable {
                     emit({"status": "authorized", **user_info(me)})
                     return
 
-                emit({"status": "error", "message": f"Неизвестное действие: {action}"})
+                emit({"status": "error", "message": f"Unknown action: {action}"})
             finally:
                 await client.disconnect()
 
         def main() -> int:
             raw = sys.stdin.read()
             if not raw.strip():
-                emit({"status": "error", "message": "Пустой запрос к Telegram bridge."})
+                emit({"status": "error", "message": "Empty request to Telegram bridge."})
                 return 0
             req = json.loads(raw)
             try:
                 asyncio.run(run(req))
             except ApiIdInvalidError:
-                emit({"status": "error", "message": "Неверный API ID или API Hash. Проверьте значения на my.telegram.org (API development tools)."})
+                emit({"status": "error", "message": "Invalid API ID or API Hash. Check the values at my.telegram.org (API development tools)."})
             except PhoneNumberInvalidError:
-                emit({"status": "error", "message": "Неверный номер телефона. Проверьте международный формат (+...)."})
+                emit({"status": "error", "message": "Invalid phone number. Check international format (+...)."})
             except PhoneNumberBannedError:
-                emit({"status": "error", "message": "Этот номер телефона заблокирован в Telegram."})
+                emit({"status": "error", "message": "This phone number is banned on Telegram."})
             except PhoneNumberUnoccupiedError:
-                emit({"status": "error", "message": "На этот номер не зарегистрирован аккаунт Telegram. Сначала войдите в официальном приложении Telegram."})
+                emit({"status": "error", "message": "No Telegram account is registered for this phone number. Sign in on the official Telegram app first."})
             except PhoneNumberFloodError:
-                emit({"status": "error", "message": "Слишком много попыток входа для этого номера. Попробуйте позже."})
+                emit({"status": "error", "message": "Too many sign-in attempts for this phone number. Please try again later."})
             except FloodWaitError as exc:
-                emit({"status": "error", "message": f"Telegram временно ограничил запросы (FloodWait). Подождите {exc.seconds} сек. и попробуйте снова."})
+                emit({"status": "error", "message": f"Telegram temporarily rate-limited requests (FloodWait). Wait {exc.seconds}s and try again."})
             except SendCodeUnavailableError:
-                emit({"status": "error", "message": "Telegram не смог отправить код выбранным способом. Убедитесь, что аккаунт открыт в Telegram на другом устройстве, или попробуйте снова позже."})
+                emit({"status": "error", "message": "Telegram could not send the code using the selected method. Make sure the account is open in Telegram on another device, or try again later."})
             except (PhoneCodeInvalidError, PhoneCodeEmptyError):
-                emit({"status": "invalid_code", "message": "Неверный код подтверждения. Проверьте цифры и попробуйте снова."})
+                emit({"status": "invalid_code", "message": "Invalid code. Check the digits and try again."})
             except PhoneCodeExpiredError:
-                emit({"status": "code_expired", "message": "Срок действия кода истёк. Запросите код повторно."})
+                emit({"status": "code_expired", "message": "Verification code expired. Request a new code."})
             except PasswordHashInvalidError:
-                emit({"status": "invalid_password", "message": "Неверный облачный пароль 2FA. Попробуйте снова."})
+                emit({"status": "invalid_password", "message": "Invalid cloud password (2FA). Please try again."})
             except (OSError, TimeoutError, ConnectionError) as exc:
-                emit({"status": "error", "message": f"Нет связи с серверами Telegram (проверьте интернет/VPN): {exc}"})
+                emit({"status": "error", "message": f"Unable to reach Telegram servers (check internet/VPN): {exc}"})
             except Exception as exc:
-                emit({"status": "error", "message": f"Ошибка Telegram MTProto: {type(exc).__name__}: {exc}"})
+                emit({"status": "error", "message": f"Telegram MTProto error: {type(exc).__name__}: {exc}"})
             return 0
 
         if __name__ == "__main__":
@@ -788,11 +788,11 @@ public final class TelegramAccountManager: Sendable {
         let fm = FileManager.default
         try fm.createDirectory(at: runtimeDirectory, withIntermediateDirectories: true)
 
-        // Всегда обновляем скрипт моста до актуальной версии
+        // Always update the bridge script to the latest version
         try generateBridgeScript().write(to: bridgeScriptURL, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bridgeScriptURL.path)
 
-        // Проверяем, установлены ли Telethon + PyTgCalls + WebSockets в изолированном venv
+        // Check if Telethon + PyTgCalls + WebSockets are installed in the isolated venv
         if fm.isExecutableFile(atPath: venvPythonURL.path) {
             let check = try await runProcess(
                 executable: venvPythonURL.path,
@@ -819,11 +819,11 @@ public final class TelegramAccountManager: Sendable {
             throw NSError(
                 domain: "OpenBot.Telegram",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Не найден `uv` или `python3` для запуска Telegram MTProto клиента."]
+                userInfo: [NSLocalizedDescriptionKey: "Neither `uv` nor `python3` was found to run the Telegram MTProto client."]
             )
         }
 
-        onProgress?("Установка MTProto + VoIP-движка (Telethon, py-tgcalls, websockets)...")
+        onProgress?("Installing MTProto + VoIP engine (Telethon, py-tgcalls, websockets)...")
         if let uv = uvPath {
             if !fm.isExecutableFile(atPath: venvPythonURL.path) {
                 let res = try await runProcess(executable: uv, arguments: ["venv", venvDirectory.path], stdinData: nil)
@@ -831,7 +831,7 @@ public final class TelegramAccountManager: Sendable {
                     throw NSError(
                         domain: "OpenBot.Telegram",
                         code: Int(res.exitCode),
-                        userInfo: [NSLocalizedDescriptionKey: "Не удалось создать venv для Telegram: \(res.stderr.prefix(240))"]
+                        userInfo: [NSLocalizedDescriptionKey: "Failed to create Telegram venv: \(res.stderr.prefix(240))"]
                     )
                 }
             }
@@ -844,7 +844,7 @@ public final class TelegramAccountManager: Sendable {
                 throw NSError(
                     domain: "OpenBot.Telegram",
                     code: Int(install.exitCode),
-                    userInfo: [NSLocalizedDescriptionKey: "Не удалось установить Telethon/py-tgcalls: \(install.stderr.prefix(240))"]
+                    userInfo: [NSLocalizedDescriptionKey: "Failed to install Telethon/py-tgcalls: \(install.stderr.prefix(240))"]
                 )
             }
         } else if let py = pythonPath {
@@ -854,7 +854,7 @@ public final class TelegramAccountManager: Sendable {
                     throw NSError(
                         domain: "OpenBot.Telegram",
                         code: Int(res.exitCode),
-                        userInfo: [NSLocalizedDescriptionKey: "Не удалось создать venv для Telegram: \(res.stderr.prefix(240))"]
+                        userInfo: [NSLocalizedDescriptionKey: "Failed to create Telegram venv: \(res.stderr.prefix(240))"]
                     )
                 }
             }
@@ -867,7 +867,7 @@ public final class TelegramAccountManager: Sendable {
                 throw NSError(
                     domain: "OpenBot.Telegram",
                     code: Int(install.exitCode),
-                    userInfo: [NSLocalizedDescriptionKey: "Не удалось установить Telethon/py-tgcalls: \(install.stderr.prefix(240))"]
+                    userInfo: [NSLocalizedDescriptionKey: "Failed to install Telethon/py-tgcalls: \(install.stderr.prefix(240))"]
                 )
             }
         }
@@ -891,7 +891,7 @@ public final class TelegramAccountManager: Sendable {
         throw NSError(
             domain: "OpenBot.Telegram",
             code: Int(result.exitCode),
-            userInfo: [NSLocalizedDescriptionKey: errDetail.isEmpty ? "Telegram bridge не вернул ответ (код \(result.exitCode))." : String(errDetail.prefix(300))]
+            userInfo: [NSLocalizedDescriptionKey: errDetail.isEmpty ? "Telegram bridge returned no response (exit code \(result.exitCode))." : String(errDetail.prefix(300))]
         )
     }
 
@@ -1002,8 +1002,8 @@ public final class TelegramAccountManager: Sendable {
 
     private func modeDescription(for role: TelegramAccountRole) -> String {
         switch role {
-        case .secondaryAgent: "Агент (диалог + звонки)"
-        case .primaryContextPlugin: "Плагин контекста (read-only)"
+        case .secondaryAgent: "Agent (chat + voice calls)"
+        case .primaryContextPlugin: "Context plugin (read-only)"
         }
     }
 }

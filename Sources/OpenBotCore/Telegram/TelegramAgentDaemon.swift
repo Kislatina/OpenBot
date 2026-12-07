@@ -19,14 +19,14 @@ public enum TelegramAgentDaemonState: Equatable, Sendable {
     public var label: String {
         switch self {
         case .stopped:
-            return "Остановлен (офлайн)"
+            return "Stopped (offline)"
         case .starting:
-            return "Запуск агента и выход в сеть..."
+            return "Starting agent and going online..."
         case .online(let username, let displayName, _):
             let who = username.map { "@\($0)" } ?? displayName ?? "Telegram"
-            return "В сети (\(who))"
+            return "Online (\(who))"
         case .error(let msg):
-            return "Ошибка: \(msg)"
+            return "Error: \(msg)"
         }
     }
 }
@@ -81,19 +81,19 @@ public enum TelegramCallState: Equatable, Sendable {
     public var label: String {
         switch self {
         case .idle:
-            return "Нет активного звонка"
+            return "No active call"
         case .ringingIncoming(_, let caller):
-            return "Входящий звонок от \(caller ?? "владельца")..."
+            return "Incoming call from \(caller ?? "owner")..."
         case .ringingOutgoing(_, let purpose):
             if let purpose, !purpose.isEmpty {
-                return "Набираю владельца (\(String(purpose.prefix(40))))..."
+                return "Calling owner (\(String(purpose.prefix(40))))..."
             }
-            return "Набираю владельца..."
+            return "Calling owner..."
         case .active(_, let isOutgoing, let caller, _):
-            let dir = isOutgoing ? "Исходящий" : "Входящий"
-            return "\(dir) звонок активен (\(caller ?? "владелец"))"
+            let dir = isOutgoing ? "Outgoing" : "Incoming"
+            return "\(dir) call active (\(caller ?? "owner"))"
         case .error(let msg):
-            return "Ошибка звонка: \(msg)"
+            return "Call error: \(msg)"
         }
     }
 }
@@ -193,20 +193,20 @@ public enum TelegramAgentDaemonError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .notRunning:
-            return "Telegram-агент не запущен."
+            return "Telegram agent is not running."
         case .runtimeMissing(let details):
             return details
         case .commandFailed(let details):
             return details
         case .timeout:
-            return "Превышено время ожидания ответа от Telegram MTProto."
+            return "Timed out waiting for a response from Telegram MTProto."
         }
     }
 }
 
-/// Постоянный MTProto-демон вторичного Telegram-аккаунта OpenBot (Telethon).
-/// Держит аккаунт в статусе «в сети» (online heartbeat), слушает входящие сообщения от владельца
-/// и реализует `TelegramMessagingTransport` (send / edit / delete) для живого прогресса и ответов.
+/// Persistent MTProto daemon for the secondary OpenBot Telegram account (Telethon).
+/// Keeps the account online (online heartbeat), listens for incoming messages from the owner,
+/// and implements `TelegramMessagingTransport` (send / edit / delete) for live progress and replies.
 public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked Sendable {
     private let baseSessionDirectory: URL
     private let runtimeDirectory: URL
@@ -287,22 +287,22 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         callConfig: TelegramDaemonCallConfig = TelegramDaemonCallConfig()
     ) throws {
         guard let numericAPIID = Int(apiID.trimmingCharacters(in: .whitespacesAndNewlines)), numericAPIID > 0 else {
-            throw TelegramAgentDaemonError.runtimeMissing("Некорректный API ID для вторичного аккаунта Telegram.")
+            throw TelegramAgentDaemonError.runtimeMissing("Invalid API ID for the secondary Telegram account.")
         }
         let trimmedHash = apiHash.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedHash.isEmpty else {
-            throw TelegramAgentDaemonError.runtimeMissing("Отсутствует API Hash в Keychain для вторичного аккаунта Telegram.")
+            throw TelegramAgentDaemonError.runtimeMissing("Missing API Hash in Keychain for the secondary Telegram account.")
         }
 
         let fm = FileManager.default
         guard fm.fileExists(atPath: telethonSessionFileURL(for: sessionName).path) else {
-            throw TelegramAgentDaemonError.runtimeMissing("Файл сессии telethon.session не найден. Сначала подключите вторичный аккаунт Telegram.")
+            throw TelegramAgentDaemonError.runtimeMissing("Session file telethon.session not found. Connect the secondary Telegram account first.")
         }
         guard fm.isExecutableFile(atPath: venvPythonURL.path) else {
-            throw TelegramAgentDaemonError.runtimeMissing("Python/Telethon runtime не установлен. Переподключите вторичный аккаунт Telegram.")
+            throw TelegramAgentDaemonError.runtimeMissing("Python/Telethon runtime is not installed. Reconnect the secondary Telegram account.")
         }
 
-        // Останавливаем предыдущий экземпляр, если он ещё жив
+        // Stop any previous instance if still alive
         stop()
 
         try fm.createDirectory(at: runtimeDirectory, withIntermediateDirectories: true)
@@ -335,7 +335,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         lock.unlock()
 
         onStateChange?(.starting)
-        appendLog("Запуск Telegram MTProto-агента (онлайн-присутствие + приём сообщений)...")
+        appendLog("Starting Telegram MTProto agent (online presence + message listener)...")
 
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
@@ -375,20 +375,20 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             }
 
             if wasStopping {
-                self.appendLog("Telegram-агент остановлен (офлайн).")
+                self.appendLog("Telegram agent stopped (offline).")
                 self.onCallStateChange?(.idle)
                 self.onStateChange?(.stopped)
             } else {
                 let code = terminatedProc.terminationStatus
-                self.appendLog("Процесс Telegram-агента завершился неожиданно (код \(code)).")
+                self.appendLog("Telegram agent process exited unexpectedly (exit code \(code)).")
                 self.onCallStateChange?(.idle)
-                self.onStateChange?(.error("Процесс агента завершился (код \(code))"))
+                self.onStateChange?(.error("Agent process exited (exit code \(code))"))
             }
         }
 
         try proc.run()
 
-        // Отправляем стартовую конфигурацию по stdin (секреты не светятся в ps)
+        // Send startup configuration over stdin (keeps secrets out of ps)
         let bootConfig: [String: Any] = [
             "api_id": numericAPIID,
             "api_hash": trimmedHash,
@@ -409,7 +409,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         isStopping = true
         lock.unlock()
 
-        // Просим Python-демон корректно выставить offline=True и закрыть соединение
+        // Ask the Python daemon to cleanly set offline=True and close the connection
         _ = try? writeJSONLine(["cmd": "shutdown"])
 
         let deadline = Date().addingTimeInterval(2.5)
@@ -604,7 +604,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             let displayName = obj["display_name"] as? String
             let userID = (obj["user_id"] as? NSNumber)?.int64Value
             let who = username.map { "@\($0)" } ?? displayName ?? "Telegram"
-            appendLog("Агент подключён и в сети: \(who)")
+            appendLog("Agent connected and online: \(who)")
             onStateChange?(.online(username: username, displayName: displayName, userID: userID))
 
         case "cmd_result":
@@ -616,7 +616,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             if ok {
                 cont?.resume(returning: obj)
             } else {
-                let errMsg = (obj["error"] as? String) ?? "Неизвестная ошибка команды Telegram"
+                let errMsg = (obj["error"] as? String) ?? "Unknown Telegram command error"
                 cont?.resume(throwing: TelegramAgentDaemonError.commandFailed(errMsg))
             }
 
@@ -630,7 +630,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             let isVoice = (obj["is_voice"] as? Bool) ?? false
             let mediaPath = obj["media_path"] as? String
             let who = senderUsername.map { "@\($0)" } ?? senderName ?? "ID \(senderID)"
-            appendLog("Входящее от \(who): \(isVoice ? "[голосовое]" : String(msgText.prefix(80)))")
+            appendLog("Incoming from \(who): \(isVoice ? "[voice]" : String(msgText.prefix(80)))")
             let incoming = IncomingTelegramMessage(
                 chatID: chatID,
                 senderID: senderID,
@@ -657,7 +657,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             case "active":
                 onCallStateChange?(.active(chatID: chatID, isOutgoing: isOutgoing, callerName: callerName, purpose: purpose))
             case "error":
-                let msg = (obj["message"] as? String) ?? "Ошибка звонка"
+                let msg = (obj["message"] as? String) ?? "Call error"
                 onCallStateChange?(.error(msg))
             default:
                 onCallStateChange?(.idle)
@@ -668,8 +668,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             let isOutgoing = (obj["is_outgoing"] as? Bool) ?? false
             let duration = (obj["duration_seconds"] as? NSNumber)?.intValue ?? 0
             let transcript = (obj["transcript"] as? String) ?? ""
-            let reason = (obj["reason"] as? String) ?? "Завершён"
-            appendLog("Звонок завершён (\(duration)с, \(reason)).")
+            let reason = (obj["reason"] as? String) ?? "Ended"
+            appendLog("Call ended (\(duration)s, \(reason)).")
             onCallStateChange?(.idle)
             onCallEnded?(TelegramCallSummary(
                 chatID: chatID,
@@ -695,7 +695,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             }
             let tags = (rawArgs["tags"] as? [String]) ?? []
             let notifyInChat = (rawArgs["notify_in_chat"] as? Bool) ?? true
-            appendLog("Голосовой инструмент \(toolName) вызван во время звонка.")
+            appendLog("Voice tool \(toolName) invoked during call.")
             onCallToolAction?(TelegramCallToolAction(
                 chatID: chatID,
                 toolName: toolName,
@@ -710,8 +710,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             }
 
         case "error":
-            let msg = (obj["message"] as? String) ?? "Неизвестная ошибка MTProto"
-            appendLog("Ошибка: \(msg)")
+            let msg = (obj["message"] as? String) ?? "Unknown MTProto error"
+            appendLog("Error: \(msg)")
             onStateChange?(.error(msg))
 
         default:
@@ -781,13 +781,13 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             WEBSOCKETS_IMPORT_ERROR = str(_ws_err)
 
         PREFIX = "OPENBOT_AGENT_JSON:"
-        # Нативная частота WebRTC/Opus в Telegram — 48 кГц mono s16le (20 мс = 1920 байт)
+        # Native WebRTC/Opus sample rate in Telegram — 48 kHz mono s16le (20 ms = 1920 bytes)
         TG_SAMPLE_RATE = 48000
         CHANNELS = 1
         FRAME_DURATION_S = 0.02
         FRAME_BYTES = int(TG_SAMPLE_RATE * CHANNELS * 2 * FRAME_DURATION_S)  # 1920 bytes
         SILENCE_FRAME = bytes(FRAME_BYTES)
-        PREBUFFER_FRAMES = 6  # 120 мс jitter-буфер перед началом фразы
+        PREBUFFER_FRAMES = 6  # 120 ms jitter buffer before starting an utterance
         PREBUFFER_BYTES = FRAME_BYTES * PREBUFFER_FRAMES
 
 
@@ -879,13 +879,13 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             {
                 "type": "function",
                 "name": "end_call",
-                "description": "Завершить и сбросить текущий голосовой звонок в Telegram. Вызывай после того, как попрощался с пользователем, или когда пользователь попросил положить трубку / завершить разговор.",
+                "description": "End and hang up the current Telegram voice call. Call this after saying goodbye to the user or when the user asks to hang up / end the conversation.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "reason": {
                             "type": "string",
-                            "description": "Краткая причина завершения звонка (например: 'Разговор завершён', 'Пользователь попрощался').",
+                            "description": "Brief reason for ending the call (e.g., 'Conversation finished', 'User said goodbye').",
                         }
                     },
                     "required": ["reason"],
@@ -894,22 +894,22 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             {
                 "type": "function",
                 "name": "save_to_memory",
-                "description": "Сохранить важный факт, договорённость, задачу или заметку из разговора в долгосрочную память пользователя (Obsidian Vault).",
+                "description": "Save an important fact, agreement, task, or note from the call to the user's long-term memory (Obsidian Vault).",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "title": {
                             "type": "string",
-                            "description": "Короткий понятный заголовок заметки.",
+                            "description": "Short, clear title for the note.",
                         },
                         "content": {
                             "type": "string",
-                            "description": "Содержимое заметки с деталями из разговора.",
+                            "description": "Note content with details from the conversation.",
                         },
                         "tags": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Необязательные теги без символа # (например: ['звонок', 'решение']).",
+                            "description": "Optional tags without the # symbol (e.g., ['call', 'decision']).",
                         },
                     },
                     "required": ["title", "content"],
@@ -918,25 +918,25 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             {
                 "type": "function",
                 "name": "handoff_to_agent",
-                "description": "Передать ответ пользователя, принятое решение или новую задачу из звонка основному текстовому агенту OpenBot (у которого есть доступ к Linux VM, памяти и чату Telegram). Вызывай сразу, как только пользователь дал ответ на срочный вопрос или попросил что-то сделать.",
+                "description": "Hand off the user's answer, decision, or new task from the call to the main OpenBot text agent (which has access to the Linux VM, memory, and Telegram chat). Call this as soon as the user answers an urgent question or asks for an action.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "summary": {
                             "type": "string",
-                            "description": "Краткое резюме того, о чём договорились в звонке.",
+                            "description": "Brief summary of what was agreed upon during the call.",
                         },
                         "user_answer": {
                             "type": "string",
-                            "description": "Точный ответ или решение пользователя.",
+                            "description": "The user's exact answer or decision.",
                         },
                         "action_required": {
                             "type": "string",
-                            "description": "Что конкретно должен сделать основной агент OpenBot (выполнить команду, продолжить задачу, проверить что-то и т.д.). Оставь пустым, если действие не требуется.",
+                            "description": "What specifically the main OpenBot agent should do (run a command, continue a task, check something, etc.). Leave empty if no action is required.",
                         },
                         "notify_in_chat": {
                             "type": "boolean",
-                            "description": "Нужно ли основному агенту написать подтверждение или результат в текстовый чат Telegram.",
+                            "description": "Whether the main agent should post a confirmation or result in the Telegram text chat.",
                         },
                     },
                     "required": ["summary", "user_answer"],
@@ -945,13 +945,13 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             {
                 "type": "function",
                 "name": "send_chat_message",
-                "description": "Отправить текстовое сообщение пользователю в чат Telegram прямо во время звонка (например, краткий список, итог или заметку).",
+                "description": "Send a text message to the user in Telegram chat right during the call (for example, a short list, summary, or note).",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "text": {
                             "type": "string",
-                            "description": "Текст сообщения для отправки в чат Telegram.",
+                            "description": "Message text to send to the Telegram chat.",
                         }
                     },
                     "required": ["text"],
@@ -1031,7 +1031,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 if self._assistant_buf:
                     text = "".join(self._assistant_buf).strip()
                     if text:
-                        self.transcript_lines.append(f"Агент: {text}")
+                        self.transcript_lines.append(f"Agent: {text}")
                     self._assistant_buf.clear()
                 return chr(10).join(self.transcript_lines[-32:])
 
@@ -1056,8 +1056,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 next_tick = loop.time()
                 try:
                     while not self.closed:
-                        # Jitter-буфер: накапливаем 120 мс аудио перед стартом новой фразы,
-                        # чтобы сетевые задержки WebSocket не вызывали прерывания звука.
+                        # Jitter buffer: accumulate 120 ms of audio before starting a new utterance
+                        # so WebSocket network jitter does not cause audio dropouts.
                         if not self.playing_utterance:
                             if len(self.outbound_pcm) >= PREBUFFER_BYTES or (self.utterance_eof and len(self.outbound_pcm) > 0):
                                 self.playing_utterance = True
@@ -1076,17 +1076,17 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                                 self.playing_utterance = False
                                 chunk = SILENCE_FRAME
                             else:
-                                # Ждём добора полного 20мс кадра, не прерывая WebRTC heartbeat
+                                # Wait for a full 20ms frame without interrupting the WebRTC heartbeat
                                 chunk = SILENCE_FRAME
                         else:
-                            # Постоянный поток тишины каждые 20 мс держит WebRTC/Opus стабильным без щелчков
+                            # Continuous silence stream every 20 ms keeps WebRTC/Opus stable without clicks
                             chunk = SILENCE_FRAME
 
                         try:
                             await self._push_frame_fast(chunk)
                         except Exception as exc:
                             if not self.closed:
-                                emit({"event": "log", "message": f"Ошибка отправки аудиофрейма в звонок: {exc}"})
+                                emit({"event": "log", "message": f"Failed to send audio frame to call: {exc}"})
                             break
 
                         next_tick += FRAME_DURATION_S
@@ -1102,8 +1102,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 if self.pending_hangup_reason is not None:
                     return
                 self.pending_hangup_reason = reason
-                emit({"event": "log", "message": f"Агент завершает звонок ({reason})..."})
-                # Даём модели договорить прощальную фразу и освободить аудио-буфер
+                emit({"event": "log", "message": f"Agent ending call ({reason})..."})
+                # Give the model time to finish speaking its farewell and drain the audio buffer
                 deadline = time.monotonic() + 7.0
                 await asyncio.sleep(0.5)
                 while not self.closed and time.monotonic() < deadline:
@@ -1131,11 +1131,11 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 should_trigger_followup = True
 
                 if name == "end_call":
-                    reason = str(args.get("reason") or "Агент завершил звонок").strip()
-                    result_obj = {"ok": True, "message": "Звонок будет завершён сразу после прощания."}
+                    reason = str(args.get("reason") or "Agent ended the call").strip()
+                    result_obj = {"ok": True, "message": "The call will end right after your goodbye."}
                     asyncio.create_task(self._schedule_graceful_hangup(reason))
                 elif name == "save_to_memory":
-                    title = str(args.get("title") or "Заметка из звонка").strip()
+                    title = str(args.get("title") or "Call note").strip()
                     content = str(args.get("content") or "").strip()
                     tags = args.get("tags") if isinstance(args.get("tags"), list) else []
                     emit({
@@ -1144,7 +1144,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         "tool_name": "save_to_memory",
                         "arguments": {"title": title, "content": content, "tags": [str(t) for t in tags]},
                     })
-                    result_obj = {"ok": True, "message": f"Сохранено в память (Obsidian Vault): {title}"}
+                    result_obj = {"ok": True, "message": f"Saved to memory (Obsidian Vault): {title}"}
                 elif name == "handoff_to_agent":
                     summary = str(args.get("summary") or "").strip()
                     user_answer = str(args.get("user_answer") or "").strip()
@@ -1161,7 +1161,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             "notify_in_chat": notify_in_chat,
                         },
                     })
-                    result_obj = {"ok": True, "message": "Ответ и задача переданы основному агенту OpenBot."}
+                    result_obj = {"ok": True, "message": "Answer and task handed off to the main OpenBot agent."}
                 elif name == "send_chat_message":
                     text = str(args.get("text") or "").strip()
                     if text:
@@ -1173,11 +1173,11 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                                 "tool_name": "send_chat_message",
                                 "arguments": {"text": text},
                             })
-                            result_obj = {"ok": True, "message": "Сообщение отправлено в чат Telegram."}
+                            result_obj = {"ok": True, "message": "Message sent to Telegram chat."}
                         except Exception as send_exc:
                             result_obj = {"ok": False, "error": str(send_exc)}
                     else:
-                        result_obj = {"ok": False, "error": "Пустой текст сообщения."}
+                        result_obj = {"ok": False, "error": "Empty message text."}
                 else:
                     result_obj = {"ok": False, "error": f"Unknown tool: {name}"}
 
@@ -1209,7 +1209,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
             async def _realtime_ws_loop(self) -> None:
                 if not HAS_WEBSOCKETS:
-                    emit({"event": "log", "message": f"websockets не установлен: {WEBSOCKETS_IMPORT_ERROR}"})
+                    emit({"event": "log", "message": f"websockets is not installed: {WEBSOCKETS_IMPORT_ERROR}"})
                     return
 
                 endpoint = str(self.call_cfg.get("realtime_endpoint_url") or "").strip()
@@ -1219,10 +1219,10 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 provider = self.provider
 
                 if not endpoint:
-                    emit({"event": "log", "message": "Realtime endpoint не задан — аудиомост не запущен."})
+                    emit({"event": "log", "message": "Realtime endpoint is not configured — audio bridge not started."})
                     return
                 if provider != "custom_ws" and not api_key:
-                    emit({"event": "log", "message": "Не задан API-ключ Realtime Voice — аудиомост не запущен."})
+                    emit({"event": "log", "message": "Realtime Voice API key is not configured — audio bridge not started."})
                     return
 
                 headers = {}
@@ -1243,7 +1243,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         headers["Authorization"] = f"Bearer {api_key}"
 
                 try:
-                    emit({"event": "log", "message": f"Подключение к Realtime Voice ({provider}, 48кГц)..."})
+                    emit({"event": "log", "message": f"Connecting to Realtime Voice ({provider}, 48kHz)..."})
                     async with websockets.connect(
                         ws_url,
                         additional_headers=headers if headers else None,
@@ -1254,7 +1254,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         self.ws = ws
                         await self._send_session_init(ws, provider, model, voice)
                         self.ws_ready.set()
-                        emit({"event": "log", "message": f"Realtime Voice подключён ({provider}, голос {voice}, инструменты активны)."})
+                        emit({"event": "log", "message": f"Realtime Voice connected ({provider}, voice {voice}, tools active)."})
 
                         sender_task = asyncio.create_task(self._inbound_audio_forwarder(ws, provider))
                         try:
@@ -1280,7 +1280,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 except asyncio.CancelledError:
                     pass
                 except Exception as exc:
-                    emit({"event": "log", "message": f"Ошибка Realtime Voice WebSocket: {type(exc).__name__}: {exc}"})
+                    emit({"event": "log", "message": f"Realtime Voice WebSocket error: {type(exc).__name__}: {exc}"})
 
             async def _send_session_init(self, ws, provider: str, model: str, voice: str) -> None:
                 if provider == "gemini_live":
@@ -1312,9 +1312,9 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     }
                     await ws.send(json.dumps(setup_msg))
                     opening = (
-                        f"Пользователь только что взял трубку в твоём исходящем звонке. Цель звонка: {self.purpose}. Поздоровайся и сразу скажи то, ради чего звонишь."
+                        f"The user just answered your outgoing call. Call purpose: {self.purpose}. Greet them and get straight to the point."
                         if self.is_outgoing
-                        else "Пользователь позвонил тебе в Telegram, и ты только что взял трубку. Коротко и естественно поприветствуй его."
+                        else "The user called you on Telegram and you just picked up. Greet them briefly and naturally."
                     )
                     await ws.send(json.dumps({
                         "clientContent": {
@@ -1325,7 +1325,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     return
 
                 if provider == "xai_grok_realtime":
-                    # xAI нативно поддерживает 48000 Гц PCM — идеально совпадает с Telegram WebRTC!
+                    # xAI natively supports 48000 Hz PCM — matches Telegram WebRTC directly!
                     session_obj = {
                         "voice": voice or "Ara",
                         "instructions": self.instructions,
@@ -1360,9 +1360,9 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 await ws.send(json.dumps({"type": "session.update", "session": session_obj}))
 
                 opening = (
-                    f"Пользователь только что ответил на твой исходящий звонок. Цель звонка: {self.purpose}. Сразу поздоровайся и скажи по делу."
+                    f"The user just answered your outgoing call. Call purpose: {self.purpose}. Greet them and get straight to the point."
                     if self.is_outgoing
-                    else "Пользователь только что позвонил тебе в Telegram, и ты взял трубку. Коротко и естественно поздоровайся и спроси, чем помочь."
+                    else "The user just called you on Telegram and you picked up. Greet them briefly and naturally, and ask how you can help."
                 )
                 await ws.send(json.dumps({
                     "type": "conversation.item.create",
@@ -1403,7 +1403,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                                     }
                                 }))
                             elif provider == "xai_grok_realtime":
-                                # Нативный 48 кГц PCM напрямую в xAI без ресемплинга
+                                # Native 48 kHz PCM directly to xAI without resampling
                                 b64 = base64.b64encode(raw).decode("ascii")
                                 await ws.send(json.dumps({
                                     "type": "input_audio_buffer.append",
@@ -1422,7 +1422,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     pass
                 except Exception as exc:
                     if not self.closed:
-                        emit({"event": "log", "message": f"Ошибка отправки аудио в Realtime WS: {exc}"})
+                        emit({"event": "log", "message": f"Failed to send audio to Realtime WS: {exc}"})
 
             async def _handle_realtime_event(self, ws, ev: dict, provider: str) -> None:
                 if provider == "gemini_live":
@@ -1453,7 +1453,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         if self._assistant_buf:
                             msg = "".join(self._assistant_buf).strip()
                             if msg:
-                                self.transcript_lines.append(f"Агент: {msg}")
+                                self.transcript_lines.append(f"Agent: {msg}")
                             self._assistant_buf.clear()
                     return
 
@@ -1469,7 +1469,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 elif ev_type in ("response.output_audio.done", "response.audio.done"):
                     self.utterance_eof = True
                 elif ev_type == "input_audio_buffer.speech_started":
-                    # Пользователь перебил агента — очищаем буфер воспроизведения
+                    # User interrupted the agent — clear playback buffer
                     self.clear_outbound_audio()
                 elif ev_type == "response.function_call_arguments.done":
                     call_id = str(ev.get("call_id") or "")
@@ -1492,17 +1492,17 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     if self._assistant_buf:
                         msg = "".join(self._assistant_buf).strip()
                         if msg:
-                            self.transcript_lines.append(f"Агент: {msg}")
+                            self.transcript_lines.append(f"Agent: {msg}")
                         self._assistant_buf.clear()
                 elif ev_type == "conversation.item.input_audio_transcription.completed":
                     transcript = (ev.get("transcript") or "").strip()
                     if transcript:
-                        self.transcript_lines.append(f"Пользователь: {transcript}")
+                        self.transcript_lines.append(f"User: {transcript}")
                 elif ev_type == "error":
                     err_obj = ev.get("error") or ev
-                    emit({"event": "log", "message": f"Realtime API ошибка: {err_obj}"})
+                    emit({"event": "log", "message": f"Realtime API error: {err_obj}"})
 
-            async def close(self, reason: str = "Завершён", leave_telegram: bool = False) -> None:
+            async def close(self, reason: str = "Ended", leave_telegram: bool = False) -> None:
                 if self.closed:
                     return
                 self.closed = True
@@ -1561,8 +1561,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 device_model="Mac",
                 system_version="macOS",
                 app_version="OpenBot 0.1.0",
-                lang_code="ru",
-                system_lang_code="ru",
+                lang_code="en",
+                system_lang_code="en",
                 auto_reconnect=True,
                 connection_retries=10,
                 retry_delay=2,
@@ -1580,14 +1580,14 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
             await client.connect()
             if not await client.is_user_authorized():
-                emit({"event": "error", "message": "Сессия Telegram не авторизована. Переподключите аккаунт."})
+                emit({"event": "error", "message": "Telegram session is not authorized. Please reconnect the account."})
                 await client.disconnect()
                 return
 
             me = await client.get_me()
             my_id = getattr(me, "id", None)
 
-            # Инициализируем VoIP-движок PyTgCalls (входящие и исходящие P2P звонки)
+            # Initialize PyTgCalls VoIP engine (incoming and outgoing P2P calls)
             calls_client = None
             active_calls: dict[int, ActiveVoiceCall] = {}
             last_owner_chat_id: int | None = None
@@ -1599,18 +1599,18 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 try:
                     calls_client = PyTgCalls(client)
                     await calls_client.start()
-                    emit({"event": "log", "message": "VoIP-движок Telegram (py-tgcalls) запущен — входящие и исходящие звонки активны."})
+                    emit({"event": "log", "message": "Telegram VoIP engine (py-tgcalls) started — incoming and outgoing calls active."})
                 except Exception as call_init_exc:
                     calls_client = None
-                    emit({"event": "log", "message": f"Не удалось запустить VoIP-движок py-tgcalls: {call_init_exc}"})
+                    emit({"event": "log", "message": f"Failed to start py-tgcalls VoIP engine: {call_init_exc}"})
             else:
-                emit({"event": "log", "message": f"py-tgcalls не установлен ({PYTGCALLS_IMPORT_ERROR}) — звонки недоступны."})
+                emit({"event": "log", "message": f"py-tgcalls is not installed ({PYTGCALLS_IMPORT_ERROR}) — voice calls unavailable."})
 
-            # Сразу переводим аккаунт агента в статус «в сети» (Online)
+            # Immediately set the agent account status to Online
             try:
                 await client(UpdateStatusRequest(offline=False))
             except Exception as exc:
-                emit({"event": "log", "message": f"Не удалось выставить статус online: {exc}"})
+                emit({"event": "log", "message": f"Failed to set online status: {exc}"})
 
             emit({
                 "event": "ready",
@@ -1622,13 +1622,13 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
             def realtime_ready_error() -> str | None:
                 if not call_cfg.get("realtime_enabled", False):
-                    return "Голосовые Realtime-звонки выключены в настройках OpenBot («AI и Звонки»)."
+                    return "Realtime Voice calls are disabled in OpenBot settings (AI & Calls)."
                 provider = str(call_cfg.get("realtime_provider") or "")
                 api_key = str(call_cfg.get("realtime_api_key") or "").strip()
                 if provider != "custom_ws" and not api_key:
-                    return "Не задан API-ключ для Realtime Voice в OpenBot («AI и Звонки»)."
+                    return "Realtime Voice API key is not configured in OpenBot settings (AI & Calls)."
                 if not HAS_WEBSOCKETS:
-                    return "В Python-окружении не установлена библиотека websockets."
+                    return "The websockets library is not installed in the Python environment."
                 return None
 
             async def attach_voice_session(
@@ -1638,7 +1638,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 purpose: str,
                 instructions: str,
             ) -> None:
-                # Включаем захват входящего аудио от собеседника (48kHz mono PCM)
+                # Enable incoming audio capture from the peer (48kHz mono PCM)
                 await calls_client.record(
                     chat_id,
                     RecordStream(
@@ -1679,7 +1679,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     caller_name = format_sender_name(caller) or getattr(caller, "username", None) or f"ID {chat_id}"
 
                     if not call_cfg.get("allow_incoming_calls", True):
-                        emit({"event": "log", "message": f"Входящий звонок от {caller_name} отклонён (приём звонков выключен в настройках)."})
+                        emit({"event": "log", "message": f"Incoming call from {caller_name} declined (incoming calls disabled in settings)."})
                         try:
                             await calls_client.leave_call(chat_id)
                         except Exception:
@@ -1687,12 +1687,12 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         return
 
                     if caller is not None and not sender_matches_owner(caller, chat_id, owner_filter):
-                        emit({"event": "log", "message": f"Входящий звонок от {caller_name} игнорирован (не владелец {owner_filter})."})
+                        emit({"event": "log", "message": f"Incoming call from {caller_name} ignored (not owner {owner_filter})."})
                         return
 
                     emit({
                         "event": "log",
-                        "message": f"Входящий звонок от {caller_name} — поднимаю трубку...",
+                        "message": f"Incoming call from {caller_name} — answering...",
                     })
                     emit({
                         "event": "call_state",
@@ -1703,14 +1703,14 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
                     rt_err = realtime_ready_error()
                     if rt_err:
-                        emit({"event": "log", "message": f"Не могу вести голосовой звонок: {rt_err}"})
+                        emit({"event": "log", "message": f"Cannot handle voice call: {rt_err}"})
                         emit({"event": "call_state", "state": "error", "chat_id": str(chat_id), "message": rt_err})
                         try:
                             await calls_client.leave_call(chat_id)
                         except Exception:
                             pass
                         try:
-                            await client.send_message(chat_id, f"Вижу твой звонок, но голосовой модуль не готов: {rt_err}")
+                            await client.send_message(chat_id, f"I see your call, but the voice module is not ready: {rt_err}")
                         except Exception:
                             pass
                         emit({"event": "call_state", "state": "idle", "chat_id": str(chat_id)})
@@ -1725,16 +1725,16 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             ),
                             config=CallConfig(timeout=45),
                         )
-                        base_instr = str(call_cfg.get("base_instructions") or "Ты OpenBot — персональный ИИ-агент пользователя. Говори естественно, кратко и по делу на русском.")
+                        base_instr = str(call_cfg.get("base_instructions") or "You are OpenBot, the user's personal AI agent. Speak naturally, concisely, and to the point.")
                         await attach_voice_session(
                             chat_id=chat_id,
                             is_outgoing=False,
                             caller_name=caller_name,
-                            purpose="Входящий звонок от пользователя",
+                            purpose="Incoming call from user",
                             instructions=base_instr,
                         )
                     except Exception as exc:
-                        emit({"event": "log", "message": f"Ошибка при приёме входящего звонка: {type(exc).__name__}: {exc}"})
+                        emit({"event": "log", "message": f"Error answering incoming call: {type(exc).__name__}: {exc}"})
                         emit({"event": "call_state", "state": "idle", "chat_id": str(chat_id)})
 
                 @calls_client.on_update(filters.stream_frame(Direction.INCOMING, Device.MICROPHONE))
@@ -1750,7 +1750,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 async def on_left_call(_client, update: ChatUpdate):
                     session = active_calls.get(update.chat_id)
                     if session is not None:
-                        await session.close(reason="Собеседник завершил звонок", leave_telegram=False)
+                        await session.close(reason="Peer ended the call", leave_telegram=False)
                     else:
                         emit({"event": "call_state", "state": "idle", "chat_id": str(update.chat_id)})
 
@@ -1770,7 +1770,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         sender_un = getattr(sender, "username", None) or str(sender_id)
                         emit({
                             "event": "log",
-                            "message": f"Игнорировано сообщение от {sender_un} (не совпадает с владельцем {owner_filter}).",
+                            "message": f"Ignored message from {sender_un} (does not match owner {owner_filter}).",
                         })
                         return
 
@@ -1786,12 +1786,12 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                                 file=os.path.join(tmp_dir, f"voice_{event.chat_id}_{event.id}.ogg")
                             )
                         except Exception as dl_exc:
-                            emit({"event": "log", "message": f"Не удалось скачать голосовое: {dl_exc}"})
+                            emit({"event": "log", "message": f"Failed to download voice message: {dl_exc}"})
 
                     if not text.strip() and not is_voice:
                         return
 
-                    # Отмечаем сообщение прочитанным и показываем статус «печатает...»
+                    # Mark message as read and show typing indicator
                     try:
                         await client.send_read_acknowledge(event.chat_id, event.message)
                         await client(UpdateStatusRequest(offline=False))
@@ -1811,7 +1811,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         "media_path": media_path,
                     })
                 except Exception as exc:
-                    emit({"event": "log", "message": f"Ошибка обработки входящего сообщения: {exc}"})
+                    emit({"event": "log", "message": f"Error handling incoming message: {exc}"})
 
             async def online_heartbeat():
                 while not stop_event.is_set():
@@ -1823,12 +1823,12 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             try:
                                 await client(UpdateStatusRequest(offline=False))
                             except Exception as exc:
-                                emit({"event": "log", "message": f"Heartbeat online ошибка: {exc}"})
+                                emit({"event": "log", "message": f"Online heartbeat error: {exc}"})
 
             async def resolve_call_target(raw_chat_id) -> tuple[int, str]:
                 target = raw_chat_id or last_owner_chat_id or owner_filter
                 if not target:
-                    raise RuntimeError("Не указан получатель звонка (задайте @username или ID владельца в настройках Telegram).")
+                    raise RuntimeError("No call recipient specified (set the owner @username or ID in Telegram settings).")
                 if isinstance(target, str) and target.strip().lstrip("-").isdigit():
                     target = int(target.strip())
                 entity = await client.get_entity(target)
@@ -1852,21 +1852,21 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
                     if cmd == "start_call":
                         if calls_client is None:
-                            raise RuntimeError("VoIP-движок py-tgcalls не запущен.")
+                            raise RuntimeError("py-tgcalls VoIP engine is not running.")
                         if not call_cfg.get("allow_outgoing_calls", True):
-                            raise RuntimeError("Исходящие звонки выключены в настройках Telegram.")
+                            raise RuntimeError("Outgoing calls are disabled in Telegram settings.")
                         rt_err = realtime_ready_error()
                         if rt_err:
                             raise RuntimeError(rt_err)
 
                         target_id, target_name = await resolve_call_target(req.get("chat_id"))
                         if target_id in active_calls:
-                            raise RuntimeError("Звонок с этим собеседником уже идёт.")
+                            raise RuntimeError("A call with this peer is already active.")
 
-                        purpose = str(req.get("purpose") or "Поговорить с пользователем").strip()
-                        instructions = str(req.get("instructions") or call_cfg.get("base_instructions") or "Ты OpenBot — персональный ИИ-агент пользователя. Говори естественно, кратко и по делу на русском.").strip()
+                        purpose = str(req.get("purpose") or "Speak with the user").strip()
+                        instructions = str(req.get("instructions") or call_cfg.get("base_instructions") or "You are OpenBot, the user's personal AI agent. Speak naturally, concisely, and to the point.").strip()
 
-                        emit({"event": "log", "message": f"Исходящий звонок {target_name}: {purpose}"})
+                        emit({"event": "log", "message": f"Outgoing call to {target_name}: {purpose}"})
                         emit({
                             "event": "call_state",
                             "state": "ringing_outgoing",
@@ -1893,7 +1893,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             emit({"event": "cmd_result", "req_id": req_id, "ok": True, "chat_id": str(target_id)})
                         except Exception as call_exc:
                             emit({"event": "call_state", "state": "idle", "chat_id": str(target_id)})
-                            raise RuntimeError(f"Не удалось дозвониться ({type(call_exc).__name__}: {call_exc})")
+                            raise RuntimeError(f"Failed to place call ({type(call_exc).__name__}: {call_exc})")
                         return
 
                     if cmd == "end_call":
@@ -1902,7 +1902,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             cid = int(str(raw_cid))
                             sess = active_calls.get(cid)
                             if sess is not None:
-                                await sess.close(reason="Завершён агентом", leave_telegram=True)
+                                await sess.close(reason="Ended by agent", leave_telegram=True)
                             elif calls_client is not None:
                                 try:
                                     await calls_client.leave_call(cid)
@@ -1910,7 +1910,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                                     pass
                         else:
                             for sess in list(active_calls.values()):
-                                await sess.close(reason="Завершён агентом", leave_telegram=True)
+                                await sess.close(reason="Ended by agent", leave_telegram=True)
                         emit({"event": "call_state", "state": "idle", "chat_id": str(raw_cid or "")})
                         emit({"event": "cmd_result", "req_id": req_id, "ok": True})
                         return
@@ -1972,7 +1972,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         req = json.loads(text)
                         asyncio.create_task(handle_command(req))
                     except Exception as exc:
-                        emit({"event": "log", "message": f"Некорректная команда stdin: {exc}"})
+                        emit({"event": "log", "message": f"Invalid stdin command: {exc}"})
 
             hb_task = asyncio.create_task(online_heartbeat())
             stdin_task = asyncio.create_task(stdin_reader())
@@ -1984,7 +1984,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 stdin_task.cancel()
                 for sess in list(active_calls.values()):
                     try:
-                        await sess.close(reason="Агент остановлен", leave_telegram=True)
+                        await sess.close(reason="Agent stopped", leave_telegram=True)
                     except Exception:
                         pass
                 try:
@@ -1999,7 +1999,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         def main() -> int:
             first_line = sys.stdin.readline()
             if not first_line.strip():
-                emit({"event": "error", "message": "Пустая конфигурация запуска Telegram-агента."})
+                emit({"event": "error", "message": "Empty Telegram agent startup configuration."})
                 return 1
             cfg = json.loads(first_line)
             try:
