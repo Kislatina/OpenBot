@@ -1,0 +1,50 @@
+# Secrets & Environment
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+secrets.json
+credentials.json
+
+# Telegram sessions & local databases
+*.session
+*.session-journal
+tdlib/
+td_database/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Local user vaults & personal memory
+*Vault*/
+*.vault/
+local_memory/
+
+# Swift / Xcode / macOS
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+*.xcuserstate
+*.moved-aside
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+
+# Logs & temporary files
+*.log
+tmp/
+.tmp/
