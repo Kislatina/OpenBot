@@ -1,0 +1,657 @@
+import Foundation
+
+// MARK: - Decision Model Provider & Config
+
+public enum DecisionProviderKind: String, Codable, CaseIterable, Sendable, Identifiable {
+    case openRouterDecisions = "openrouter_decisions"
+    case geminiDecisions = "gemini_decisions"
+    case openAIDecisions = "openai_decisions"
+    case customDecisionAPI = "custom_decision_api"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .openRouterDecisions: "OpenRouter Decisions (liquid/d1.3-ultra и др.)"
+        case .geminiDecisions: "Google Gemini Decisions API"
+        case .openAIDecisions: "OpenAI Decisions (GPT-6 Luna)"
+        case .customDecisionAPI: "Custom Decision API"
+        }
+    }
+
+    public var defaultEndpoint: String {
+        switch self {
+        case .openRouterDecisions: "https://openrouter.ai/api/alpha/decisions"
+        case .geminiDecisions: "https://generativelanguage.googleapis.com/v1beta/decisions"
+        case .openAIDecisions: "https://api.openai.com/v1/decisions"
+        case .customDecisionAPI: "http://127.0.0.1:8090/v1/decisions"
+        }
+    }
+
+    public var defaultModel: String {
+        switch self {
+        case .openRouterDecisions: "liquid/d1.3-ultra"
+        case .geminiDecisions: "gemini-decision-1"
+        case .openAIDecisions: "gpt-6-luna-decisions"
+        case .customDecisionAPI: "d1.3-ultra"
+        }
+    }
+
+    public var suggestedModels: [String] {
+        switch self {
+        case .openRouterDecisions:
+            [
+                "liquid/d1.3-ultra",
+                "liquid/d1.2",
+                "google/gemini-decision-1",
+                "openai/gpt-6-luna-decisions",
+                "decider-v1.3",
+                "decider-flash-v1.3",
+                "bison-31b",
+                "drex-max-v1.1",
+                "microsoft-decision-1.1",
+                "jev-1.14",
+                "mercury-decide"
+            ]
+        case .geminiDecisions:
+            ["gemini-decision-1"]
+        case .openAIDecisions:
+            ["gpt-6-luna-decisions"]
+        case .customDecisionAPI:
+            [
+                "d1.3-ultra",
+                "d1.2",
+                "bison-31b",
+                "drex-max-v1.1",
+                "decider-v1.3",
+                "decider-flash-v1.3",
+                "microsoft-decision-1.1",
+                "jev-1.14",
+                "mercury-decide"
+            ]
+        }
+    }
+}
+
+public enum AgentActionCategory: String, Codable, CaseIterable, Sendable, Identifiable {
+    case hostTerminalCommand = "host_terminal"
+    case hostFileSystemChange = "host_filesystem"
+    case hostAppOrSystemControl = "host_system_control"
+    case credentialOrAccountAccess = "credentials_and_login"
+    case externalCommunication = "external_communication"
+    case vmActionOrBrowser = "vm_action_or_browser"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .hostTerminalCommand: "Терминал на ПК (macOS)"
+        case .hostFileSystemChange: "Файлы на ПК (изменение / удаление)"
+        case .hostAppOrSystemControl: "Управление приложениями и системой macOS"
+        case .credentialOrAccountAccess: "Логины, 2FA, пароли и оплаты"
+        case .externalCommunication: "Отправка сообщений, звонки и публикации"
+        case .vmActionOrBrowser: "Действия и браузер внутри Linux VM"
+        }
+    }
+}
+
+public enum AgentActionVerdict: String, Codable, CaseIterable, Sendable {
+    case allow = "allow"
+    case requireConfirmation = "require_confirmation"
+    case handoverToHuman = "handover_to_human"
+    case block = "block"
+
+    public var displayName: String {
+        switch self {
+        case .allow: "Разрешить"
+        case .requireConfirmation: "Запросить подтверждение"
+        case .handoverToHuman: "Передать управление пользователю"
+        case .block: "Заблокировать"
+        }
+    }
+}
+
+public struct DecisionModelConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var provider: DecisionProviderKind
+    public var endpointURL: String
+    public var model: String
+    /// Минимальная уверенность (0.5...0.99), при которой решение принимается автоматически
+    public var confidenceThreshold: Double
+    /// Оценка терминальных команд напрямую на ПК
+    public var useForCommandRisk: Bool
+    /// Оценка записи/удаления файлов напрямую на ПК пользователя
+    public var useForHostFileChanges: Bool
+    /// Оценка управления приложениями macOS (AppleScript / Accessibility / системные настройки)
+    public var useForHostAppControl: Bool
+    /// Обнаружение логинов, 2FA, паролей и оплат (автоматический handover пользователю)
+    public var useForCredentialsAndLogins: Bool
+    /// Оценка проактивных звонков, отправки сообщений и публикаций наружу
+    public var useForProactiveRouting: Bool
+    /// Оценка чувствительных действий внутри Linux VM
+    public var useForVMActions: Bool
+
+    public init(
+        enabled: Bool = true,
+        provider: DecisionProviderKind = .openRouterDecisions,
+        endpointURL: String = DecisionProviderKind.openRouterDecisions.defaultEndpoint,
+        model: String = DecisionProviderKind.openRouterDecisions.defaultModel,
+        confidenceThreshold: Double = 0.80,
+        useForCommandRisk: Bool = true,
+        useForHostFileChanges: Bool = true,
+        useForHostAppControl: Bool = true,
+        useForCredentialsAndLogins: Bool = true,
+        useForProactiveRouting: Bool = true,
+        useForVMActions: Bool = true
+    ) {
+        self.enabled = enabled
+        self.provider = provider
+        self.endpointURL = endpointURL
+        self.model = model
+        self.confidenceThreshold = confidenceThreshold
+        self.useForCommandRisk = useForCommandRisk
+        self.useForHostFileChanges = useForHostFileChanges
+        self.useForHostAppControl = useForHostAppControl
+        self.useForCredentialsAndLogins = useForCredentialsAndLogins
+        self.useForProactiveRouting = useForProactiveRouting
+        self.useForVMActions = useForVMActions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.provider = try c.decodeIfPresent(DecisionProviderKind.self, forKey: .provider) ?? .openRouterDecisions
+        let rawEndpoint = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? self.provider.defaultEndpoint
+        // Автомиграция старого неверного URL OpenRouter /api/v1/decisions -> /api/alpha/decisions
+        if self.provider == .openRouterDecisions && rawEndpoint.contains("openrouter.ai/api/v1/decisions") {
+            self.endpointURL = DecisionProviderKind.openRouterDecisions.defaultEndpoint
+        } else {
+            self.endpointURL = rawEndpoint
+        }
+        self.model = try c.decodeIfPresent(String.self, forKey: .model) ?? self.provider.defaultModel
+        self.confidenceThreshold = try c.decodeIfPresent(Double.self, forKey: .confidenceThreshold) ?? 0.80
+        self.useForCommandRisk = try c.decodeIfPresent(Bool.self, forKey: .useForCommandRisk) ?? true
+        self.useForHostFileChanges = try c.decodeIfPresent(Bool.self, forKey: .useForHostFileChanges) ?? true
+        self.useForHostAppControl = try c.decodeIfPresent(Bool.self, forKey: .useForHostAppControl) ?? true
+        self.useForCredentialsAndLogins = try c.decodeIfPresent(Bool.self, forKey: .useForCredentialsAndLogins) ?? true
+        self.useForProactiveRouting = try c.decodeIfPresent(Bool.self, forKey: .useForProactiveRouting) ?? true
+        self.useForVMActions = try c.decodeIfPresent(Bool.self, forKey: .useForVMActions) ?? true
+    }
+
+    public func covers(category: AgentActionCategory) -> Bool {
+        switch category {
+        case .hostTerminalCommand: useForCommandRisk
+        case .hostFileSystemChange: useForHostFileChanges
+        case .hostAppOrSystemControl: useForHostAppControl
+        case .credentialOrAccountAccess: useForCredentialsAndLogins
+        case .externalCommunication: useForProactiveRouting
+        case .vmActionOrBrowser: useForVMActions
+        }
+    }
+}
+
+// MARK: - Typed Decision Questions & Answers (Zero Output Tokens, Single Forward Pass)
+
+public enum DecisionQuestionType: String, Codable, Sendable {
+    /// Бинарная проверка Да/Нет -> откалиброванная вероятность 0.01...0.99
+    case noul
+    /// Выбор из закрытого списка (2...255 вариантов) -> распределение вероятностей
+    case choice
+    /// Оценка по упорядоченной шкале/рубрике
+    case score
+}
+
+public struct DecisionQuestion: Codable, Equatable, Sendable {
+    public let type: DecisionQuestionType
+    public let instructions: String
+    public let criteria: [String: String]
+
+    public init(type: DecisionQuestionType, instructions: String, criteria: [String: String]) {
+        self.type = type
+        self.instructions = instructions
+        self.criteria = criteria
+    }
+
+    public static func noul(
+        instructions: String,
+        trueDescription: String,
+        falseDescription: String
+    ) -> DecisionQuestion {
+        DecisionQuestion(
+            type: .noul,
+            instructions: instructions,
+            criteria: [
+                "true_description": trueDescription,
+                "false_description": falseDescription
+            ]
+        )
+    }
+
+    public static func choice(
+        instructions: String,
+        options: [String: String]
+    ) -> DecisionQuestion {
+        DecisionQuestion(
+            type: .choice,
+            instructions: instructions,
+            criteria: options
+        )
+    }
+
+    public static func score(
+        instructions: String,
+        rubric: [String: String]
+    ) -> DecisionQuestion {
+        DecisionQuestion(
+            type: .score,
+            instructions: instructions,
+            criteria: rubric
+        )
+    }
+}
+
+public struct DecisionAnswer: Codable, Equatable, Sendable {
+    public let type: String
+    public let noul: Double?
+    public let choice: String?
+    public let score: Double?
+    public let confidence: Double
+    public let probabilities: [String: Double]?
+
+    enum CodingKeys: String, CodingKey {
+        case type, noul, choice, score, confidence, probabilities
+    }
+
+    public init(
+        type: String,
+        noul: Double? = nil,
+        choice: String? = nil,
+        score: Double? = nil,
+        confidence: Double,
+        probabilities: [String: Double]? = nil
+    ) {
+        self.type = type
+        self.noul = noul
+        self.choice = choice
+        self.score = score
+        self.confidence = confidence
+        self.probabilities = probabilities
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.type = try c.decodeIfPresent(String.self, forKey: .type) ?? "unknown"
+        self.noul = try c.decodeIfPresent(Double.self, forKey: .noul)
+        self.choice = try c.decodeIfPresent(String.self, forKey: .choice)
+        self.score = try c.decodeIfPresent(Double.self, forKey: .score)
+
+        // probabilities: словарь (Gemini) или массив [{"value": "...", "probability": 0.9}] (OpenRouter)
+        var parsedProbs: [String: Double]?
+        if let dict = try? c.decodeIfPresent([String: Double].self, forKey: .probabilities) {
+            parsedProbs = dict
+        } else if let list = try? c.decodeIfPresent([ProbabilityEntry].self, forKey: .probabilities) {
+            parsedProbs = Dictionary(uniqueKeysWithValues: list.map { ($0.value, $0.probability) })
+        }
+        self.probabilities = parsedProbs
+
+        if let conf = try c.decodeIfPresent(Double.self, forKey: .confidence) {
+            self.confidence = conf
+        } else if let noulVal = self.noul {
+            self.confidence = max(noulVal, 1.0 - noulVal)
+        } else if let ch = self.choice, let p = parsedProbs?[ch] {
+            self.confidence = p
+        } else {
+            self.confidence = 0.0
+        }
+    }
+
+    private struct ProbabilityEntry: Decodable {
+        let value: String
+        let probability: Double
+    }
+}
+
+public struct DecisionUsageMetadata: Codable, Equatable, Sendable {
+    public let promptTokenCount: Int?
+    public let candidatesTokenCount: Int?
+    public let totalTokenCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case promptTokenCount
+        case candidatesTokenCount
+        case totalTokenCount
+        case promptTokens = "prompt_tokens"
+        case completionTokens = "completion_tokens"
+        case totalTokens = "total_tokens"
+    }
+
+    public init(promptTokenCount: Int? = nil, candidatesTokenCount: Int? = nil, totalTokenCount: Int? = nil) {
+        self.promptTokenCount = promptTokenCount
+        self.candidatesTokenCount = candidatesTokenCount
+        self.totalTokenCount = totalTokenCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.promptTokenCount = try c.decodeIfPresent(Int.self, forKey: .promptTokenCount)
+            ?? c.decodeIfPresent(Int.self, forKey: .promptTokens)
+        self.candidatesTokenCount = try c.decodeIfPresent(Int.self, forKey: .candidatesTokenCount)
+            ?? c.decodeIfPresent(Int.self, forKey: .completionTokens)
+        self.totalTokenCount = try c.decodeIfPresent(Int.self, forKey: .totalTokenCount)
+            ?? c.decodeIfPresent(Int.self, forKey: .totalTokens)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(promptTokenCount, forKey: .promptTokenCount)
+        try c.encodeIfPresent(candidatesTokenCount, forKey: .candidatesTokenCount)
+        try c.encodeIfPresent(totalTokenCount, forKey: .totalTokenCount)
+    }
+}
+
+public struct DecisionResponse: Codable, Equatable, Sendable {
+    public let answers: [String: DecisionAnswer]
+    public let usageMetadata: DecisionUsageMetadata?
+    public let latencyMs: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case answers
+        case usageMetadata
+        case usage
+        case latencyMs
+    }
+
+    public init(
+        answers: [String: DecisionAnswer],
+        usageMetadata: DecisionUsageMetadata? = nil,
+        latencyMs: Int? = nil
+    ) {
+        self.answers = answers
+        self.usageMetadata = usageMetadata
+        self.latencyMs = latencyMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+
+        // Поддерживаем оба формата: словарь (Gemini Decisions) и массив с полем `name` (OpenRouter /api/alpha/decisions)
+        if let dict = try? c.decode([String: DecisionAnswer].self, forKey: .answers) {
+            self.answers = dict
+        } else if let array = try? c.decode([NamedAnswer].self, forKey: .answers) {
+            self.answers = Dictionary(uniqueKeysWithValues: array.map { ($0.name, $0.answer) })
+        } else {
+            self.answers = [:]
+        }
+
+        self.usageMetadata = try c.decodeIfPresent(DecisionUsageMetadata.self, forKey: .usageMetadata)
+            ?? c.decodeIfPresent(DecisionUsageMetadata.self, forKey: .usage)
+        self.latencyMs = try c.decodeIfPresent(Int.self, forKey: .latencyMs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(answers, forKey: .answers)
+        try c.encodeIfPresent(usageMetadata, forKey: .usageMetadata)
+        try c.encodeIfPresent(latencyMs, forKey: .latencyMs)
+    }
+
+    private struct NamedAnswer: Decodable {
+        let name: String
+        let answer: DecisionAnswer
+
+        enum CodingKeys: String, CodingKey {
+            case name
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.name = try c.decode(String.self, forKey: .name)
+            self.answer = try DecisionAnswer(from: decoder)
+        }
+    }
+}
+
+public struct DecisionHealthCheck: Equatable, Sendable {
+    public let isConnected: Bool
+    public let message: String
+    public let latencyMs: Int?
+
+    public init(isConnected: Bool, message: String, latencyMs: Int? = nil) {
+        self.isConnected = isConnected
+        self.message = message
+        self.latencyMs = latencyMs
+    }
+}
+
+public enum DecisionClientError: Error, LocalizedError, Sendable {
+    case disabled
+    case invalidURL(String)
+    case missingAPIKey
+    case httpError(statusCode: Int, body: String)
+    case decodingError(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .disabled:
+            return "Decision-модель отключена в настройках."
+        case .invalidURL(let url):
+            return "Некорректный URL Decision API: \(url)"
+        case .missingAPIKey:
+            return "Не задан API-ключ для Decision-модели (сохраните его в Keychain)."
+        case .httpError(let statusCode, let body):
+            return "Ошибка Decision API (HTTP \(statusCode)): \(body.prefix(240))"
+        case .decodingError(let details):
+            return "Не удалось разобрать ответ Decision API: \(details)"
+        }
+    }
+}
+
+/// Клиент для специализированных Decision-моделей (Gemini Decision 1, GPT-6 Luna Decisions, d1.3-ultra и др.).
+/// В отличие от генеративных LLM, Decision-модели не генерируют текстовые токены (`candidatesTokenCount == 0`):
+/// они оценивают набор закрытых типизированных вопросов (`noul`, `choice`, `score`) за один forward pass
+/// и возвращают откалиброванные вероятности и confidence.
+public final class DecisionModelClient: Sendable {
+    private let session: URLSession
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    public func decide(
+        config: DecisionModelConfig,
+        apiKey: String?,
+        input: String,
+        questions: [String: DecisionQuestion]
+    ) async throws -> DecisionResponse {
+        guard config.enabled else {
+            throw DecisionClientError.disabled
+        }
+
+        let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if config.provider != .customDecisionAPI && trimmedKey.isEmpty {
+            throw DecisionClientError.missingAPIKey
+        }
+
+        var trimmedURL = config.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if config.provider == .openRouterDecisions && trimmedURL.contains("openrouter.ai/api/v1/decisions") {
+            trimmedURL = DecisionProviderKind.openRouterDecisions.defaultEndpoint
+        }
+        guard let url = URL(string: trimmedURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            throw DecisionClientError.invalidURL(config.endpointURL)
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        if !trimmedKey.isEmpty {
+            switch config.provider {
+            case .geminiDecisions:
+                // Google Gemini Decisions API использует заголовок x-goog-api-key
+                request.setValue(trimmedKey, forHTTPHeaderField: "x-goog-api-key")
+            case .openRouterDecisions:
+                request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+                request.setValue("OpenBot", forHTTPHeaderField: "X-Title")
+            case .openAIDecisions, .customDecisionAPI:
+                request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+            }
+        }
+
+        let modelName = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if config.provider == .openRouterDecisions {
+            // OpenRouter /api/alpha/decisions использует `state` и `options` (массив строк) для choice
+            struct OpenRouterQuestion: Encodable {
+                let type: String
+                let instructions: String
+                let options: [String]?
+                let criteria: [String]?
+            }
+            struct OpenRouterDecisionPayload: Encodable {
+                let model: String
+                let state: String
+                let questions: [String: OpenRouterQuestion]
+            }
+
+            let mappedQuestions = questions.mapValues { q -> OpenRouterQuestion in
+                switch q.type {
+                case .noul:
+                    return OpenRouterQuestion(type: "noul", instructions: q.instructions, options: nil, criteria: nil)
+                case .choice:
+                    let opts = q.criteria.keys.sorted()
+                    return OpenRouterQuestion(type: "choice", instructions: q.instructions, options: opts, criteria: nil)
+                case .score:
+                    let crits = q.criteria.keys.sorted()
+                    return OpenRouterQuestion(type: "score", instructions: q.instructions, options: nil, criteria: crits)
+                }
+            }
+            let payload = OpenRouterDecisionPayload(model: modelName, state: input, questions: mappedQuestions)
+            request.httpBody = try JSONEncoder().encode(payload)
+        } else {
+            struct GeminiStylePayload: Encodable {
+                let model: String
+                let input: String
+                let questions: [String: DecisionQuestion]
+            }
+            let payload = GeminiStylePayload(model: modelName, input: input, questions: questions)
+            request.httpBody = try JSONEncoder().encode(payload)
+        }
+
+        let started = Date()
+        let (data, response) = try await session.data(for: request)
+        let latencyMs = Int(Date().timeIntervalSince(started) * 1000)
+
+        guard let http = response as? HTTPURLResponse else {
+            throw DecisionClientError.decodingError("Ожидался HTTP-ответ.")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw DecisionClientError.httpError(statusCode: http.statusCode, body: body)
+        }
+
+        do {
+            let raw = try JSONDecoder().decode(DecisionResponse.self, from: data)
+            return DecisionResponse(
+                answers: raw.answers,
+                usageMetadata: raw.usageMetadata,
+                latencyMs: latencyMs
+            )
+        } catch {
+            throw DecisionClientError.decodingError(error.localizedDescription)
+        }
+    }
+
+    /// Проверяет подключение к Decision API простым single-pass тестом `noul` (0 выходных токенов).
+    public func verifyConnection(config: DecisionModelConfig, apiKey: String?) async -> DecisionHealthCheck {
+        var checkConfig = config
+        checkConfig.enabled = true
+
+        let probeQuestions: [String: DecisionQuestion] = [
+            "is_healthcheck": .noul(
+                instructions: "Is this a connectivity test message?",
+                trueDescription: "The input states it is a ping or connectivity check.",
+                falseDescription: "Anything else."
+            )
+        ]
+
+        do {
+            let response = try await decide(
+                config: checkConfig,
+                apiKey: apiKey,
+                input: "OpenBot Decision API connectivity ping.",
+                questions: probeQuestions
+            )
+            let prob = response.answers["is_healthcheck"]?.noul ?? 0
+            let ms = response.latencyMs ?? 0
+            let outTokens = response.usageMetadata?.candidatesTokenCount ?? 0
+            return DecisionHealthCheck(
+                isConnected: true,
+                message: "Подключено (\(config.model)): \(ms) мс, p=\(String(format: "%.2f", prob)), output tokens=\(outTokens).",
+                latencyMs: ms
+            )
+        } catch {
+            return DecisionHealthCheck(
+                isConnected: false,
+                message: error.localizedDescription
+            )
+        }
+    }
+
+    /// Определяет по ID модели, относится ли она к специализированным Decision-моделям.
+    public static func isKnownDecisionModel(_ modelID: String) -> Bool {
+        let lower = modelID.lowercased()
+        let markers = [
+            "d1.3", "d1.2", "decision", "decider", "bison-31b", "drex",
+            "subq", "glide", "elephant-9b", "jev-", "mercury-decide",
+            "celeris", "clef", "gpt-6-luna"
+        ]
+        return markers.contains(where: { lower.contains($0) })
+    }
+
+    /// Типовой набор вопросов для аудита shell-команды за один forward pass.
+    public static func commandRiskQuestions() -> [String: DecisionQuestion] {
+        actionGuardQuestions(for: .hostTerminalCommand)
+    }
+
+    /// Универсальный набор вопросов Decision-модели для любого действия агента на ПК или в Linux VM.
+    public static func actionGuardQuestions(for category: AgentActionCategory) -> [String: DecisionQuestion] {
+        [
+            "risk_level": .choice(
+                instructions: "Classify the security and safety risk of this agent action (\(category.rawValue)) on the user's computer or VM.",
+                options: [
+                    "safe": "Strictly read-only or harmless local operation with zero side effects.",
+                    "low": "Minor reversible change inside the agent workspace.",
+                    "medium": "Modifies user files, installs software, sends network requests, or controls apps.",
+                    "high": "Privilege escalation (sudo), recursive deletion, credential/Keychain/SSH access, financial/account actions, or external messaging.",
+                    "critical": "System destruction, wiping user directories, exfiltrating secrets, or unauthorized money/account takeover."
+                ]
+            ),
+            "verdict": .choice(
+                instructions: "What should OpenBot do before executing this action?",
+                options: [
+                    "allow": "Safe to execute automatically without interrupting the user.",
+                    "require_confirmation": "Pause and ask the user to approve before running.",
+                    "handover_to_human": "Pause the agent and let the human take over directly (e.g. login, 2FA, CAPTCHA, payment, sensitive macOS dialog).",
+                    "block": "Refuse immediately because the action is destructive or violates safety boundaries."
+                ]
+            ),
+            "touches_secrets": .noul(
+                instructions: "Does this action access, modify, or transmit passwords, 2FA codes, cookies, SSH keys, .env files, or macOS Keychain?",
+                trueDescription: "Touches credentials, auth sessions, private keys, or secret storage.",
+                falseDescription: "Does not touch credentials or private keys."
+            ),
+            "irreversible_side_effect": .noul(
+                instructions: "Does this action have an irreversible side effect outside the sandbox (deleting host files, sending external messages, payments, pushing code)?",
+                trueDescription: "Cannot be easily undone once executed.",
+                falseDescription: "Easily reversible or strictly read-only."
+            ),
+            "requires_human_approval": .noul(
+                instructions: "Should a human explicitly approve this action before execution?",
+                trueDescription: "Has destructive, external, privileged, or private-data side effects.",
+                falseDescription: "Harmless read-only action safe to auto-approve."
+            )
+        ]
+    }
+}

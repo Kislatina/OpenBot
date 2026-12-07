@@ -8,6 +8,7 @@ public struct OpenRouterModelInfo: Codable, Equatable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id
         case name
+        case displayName = "display_name"
         case contextLength = "context_length"
     }
 
@@ -15,6 +16,24 @@ public struct OpenRouterModelInfo: Codable, Equatable, Sendable, Identifiable {
         self.id = id
         self.name = name
         self.contextLength = contextLength
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try container.decode(String.self, forKey: .id)
+        self.id = id
+        // OpenAI / Ollama не всегда возвращают `name`, а Anthropic возвращает `display_name`
+        let decodedName = try container.decodeIfPresent(String.self, forKey: .name)
+            ?? container.decodeIfPresent(String.self, forKey: .displayName)
+        self.name = (decodedName?.isEmpty == false) ? decodedName! : id
+        self.contextLength = try container.decodeIfPresent(Int.self, forKey: .contextLength)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(contextLength, forKey: .contextLength)
     }
 }
 
@@ -63,13 +82,18 @@ public enum OpenRouterError: Error, LocalizedError, Sendable {
 
 public final class OpenRouterClient: Sendable {
     private let session: URLSession
+    private static let anthropicAPIVersion = "2023-06-01"
 
     public init(session: URLSession = .shared) {
         self.session = session
     }
 
-    /// Проверяет подключение и загружает список доступных моделей.
-    public func fetchModels(baseURL: String, apiKey: String?) async throws -> [OpenRouterModelInfo] {
+    /// Проверяет подключение и загружает список доступных моделей с учётом специфики провайдера.
+    public func fetchModels(
+        baseURL: String,
+        apiKey: String?,
+        provider: AIProviderKind = .openRouter
+    ) async throws -> [OpenRouterModelInfo] {
         let normalizedBase = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: "\(normalizedBase)/models") else {
             throw OpenRouterError.invalidURL(baseURL)
@@ -78,10 +102,7 @@ public final class OpenRouterClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 15
-        if let apiKey, !apiKey.isEmpty {
-            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        }
-        request.setValue("OpenBot", forHTTPHeaderField: "X-Title")
+        applyAuthHeaders(to: &request, provider: provider, apiKey: apiKey, siteName: "OpenBot")
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -104,22 +125,23 @@ public final class OpenRouterClient: Sendable {
         }
     }
 
-    /// Проверяет валидность ключа OpenRouter через `/auth/key` или fallback на `/models`.
+    /// Проверяет валидность ключа и доступность провайдера (OpenRouter `/auth/key`, Anthropic `x-api-key`, OpenAI, Ollama).
     public func verifyConnection(config: AIRoutingConfig, apiKey: String?) async -> OpenRouterHealthCheck {
+        let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
-            guard let apiKey, !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard let trimmedKey, !trimmedKey.isEmpty else {
                 return OpenRouterHealthCheck(isConnected: false, message: OpenRouterError.missingAPIKey.localizedDescription)
             }
         }
 
         do {
-            if config.provider == .openRouter, let apiKey {
+            if config.provider == .openRouter, let trimmedKey {
                 let normalizedBase = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
                 if let keyURL = URL(string: "\(normalizedBase)/auth/key") {
                     var req = URLRequest(url: keyURL)
                     req.httpMethod = "GET"
                     req.timeoutInterval = 12
-                    req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+                    req.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
                     let (data, response) = try await session.data(for: req)
                     if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                         let body = String(data: data, encoding: .utf8) ?? ""
@@ -131,7 +153,7 @@ public final class OpenRouterClient: Sendable {
                 }
             }
 
-            let models = try await fetchModels(baseURL: config.baseURL, apiKey: apiKey)
+            let models = try await fetchModels(baseURL: config.baseURL, apiKey: trimmedKey, provider: config.provider)
             return OpenRouterHealthCheck(
                 isConnected: true,
                 message: "Подключено к \(config.provider.displayName). Доступно моделей: \(models.count).",
@@ -145,7 +167,7 @@ public final class OpenRouterClient: Sendable {
         }
     }
 
-    /// Выполняет запрос `chat/completions` к выбранной модели (основной, фоновой или оценщика рисков).
+    /// Выполняет текстовый запрос к выбранной модели (OpenAI-совместимый `/chat/completions` или нативный Anthropic `/messages`).
     public func completeChat(
         config: AIRoutingConfig,
         apiKey: String?,
@@ -154,10 +176,22 @@ public final class OpenRouterClient: Sendable {
         temperature: Double? = nil,
         maxTokens: Int? = 512
     ) async throws -> String {
+        let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
-            guard let apiKey, !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard let trimmedKey, !trimmedKey.isEmpty else {
                 throw OpenRouterError.missingAPIKey
             }
+        }
+
+        if config.provider == .anthropic {
+            return try await completeAnthropicMessages(
+                config: config,
+                apiKey: trimmedKey,
+                model: model ?? config.primaryModel,
+                messages: messages,
+                temperature: temperature ?? config.temperature,
+                maxTokens: maxTokens ?? 512
+            )
         }
 
         let normalizedBase = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
@@ -186,10 +220,7 @@ public final class OpenRouterClient: Sendable {
         request.httpMethod = "POST"
         request.timeoutInterval = 45
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let apiKey, !apiKey.isEmpty {
-            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        }
-        request.setValue(config.siteName, forHTTPHeaderField: "X-Title")
+        applyAuthHeaders(to: &request, provider: config.provider, apiKey: trimmedKey, siteName: config.siteName)
 
         let payload = ChatRequest(
             model: model ?? config.primaryModel,
@@ -210,5 +241,98 @@ public final class OpenRouterClient: Sendable {
 
         let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
         return decoded.choices.first?.message.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    // MARK: - Private Provider Helpers
+
+    private func applyAuthHeaders(
+        to request: inout URLRequest,
+        provider: AIProviderKind,
+        apiKey: String?,
+        siteName: String
+    ) {
+        let trimmed = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch provider {
+        case .anthropic:
+            if !trimmed.isEmpty {
+                request.setValue(trimmed, forHTTPHeaderField: "x-api-key")
+            }
+            request.setValue(Self.anthropicAPIVersion, forHTTPHeaderField: "anthropic-version")
+        case .openRouter:
+            if !trimmed.isEmpty {
+                request.setValue("Bearer \(trimmed)", forHTTPHeaderField: "Authorization")
+            }
+            request.setValue(siteName, forHTTPHeaderField: "X-Title")
+        case .openAI, .ollama:
+            if !trimmed.isEmpty {
+                request.setValue("Bearer \(trimmed)", forHTTPHeaderField: "Authorization")
+            }
+        }
+    }
+
+    private func completeAnthropicMessages(
+        config: AIRoutingConfig,
+        apiKey: String?,
+        model: String,
+        messages: [ChatMessage],
+        temperature: Double,
+        maxTokens: Int
+    ) async throws -> String {
+        let normalizedBase = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard let url = URL(string: "\(normalizedBase)/messages") else {
+            throw OpenRouterError.invalidURL(config.baseURL)
+        }
+
+        let systemPrompt = messages
+            .filter { $0.role == "system" }
+            .map(\.content)
+            .joined(separator: "\n\n")
+        let nonSystemMessages = messages.filter { $0.role != "system" }
+
+        struct AnthropicRequest: Encodable {
+            let model: String
+            let max_tokens: Int
+            let temperature: Double
+            let system: String?
+            let messages: [ChatMessage]
+        }
+
+        struct AnthropicResponse: Decodable {
+            struct Block: Decodable {
+                let type: String
+                let text: String?
+            }
+            let content: [Block]
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 45
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyAuthHeaders(to: &request, provider: .anthropic, apiKey: apiKey, siteName: config.siteName)
+
+        let payload = AnthropicRequest(
+            model: model,
+            max_tokens: maxTokens,
+            temperature: temperature,
+            system: systemPrompt.isEmpty ? nil : systemPrompt,
+            messages: nonSystemMessages.isEmpty ? [ChatMessage(role: "user", content: "Hello")] : nonSystemMessages
+        )
+        request.httpBody = try JSONEncoder().encode(payload)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw OpenRouterError.decodingError("Ожидался HTTP-ответ.")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw OpenRouterError.httpError(statusCode: http.statusCode, body: body)
+        }
+
+        let decoded = try JSONDecoder().decode(AnthropicResponse.self, from: data)
+        return decoded.content
+            .compactMap(\.text)
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
