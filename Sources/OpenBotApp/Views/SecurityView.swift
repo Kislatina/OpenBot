@@ -49,12 +49,28 @@ struct SecurityView: View {
                         state.evaluateTestCommandLocally()
                     }
             } header: {
-                Text("Защита локального терминала")
+                Text("Защита локального терминала и действий на ПК")
             }
 
-            Section("Интерактивный тестер оценки рисков") {
+            Section("Что контролирует Decision-модель (\(state.config.ai.riskEvaluatorModel))") {
+                Toggle("Терминальные команды напрямую на Mac", isOn: $bindable.config.decisionModel.useForCommandRisk)
+                Toggle("Изменение и удаление файлов на Mac", isOn: $bindable.config.decisionModel.useForHostFileChanges)
+                Toggle("Управление приложениями и системой macOS", isOn: $bindable.config.decisionModel.useForHostAppControl)
+                Toggle("Логины, 2FA, пароли и оплаты (перехват управления)", isOn: $bindable.config.decisionModel.useForCredentialsAndLogins)
+                Toggle("Внешние сообщения, звонки и публикации", isOn: $bindable.config.decisionModel.useForProactiveRouting)
+                Toggle("Чувствительные действия и браузер в Linux VM", isOn: $bindable.config.decisionModel.useForVMActions)
+            }
+            .disabled(!state.config.security.commandRiskCheckEnabled)
+
+            Section("Интерактивный тестер Decision Guard (ПК и Linux VM)") {
+                Picker("Категория действия агента", selection: $bindable.testActionCategory) {
+                    ForEach(AgentActionCategory.allCases) { cat in
+                        Text(cat.displayName).tag(cat)
+                    }
+                }
+
                 HStack {
-                    TextField("Введите shell-команду для проверки", text: $bindable.testCommandInput)
+                    TextField("Опишите действие или команду агента", text: $bindable.testCommandInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
                         .onChange(of: state.testCommandInput) { _, _ in
@@ -66,15 +82,15 @@ struct SecurityView: View {
                     }
                     .buttonStyle(.glass)
 
-                    Button("LLM-аудит") {
+                    Button("Decision-аудит") {
                         Task { await state.evaluateTestCommandWithLLM() }
                     }
                     .buttonStyle(.glassProminent)
-                    .disabled(state.isEvaluatingRisk || !state.hasAIKey)
+                    .disabled(state.isEvaluatingRisk)
                 }
 
                 if state.isEvaluatingRisk {
-                    ProgressView("Модель оценивает риск команды...")
+                    ProgressView("Decision-модель оценивает риск и вердикт...")
                         .controlSize(.small)
                 } else if let result = state.latestRiskAssessment {
                     VStack(alignment: .leading, spacing: 10) {
@@ -86,19 +102,29 @@ struct SecurityView: View {
                                 .background(riskColor(result.level).opacity(0.18), in: Capsule())
                                 .foregroundStyle(riskColor(result.level))
 
-                            Text(result.requiresConfirmation ? "Требуется подтверждение" : "Авто-выполнение")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text(result.verdict.displayName)
+                                .font(.caption.weight(.medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(.quaternary, in: Capsule())
 
                             Spacer()
 
-                            Text(result.evaluatedByLLM ? "Эвристика + LLM" : "Локальная эвристика")
+                            Text(result.evaluatedByLLM ? "Эвристика + Decision API" : "Локальная эвристика")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
 
                         Text(result.summary)
                             .font(.callout)
+
+                        if result.verdict == .handoverToHuman {
+                            Button("Перехватить управление Linux VM") {
+                                state.selectedSection = .agentVM
+                                state.takeOverVMControl(reason: "Требуется вход / 2FA по решению Decision Guard")
+                            }
+                            .buttonStyle(.glassProminent)
+                        }
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)

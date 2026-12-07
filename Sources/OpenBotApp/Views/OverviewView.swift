@@ -1,3 +1,4 @@
+import AppKit
 import OpenBotCore
 import SwiftUI
 
@@ -30,10 +31,10 @@ struct OverviewView: View {
 
                     statusCard(
                         title: "Вторичный Telegram",
-                        subtitle: "Основной канал агента",
-                        detail: state.secondaryTGState.label,
+                        subtitle: state.telegramAgentState.isRunning ? "Агент в сети (Online)" : "Основной канал агента",
+                        detail: state.secondaryTGState.isConnected ? state.telegramAgentState.label : state.secondaryTGState.label,
                         icon: "paperplane.fill",
-                        isReady: state.secondaryTGState.isConnected,
+                        isReady: state.secondaryTGState.isConnected && state.telegramAgentState.isRunning,
                         actionSection: .telegram
                     )
 
@@ -56,6 +57,42 @@ struct OverviewView: View {
                     )
 
                     statusCard(
+                        title: "Скиллы и команды",
+                        subtitle: "Модульные инструкции SKILL.md",
+                        detail: state.skills.isEmpty ? "Каталог готов · /help в чате" : "\(state.skills.filter(\.isEnabled).count) активных из \(state.skills.count)",
+                        icon: "wand.and.stars",
+                        isReady: state.config.skillsPlugin.enabled && !state.skills.filter(\.isEnabled).isEmpty,
+                        actionSection: .skills
+                    )
+
+                    statusCard(
+                        title: "Decision-модель",
+                        subtitle: state.config.decisionModel.provider.displayName,
+                        detail: state.config.decisionModel.enabled ? state.config.decisionModel.model : "Выключена (single forward pass)",
+                        icon: "dial.high",
+                        isReady: state.config.decisionModel.enabled && (state.hasDecisionKey || state.config.decisionModel.provider == .customDecisionAPI),
+                        actionSection: .aiAndCalls
+                    )
+
+                    statusCard(
+                        title: "Локальные голосовые",
+                        subtitle: "Parakeet v3 / MLX офлайн",
+                        detail: state.sttEnvironment.isReadyToTranscribe ? "Готов: \(state.config.localVoiceSTTPlugin.activeModelID)" : "Требуется установка окружения",
+                        icon: "waveform.badge.mic",
+                        isReady: state.sttEnvironment.isReadyToTranscribe,
+                        actionSection: .localVoice
+                    )
+
+                    statusCard(
+                        title: "Linux VM агента",
+                        subtitle: "Apple Virtualization.framework",
+                        detail: state.vmState.label,
+                        icon: "desktopcomputer.and.macbook",
+                        isReady: state.vmState.isRunning || state.vmReadiness.readyToBoot,
+                        actionSection: .agentVM
+                    )
+
+                    statusCard(
                         title: "Безопасность терминала",
                         subtitle: "Встроенный модуль ядра",
                         detail: state.config.security.commandRiskCheckEnabled ? "Оценка рисков активна" : "Проверка отключена",
@@ -73,11 +110,10 @@ struct OverviewView: View {
 
     private var headerCard: some View {
         HStack(alignment: .center, spacing: 18) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(.primary)
-                .frame(width: 54, height: 54)
-                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            appLogoView
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("OpenBot")
@@ -105,6 +141,23 @@ struct OverviewView: View {
         }
         .padding(20)
         .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var appLogoView: some View {
+        if let url = Bundle.module.url(forResource: "OpenBotIcon", withExtension: "png"),
+           let nsImage = NSImage(contentsOf: url) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fill)
+        } else {
+            Image(systemName: "sparkles")
+                .font(.system(size: 28, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 56, height: 56)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
     }
 
     private func statusCard(

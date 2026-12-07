@@ -5,6 +5,7 @@ struct AIRoutingView: View {
     @Environment(AppState.self) private var state
 
     @State private var aiAPIKeyInput: String = ""
+    @State private var decisionAPIKeyInput: String = ""
     @State private var realtimeAPIKeyInput: String = ""
 
     var body: some View {
@@ -53,8 +54,25 @@ struct AIRoutingView: View {
                 TextField("Фоновая модель (память и саммаризация)", text: $bindable.config.ai.backgroundModel)
                     .textFieldStyle(.roundedBorder)
 
-                TextField("Модель оценки рисков (терминал)", text: $bindable.config.ai.riskEvaluatorModel)
-                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    TextField("Decision-модель (оценка рисков и действий)", text: $bindable.config.ai.riskEvaluatorModel)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: state.config.ai.riskEvaluatorModel) { _, newValue in
+                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmed.isEmpty {
+                                state.config.decisionModel.model = trimmed
+                            }
+                        }
+
+                    if DecisionModelClient.isKnownDecisionModel(state.config.ai.riskEvaluatorModel) {
+                        Text("DECISION")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.blue.opacity(0.16), in: Capsule())
+                            .foregroundStyle(.blue)
+                    }
+                }
 
                 if !state.fetchedModels.isEmpty {
                     Picker("Выбрать из загруженных моделей", selection: $bindable.config.ai.primaryModel) {
@@ -64,32 +82,97 @@ struct AIRoutingView: View {
                     }
                 }
 
-                HStack {
+                HStack(spacing: 10) {
                     Button {
                         Task { await state.verifyAIConnection() }
                     } label: {
                         if state.isCheckingAI {
                             ProgressView().controlSize(.small)
                         } else {
-                            Text("Проверить подключение и загрузить модели")
+                            Text("Проверить подключение")
                         }
                     }
                     .buttonStyle(.glassProminent)
                     .disabled(state.isCheckingAI)
 
-                    if let health = state.aiHealth {
-                        Label(
-                            health.message,
-                            systemImage: health.isConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    Button {
+                        Task { await state.verifyDecisionConnection() }
+                    } label: {
+                        if state.isCheckingDecision {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Проверить Decision")
+                        }
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(state.isCheckingDecision)
+                }
+
+                if let health = state.aiHealth {
+                    Label(
+                        health.message,
+                        systemImage: health.isConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(health.isConnected ? .green : .orange)
+                }
+
+                if let dHealth = state.decisionHealth {
+                    Label(
+                        dHealth.message,
+                        systemImage: dHealth.isConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(dHealth.isConnected ? .green : .orange)
+                }
+
+                DisclosureGroup("Дополнительно для Decision-модели (если нужен отдельный провайдер или ключ)") {
+                    Picker("Decision API", selection: $bindable.config.decisionModel.provider) {
+                        ForEach(DecisionProviderKind.allCases) { provider in
+                            Text(provider.displayName).tag(provider)
+                        }
+                    }
+                    .onChange(of: state.config.decisionModel.provider) { _, newProvider in
+                        state.config.decisionModel.endpointURL = newProvider.defaultEndpoint
+                        if state.config.ai.riskEvaluatorModel.isEmpty {
+                            state.config.ai.riskEvaluatorModel = newProvider.defaultModel
+                            state.config.decisionModel.model = newProvider.defaultModel
+                        }
+                    }
+
+                    TextField("Decision Endpoint", text: $bindable.config.decisionModel.endpointURL)
+                        .textFieldStyle(.roundedBorder)
+
+                    HStack {
+                        SecureField(
+                            state.hasDecisionKey ? "Отдельный Decision-ключ в Keychain" : "По умолчанию используется основной ключ OpenRouter",
+                            text: $decisionAPIKeyInput
                         )
-                        .font(.caption)
-                        .foregroundStyle(health.isConnected ? .green : .orange)
+                        .textFieldStyle(.roundedBorder)
+
+                        Button("В Keychain") {
+                            state.saveSecret(decisionAPIKeyInput, for: .decisionModelAPIKey)
+                            decisionAPIKeyInput = ""
+                        }
+                        .disabled(decisionAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        if state.hasDecisionKey {
+                            Button("Удалить", role: .destructive) {
+                                state.deleteSecret(for: .decisionModelAPIKey)
+                            }
+                        }
+                    }
+
+                    HStack {
+                        Text("Порог уверенности: \(Int((state.config.decisionModel.confidenceThreshold * 100).rounded()))%")
+                        Slider(value: $bindable.config.decisionModel.confidenceThreshold, in: 0.50...0.99, step: 0.01)
                     }
                 }
+                .font(.callout)
             } header: {
-                Text("Основной AI-роутинг (текст, планирование, память)")
+                Text("Основной AI-роутинг (текст, планирование, память, Decision)")
             } footer: {
-                Text("Разделение моделей по ролям экономит бюджет: основная отвечает за сложные решения, а быстрая модель обслуживает граф памяти и аудит команд.")
+                Text("Decision-модель (например liquid/d1.3-ultra через OpenRouter /api/alpha/decisions) оценивает риски команд и действий на ПК без генерации текста. Детальные правила защиты настраиваются в разделе «Безопасность».")
             }
 
             // MARK: - Live Test Chat

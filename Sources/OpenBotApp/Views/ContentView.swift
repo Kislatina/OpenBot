@@ -16,10 +16,13 @@ struct ContentView: View {
                 Section("Подключения") {
                     sidebarRow(.aiAndCalls, badge: state.hasAIKey ? "OK" : nil)
                     sidebarRow(.telegram, badge: state.secondaryTGState.isConnected ? "ON" : nil)
+                    sidebarRow(.localVoice, badge: state.sttEnvironment.isReadyToTranscribe ? "MLX" : nil)
                     sidebarRow(.memory, badge: state.memoryGraph.notes.isEmpty ? nil : "\(state.memoryGraph.notes.count)")
+                    sidebarRow(.skills, badge: state.skills.isEmpty ? nil : "\(state.skills.filter(\.isEnabled).count)")
                 }
 
                 Section("Система") {
+                    sidebarRow(.agentVM, badge: state.vmState.isRunning ? "RUN" : (state.vmReadiness.storagePrepared ? "VM" : nil))
                     sidebarRow(.security, badge: state.config.security.commandRiskCheckEnabled ? "ON" : "OFF")
                     sidebarRow(.plugins)
                 }
@@ -77,8 +80,14 @@ struct ContentView: View {
             AIRoutingView()
         case .telegram:
             TelegramView()
+        case .localVoice:
+            LocalVoiceSTTView()
         case .memory:
             MemoryVaultView()
+        case .skills:
+            SkillsView()
+        case .agentVM:
+            AgentVMView()
         case .security:
             SecurityView()
         case .plugins:

@@ -49,7 +49,11 @@ struct MemoryVaultView: View {
             } else if showGraphMode {
                 KnowledgeGraphCanvasView(
                     graph: state.memoryGraph,
-                    selectedNoteID: $bindable.selectedNoteID
+                    selectedNoteID: $bindable.selectedNoteID,
+                    onOpenNote: { id in
+                        state.selectedNoteID = id
+                        showGraphMode = false
+                    }
                 )
             } else {
                 HSplitView {
@@ -277,72 +281,5 @@ struct MemoryVaultView: View {
         }
         .padding(24)
         .frame(width: 480)
-    }
-}
-
-private struct KnowledgeGraphCanvasView: View {
-    let graph: MemoryKnowledgeGraph
-    @Binding var selectedNoteID: String?
-
-    var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            let positions = computeCircularLayout(notes: graph.notes, in: size)
-
-            ZStack {
-                Canvas { context, _ in
-                    for edge in graph.edges {
-                        guard let from = positions[edge.sourceID], let to = positions[edge.targetID] else { continue }
-                        var path = Path()
-                        path.move(to: from)
-                        path.addLine(to: to)
-                        let isHighlighted = (edge.sourceID == selectedNoteID || edge.targetID == selectedNoteID)
-                        context.stroke(
-                            path,
-                            with: .color(isHighlighted ? .accentColor.opacity(0.85) : .secondary.opacity(0.35)),
-                            lineWidth: isHighlighted ? 2.0 : 1.0
-                        )
-                    }
-                }
-
-                ForEach(graph.notes) { note in
-                    if let pt = positions[note.id] {
-                        let isSelected = note.id == selectedNoteID
-                        Button {
-                            selectedNoteID = note.id
-                        } label: {
-                            VStack(spacing: 4) {
-                                Circle()
-                                    .fill(isSelected ? Color.accentColor : Color.primary.opacity(0.75))
-                                    .frame(width: isSelected ? 16 : 11, height: isSelected ? 16 : 11)
-                                Text(note.title)
-                                    .font(.caption.weight(isSelected ? .semibold : .regular))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(.regularMaterial, in: Capsule())
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .position(pt)
-                    }
-                }
-            }
-        }
-        .padding(24)
-    }
-
-    private func computeCircularLayout(notes: [MemoryNote], in size: CGSize) -> [String: CGPoint] {
-        guard !notes.isEmpty else { return [:] }
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let radius = max(80, min(size.width, size.height) * 0.34)
-        var result: [String: CGPoint] = [:]
-        for (idx, note) in notes.enumerated() {
-            let angle = (Double(idx) / Double(notes.count)) * 2.0 * .pi - .pi / 2
-            result[note.id] = CGPoint(
-                x: center.x + CGFloat(cos(angle)) * radius,
-                y: center.y + CGFloat(sin(angle)) * radius
-            )
-        }
-        return result
     }
 }
