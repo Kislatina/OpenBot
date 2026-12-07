@@ -22,7 +22,7 @@ public struct OpenRouterModelInfo: Codable, Equatable, Sendable, Identifiable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let id = try container.decode(String.self, forKey: .id)
         self.id = id
-        // OpenAI / Ollama не всегда возвращают `name`, а Anthropic возвращает `display_name`
+        // OpenAI / Ollama do not always return `name`, while Anthropic returns `display_name`
         let decodedName = try container.decodeIfPresent(String.self, forKey: .name)
             ?? container.decodeIfPresent(String.self, forKey: .displayName)
         self.name = (decodedName?.isEmpty == false) ? decodedName! : id
@@ -68,14 +68,14 @@ public enum OpenRouterError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidURL(let url):
-            return "Некорректный URL эндпоинта: \(url)"
+            return "Invalid endpoint URL: \(url)"
         case .missingAPIKey:
-            return "API-ключ не задан. Добавьте его в настройках AI (он сохранится в macOS Keychain)."
+            return "API key is not set. Add it in AI settings (it will be stored in macOS Keychain)."
         case .httpError(let statusCode, let body):
             let shortBody = body.prefix(240)
-            return "Ошибка API (HTTP \(statusCode)): \(shortBody)"
+            return "API error (HTTP \(statusCode)): \(shortBody)"
         case .decodingError(let details):
-            return "Не удалось разобрать ответ API: \(details)"
+            return "Failed to parse API response: \(details)"
         }
     }
 }
@@ -88,7 +88,7 @@ public final class OpenRouterClient: Sendable {
         self.session = session
     }
 
-    /// Проверяет подключение и загружает список доступных моделей с учётом специфики провайдера.
+    /// Checks connectivity and fetches the list of available models according to provider specifics.
     public func fetchModels(
         baseURL: String,
         apiKey: String?,
@@ -106,7 +106,7 @@ public final class OpenRouterClient: Sendable {
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw OpenRouterError.decodingError("Ожидался HTTP-ответ.")
+            throw OpenRouterError.decodingError("Expected an HTTP response.")
         }
         guard (200...299).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? ""
@@ -125,7 +125,7 @@ public final class OpenRouterClient: Sendable {
         }
     }
 
-    /// Проверяет валидность ключа и доступность провайдера (OpenRouter `/auth/key`, Anthropic `x-api-key`, OpenAI, Ollama).
+    /// Verifies key validity and provider availability (OpenRouter `/auth/key`, Anthropic `x-api-key`, OpenAI, Ollama).
     public func verifyConnection(config: AIRoutingConfig, apiKey: String?) async -> OpenRouterHealthCheck {
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
@@ -147,7 +147,7 @@ public final class OpenRouterClient: Sendable {
                         let body = String(data: data, encoding: .utf8) ?? ""
                         return OpenRouterHealthCheck(
                             isConnected: false,
-                            message: "Ключ OpenRouter отклонён (HTTP \(http.statusCode)): \(body.prefix(160))"
+                            message: "OpenRouter key rejected (HTTP \(http.statusCode)): \(body.prefix(160))"
                         )
                     }
                 }
@@ -156,7 +156,7 @@ public final class OpenRouterClient: Sendable {
             let models = try await fetchModels(baseURL: config.baseURL, apiKey: trimmedKey, provider: config.provider)
             return OpenRouterHealthCheck(
                 isConnected: true,
-                message: "Подключено к \(config.provider.displayName). Доступно моделей: \(models.count).",
+                message: "Connected to \(config.provider.displayName). Available models: \(models.count).",
                 availableModelsCount: models.count
             )
         } catch {
@@ -167,7 +167,7 @@ public final class OpenRouterClient: Sendable {
         }
     }
 
-    /// Выполняет текстовый запрос к выбранной модели (OpenAI-совместимый `/chat/completions` или нативный Anthropic `/messages`).
+    /// Sends a chat completion request to the selected model (OpenAI-compatible `/chat/completions` or native Anthropic `/messages`).
     public func completeChat(
         config: AIRoutingConfig,
         apiKey: String?,
@@ -232,7 +232,7 @@ public final class OpenRouterClient: Sendable {
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw OpenRouterError.decodingError("Ожидался HTTP-ответ.")
+            throw OpenRouterError.decodingError("Expected an HTTP response.")
         }
         guard (200...299).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? ""
@@ -322,7 +322,7 @@ public final class OpenRouterClient: Sendable {
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            throw OpenRouterError.decodingError("Ожидался HTTP-ответ.")
+            throw OpenRouterError.decodingError("Expected an HTTP response.")
         }
         guard (200...299).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? ""

@@ -33,23 +33,21 @@ public enum HostCommandApprovalReply: Equatable, Sendable {
 
 public enum HostCommandApprovalParser {
     private static let approveTokens: Set<String> = [
-        "да", "давай", "выполни", "выполняй", "запусти", "запускай",
-        "подтверждаю", "разрешаю", "одобряю", "ок", "окей", "хорошо",
-        "ага", "угу", "го", "yes", "y", "ok", "okay", "approve", "run",
+        "yes", "y", "ok", "okay", "approve", "approved", "run", "execute",
+        "confirm", "confirmed", "allow", "proceed", "go", "sure",
         "+", "✅", "👍"
     ]
 
     private static let rejectTokens: Set<String> = [
-        "нет", "отмена", "отмени", "не надо", "не нужно", "не выполняй",
-        "стоп", "запретить", "отклонить", "no", "n", "cancel", "reject",
-        "stop", "-", "❌", "👎"
+        "no", "n", "cancel", "reject", "rejected", "deny", "stop", "abort",
+        "skip", "-", "❌", "👎"
     ]
 
-    /// Разбирает короткий ответ пользователя в Telegram (включая расшифрованный голосовой ответ)
-    /// на запрос подтверждения команды на Mac.
+    /// Parses a short Telegram reply from the user (including a transcribed voice reply)
+    /// to a host command confirmation request on macOS.
     public static func parse(_ rawText: String) -> HostCommandApprovalReply {
         var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let voicePrefix = "[Голосовое сообщение пользователя, расшифровано локальным STT]:"
+        let voicePrefix = "[User voice message, transcribed by local STT]:"
         if let range = text.range(of: voicePrefix) {
             text = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -69,7 +67,7 @@ public enum HostCommandApprovalParser {
     }
 }
 
-/// Исполнитель команд напрямую на macOS-хосте пользователя с обязательной проверкой через CommandRiskEvaluator.
+/// Executes commands directly on the user's macOS host with mandatory checks via CommandRiskEvaluator.
 public final class HostCommandExecutor: Sendable {
     private let riskEvaluator: CommandRiskEvaluator
 
@@ -77,7 +75,7 @@ public final class HostCommandExecutor: Sendable {
         self.riskEvaluator = riskEvaluator
     }
 
-    /// Определяет категорию действия на macOS для точной оценки рисков в CommandRiskEvaluator / Decision Guard.
+    /// Classifies the macOS action category for accurate risk evaluation in CommandRiskEvaluator / Decision Guard.
     public func classifyCategory(for command: String) -> AgentActionCategory {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
@@ -103,7 +101,7 @@ public final class HostCommandExecutor: Sendable {
         return .hostTerminalCommand
     }
 
-    /// Оценивает риск выполнения команды на Mac пользователя (эвристики + Decision API / LLM).
+    /// Evaluates the risk of running a command on the user's Mac (heuristics + Decision API / LLM).
     public func evaluate(
         command: String,
         securityConfig: CoreSecurityConfig,
@@ -124,8 +122,8 @@ public final class HostCommandExecutor: Sendable {
         )
     }
 
-    /// Выполняет уже проверенную (или подтверждённую пользователем) команду на Mac через `/bin/zsh -lc`.
-    /// Команды с вердиктом `.block` никогда не выполняются.
+    /// Executes an already evaluated (or user-approved) command on the Mac via `/bin/zsh -lc`.
+    /// Commands with a `.block` verdict are never executed.
     public func executeApprovedCommand(
         _ command: String,
         workingDirectory: URL? = nil,
@@ -139,7 +137,7 @@ public final class HostCommandExecutor: Sendable {
                 executed: false,
                 exitCode: -1,
                 stdout: "",
-                stderr: "Пустая команда.",
+                stderr: "Empty command.",
                 riskAssessment: assessment
             )
         }
@@ -150,7 +148,7 @@ public final class HostCommandExecutor: Sendable {
                 executed: false,
                 exitCode: 126,
                 stdout: "",
-                stderr: "Команда заблокирована модулем безопасности: \(assessment.summary)",
+                stderr: "Command blocked by security guard: \(assessment.summary)",
                 riskAssessment: assessment
             )
         }
@@ -242,7 +240,7 @@ public final class HostCommandExecutor: Sendable {
                 executed: false,
                 exitCode: -1,
                 stdout: "",
-                stderr: "Не удалось запустить /bin/zsh: \(error.localizedDescription)",
+                stderr: "Failed to launch /bin/zsh: \(error.localizedDescription)",
                 riskAssessment: assessment
             )
         }
@@ -269,7 +267,7 @@ public final class HostCommandExecutor: Sendable {
         let stdoutText = String(data: stdoutBuf.snapshot(), encoding: .utf8) ?? ""
         var stderrText = String(data: stderrBuf.snapshot(), encoding: .utf8) ?? ""
         if timedOut {
-            let note = "Команда превысила таймаут (\(Int(timeoutSeconds))с) и была завершена."
+            let note = "Command timed out (\(Int(timeoutSeconds))s) and was terminated."
             stderrText = stderrText.isEmpty ? note : "\(stderrText)\n\(note)"
         }
 

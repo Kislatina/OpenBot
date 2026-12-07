@@ -15,7 +15,7 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiabl
         case .openRouter: "OpenRouter"
         case .anthropic: "Anthropic / Claude API"
         case .openAI: "OpenAI API"
-        case .ollama: "Ollama (Локально)"
+        case .ollama: "Ollama (Local)"
         }
     }
 
@@ -32,11 +32,11 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiabl
 public struct AIRoutingConfig: Codable, Equatable, Sendable {
     public var provider: AIProviderKind
     public var baseURL: String
-    /// Основная модель для диалога, планирования и инструментов
+    /// Primary model for dialogue, planning, and tool use
     public var primaryModel: String
-    /// Быстрая и дешёвая модель для индексации памяти и саммаризации
+    /// Fast, low-cost model for memory indexing and summarization
     public var backgroundModel: String
-    /// Модель-оценщик решений и рисков (Decision-модель, например liquid/d1.3-ultra, gemini-decision-1)
+    /// Decision and risk evaluation model (e.g. liquid/d1.3-ultra, gemini-decision-1)
     public var riskEvaluatorModel: String
     public var temperature: Double
     public var siteName: String
@@ -116,18 +116,18 @@ public enum CallEscalationPolicy: String, Codable, CaseIterable, Sendable, Ident
 
     public var displayName: String {
         switch self {
-        case .messageOnly: "Только текстовые сообщения"
-        case .messageThenCallIfUrgent: "Сначала текст → звонок, если срочно и нет ответа"
-        case .directCallForUrgent: "Сразу звонить при критических событиях"
+        case .messageOnly: "Text messages only"
+        case .messageThenCallIfUrgent: "Text first → call if urgent and unanswered"
+        case .directCallForUrgent: "Call immediately for critical events"
         }
     }
 }
 
 public struct QuietHoursConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
-    /// Час начала (0...23)
+    /// Start hour (0...23)
     public var startHour: Int
-    /// Час окончания (0...23)
+    /// End hour (0...23)
     public var endHour: Int
     public var allowCriticalCalls: Bool
 
@@ -145,7 +145,7 @@ public struct QuietHoursConfig: Codable, Equatable, Sendable {
         if startHour < endHour {
             return normalized >= startHour && normalized < endHour
         } else {
-            // Переход через полночь (например 23:00 — 08:00)
+            // Crosses midnight (e.g. 23:00 – 08:00)
             return normalized >= startHour || normalized < endHour
         }
     }
@@ -159,7 +159,7 @@ public struct RealtimeVoiceConfig: Codable, Equatable, Sendable {
     public var voice: String
     public var escalationPolicy: CallEscalationPolicy
     public var quietHours: QuietHoursConfig
-    /// Через сколько минут без ответа эскалировать в звонок
+    /// Minutes without a reply before escalating to a call
     public var escalationDelayMinutes: Int
 
     public init(
@@ -217,7 +217,7 @@ public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var apiID: String
     public var phoneNumber: String
-    /// По умолчанию строго read-only — агент только читает контекст
+    /// Strictly read-only by default — the agent only reads context
     public var readOnlyEnforced: Bool
     public var allowedChatFilters: [String]
     public var excludedChatFilters: [String]
@@ -230,7 +230,7 @@ public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
         phoneNumber: String = "",
         readOnlyEnforced: Bool = true,
         allowedChatFilters: [String] = [],
-        excludedChatFilters: [String] = ["Saved Messages", "Банки"],
+        excludedChatFilters: [String] = ["Saved Messages", "Banks"],
         maxContextMessagesPerChat: Int = 50,
         sessionDirectoryName: String = "telegram_primary_context"
     ) {
@@ -277,11 +277,11 @@ public struct MemoryVaultPluginConfig: Codable, Equatable, Sendable {
 // MARK: - Core Security (Built-in, Not a Plugin)
 
 public struct CoreSecurityConfig: Codable, Equatable, Sendable {
-    /// Встроенная проверка каждой терминальной команды (не плагин)
+    /// Built-in risk check for every terminal command (not a plugin)
     public var commandRiskCheckEnabled: Bool
-    /// Использовать ли LLM поверх локальных эвристик
+    /// Whether to use an LLM on top of local heuristics
     public var useLLMRiskEvaluator: Bool
-    /// Автоматически разрешать строго безопасные read-only команды (ls, pwd, git status)
+    /// Automatically approve strictly safe read-only commands (ls, pwd, git status)
     public var autoApproveSafeReadOnly: Bool
 
     public init(
@@ -305,8 +305,8 @@ public enum AgentVMNetworkMode: String, Codable, CaseIterable, Sendable, Identif
 
     public var displayName: String {
         switch self {
-        case .nat: "NAT (доступ в интернет для git / pip / npm / браузера)"
-        case .isolated: "Полная изоляция (без сети)"
+        case .nat: "NAT (internet access for git / pip / npm / browser)"
+        case .isolated: "Fully isolated (no network)"
         }
     }
 }
@@ -318,7 +318,7 @@ public struct AgentVMCapabilities: Codable, Equatable, Sendable {
     public var installGitAndRipgrep: Bool
     public var installBrowserAutomation: Bool
     public var installFFmpegAndMediaTools: Bool
-    /// Графический дисплей + клавиатура/мышь + SPICE буфер обмена для перехвата управления пользователем
+    /// Graphical display + keyboard/mouse + SPICE clipboard for interactive user takeover
     public var enableInteractiveDesktopTakeover: Bool
     public var mountObsidianVaultReadOnly: Bool
     public var enableRosettaX86Translation: Bool
@@ -366,16 +366,16 @@ public struct AgentVMPluginConfig: Codable, Equatable, Sendable {
     public var memoryGB: Int
     public var diskSizeGB: Int
     public var networkMode: AgentVMNetworkMode
-    /// Общая директория хоста, проброшенная в VM как /workspace через VirtioFS
+    /// Shared host directory mounted into the VM as /workspace via VirtioFS
     public var sharedWorkspacePath: String
-    /// Путь к директории образов VM (kernel, initrd, rootfs.img, cloud-init)
+    /// Path to the VM images directory (kernel, initrd, rootfs.img, cloud-init)
     public var vmStoragePath: String
     public var capabilities: AgentVMCapabilities
-    /// Прогонять ли команды внутри VM через CommandRiskEvaluator
+    /// Whether to run commands inside the VM through CommandRiskEvaluator
     public var enforceRiskGuardInsideVM: Bool
-    /// Умный автосон VM (hardware pause -> 0% CPU при простое, мгновенное пробуждение по задаче)
+    /// Smart VM auto-pause (hardware pause -> 0% CPU when idle, instant wake on task)
     public var smartAutoPauseEnabled: Bool
-    /// Через сколько минут простоя переводить VM в паузу (0% CPU)
+    /// Minutes of inactivity before pausing the VM (0% CPU)
     public var idlePauseMinutes: Int
 
     public init(
@@ -449,10 +449,10 @@ public enum LocalSTTModelPreset: String, Codable, CaseIterable, Sendable, Identi
 
     public var displayName: String {
         switch self {
-        case .parakeetTDTv3: "NVIDIA Parakeet TDT 0.6B v3 (MLX · Рекомендуется)"
+        case .parakeetTDTv3: "NVIDIA Parakeet TDT 0.6B v3 (MLX · Recommended)"
         case .parakeetTDTv2: "NVIDIA Parakeet TDT 0.6B v2 (MLX · EN)"
-        case .whisperLargeV3Turbo: "Whisper Large v3 Turbo (MLX · Мультиязычный)"
-        case .whisperSmallMultilingual: "Whisper Small (MLX · Лёгкий)"
+        case .whisperLargeV3Turbo: "Whisper Large v3 Turbo (MLX · Multilingual)"
+        case .whisperSmallMultilingual: "Whisper Small (MLX · Lightweight)"
         }
     }
 
@@ -465,9 +465,9 @@ public enum LocalSTTModelPreset: String, Codable, CaseIterable, Sendable, Identi
 
     public var estimatedSizeDescription: String {
         switch self {
-        case .parakeetTDTv3, .parakeetTDTv2: "~2.5 ГБ · 25 языков (включая RU/EN) · сверхбыстрый"
-        case .whisperLargeV3Turbo: "~1.6 ГБ · 99 языков · высокая точность"
-        case .whisperSmallMultilingual: "~480 МБ · компактный для 8 ГБ RAM"
+        case .parakeetTDTv3, .parakeetTDTv2: "~2.5 GB · 25 languages · ultra-fast"
+        case .whisperLargeV3Turbo: "~1.6 GB · 99 languages · high accuracy"
+        case .whisperSmallMultilingual: "~480 MB · compact for 8 GB RAM"
         }
     }
 
@@ -479,17 +479,17 @@ public enum LocalSTTModelPreset: String, Codable, CaseIterable, Sendable, Identi
 public struct LocalVoiceSTTPluginConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var modelPreset: LocalSTTModelPreset
-    /// Кастомный HuggingFace repo ID (если нужно переопределить пресет)
+    /// Custom HuggingFace repo ID (to override the preset)
     public var customModelID: String
-    /// Автоматически расшифровывать входящие голосовые сообщения из Telegram (.ogg/.opus)
+    /// Automatically transcribe incoming Telegram voice messages (.ogg/.opus)
     public var autoTranscribeTelegramVoice: Bool
-    /// Сохранять расшифровки голосовых заметок в Obsidian Vault
+    /// Save voice note transcripts to Obsidian Vault
     public var saveTranscriptsToMemory: Bool
-    /// Код языка (auto / ru / en)
+    /// Language code (auto / en / ru)
     public var languageHint: String
-    /// Режим декодирования Parakeet (greedy / beam)
+    /// Parakeet decoding mode (greedy / beam)
     public var decodingMode: String
-    /// Директория изолированного Python/MLX окружения и кэша моделей
+    /// Directory for the isolated Python/MLX runtime and model cache
     public var runtimeDirectoryPath: String
 
     public init(
@@ -532,13 +532,13 @@ public struct LocalVoiceSTTPluginConfig: Codable, Equatable, Sendable {
 
 public struct SkillsPluginConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
-    /// Директория хранения скиллов (`<skillsDirectory>/<slug>/SKILL.md`)
+    /// Directory storing skills (`<skillsDirectory>/<slug>/SKILL.md`)
     public var skillsDirectoryPath: String
-    /// ID отключённых скиллов
+    /// IDs of disabled skills
     public var disabledSkillIDs: [String]
-    /// ID скиллов, инструкции которых всегда включаются в системный промпт
+    /// IDs of skills whose instructions are always included in the system prompt
     public var alwaysActiveSkillIDs: [String]
-    /// Разрешить ли агенту самостоятельно создавать новые скиллы по запросу пользователя в чате
+    /// Whether the agent may create new skills on its own when requested by the user in chat
     public var allowAgentSelfCreateSkills: Bool
 
     public init(

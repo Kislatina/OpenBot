@@ -1,6 +1,6 @@
 import Foundation
 
-/// Хранилище несекретной конфигурации в `~/Library/Application Support/OpenBot/config.json`.
+/// Stores non-secret configuration in `~/Library/Application Support/OpenBot/config.json`.
 public final class ConfigStore: Sendable {
     public let configURL: URL
 

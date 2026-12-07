@@ -30,14 +30,14 @@ public enum SecretStoreError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .encodingFailed:
-            return "Не удалось закодировать секрет в UTF-8."
+            return "Failed to encode secret as UTF-8."
         case .keychainFailure(let status):
-            return "Ошибка macOS Keychain (код \(status))."
+            return "macOS Keychain error (code \(status))."
         }
     }
 }
 
-/// Безопасное хранение всех API-ключей и Telegram API Hash в системном macOS Keychain.
+/// Securely stores all API keys and Telegram API hashes in the system macOS Keychain.
 public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
     private let service: String
 
@@ -120,7 +120,7 @@ public final class KeychainSecretStore: SecretStore, @unchecked Sendable {
     }
 }
 
-/// Потокобезопасное хранилище в памяти для юнит-тестов.
+/// Thread-safe in-memory secret store for unit tests.
 public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [SecretKey: String] = [:]

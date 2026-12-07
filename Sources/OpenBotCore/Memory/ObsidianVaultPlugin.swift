@@ -1,7 +1,7 @@
 import Foundation
 
 public struct MemoryNote: Equatable, Sendable, Identifiable {
-    public let id: String // относительный путь без .md или имя файла
+    public let id: String // relative path without .md or filename
     public let title: String
     public let fileURL: URL
     public let content: String
@@ -58,24 +58,24 @@ public struct MemoryKnowledgeGraph: Equatable, Sendable {
     }
 }
 
-/// Плагин долгосрочной памяти в формате Obsidian Vault.
-/// Хранит знания в обычных `.md` файлах с YAML frontmatter, `#тегами` и `[[wikilinks]]`,
-/// строит локальный граф нейронных связей и полностью совместим с приложением Obsidian.
+/// Long-term memory plugin in Obsidian Vault format.
+/// Stores knowledge as plain `.md` files with YAML frontmatter, `#tags`, and `[[wikilinks]]`,
+/// builds a local knowledge graph, and is fully compatible with the Obsidian app.
 public final class ObsidianVaultPlugin: Sendable {
     public init() {}
 
-    /// Инициализирует Vault (если папка пустая — создаёт базовую структуру и стартовые связанные заметки).
+    /// Initializes the Vault (creates the base folder structure and starter linked notes if missing).
     public func initializeVault(at path: String) throws -> URL {
         let vaultURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
         let fm = FileManager.default
         try fm.createDirectory(at: vaultURL, withIntermediateDirectories: true)
 
-        let subdirs = ["Люди", "Проекты", "События", "Предпочтения"]
+        let subdirs = ["People", "Projects", "Events", "Preferences"]
         for dir in subdirs {
             try fm.createDirectory(at: vaultURL.appendingPathComponent(dir, isDirectory: true), withIntermediateDirectories: true)
         }
 
-        let indexURL = vaultURL.appendingPathComponent("Индекс памяти.md")
+        let indexURL = vaultURL.appendingPathComponent("Memory Index.md")
         if !fm.fileExists(atPath: indexURL.path) {
             let welcome = """
             ---
@@ -83,20 +83,20 @@ public final class ObsidianVaultPlugin: Sendable {
             tags: [openbot, memory]
             ---
 
-            # Индекс памяти OpenBot
+            # OpenBot Memory Index
 
-            Это локальное хранилище долгосрочной памяти агента в формате Obsidian.
-            Вы можете открыть эту папку прямо в Obsidian — все связи `[[wikilinks]]` и `#теги` синхронны.
+            This is the agent's local long-term memory vault in Obsidian format.
+            You can open this folder directly in Obsidian — all `[[wikilinks]]` and `#tags` stay in sync.
 
-            ## Основные узлы
-            - [[Профиль пользователя]]
-            - [[Правила коммуникации]]
-            - [[Активные проекты]]
+            ## Core Nodes
+            - [[User Profile]]
+            - [[Communication Rules]]
+            - [[Active Projects]]
             """
             try welcome.write(to: indexURL, atomically: true, encoding: .utf8)
         }
 
-        let profileURL = vaultURL.appendingPathComponent("Предпочтения/Профиль пользователя.md")
+        let profileURL = vaultURL.appendingPathComponent("Preferences/User Profile.md")
         if !fm.fileExists(atPath: profileURL.path) {
             let content = """
             ---
@@ -104,17 +104,17 @@ public final class ObsidianVaultPlugin: Sendable {
             tags: [user, preferences]
             ---
 
-            # Профиль пользователя
+            # User Profile
 
-            Связано с [[Индекс памяти]] и [[Правила коммуникации]].
+            Linked to [[Memory Index]] and [[Communication Rules]].
 
-            - Язык общения: Русский
-            - Предпочитаемый канал: Telegram (вторичный аккаунт агента)
+            - Preferred language: English
+            - Preferred channel: Telegram (secondary agent account)
             """
             try content.write(to: profileURL, atomically: true, encoding: .utf8)
         }
 
-        let commURL = vaultURL.appendingPathComponent("Предпочтения/Правила коммуникации.md")
+        let commURL = vaultURL.appendingPathComponent("Preferences/Communication Rules.md")
         if !fm.fileExists(atPath: commURL.path) {
             let content = """
             ---
@@ -122,17 +122,17 @@ public final class ObsidianVaultPlugin: Sendable {
             tags: [calls, proactive]
             ---
 
-            # Правила коммуникации
+            # Communication Rules
 
-            Относится к [[Профиль пользователя]].
+            Related to [[User Profile]].
 
-            - В тихие часы не звонить без критической причины.
-            - Сначала писать текстом, звонить только при срочности.
+            - Do not call during quiet hours unless there is a critical reason.
+            - Send a text message first; call only when urgent.
             """
             try content.write(to: commURL, atomically: true, encoding: .utf8)
         }
 
-        let projectsURL = vaultURL.appendingPathComponent("Проекты/Активные проекты.md")
+        let projectsURL = vaultURL.appendingPathComponent("Projects/Active Projects.md")
         if !fm.fileExists(atPath: projectsURL.path) {
             let content = """
             ---
@@ -140,11 +140,11 @@ public final class ObsidianVaultPlugin: Sendable {
             tags: [openbot, swift]
             ---
 
-            # Активные проекты
+            # Active Projects
 
-            Связано с [[Индекс памяти]].
+            Linked to [[Memory Index]].
 
-            - **OpenBot** — персональный проактивный агент на Swift / SwiftUI (Liquid Glass).
+            - **OpenBot** — personal proactive agent built with Swift / SwiftUI (Liquid Glass).
             """
             try content.write(to: projectsURL, atomically: true, encoding: .utf8)
         }
@@ -152,7 +152,7 @@ public final class ObsidianVaultPlugin: Sendable {
         return vaultURL
     }
 
-    /// Сканирует Vault, парсит все `.md` файлы и строит граф связей и обратных ссылок.
+    /// Scans the Vault, parses all `.md` files, and builds the link and backlink graph.
     public func loadGraph(at path: String) throws -> MemoryKnowledgeGraph {
         let vaultURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
         let fm = FileManager.default
@@ -209,7 +209,7 @@ public final class ObsidianVaultPlugin: Sendable {
         return MemoryKnowledgeGraph(notes: notes, edges: edges, backlinks: backlinks)
     }
 
-    /// Создаёт или перезаписывает Markdown-заметку в Vault.
+    /// Creates or overwrites a Markdown note in the Vault.
     public func saveNote(
         title: String,
         folder: String? = nil,
@@ -222,7 +222,7 @@ public final class ObsidianVaultPlugin: Sendable {
         let sanitizedTitle = title
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "-")
-        let safeTitle = sanitizedTitle.isEmpty ? "Без названия" : sanitizedTitle
+        let safeTitle = sanitizedTitle.isEmpty ? "Untitled" : sanitizedTitle
 
         var targetDir = vaultURL
         if let folder, !folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -241,7 +241,7 @@ public final class ObsidianVaultPlugin: Sendable {
             fullText = header + body
             if !links.isEmpty {
                 let linkLines = links.map { "- [[\($0)]]" }.joined(separator: "\n")
-                fullText += "\n\n## Связи\n\(linkLines)\n"
+                fullText += "\n\n## Links\n\(linkLines)\n"
             }
         }
 
@@ -252,7 +252,7 @@ public final class ObsidianVaultPlugin: Sendable {
 
     // MARK: - Parsers
 
-    /// Извлекает все `[[Target]]` и `[[Target|Alias]]` ссылки из Markdown.
+    /// Extracts all `[[Target]]` and `[[Target|Alias]]` links from Markdown.
     public static func extractWikilinks(from markdown: String) -> [String] {
         guard let regex = try? NSRegularExpression(pattern: #"\[\[([^\[\]|#]+)(?:[#|][^\[\]]*)?\]\]"#) else {
             return []
@@ -272,7 +272,7 @@ public final class ObsidianVaultPlugin: Sendable {
         return result
     }
 
-    /// Извлекает теги из YAML frontmatter (`tags: [a, b]`) и inline `#tag`.
+    /// Extracts tags from YAML frontmatter (`tags: [a, b]`) and inline `#tag` tokens.
     public static func extractTags(from markdown: String) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
@@ -293,8 +293,8 @@ public final class ObsidianVaultPlugin: Sendable {
             }
         }
 
-        // 2. Inline #tags (избегаем заголовков `# `)
-        if let inlineRegex = try? NSRegularExpression(pattern: #"(?:^|\s)#([A-Za-zА-Яа-яЁё0-9_\-/]+)"#) {
+        // 2. Inline #tags (excluding `# ` headings)
+        if let inlineRegex = try? NSRegularExpression(pattern: #"(?:^|\s)#([\p{L}0-9_\-/]+)"#) {
             let range = NSRange(markdown.startIndex..., in: markdown)
             for match in inlineRegex.matches(in: markdown, range: range) {
                 if let r = Range(match.range(at: 1), in: markdown) {

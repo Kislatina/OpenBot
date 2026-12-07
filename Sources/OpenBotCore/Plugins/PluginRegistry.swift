@@ -1,15 +1,15 @@
 import Foundation
 
 public enum ServerMirrorSupport: String, Codable, Sendable {
-    case full = "Полностью на сервере"
-    case partial = "Частично / адаптация"
-    case localOnly = "Только локально (macOS)"
+    case full = "Full server support"
+    case partial = "Partial / adapted"
+    case localOnly = "Local only (macOS)"
 }
 
 public enum PluginStatus: String, Codable, Sendable {
-    case active = "Активен"
-    case disabled = "Выключен"
-    case planned = "Запланирован"
+    case active = "Active"
+    case disabled = "Disabled"
+    case planned = "Planned"
 }
 
 public struct OpenBotPluginDescriptor: Equatable, Sendable, Identifiable {
@@ -45,8 +45,8 @@ public enum PluginRegistry {
         [
             OpenBotPluginDescriptor(
                 id: "plugin.memory.obsidian",
-                name: "Долгосрочная память (Obsidian Vault)",
-                summary: "Локальный Markdown-граф с [[wikilinks]], тегами и обратными ссылками для построения связной памяти агента.",
+                name: "Long-Term Memory (Obsidian Vault)",
+                summary: "Local Markdown graph with [[wikilinks]], tags, and backlinks for building connected agent memory.",
                 iconName: "brain.head.profile",
                 isCoreNonRemovable: false,
                 status: config.memoryVaultPlugin.enabled ? .active : .disabled,
@@ -54,8 +54,8 @@ public enum PluginRegistry {
             ),
             OpenBotPluginDescriptor(
                 id: "plugin.telegram.primary",
-                name: "Контекст основного Telegram",
-                summary: "Опциональный read-only доступ к вашему основному Telegram-аккаунту с белым/чёрным списком чатов.",
+                name: "Primary Telegram Context",
+                summary: "Optional read-only access to your primary Telegram account with chat allowlists and blocklists.",
                 iconName: "person.crop.circle.badge.checkmark",
                 isCoreNonRemovable: false,
                 status: config.primaryTelegramPlugin.enabled ? .active : .disabled,
@@ -63,8 +63,8 @@ public enum PluginRegistry {
             ),
             OpenBotPluginDescriptor(
                 id: "plugin.sandbox.linux_vm",
-                name: "Linux VM Песочница (Agent VM)",
-                summary: "Изолированная Linux VM на Apple Virtualization.framework: VirtioFS /workspace, NAT-сеть, vsock-агент, Python/uv, Node.js, Git, Playwright и read-only доступ к Vault.",
+                name: "Linux VM Sandbox (Agent VM)",
+                summary: "Isolated Linux VM powered by Apple Virtualization.framework: VirtioFS /workspace, NAT networking, vsock agent, Python/uv, Node.js, Git, Playwright, and read-only Vault access.",
                 iconName: "desktopcomputer.and.macbook",
                 isCoreNonRemovable: false,
                 status: config.agentVMPlugin.enabled ? .active : .disabled,
@@ -72,8 +72,8 @@ public enum PluginRegistry {
             ),
             OpenBotPluginDescriptor(
                 id: "plugin.voice.local_stt",
-                name: "Локальные голосовые (Parakeet v3 / MLX)",
-                summary: "100% локальная расшифровка голосовых сообщений пользователя (.ogg/.opus, .m4a, .wav) на Apple Silicon с автоустановкой NVIDIA Parakeet TDT 0.6B v3.",
+                name: "Local Voice STT (Parakeet v3 / MLX)",
+                summary: "100% local transcription of user voice messages (.ogg/.opus, .m4a, .wav) on Apple Silicon with automatic NVIDIA Parakeet TDT 0.6B v3 setup.",
                 iconName: "waveform.badge.mic",
                 isCoreNonRemovable: false,
                 status: config.localVoiceSTTPlugin.enabled ? .active : .disabled,
@@ -81,8 +81,8 @@ public enum PluginRegistry {
             ),
             OpenBotPluginDescriptor(
                 id: "plugin.skills.agent",
-                name: "Система скиллов (SKILL.md)",
-                summary: "Установка, создание и запуск модульных инструкций агента из каталога, по URL/Git или прямо из Telegram-чата (`/skills`, `/use`, `/<skill-id>`).",
+                name: "Skills System (SKILL.md)",
+                summary: "Install, create, and run modular agent instructions from the catalog, via URL/Git, or directly from Telegram chat (`/skills`, `/use`, `/<skill-id>`).",
                 iconName: "wand.and.stars",
                 isCoreNonRemovable: false,
                 status: config.skillsPlugin.enabled ? .active : .disabled,
@@ -90,8 +90,8 @@ public enum PluginRegistry {
             ),
             OpenBotPluginDescriptor(
                 id: "plugin.server.companion",
-                name: "Серверный компаньон 24/7",
-                summary: "Опциональная синхронизация памяти и передача эстафеты серверному агенту, когда Mac выключен.",
+                name: "24/7 Server Companion",
+                summary: "Optional memory sync and handoff to a server-side agent while your Mac is powered off.",
                 iconName: "cloud.fill",
                 isCoreNonRemovable: false,
                 status: .planned,

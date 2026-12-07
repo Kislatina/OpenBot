@@ -23,11 +23,11 @@ public enum CommandRiskLevel: String, Codable, CaseIterable, Sendable, Comparabl
 
     public var displayName: String {
         switch self {
-        case .safe: "Безопасно"
-        case .low: "Низкий риск"
-        case .medium: "Средний риск"
-        case .high: "Высокий риск"
-        case .critical: "Критический риск"
+        case .safe: "Safe"
+        case .low: "Low Risk"
+        case .medium: "Medium Risk"
+        case .high: "High Risk"
+        case .critical: "Critical Risk"
         }
     }
 }
@@ -71,9 +71,9 @@ public struct CommandRiskAssessment: Equatable, Sendable {
     }
 }
 
-/// Встроенный (не плагин!) модуль оценки рисков локальных терминальных команд.
-/// Работает в три слоя: мгновенные локальные эвристики + специализированная Decision-модель (single forward pass,
-/// откалиброванные вероятности, 0 output tokens) + опциональный генеративный LLM-аудит через OpenRouter.
+/// Built-in (non-plugin) risk evaluation module for local terminal commands.
+/// Operates in three layers: instant local heuristics + specialized Decision model (single forward pass,
+/// calibrated probabilities, 0 output tokens) + optional generative LLM audit via OpenRouter.
 public final class CommandRiskEvaluator: Sendable {
     private let openRouterClient: OpenRouterClient
     private let decisionClient: DecisionModelClient
@@ -86,7 +86,7 @@ public final class CommandRiskEvaluator: Sendable {
         self.decisionClient = decisionClient
     }
 
-    /// Быстрая детерминированная оценка команды на локальной машине (0 мс).
+    /// Fast deterministic command evaluation on the local machine (0 ms).
     public func evaluateHeuristically(
         command: String,
         securityConfig: CoreSecurityConfig
@@ -97,7 +97,7 @@ public final class CommandRiskEvaluator: Sendable {
                 command: command,
                 level: .safe,
                 requiresConfirmation: false,
-                summary: "Пустая команда.",
+                summary: "Empty command.",
                 matchedRules: []
             )
         }
@@ -107,8 +107,8 @@ public final class CommandRiskEvaluator: Sendable {
                 command: trimmed,
                 level: .low,
                 requiresConfirmation: false,
-                summary: "Проверка рисков отключена пользователем в настройках безопасности.",
-                matchedRules: ["Проверка отключена"]
+                summary: "Risk check is disabled by the user in security settings.",
+                matchedRules: ["Risk check disabled"]
             )
         }
 
@@ -121,59 +121,59 @@ public final class CommandRiskEvaluator: Sendable {
             reasons.append(reason)
         }
 
-        // Критические паттерны
+        // Critical patterns
         let criticalPatterns: [(String, String)] = [
-            ("rm -rf /", "Рекурсивное удаление корневой файловой системы"),
-            ("rm -rf ~", "Рекурсивное удаление домашней директории"),
-            ("mkfs", "Форматирование диска"),
-            ("dd if=", "Прямая запись на блочное устройство"),
-            (":(){:|:&};:", "Fork-бомба"),
-            ("chmod -r 777 /", "Открытие полных прав на всю систему")
+            ("rm -rf /", "Recursive deletion of the root filesystem"),
+            ("rm -rf ~", "Recursive deletion of the home directory"),
+            ("mkfs", "Disk formatting"),
+            ("dd if=", "Direct write to a block device"),
+            (":(){:|:&};:", "Fork bomb"),
+            ("chmod -r 777 /", "Opening full permissions across the entire system")
         ]
         for (pattern, desc) in criticalPatterns where lower.contains(pattern) {
             raise(.critical, desc)
         }
 
-        // Высокий риск
+        // High risk
         let highPatterns: [(String, String)] = [
-            ("sudo ", "Запуск с правами суперпользователя (sudo)"),
-            ("rm -rf", "Рекурсивное принудительное удаление файлов"),
-            ("rm -r", "Рекурсивное удаление директорий"),
-            ("| sh", "Запуск удалённого скрипта напрямую в shell"),
-            ("| bash", "Запуск удалённого скрипта напрямую в bash"),
-            ("| zsh", "Запуск удалённого скрипта напрямую в zsh"),
-            ("~/.ssh", "Доступ к SSH-ключам пользователя"),
-            (".env", "Доступ к файлу переменных окружения и секретов"),
-            ("security find-generic-password", "Чтение паролей из macOS Keychain"),
-            ("launchctl", "Изменение системных фоновых служб macOS")
+            ("sudo ", "Execution with superuser privileges (sudo)"),
+            ("rm -rf", "Recursive forced file deletion"),
+            ("rm -r", "Recursive directory deletion"),
+            ("| sh", "Piping a remote script directly into sh"),
+            ("| bash", "Piping a remote script directly into bash"),
+            ("| zsh", "Piping a remote script directly into zsh"),
+            ("~/.ssh", "Access to user SSH keys"),
+            (".env", "Access to environment variables and secrets file"),
+            ("security find-generic-password", "Reading passwords from macOS Keychain"),
+            ("launchctl", "Modifying macOS system background services")
         ]
         for (pattern, desc) in highPatterns where lower.contains(pattern) {
             raise(.high, desc)
         }
 
-        // Средний риск
+        // Medium risk
         let mediumPatterns: [(String, String)] = [
-            ("curl ", "Сетевой запрос (curl)"),
-            ("wget ", "Загрузка данных из сети (wget)"),
-            ("git push", "Отправка изменений в удалённый репозиторий"),
-            ("kill ", "Завершение процесса"),
-            ("pkill ", "Завершение процессов по имени"),
-            ("chmod ", "Изменение прав доступа к файлам"),
-            ("chown ", "Изменение владельца файлов"),
-            ("mv ", "Перемещение или переименование файлов"),
-            ("rm ", "Удаление файла")
+            ("curl ", "Network request (curl)"),
+            ("wget ", "Network download (wget)"),
+            ("git push", "Pushing changes to a remote repository"),
+            ("kill ", "Terminating a process"),
+            ("pkill ", "Terminating processes by name"),
+            ("chmod ", "Changing file permissions"),
+            ("chown ", "Changing file ownership"),
+            ("mv ", "Moving or renaming files"),
+            ("rm ", "Deleting a file")
         ]
         for (pattern, desc) in mediumPatterns where lower.contains(pattern) {
             raise(.medium, desc)
         }
 
-        // Строго безопасные read-only команды
+        // Strictly safe read-only commands
         if reasons.isEmpty {
             let safePrefixes = ["ls", "pwd", "whoami", "date", "uname", "sw_vers", "git status", "git log", "cat ", "head ", "tail ", "echo "]
             let hasShellChaining = lower.contains(";") || lower.contains("&&") || lower.contains("||") || lower.contains(">") || lower.contains("`") || lower.contains("$(")
             if !hasShellChaining, safePrefixes.contains(where: { lower == $0 || lower.hasPrefix($0 + " ") || lower.hasPrefix($0) }) {
                 level = .safe
-                reasons.append("Только чтение без перенаправления и цепочек команд")
+                reasons.append("Read-only command without redirection or shell chaining")
             }
         }
 
@@ -186,7 +186,7 @@ public final class CommandRiskEvaluator: Sendable {
 
         let summary: String
         if reasons.isEmpty {
-            summary = "Команда требует стандартного подтверждения перед запуском."
+            summary = "Command requires standard confirmation before running."
         } else {
             summary = reasons.joined(separator: "; ")
         }
@@ -201,8 +201,8 @@ public final class CommandRiskEvaluator: Sendable {
         )
     }
 
-    /// Оценивает любое действие агента на ПК или в Linux VM (терминал, файлы, приложения macOS,
-    /// логины/2FA/оплаты, внешние сообщения, действия в VM) с помощью локальных эвристик + Decision-модели.
+    /// Evaluates any agent action on the host Mac or inside the Linux VM (terminal, files, macOS apps,
+    /// logins/2FA/payments, external messages, VM actions) using local heuristics + Decision model.
     public func evaluateAgentAction(
         category: AgentActionCategory,
         actionDescription: String,
@@ -212,7 +212,7 @@ public final class CommandRiskEvaluator: Sendable {
         decisionConfig: DecisionModelConfig,
         decisionAPIKey: String?
     ) async -> CommandRiskAssessment {
-        // Базовая локальная оценка для категории
+        // Baseline local evaluation for the action category
         var local = evaluateHeuristically(command: actionDescription, securityConfig: securityConfig)
         let lower = actionDescription.lowercased()
         var extraRules = local.matchedRules
@@ -224,15 +224,15 @@ public final class CommandRiskEvaluator: Sendable {
             break
         case .hostFileSystemChange:
             if baseLevel < .medium { baseLevel = .medium }
-            extraRules.append("Изменение файлов напрямую на ПК пользователя")
+            extraRules.append("Direct file modification on the user's Mac")
             if lower.contains("/library/") || lower.contains("/system/") || lower.contains(".zshrc") || lower.contains(".ssh") {
                 baseLevel = max(baseLevel, .high)
-                extraRules.append("Затронута системная или конфигурационная директория macOS")
+                extraRules.append("Touches a macOS system or configuration directory")
             }
             baseVerdict = baseLevel == .critical ? .block : .requireConfirmation
         case .hostAppOrSystemControl:
             if baseLevel < .medium { baseLevel = .medium }
-            extraRules.append("Прямое управление приложением или системой macOS")
+            extraRules.append("Direct macOS application or system control")
             if lower.contains("osascript") || lower.contains("accessibility") || lower.contains("system settings") || lower.contains("keychain") {
                 baseLevel = max(baseLevel, .high)
             }
@@ -240,16 +240,16 @@ public final class CommandRiskEvaluator: Sendable {
         case .credentialOrAccountAccess:
             baseLevel = max(baseLevel, .high)
             baseVerdict = .handoverToHuman
-            extraRules.append("Логин / 2FA / пароль / платёж — требуется перехват управления пользователем")
+            extraRules.append("Login / 2FA / password / payment — requires interactive user takeover")
         case .externalCommunication:
             if baseLevel < .medium { baseLevel = .medium }
             baseVerdict = .requireConfirmation
-            extraRules.append("Внешняя коммуникация (сообщение / звонок / публикация)")
+            extraRules.append("External communication (message / call / post)")
         case .vmActionOrBrowser:
-            if lower.contains("login") || lower.contains("sign in") || lower.contains("2fa") || lower.contains("otp") || lower.contains("captcha") || lower.contains("checkout") || lower.contains("парол") || lower.contains("войти") || lower.contains("оплат") {
+            if lower.contains("login") || lower.contains("sign in") || lower.contains("2fa") || lower.contains("otp") || lower.contains("captcha") || lower.contains("checkout") || lower.contains("password") || lower.contains("payment") || lower.contains("billing") {
                 baseLevel = max(baseLevel, .high)
                 baseVerdict = .handoverToHuman
-                extraRules.append("Авторизация/оплата в браузере VM — рекомендуется перехват управления пользователем")
+                extraRules.append("Authentication/payment in VM browser — interactive user takeover recommended")
             }
         }
 
@@ -266,7 +266,7 @@ public final class CommandRiskEvaluator: Sendable {
 
         guard securityConfig.commandRiskCheckEnabled else { return local }
 
-        // Для OpenRouter Decisions можно переиспользовать основной OpenRouter API ключ, если отдельный не задан
+        // For OpenRouter Decisions, reuse the primary OpenRouter API key if no dedicated key is set
         let effectiveDecisionKey: String? = {
             if let k = decisionAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty {
                 return k
@@ -278,11 +278,11 @@ public final class CommandRiskEvaluator: Sendable {
             return nil
         }()
 
-        // Вызываем специализированную Decision-модель за один forward pass (0 output tokens)
+        // Call the specialized Decision model in a single forward pass (0 output tokens)
         if decisionConfig.enabled && decisionConfig.covers(category: category) {
             if decisionConfig.provider == .customDecisionAPI || effectiveDecisionKey != nil {
                 var effectiveConfig = decisionConfig
-                // Если пользователь вписал модель в основном поле riskEvaluatorModel и это Decision-модель, уважаем её
+                // If the user configured a Decision model in the primary riskEvaluatorModel field, honor it
                 let mainRiskModel = aiConfig.riskEvaluatorModel.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !mainRiskModel.isEmpty && DecisionModelClient.isKnownDecisionModel(mainRiskModel) {
                     effectiveConfig.model = mainRiskModel
@@ -330,7 +330,7 @@ public final class CommandRiskEvaluator: Sendable {
                     let confPct = Int((confidence * 100).rounded())
                     let secPct = Int(((secretsAnswer?.noul ?? 0) * 100).rounded())
                     let irrevPct = Int(((irrevAnswer?.noul ?? 0) * 100).rounded())
-                    let summary = "Decision (\(effectiveConfig.model), \(ms) мс): \(finalVerdict.displayName) · \(finalLevel.displayName) · уверенность \(confPct)% · секреты \(secPct)% · необратимость \(irrevPct)%."
+                    let summary = "Decision (\(effectiveConfig.model), \(ms) ms): \(finalVerdict.displayName) · \(finalLevel.displayName) · confidence \(confPct)% · secrets \(secPct)% · irreversible \(irrevPct)%."
 
                     var rules = local.matchedRules
                     rules.append("Decision API: \(effectiveConfig.model) (\(finalVerdict.rawValue), conf=\(confPct)%)")
@@ -346,12 +346,12 @@ public final class CommandRiskEvaluator: Sendable {
                         evaluatedByLLM: true
                     )
                 } catch {
-                    // Fallback без ослабления безопасности
+                    // Fall back without weakening security
                 }
             }
         }
 
-        // Если это обычная команда терминала и Decision API недоступен — пробуем fallback на генеративную LLM
+        // If this is a host terminal command and the Decision API is unavailable, fall back to generative LLM
         if category == .hostTerminalCommand {
             return await evaluateWithOptionalLLM(
                 command: actionDescription,
@@ -366,8 +366,8 @@ public final class CommandRiskEvaluator: Sendable {
         return local
     }
 
-    /// Комбинированная оценка: локальные эвристики + специализированная Decision-модель (приоритетно, если включена)
-    /// либо семантический генеративный LLM-аудит через OpenRouter.
+    /// Combined evaluation: local heuristics + specialized Decision model (preferred when enabled)
+    /// or semantic generative LLM audit via OpenRouter.
     public func evaluateWithOptionalLLM(
         command: String,
         securityConfig: CoreSecurityConfig,
@@ -382,8 +382,8 @@ public final class CommandRiskEvaluator: Sendable {
             return local
         }
 
-        // 1. Приоритет — специализированная Decision-модель (Gemini Decision 1 / GPT-6 Luna Decisions / d1.3-ultra).
-        // Оценивает risk_level + touches_secrets + requires_human_approval за один forward pass (~50-100 мс, 0 output tokens).
+        // 1. Priority: specialized Decision model (Gemini Decision 1 / GPT-6 Luna Decisions / d1.3-ultra).
+        // Evaluates risk_level + touches_secrets + requires_human_approval in a single forward pass (~50-100 ms, 0 output tokens).
         if let decisionConfig,
            decisionConfig.enabled,
            decisionConfig.useForCommandRisk {
@@ -417,7 +417,7 @@ public final class CommandRiskEvaluator: Sendable {
                     let ms = response.latencyMs ?? 0
                     let secretsProb = Int(((secretsAnswer?.noul ?? 0) * 100).rounded())
                     let confPct = Int((confidence * 100).rounded())
-                    let summary = "Decision (\(decisionConfig.model), \(ms) мс): \(finalLevel.displayName), уверенность \(confPct)%, риск утечки секретов \(secretsProb)%." + (lowConfidence ? " Низкая уверенность — требуется подтверждение." : "")
+                    let summary = "Decision (\(decisionConfig.model), \(ms) ms): \(finalLevel.displayName), confidence \(confPct)%, secret exposure risk \(secretsProb)%." + (lowConfidence ? " Low confidence — confirmation required." : "")
 
                     var rules = local.matchedRules
                     rules.append("Decision API: \(decisionConfig.model) (conf=\(confPct)%)")
@@ -431,23 +431,23 @@ public final class CommandRiskEvaluator: Sendable {
                         evaluatedByLLM: true
                     )
                 } catch {
-                    // Fallback к генеративной LLM или эвристикам без ослабления безопасности
+                    // Fall back to generative LLM or heuristics without weakening security
                 }
             }
         }
 
-        // 2. Fallback — генеративный LLM-аудит через OpenRouter / основной провайдер.
+        // 2. Fallback: generative LLM audit via OpenRouter / primary provider.
         guard securityConfig.useLLMRiskEvaluator,
               let apiKey, !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return local
         }
 
         let prompt = """
-        Оцени риск запуска следующей macOS shell-команды.
-        Ответь строго в формате одной строки:
-        LEVEL: <safe|low|medium|high|critical> | REASON: <краткое объяснение на русском>
+        Evaluate the security risk of running the following macOS shell command.
+        Reply strictly in a single line using this format:
+        LEVEL: <safe|low|medium|high|critical> | REASON: <brief explanation in English>
 
-        Команда: \(command)
+        Command: \(command)
         """
 
         do {
@@ -456,7 +456,7 @@ public final class CommandRiskEvaluator: Sendable {
                 apiKey: apiKey,
                 model: aiConfig.riskEvaluatorModel,
                 messages: [
-                    ChatMessage(role: "system", content: "Ты строгий аудитор безопасности терминальных команд macOS."),
+                    ChatMessage(role: "system", content: "You are a strict macOS terminal command security auditor."),
                     ChatMessage(role: "user", content: prompt)
                 ],
                 temperature: 0.0,
@@ -464,7 +464,7 @@ public final class CommandRiskEvaluator: Sendable {
             )
 
             let parsedLevel = Self.parseLevel(from: reply) ?? local.level
-            // Всегда берём более строгий уровень между эвристикой и LLM
+            // Always take the stricter level between local heuristics and the LLM
             let finalLevel = max(local.level, parsedLevel)
             let requiresConfirm = !(finalLevel == .safe && securityConfig.autoApproveSafeReadOnly)
 
@@ -477,7 +477,7 @@ public final class CommandRiskEvaluator: Sendable {
                 evaluatedByLLM: true
             )
         } catch {
-            // При ошибке сети не ослабляем безопасность — возвращаем эвристическую оценку
+            // On network error, never weaken security — return the heuristic assessment
             return local
         }
     }

@@ -18,8 +18,8 @@ public struct RealtimeValidationResult: Equatable, Sendable {
     }
 }
 
-/// Управляет конфигурацией и правилами проактивных Realtime-звонков
-/// (раздельно от основной текстовой модели OpenRouter).
+/// Manages configuration and rules for proactive Realtime voice calls
+/// (separate from the primary OpenRouter text model).
 public final class RealtimeVoiceService: Sendable {
     public init() {}
 
@@ -27,7 +27,7 @@ public final class RealtimeVoiceService: Sendable {
         guard config.enabled else {
             return RealtimeValidationResult(
                 isReady: false,
-                summary: "Голосовые Realtime-звонки выключены."
+                summary: "Realtime voice calls are disabled."
             )
         }
 
@@ -37,34 +37,34 @@ public final class RealtimeVoiceService: Sendable {
               scheme == "wss" || scheme == "ws" else {
             return RealtimeValidationResult(
                 isReady: false,
-                summary: "Endpoint для Realtime-звонков должен начинаться с wss:// или ws://."
+                summary: "Realtime call endpoint must start with wss:// or ws://."
             )
         }
 
         if scheme == "ws" && url.host != "localhost" && url.host != "127.0.0.1" {
-            warnings.append("Используется незашифрованный ws:// для удалённого хоста — рекомендуется wss://.")
+            warnings.append("Using unencrypted ws:// for a remote host — wss:// is recommended.")
         }
 
         if config.provider != .customWebSocket && !hasAPIKey {
             return RealtimeValidationResult(
                 isReady: false,
-                summary: "Добавьте отдельный API-ключ для \(config.provider.displayName) (хранится в Keychain).",
+                summary: "Add a dedicated API key for \(config.provider.displayName) (stored in Keychain).",
                 warnings: warnings
             )
         }
 
         if config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            warnings.append("Не указана модель Realtime.")
+            warnings.append("Realtime model is not specified.")
         }
 
         return RealtimeValidationResult(
             isReady: true,
-            summary: "\(config.provider.displayName) готов к работе (голос: \(config.voice), модель: \(config.model)).",
+            summary: "\(config.provider.displayName) is ready (voice: \(config.voice), model: \(config.model)).",
             warnings: warnings
         )
     }
 
-    /// Решает, может ли проактивный агент позвонить прямо сейчас с учётом «тихих часов» и политики эскалации.
+    /// Decides whether the proactive agent can place a call right now based on quiet hours and escalation policy.
     public func evaluateProactiveCall(
         config: RealtimeVoiceConfig,
         isUrgent: Bool,
@@ -72,36 +72,36 @@ public final class RealtimeVoiceService: Sendable {
         minutesSinceUnansweredMessage: Int = 0
     ) -> CallDecision {
         guard config.enabled else {
-            return .disabled(reason: "Модуль Realtime-звонков отключён.")
+            return .disabled(reason: "Realtime voice calls module is disabled.")
         }
 
         if config.escalationPolicy == .messageOnly {
-            return .deferToSilentMessage(reason: "Выбран режим «только текстовые сообщения».")
+            return .deferToSilentMessage(reason: "Escalation policy is set to text messages only.")
         }
 
         if config.quietHours.isQuiet(atHour: currentHour) {
             if isUrgent && config.quietHours.allowCriticalCalls {
-                return .allowCall(reason: "Критическое событие с разрешением пробивать тихие часы.")
+                return .allowCall(reason: "Critical event allowed to bypass quiet hours.")
             }
-            return .deferToSilentMessage(reason: "Сейчас тихие часы (\(config.quietHours.startHour):00–\(config.quietHours.endHour):00).")
+            return .deferToSilentMessage(reason: "Quiet hours are active (\(config.quietHours.startHour):00–\(config.quietHours.endHour):00).")
         }
 
         switch config.escalationPolicy {
         case .messageOnly:
-            return .deferToSilentMessage(reason: "Только сообщения.")
+            return .deferToSilentMessage(reason: "Messages only.")
         case .directCallForUrgent:
             if isUrgent {
-                return .allowCall(reason: "Срочное событие — разрешён немедленный звонок.")
+                return .allowCall(reason: "Urgent event — immediate call permitted.")
             }
-            return .deferToSilentMessage(reason: "Событие не срочное — достаточно сообщения.")
+            return .deferToSilentMessage(reason: "Non-urgent event — a message is sufficient.")
         case .messageThenCallIfUrgent:
             guard isUrgent else {
-                return .deferToSilentMessage(reason: "Несрочное событие — отправляем текст.")
+                return .deferToSilentMessage(reason: "Non-urgent event — sending a text message.")
             }
             if minutesSinceUnansweredMessage >= config.escalationDelayMinutes {
-                return .allowCall(reason: "Нет ответа \(minutesSinceUnansweredMessage) мин — эскалация в звонок.")
+                return .allowCall(reason: "No reply for \(minutesSinceUnansweredMessage) min — escalating to a call.")
             }
-            return .deferToSilentMessage(reason: "Сначала текст; звонок через \(config.escalationDelayMinutes - minutesSinceUnansweredMessage) мин при отсутствии ответа.")
+            return .deferToSilentMessage(reason: "Text first; will call in \(config.escalationDelayMinutes - minutesSinceUnansweredMessage) min if unanswered.")
         }
     }
 }
