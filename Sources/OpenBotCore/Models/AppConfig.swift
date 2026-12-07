@@ -304,7 +304,7 @@ public struct GuestAccessConfig: Codable, Equatable, Sendable {
     public var defaultTrustedLimits: GuestLimits
 
     public init(
-        enabled: Bool = true,
+        enabled: Bool = false,
         notifyOwnerOnUnknownMessage: Bool = true,
         sendPendingAutoReply: Bool = false,
         pendingAutoReplyText: String = "Hi! I've let the owner know you messaged. Please wait for approval.",
@@ -337,7 +337,7 @@ public struct GuestAccessConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         self.notifyOwnerOnUnknownMessage = try c.decodeIfPresent(Bool.self, forKey: .notifyOwnerOnUnknownMessage) ?? true
         self.sendPendingAutoReply = try c.decodeIfPresent(Bool.self, forKey: .sendPendingAutoReply) ?? false
         self.pendingAutoReplyText = try c.decodeIfPresent(String.self, forKey: .pendingAutoReplyText)
