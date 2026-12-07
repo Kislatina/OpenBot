@@ -138,6 +138,8 @@ struct SecurityView: View {
             policyRow("External messages, calls, and posts", isOn: $bindable.config.decisionModel.useForProactiveRouting)
             OBDivider()
             policyRow("Sensitive actions and browser in Linux VM", isOn: $bindable.config.decisionModel.useForVMActions)
+            OBDivider()
+            policyRow("External guest Telegram chat guard (anti-injection & exfiltration)", isOn: $bindable.config.decisionModel.useForGuestGuard)
         }
         .disabled(!state.config.security.commandRiskCheckEnabled)
         .opacity(state.config.security.commandRiskCheckEnabled ? 1.0 : 0.55)

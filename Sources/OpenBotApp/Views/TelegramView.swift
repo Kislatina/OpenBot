@@ -30,6 +30,8 @@ struct TelegramView: View {
             }
 
             secondaryAccountSection
+            guestAccessSection
+            proactiveLoopsSection
             primaryContextSection
             liveProgressSection
         }
@@ -168,6 +170,65 @@ struct TelegramView: View {
                     }
             }
 
+            OBDivider()
+
+            OBRow(
+                title: "Block calls from non-owners",
+                subtitle: "Actively decline incoming calls from anyone other than the verified owner"
+            ) {
+                Toggle("Block calls from non-owners", isOn: $bindable.config.secondaryTelegram.restrictCallsToOwnerOnly)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.secondaryTelegram.restrictCallsToOwnerOnly) { _, _ in
+                        state.saveConfig()
+                    }
+            }
+
+            OBDivider()
+
+            OBRow(
+                title: "Enforce Telegram call privacy (MTProto)",
+                subtitle: "Applies account.setPrivacy for PhoneCall & PhoneP2P when calls are disabled or owner-only"
+            ) {
+                HStack(spacing: 10) {
+                    if state.telegramAgentState.isRunning {
+                        Button("Sync Privacy") {
+                            Task { await state.syncTelegramCallPrivacyNow() }
+                        }
+                        .buttonStyle(.obSecondary(compact: true))
+                    }
+                    Toggle("Enforce Telegram call privacy", isOn: $bindable.config.secondaryTelegram.enforceTelegramCallPrivacy)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .onChange(of: state.config.secondaryTelegram.enforceTelegramCallPrivacy) { _, _ in
+                            state.saveConfig()
+                        }
+                }
+            }
+
+            OBDivider()
+
+            OBRow(
+                title: "Auto-sync OpenBot avatar & birthday",
+                subtitle: "Sets the agent's Telegram photo to the OpenBot logo and birthday to \(state.config.secondaryTelegram.profileBirthday.displayString)"
+            ) {
+                HStack(spacing: 10) {
+                    if state.telegramAgentState.isRunning {
+                        Button(state.isSyncingProfileIdentity ? "Syncing..." : "Sync Profile") {
+                            Task { await state.syncAgentProfileIdentityIfNeeded(force: true) }
+                        }
+                        .buttonStyle(.obSecondary(compact: true))
+                        .disabled(state.isSyncingProfileIdentity)
+                    }
+                    Toggle("Auto-sync profile identity", isOn: $bindable.config.secondaryTelegram.autoSyncProfileIdentity)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .onChange(of: state.config.secondaryTelegram.autoSyncProfileIdentity) { _, _ in
+                            state.saveConfig()
+                        }
+                }
+            }
+
             if !state.secondaryTGState.isConnected {
                 OBDivider()
                 secondaryAuthControls
@@ -233,6 +294,139 @@ struct TelegramView: View {
                         maxHeight: 150
                     )
                     .padding(16)
+                }
+            }
+        }
+    }
+
+    // MARK: - Zero-Trust External Users & Guest Access
+
+    private var guestAccessSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "External Users & Guest Isolation",
+            footer: "Unknown senders never reach the LLM — OpenBot notifies you for approval. Approved guests run in a strictly isolated sandbox (no Mac/VM/memory/connector tools) guarded by the Decision Model and daily spend limits. Manage from Telegram with /users.",
+            trailing: {
+                OBTag(text: "\(state.externalUsers.filter { $0.status == .approved }.count) Approved")
+            }
+        ) {
+            OBRow(
+                title: "Notify owner on unknown messages",
+                subtitle: "Send a sanitized preview to your Telegram chat with quick /users approve or deny commands"
+            ) {
+                Toggle("Notify owner", isOn: $bindable.config.guestAccess.notifyOwnerOnUnknownMessage)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.guestAccess.notifyOwnerOnUnknownMessage) { _, _ in
+                        state.saveConfig()
+                    }
+            }
+
+            OBDivider()
+
+            OBRow(
+                title: "Fail-closed if Decision Guard fails",
+                subtitle: "Block guest messages if the Decision API is unreachable instead of falling back to local heuristics"
+            ) {
+                Toggle("Fail-closed", isOn: $bindable.config.guestAccess.failClosedOnDecisionError)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.guestAccess.failClosedOnDecisionError) { _, _ in
+                        state.saveConfig()
+                    }
+            }
+
+            OBDivider()
+
+            OBFieldGroup(
+                label: "Guest Model Override (Optional)",
+                helper: "Leave blank to use the low-cost Background Model (\(state.config.ai.backgroundModel))."
+            ) {
+                TextField(state.config.ai.backgroundModel, text: $bindable.config.guestAccess.guestModelOverride)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .onSubmit { state.saveConfig() }
+            }
+
+            if !state.externalUsers.isEmpty {
+                ForEach(state.externalUsers) { user in
+                    OBDivider()
+                    OBRow(
+                        title: user.formattedIdentity,
+                        subtitle: "\(user.status.displayName) · \(user.tier.displayName) · Today: \(String(format: "$%.3f/$%.2f", user.dailyUsage.estimatedCostUSD, user.limits.dailyBudgetUSD)) (\(user.dailyUsage.messagesCount)/\(user.limits.dailyMaxMessages) msgs) · Strikes: \(user.strikeCount)"
+                    ) {
+                        HStack(spacing: 6) {
+                            if user.status != .approved {
+                                Button("Basic") {
+                                    state.approveExternalUser(id: user.senderID, tier: .basic)
+                                }
+                                .buttonStyle(.obSecondary(compact: true))
+
+                                Button("Trusted") {
+                                    state.approveExternalUser(id: user.senderID, tier: .trusted, replyMode: .onBehalfOfOwner)
+                                }
+                                .buttonStyle(.obPrimary(compact: true))
+                            } else {
+                                Button("Revoke", role: .destructive) {
+                                    state.revokeExternalUser(id: user.senderID)
+                                }
+                                .buttonStyle(.obDestructive(compact: true))
+                            }
+
+                            if user.status != .blocked {
+                                Button("Block", role: .destructive) {
+                                    Task { await state.blockExternalUser(id: user.senderID) }
+                                }
+                                .buttonStyle(.obSecondary(compact: true))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Proactive Loops & Scheduled Tasks
+
+    private var proactiveLoopsSection: some View {
+        OBSection(
+            "Proactive Loops & Timers",
+            footer: "Scheduled background tasks and reminders created by you or the agent. Manage from Telegram with /loops or ask OpenBot directly.",
+            trailing: {
+                OBTag(text: "\(state.proactiveLoops.filter(\.enabled).count) Active")
+            }
+        ) {
+            if state.proactiveLoops.isEmpty {
+                OBRow(
+                    title: "No proactive loops scheduled",
+                    subtitle: "Ask OpenBot in Telegram to set a timer, daily briefing, or recurring background check."
+                ) {
+                    EmptyView()
+                }
+            } else {
+                ForEach(Array(state.proactiveLoops.enumerated()), id: \.element.id) { index, loop in
+                    if index > 0 { OBDivider() }
+                    OBRow(
+                        title: "\(loop.name) (\(loop.id))",
+                        subtitle: "\(loop.schedule.summary) · \(loop.actionMode.displayName) · Runs: \(loop.runCount)\(loop.lastStatus.map { " · \($0)" } ?? "")"
+                    ) {
+                        HStack(spacing: 6) {
+                            Button("Run") {
+                                Task { await state.runProactiveLoopNow(id: loop.id) }
+                            }
+                            .buttonStyle(.obSecondary(compact: true))
+
+                            Button(loop.enabled ? "Pause" : "Resume") {
+                                state.toggleProactiveLoop(id: loop.id, enabled: !loop.enabled)
+                            }
+                            .buttonStyle(.obSecondary(compact: true))
+
+                            Button("Delete", role: .destructive) {
+                                state.deleteProactiveLoop(id: loop.id)
+                            }
+                            .buttonStyle(.obDestructive(compact: true))
+                        }
+                    }
                 }
             }
         }
