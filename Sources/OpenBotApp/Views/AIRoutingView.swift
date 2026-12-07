@@ -3,292 +3,521 @@ import SwiftUI
 
 struct AIRoutingView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.colorScheme) private var scheme
 
     @State private var aiAPIKeyInput: String = ""
     @State private var decisionAPIKeyInput: String = ""
     @State private var realtimeAPIKeyInput: String = ""
+    @State private var showAdvancedDecision: Bool = false
 
     var body: some View {
-        @Bindable var bindable = state
+        OBPageContainer {
+            OBPageHeader(
+                title: "AI & Calls",
+                subtitle: SidebarSection.aiAndCalls.subtitle
+            ) {
+                OBStatusBadge(
+                    text: (state.hasAIKey || state.config.ai.provider == .ollama) ? state.config.ai.provider.displayName : "API Key Required",
+                    color: (state.hasAIKey || state.config.ai.provider == .ollama) ? OBColor.positive : OBColor.warning
+                )
+            }
 
-        Form {
-            // MARK: - Main Brain (OpenRouter / LLM)
-            Section {
+            primaryAISection
+            quickTestSection
+            realtimeVoiceSection
+        }
+    }
+
+    // MARK: - Primary AI Routing
+
+    private var primaryAISection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Primary AI Routing",
+            footer: "A Decision model (for example liquid/d1.3-ultra via OpenRouter /api/alpha/decisions) evaluates command and desktop action risk without generating text. Detailed rules live in Security."
+        ) {
+            OBRow(title: "Provider", subtitle: "Select the inference endpoint used for chat, planning, and background tasks") {
                 Picker("Provider", selection: $bindable.config.ai.provider) {
                     ForEach(AIProviderKind.allCases) { provider in
                         Text(provider.displayName).tag(provider)
                     }
                 }
+                .labelsHidden()
+                .frame(width: 220)
                 .onChange(of: state.config.ai.provider) { _, newProvider in
                     state.config.ai.baseURL = newProvider.defaultBaseURL
                 }
+            }
 
-                TextField("Base URL", text: $bindable.config.ai.baseURL)
+            OBDivider()
+
+            OBFieldGroup(label: "Base URL") {
+                TextField("https://openrouter.ai/api/v1", text: $bindable.config.ai.baseURL)
                     .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13, design: .monospaced))
+            }
 
-                if state.config.ai.provider != .ollama {
-                    HStack {
+            if state.config.ai.provider != .ollama {
+                OBDivider()
+
+                OBFieldGroup(
+                    label: "API Key (macOS Keychain)",
+                    badge: state.hasAIKey ? "Saved" : nil,
+                    badgeColor: OBColor.positive
+                ) {
+                    HStack(spacing: 8) {
                         SecureField(
-                            state.hasAIKey ? "Key saved in Keychain (enter a new one to replace)" : "sk-or-v1-...",
+                            state.hasAIKey ? "Stored in Keychain — enter a new key to replace" : "sk-or-v1-...",
                             text: $aiAPIKeyInput
                         )
                         .textFieldStyle(.roundedBorder)
 
-                        Button("Save to Keychain") {
+                        Button("Save Key") {
                             state.saveSecret(aiAPIKeyInput, for: .aiProviderAPIKey)
                             aiAPIKeyInput = ""
                         }
+                        .buttonStyle(.obSecondary)
                         .disabled(aiAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if state.hasAIKey {
-                            Button("Delete", role: .destructive) {
+                            Button("Remove", role: .destructive) {
                                 state.deleteSecret(for: .aiProviderAPIKey)
                             }
+                            .buttonStyle(.obDestructive)
                         }
                     }
                 }
+            }
 
-                TextField("Primary model (chat & planning)", text: $bindable.config.ai.primaryModel)
-                    .textFieldStyle(.roundedBorder)
+            OBDivider()
 
-                TextField("Background model (memory & summarization)", text: $bindable.config.ai.backgroundModel)
-                    .textFieldStyle(.roundedBorder)
-
-                HStack {
-                    TextField("Decision model (risk & action evaluation)", text: $bindable.config.ai.riskEvaluatorModel)
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Primary Model (chat & planning)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("Model ID", text: $bindable.config.ai.primaryModel)
                         .textFieldStyle(.roundedBorder)
-                        .onChange(of: state.config.ai.riskEvaluatorModel) { _, newValue in
-                            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !trimmed.isEmpty {
-                                state.config.decisionModel.model = trimmed
-                            }
-                        }
-
-                    if DecisionModelClient.isKnownDecisionModel(state.config.ai.riskEvaluatorModel) {
-                        Text("DECISION")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(.blue.opacity(0.16), in: Capsule())
-                            .foregroundStyle(.blue)
-                    }
+                        .font(.system(size: 12.5, design: .monospaced))
                 }
+                .frame(maxWidth: .infinity)
 
-                if !state.fetchedModels.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Background Model (memory & summaries)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("Model ID", text: $bindable.config.ai.backgroundModel)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            if !state.fetchedModels.isEmpty {
+                OBDivider()
+
+                OBRow(title: "Loaded Provider Models", subtitle: "Quickly assign a verified model ID to Primary Model") {
                     Picker("Select from loaded models", selection: $bindable.config.ai.primaryModel) {
                         ForEach(state.fetchedModels.prefix(80)) { model in
                             Text(model.id).tag(model.id)
                         }
                     }
+                    .labelsHidden()
+                    .frame(width: 280)
                 }
+            }
 
-                HStack(spacing: 10) {
+            OBDivider()
+
+            OBFieldGroup(
+                label: "Decision Model (risk & action evaluation)",
+                badge: DecisionModelClient.isKnownDecisionModel(state.config.ai.riskEvaluatorModel) ? "Decision API" : nil,
+                badgeColor: OBColor.info
+            ) {
+                TextField("liquid/d1.3-ultra", text: $bindable.config.ai.riskEvaluatorModel)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .onChange(of: state.config.ai.riskEvaluatorModel) { _, newValue in
+                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            state.config.decisionModel.model = trimmed
+                        }
+                    }
+            }
+
+            OBDivider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
                     Button {
                         Task { await state.verifyAIConnection() }
                     } label: {
                         if state.isCheckingAI {
-                            ProgressView().controlSize(.small)
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Testing Connection")
+                            }
                         } else {
                             Text("Test Connection")
                         }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
                     .disabled(state.isCheckingAI)
 
                     Button {
                         Task { await state.verifyDecisionConnection() }
                     } label: {
                         if state.isCheckingDecision {
-                            ProgressView().controlSize(.small)
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Testing Decision")
+                            }
                         } else {
                             Text("Test Decision")
                         }
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.obSecondary)
                     .disabled(state.isCheckingDecision)
+
+                    Spacer()
                 }
 
                 if let health = state.aiHealth {
-                    Label(
-                        health.message,
-                        systemImage: health.isConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    OBInlineNotice(
+                        message: health.message,
+                        tone: health.isConnected ? .positive : .warning
                     )
-                    .font(.caption)
-                    .foregroundStyle(health.isConnected ? .green : .orange)
                 }
 
                 if let dHealth = state.decisionHealth {
-                    Label(
-                        dHealth.message,
-                        systemImage: dHealth.isConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    OBInlineNotice(
+                        message: dHealth.message,
+                        tone: dHealth.isConnected ? .positive : .warning
                     )
-                    .font(.caption)
-                    .foregroundStyle(dHealth.isConnected ? .green : .orange)
                 }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
-                DisclosureGroup("Advanced Decision Model settings (separate provider or key)") {
-                    Picker("Decision API", selection: $bindable.config.decisionModel.provider) {
-                        ForEach(DecisionProviderKind.allCases) { provider in
-                            Text(provider.displayName).tag(provider)
-                        }
-                    }
-                    .onChange(of: state.config.decisionModel.provider) { _, newProvider in
-                        state.config.decisionModel.endpointURL = newProvider.defaultEndpoint
-                        if state.config.ai.riskEvaluatorModel.isEmpty {
-                            state.config.ai.riskEvaluatorModel = newProvider.defaultModel
-                            state.config.decisionModel.model = newProvider.defaultModel
-                        }
-                    }
+            OBDivider()
 
-                    TextField("Decision Endpoint", text: $bindable.config.decisionModel.endpointURL)
-                        .textFieldStyle(.roundedBorder)
-
+            DisclosureGroup("Advanced Decision Model Settings", isExpanded: $showAdvancedDecision) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        SecureField(
-                            state.hasDecisionKey ? "Separate Decision key saved in Keychain" : "Uses the primary OpenRouter key by default",
-                            text: $decisionAPIKeyInput
-                        )
-                        .textFieldStyle(.roundedBorder)
-
-                        Button("Save to Keychain") {
-                            state.saveSecret(decisionAPIKeyInput, for: .decisionModelAPIKey)
-                            decisionAPIKeyInput = ""
+                        Text("Decision API")
+                            .font(.system(size: 12.5, weight: .medium))
+                        Spacer()
+                        Picker("Decision API", selection: $bindable.config.decisionModel.provider) {
+                            ForEach(DecisionProviderKind.allCases) { provider in
+                                Text(provider.displayName).tag(provider)
+                            }
                         }
-                        .disabled(decisionAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                        if state.hasDecisionKey {
-                            Button("Delete", role: .destructive) {
-                                state.deleteSecret(for: .decisionModelAPIKey)
+                        .labelsHidden()
+                        .frame(width: 240)
+                        .onChange(of: state.config.decisionModel.provider) { _, newProvider in
+                            state.config.decisionModel.endpointURL = newProvider.defaultEndpoint
+                            if state.config.ai.riskEvaluatorModel.isEmpty {
+                                state.config.ai.riskEvaluatorModel = newProvider.defaultModel
+                                state.config.decisionModel.model = newProvider.defaultModel
                             }
                         }
                     }
 
-                    HStack {
-                        Text("Confidence threshold: \(Int((state.config.decisionModel.confidenceThreshold * 100).rounded()))%")
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Decision Endpoint")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("https://openrouter.ai/api/alpha/decisions", text: $bindable.config.decisionModel.endpointURL)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Text("Separate Decision API Key (optional)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            if state.hasDecisionKey {
+                                OBTag(text: "Saved", tint: OBColor.positive)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            SecureField(
+                                state.hasDecisionKey ? "Separate Decision key saved in Keychain" : "Uses primary OpenRouter key by default",
+                                text: $decisionAPIKeyInput
+                            )
+                            .textFieldStyle(.roundedBorder)
+
+                            Button("Save Key") {
+                                state.saveSecret(decisionAPIKeyInput, for: .decisionModelAPIKey)
+                                decisionAPIKeyInput = ""
+                            }
+                            .buttonStyle(.obSecondary)
+                            .disabled(decisionAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                            if state.hasDecisionKey {
+                                Button("Remove", role: .destructive) {
+                                    state.deleteSecret(for: .decisionModelAPIKey)
+                                }
+                                .buttonStyle(.obDestructive)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Confidence Threshold")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Spacer()
+                            Text("\(Int((state.config.decisionModel.confidenceThreshold * 100).rounded()))%")
+                                .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                         Slider(value: $bindable.config.decisionModel.confidenceThreshold, in: 0.50...0.99, step: 0.01)
                     }
                 }
-                .font(.callout)
-            } header: {
-                Text("Primary AI Routing (Text, Planning, Memory, Decision)")
-            } footer: {
-                Text("A Decision model (e.g. liquid/d1.3-ultra via OpenRouter /api/alpha/decisions) evaluates command and desktop action risks without generating text. Detailed protection rules are configured in Security.")
+                .padding(.top, 10)
             }
+            .font(.system(size: 12.5, weight: .medium))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
 
-            // MARK: - Live Test Chat
-            Section("Quick Response Test") {
-                HStack {
-                    TextField("Test prompt", text: $bindable.testPromptInput)
+    // MARK: - Quick Response Test
+
+    private var quickTestSection: some View {
+        @Bindable var bindable = state
+        return OBSection("Quick Response Test") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    TextField("Enter a test prompt...", text: $bindable.testPromptInput)
                         .textFieldStyle(.roundedBorder)
-                    Button("Send") {
+
+                    Button {
                         Task { await state.runTestChatPrompt() }
+                    } label: {
+                        if state.isRunningTestPrompt {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Sending")
+                            }
+                        } else {
+                            Text("Send Prompt")
+                        }
                     }
-                    .buttonStyle(.glass)
-                    .disabled(state.isRunningTestPrompt || state.testPromptInput.isEmpty)
+                    .buttonStyle(.obSecondary)
+                    .disabled(state.isRunningTestPrompt || state.testPromptInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
-                if state.isRunningTestPrompt {
-                    ProgressView("Waiting for response...")
-                        .controlSize(.small)
-                } else if !state.testPromptReply.isEmpty {
+                if !state.testPromptReply.isEmpty {
                     Text(state.testPromptReply)
-                        .font(.callout)
+                        .font(.system(size: 13))
+                        .lineSpacing(3)
                         .textSelection(.enabled)
-                        .padding(10)
+                        .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                        .background(
+                            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                .fill(OBColor.surfaceSubtle(scheme))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                        )
                 }
             }
+            .padding(16)
+        }
+    }
 
-            // MARK: - Realtime Voice Calls (Decoupled Provider!)
-            Section {
+    // MARK: - Realtime Voice Calls
+
+    private var realtimeVoiceSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Realtime Voice Calls",
+            footer: "Use OpenRouter for text reasoning while connecting xAI Grok Realtime or OpenAI Realtime with its own key strictly for live voice calls.",
+            trailing: {
+                if state.config.realtimeVoice.enabled {
+                    OBTag(
+                        text: state.realtimeValidation.isReady ? "Ready" : "Incomplete",
+                        tint: state.realtimeValidation.isReady ? OBColor.positive : OBColor.warning
+                    )
+                }
+            }
+        ) {
+            OBRow(
+                title: "Enable Realtime Voice Calls",
+                subtitle: "Independent WebSocket provider for low-latency voice conversations"
+            ) {
                 Toggle("Enable Realtime Voice Calls", isOn: $bindable.config.realtimeVoice.enabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
                     .onChange(of: state.config.realtimeVoice.enabled) { _, _ in
                         state.refreshRealtimeValidation()
                     }
+            }
 
-                if state.config.realtimeVoice.enabled {
+            if state.config.realtimeVoice.enabled {
+                OBDivider()
+
+                OBRow(title: "Call Provider") {
                     Picker("Call Provider", selection: $bindable.config.realtimeVoice.provider) {
                         ForEach(RealtimeVoiceProvider.allCases) { provider in
                             Text(provider.displayName).tag(provider)
                         }
                     }
+                    .labelsHidden()
+                    .frame(width: 220)
                     .onChange(of: state.config.realtimeVoice.provider) { _, newProvider in
                         state.config.realtimeVoice.endpointURL = newProvider.defaultEndpoint
                         state.config.realtimeVoice.model = newProvider.defaultModel
                         state.config.realtimeVoice.voice = newProvider.defaultVoices.first ?? "default"
                         state.refreshRealtimeValidation()
                     }
+                }
 
-                    TextField("WebSocket Endpoint", text: $bindable.config.realtimeVoice.endpointURL)
-                        .textFieldStyle(.roundedBorder)
+                OBDivider()
 
-                    TextField("Realtime Model", text: $bindable.config.realtimeVoice.model)
-                        .textFieldStyle(.roundedBorder)
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("WebSocket Endpoint")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("wss://...", text: $bindable.config.realtimeVoice.endpointURL)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+                    }
+                    .frame(maxWidth: .infinity)
 
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Realtime Model")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("Model ID", text: $bindable.config.realtimeVoice.model)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                OBDivider()
+
+                OBRow(title: "Voice") {
                     Picker("Voice", selection: $bindable.config.realtimeVoice.voice) {
                         ForEach(state.config.realtimeVoice.provider.defaultVoices, id: \.self) { voice in
                             Text(voice).tag(voice)
                         }
                     }
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
 
-                    HStack {
+                OBDivider()
+
+                OBFieldGroup(
+                    label: "Realtime API Key (macOS Keychain)",
+                    badge: state.hasRealtimeKey ? "Saved" : nil,
+                    badgeColor: OBColor.positive
+                ) {
+                    HStack(spacing: 8) {
                         SecureField(
-                            state.hasRealtimeKey ? "Separate Realtime key saved in Keychain" : "Call provider API key (e.g. xAI / OpenAI)",
+                            state.hasRealtimeKey ? "Separate Realtime key saved in Keychain" : "Call provider API key (xAI / OpenAI)",
                             text: $realtimeAPIKeyInput
                         )
                         .textFieldStyle(.roundedBorder)
 
-                        Button("Save to Keychain") {
+                        Button("Save Key") {
                             state.saveSecret(realtimeAPIKeyInput, for: .realtimeVoiceAPIKey)
                             realtimeAPIKeyInput = ""
                         }
+                        .buttonStyle(.obSecondary)
                         .disabled(realtimeAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if state.hasRealtimeKey {
-                            Button("Delete", role: .destructive) {
+                            Button("Remove", role: .destructive) {
                                 state.deleteSecret(for: .realtimeVoiceAPIKey)
                             }
+                            .buttonStyle(.obDestructive)
                         }
                     }
+                }
 
+                OBDivider()
+
+                OBRow(title: "Escalation Policy") {
                     Picker("Escalation Policy", selection: $bindable.config.realtimeVoice.escalationPolicy) {
                         ForEach(CallEscalationPolicy.allCases) { policy in
                             Text(policy.displayName).tag(policy)
                         }
                     }
+                    .labelsHidden()
+                    .frame(width: 240)
+                }
 
-                    if state.config.realtimeVoice.escalationPolicy == .messageThenCallIfUrgent {
+                if state.config.realtimeVoice.escalationPolicy == .messageThenCallIfUrgent {
+                    OBDivider()
+
+                    OBRow(title: "Call if no reply after") {
                         Stepper(
-                            "Call if no reply after: \(state.config.realtimeVoice.escalationDelayMinutes) min",
+                            "\(state.config.realtimeVoice.escalationDelayMinutes) min",
                             value: $bindable.config.realtimeVoice.escalationDelayMinutes,
                             in: 1...120
                         )
+                        .font(.system(size: 13).monospacedDigit())
                     }
-
-                    Toggle("Quiet Hours (no calls at night)", isOn: $bindable.config.realtimeVoice.quietHours.enabled)
-
-                    if state.config.realtimeVoice.quietHours.enabled {
-                        HStack(spacing: 16) {
-                            Stepper("From \(state.config.realtimeVoice.quietHours.startHour):00", value: $bindable.config.realtimeVoice.quietHours.startHour, in: 0...23)
-                            Stepper("Until \(state.config.realtimeVoice.quietHours.endHour):00", value: $bindable.config.realtimeVoice.quietHours.endHour, in: 0...23)
-                        }
-                        Toggle("Allow critical calls during quiet hours", isOn: $bindable.config.realtimeVoice.quietHours.allowCriticalCalls)
-                    }
-
-                    Label(
-                        state.realtimeValidation.summary,
-                        systemImage: state.realtimeValidation.isReady ? "checkmark.circle.fill" : "info.circle"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(state.realtimeValidation.isReady ? .green : .secondary)
                 }
-            } header: {
-                Text("Realtime Voice Calls (Independent Provider)")
-            } footer: {
-                Text("You can use OpenRouter for text reasoning while connecting xAI Grok Realtime or OpenAI Realtime with its own key exclusively for live voice calls.")
+
+                OBDivider()
+
+                OBRow(title: "Quiet Hours", subtitle: "Suppress non-critical outgoing calls overnight") {
+                    Toggle("Quiet Hours", isOn: $bindable.config.realtimeVoice.quietHours.enabled)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+
+                if state.config.realtimeVoice.quietHours.enabled {
+                    OBDivider()
+
+                    OBRow(title: "Quiet Window") {
+                        HStack(spacing: 16) {
+                            Stepper(
+                                "From \(state.config.realtimeVoice.quietHours.startHour):00",
+                                value: $bindable.config.realtimeVoice.quietHours.startHour,
+                                in: 0...23
+                            )
+                            Stepper(
+                                "Until \(state.config.realtimeVoice.quietHours.endHour):00",
+                                value: $bindable.config.realtimeVoice.quietHours.endHour,
+                                in: 0...23
+                            )
+                        }
+                        .font(.system(size: 13).monospacedDigit())
+                    }
+
+                    OBDivider()
+
+                    OBRow(title: "Allow critical calls during quiet hours") {
+                        Toggle("Allow critical calls", isOn: $bindable.config.realtimeVoice.quietHours.allowCriticalCalls)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                    }
+                }
+
+                OBDivider()
+
+                OBInlineNotice(
+                    message: state.realtimeValidation.summary,
+                    tone: state.realtimeValidation.isReady ? .positive : .info
+                )
+                .padding(16)
             }
         }
-        .formStyle(.grouped)
     }
 }

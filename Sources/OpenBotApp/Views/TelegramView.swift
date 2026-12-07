@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TelegramView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.colorScheme) private var scheme
 
     // Secondary (Agent) Account transient inputs
     @State private var secondaryAPIHashInput: String = ""
@@ -16,231 +17,362 @@ struct TelegramView: View {
     @State private var excludedChatInput: String = ""
 
     var body: some View {
-        @Bindable var bindable = state
+        OBPageContainer {
+            OBPageHeader(
+                title: "Telegram",
+                subtitle: SidebarSection.telegram.subtitle
+            ) {
+                OBStatusBadge(
+                    text: state.telegramAgentState.isRunning ? "Daemon Online" : state.secondaryTGState.label,
+                    color: state.telegramAgentState.isRunning ? OBColor.positive : statusColor(for: state.secondaryTGState),
+                    isLive: state.telegramAgentState.isRunning
+                )
+            }
 
-        Form {
-            // MARK: - Secondary Agent Account (Core)
-            Section {
-                HStack {
+            secondaryAccountSection
+            primaryContextSection
+            liveProgressSection
+        }
+    }
+
+    // MARK: - Secondary Telegram Account (Core)
+
+    private var secondaryAccountSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Secondary Telegram Account (Agent)",
+            footer: "Dedicated MTProto account for the agent. Verification codes arrive in the Telegram service chat on a signed-in device. Sessions live in ~/Library/Application Support/OpenBot/sessions.",
+            trailing: {
+                OBTag(text: "Core")
+            }
+        ) {
+            OBRow(title: "Session Status") {
+                HStack(spacing: 10) {
                     if state.secondaryTGState.isBusy {
-                        ProgressView()
-                            .controlSize(.small)
+                        ProgressView().controlSize(.small)
                         Text(state.secondaryTGState.label)
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                     } else {
-                        Label(
-                            state.secondaryTGState.label,
-                            systemImage: state.secondaryTGState.isConnected ? "checkmark.circle.fill" : "circle.dashed"
+                        OBStatusBadge(
+                            text: state.secondaryTGState.label,
+                            color: statusColor(for: state.secondaryTGState)
                         )
-                        .foregroundStyle(statusColor(for: state.secondaryTGState))
                     }
-                    Spacer()
+
                     if state.secondaryTGState.isConnected {
                         Button("Disconnect", role: .destructive) {
                             Task { await state.disconnectSecondaryTelegram() }
                         }
+                        .buttonStyle(.obDestructive(compact: true))
                     }
                 }
+            }
 
-                if let notice = state.secondaryTGNotice {
-                    Text(notice)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
+            if let notice = state.secondaryTGNotice, !notice.isEmpty {
+                OBInlineNotice(message: notice, tone: .critical)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+            }
+
+            OBDivider()
+
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("API ID (my.telegram.org)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("12345678", text: $bindable.config.secondaryTelegram.apiID)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
                 }
+                .frame(maxWidth: .infinity)
 
-                TextField("API ID (my.telegram.org)", text: $bindable.config.secondaryTelegram.apiID)
-                    .textFieldStyle(.roundedBorder)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Agent Phone Number")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("+...", text: $bindable.config.secondaryTelegram.phoneNumber)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
-                HStack {
+            OBDivider()
+
+            OBFieldGroup(
+                label: "API Hash (macOS Keychain)",
+                badge: state.hasSecondaryTGHash ? "Saved" : nil,
+                badgeColor: OBColor.positive
+            ) {
+                HStack(spacing: 8) {
                     SecureField(
-                        state.hasSecondaryTGHash ? "API Hash saved in Keychain" : "Secondary account API Hash",
+                        state.hasSecondaryTGHash ? "API Hash stored in Keychain — enter new value to replace" : "Secondary account API Hash",
                         text: $secondaryAPIHashInput
                     )
                     .textFieldStyle(.roundedBorder)
 
-                    Button("Save to Keychain") {
+                    Button("Save Key") {
                         state.saveSecret(secondaryAPIHashInput, for: .secondaryTelegramAPIHash)
                         secondaryAPIHashInput = ""
                     }
+                    .buttonStyle(.obSecondary)
                     .disabled(secondaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            }
 
-                TextField("Agent account phone number (+...)", text: $bindable.config.secondaryTelegram.phoneNumber)
+            OBDivider()
+
+            OBFieldGroup(
+                label: "Owner @username or User ID",
+                helper: "Restricts who the agent proactively messages and calls."
+            ) {
+                TextField("@username or numeric ID", text: $bindable.config.secondaryTelegram.ownerUsernameOrID)
                     .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5, design: .monospaced))
+            }
 
-                TextField("Your @username or ID (who the agent messages & calls)", text: $bindable.config.secondaryTelegram.ownerUsernameOrID)
-                    .textFieldStyle(.roundedBorder)
+            OBDivider()
 
+            OBRow(title: "Proactive messages", subtitle: "Allow the agent to initiate Telegram check-ins") {
                 Toggle("Proactive messages", isOn: $bindable.config.secondaryTelegram.allowProactiveMessages)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
                     .onChange(of: state.config.secondaryTelegram.allowProactiveMessages) { _, _ in
                         state.saveConfig()
                     }
+            }
+
+            OBDivider()
+
+            OBRow(title: "Outgoing calls to user") {
                 Toggle("Outgoing calls to user", isOn: $bindable.config.secondaryTelegram.allowOutgoingCalls)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
                     .onChange(of: state.config.secondaryTelegram.allowOutgoingCalls) { _, _ in
                         state.saveConfig()
                     }
+            }
+
+            OBDivider()
+
+            OBRow(title: "Accept incoming calls from user") {
                 Toggle("Accept incoming calls from user", isOn: $bindable.config.secondaryTelegram.allowIncomingCalls)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
                     .onChange(of: state.config.secondaryTelegram.allowIncomingCalls) { _, _ in
                         state.saveConfig()
                     }
-
-                secondaryAuthControls
-
-                if state.secondaryTGState.isConnected {
-                    Divider()
-
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(agentStatusColor)
-                            .frame(width: 9, height: 9)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Live Telegram Agent: \(state.telegramAgentState.label)")
-                                .font(.subheadline.weight(.medium))
-                            Text("While running, the account stays continuously online, replies to messages and voice notes, and handles voice calls for \(state.config.secondaryTelegram.ownerUsernameOrID.isEmpty ? "all private chats" : state.config.secondaryTelegram.ownerUsernameOrID).")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if state.telegramAgentState.isRunning || state.telegramAgentState.isBusy {
-                            Button("Stop (Offline)") {
-                                state.stopTelegramAgent()
-                            }
-                            .buttonStyle(.glass)
-                        } else {
-                            Button("Start (Online)") {
-                                state.startTelegramAgent()
-                            }
-                            .buttonStyle(.glassProminent)
-                        }
-                    }
-
-                    if state.telegramAgentState.isRunning {
-                        HStack(spacing: 10) {
-                            Image(systemName: state.telegramCallState.isInCall ? "phone.connection.fill" : "phone.fill")
-                                .foregroundStyle(state.telegramCallState.isInCall ? .green : .secondary)
-                            Text("Calls: \(state.telegramCallState.label)")
-                                .font(.caption)
-                                .foregroundStyle(state.telegramCallState.isInCall ? .primary : .secondary)
-                            Spacer()
-                            if state.telegramCallState.isInCall {
-                                Button("End Call", role: .destructive) {
-                                    Task { await state.endActiveTelegramCall() }
-                                }
-                                .buttonStyle(.glass)
-                            } else {
-                                Button("Call Me") {
-                                    Task { await state.initiateCallToOwner(purpose: "Test call from OpenBot to check in") }
-                                }
-                                .buttonStyle(.glass)
-                                .disabled(!state.config.secondaryTelegram.allowOutgoingCalls || !state.realtimeValidation.isReady)
-                            }
-                        }
-                    }
-
-                    if !state.telegramAgentLogs.isEmpty {
-                        ScrollView {
-                            Text(state.telegramAgentLogs)
-                                .font(.system(.caption2, design: .monospaced))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                        }
-                        .frame(minHeight: 60, maxHeight: 130)
-                        .padding(8)
-                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("Secondary Telegram Account (Agent Account)")
-                    Spacer()
-                    Text("CORE")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
-                }
-            } footer: {
-                Text("Dedicated Telegram account for the agent (real MTProto). The verification code usually arrives in the 'Telegram' chat on a device where this account is already signed in. Sessions are stored in ~/Library/Application Support/OpenBot/sessions.")
             }
 
-            // MARK: - Primary Account Context Plugin (Optional)
-            Section {
+            if !state.secondaryTGState.isConnected {
+                OBDivider()
+                secondaryAuthControls
+                    .padding(16)
+            } else {
+                OBDivider()
+
+                // Live Daemon Control
+                OBRow(
+                    title: "Live Telegram Agent",
+                    subtitle: "Keeps the account online, replies to messages and voice notes, and handles calls for \(state.config.secondaryTelegram.ownerUsernameOrID.isEmpty ? "all private chats" : state.config.secondaryTelegram.ownerUsernameOrID)."
+                ) {
+                    HStack(spacing: 10) {
+                        OBStatusBadge(
+                            text: state.telegramAgentState.label,
+                            color: agentStatusColor,
+                            isLive: state.telegramAgentState.isRunning
+                        )
+
+                        if state.telegramAgentState.isRunning || state.telegramAgentState.isBusy {
+                            Button("Stop Agent") {
+                                state.stopTelegramAgent()
+                            }
+                            .buttonStyle(.obSecondary)
+                        } else {
+                            Button("Start Agent") {
+                                state.startTelegramAgent()
+                            }
+                            .buttonStyle(.obPrimary)
+                        }
+                    }
+                }
+
+                if state.telegramAgentState.isRunning {
+                    OBDivider()
+
+                    OBRow(
+                        title: "Voice Calls",
+                        subtitle: state.telegramCallState.label
+                    ) {
+                        if state.telegramCallState.isInCall {
+                            Button("End Call", role: .destructive) {
+                                Task { await state.endActiveTelegramCall() }
+                            }
+                            .buttonStyle(.obDestructive)
+                        } else {
+                            Button("Call Me") {
+                                Task { await state.initiateCallToOwner(purpose: "Test call from OpenBot to check in") }
+                            }
+                            .buttonStyle(.obSecondary)
+                            .disabled(!state.config.secondaryTelegram.allowOutgoingCalls || !state.realtimeValidation.isReady)
+                        }
+                    }
+                }
+
+                if !state.telegramAgentLogs.isEmpty {
+                    OBDivider()
+
+                    OBConsoleBox(
+                        title: "Agent Daemon Logs",
+                        text: state.telegramAgentLogs,
+                        minHeight: 72,
+                        maxHeight: 150
+                    )
+                    .padding(16)
+                }
+            }
+        }
+    }
+
+    // MARK: - Primary Account Context Plugin
+
+    private var primaryContextSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Primary Telegram Account (Context)",
+            footer: "Optional plugin that lets the agent read recent context from your personal chats. Strict read-only mode is enabled by default.",
+            trailing: {
+                OBTag(text: "Plugin")
+            }
+        ) {
+            OBRow(
+                title: "Enable Primary Account Plugin",
+                subtitle: "Read conversation context without sending messages from your personal account"
+            ) {
                 Toggle("Enable Primary Account Plugin", isOn: $bindable.config.primaryTelegramPlugin.enabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
                     .onChange(of: state.config.primaryTelegramPlugin.enabled) { _, enabled in
                         if !enabled {
                             Task { await state.disconnectPrimaryTelegram() }
                         }
                         state.saveConfig()
                     }
+            }
 
-                if state.config.primaryTelegramPlugin.enabled {
-                    HStack {
+            if state.config.primaryTelegramPlugin.enabled {
+                OBDivider()
+
+                OBRow(title: "Connection Status") {
+                    HStack(spacing: 10) {
                         if state.primaryTGState.isBusy {
-                            ProgressView()
-                                .controlSize(.small)
+                            ProgressView().controlSize(.small)
                             Text(state.primaryTGState.label)
+                                .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
                         } else {
-                            Label(
-                                state.primaryTGState.label,
-                                systemImage: state.primaryTGState.isConnected ? "checkmark.circle.fill" : "eye"
+                            OBStatusBadge(
+                                text: state.primaryTGState.label,
+                                color: statusColor(for: state.primaryTGState)
                             )
-                            .foregroundStyle(statusColor(for: state.primaryTGState))
                         }
-                        Spacer()
+
                         if state.primaryTGState.isConnected {
                             Button("Disconnect", role: .destructive) {
                                 Task { await state.disconnectPrimaryTelegram() }
                             }
+                            .buttonStyle(.obDestructive(compact: true))
                         }
                     }
+                }
 
-                    if let notice = state.primaryTGNotice {
-                        Text(notice)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .textSelection(.enabled)
-                    }
+                if let notice = state.primaryTGNotice, !notice.isEmpty {
+                    OBInlineNotice(message: notice, tone: .critical)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                }
 
+                OBDivider()
+
+                OBRow(title: "Strict Read-Only Mode", subtitle: "Blocks all outgoing actions on the primary session") {
                     Toggle("Strict Read-Only Mode", isOn: $bindable.config.primaryTelegramPlugin.readOnlyEnforced)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
 
-                    TextField("Primary account API ID", text: $bindable.config.primaryTelegramPlugin.apiID)
-                        .textFieldStyle(.roundedBorder)
+                OBDivider()
 
-                    HStack {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Primary API ID")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("API ID", text: $bindable.config.primaryTelegramPlugin.apiID)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Primary Phone Number")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        TextField("+...", text: $bindable.config.primaryTelegramPlugin.phoneNumber)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                OBDivider()
+
+                OBFieldGroup(
+                    label: "Primary API Hash (macOS Keychain)",
+                    badge: state.hasPrimaryTGHash ? "Saved" : nil,
+                    badgeColor: OBColor.positive
+                ) {
+                    HStack(spacing: 8) {
                         SecureField(
-                            state.hasPrimaryTGHash ? "API Hash saved in Keychain" : "Primary account API Hash",
+                            state.hasPrimaryTGHash ? "API Hash stored in Keychain" : "Primary account API Hash",
                             text: $primaryAPIHashInput
                         )
                         .textFieldStyle(.roundedBorder)
 
-                        Button("Save to Keychain") {
+                        Button("Save Key") {
                             state.saveSecret(primaryAPIHashInput, for: .primaryTelegramAPIHash)
                             primaryAPIHashInput = ""
                         }
+                        .buttonStyle(.obSecondary)
                         .disabled(primaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
+                }
 
-                    TextField("Primary account phone number (+...)", text: $bindable.config.primaryTelegramPlugin.phoneNumber)
-                        .textFieldStyle(.roundedBorder)
+                OBDivider()
 
+                OBRow(title: "Context Depth per Chat") {
                     Stepper(
-                        "Context depth per chat: \(state.config.primaryTelegramPlugin.maxContextMessagesPerChat) messages",
+                        "\(state.config.primaryTelegramPlugin.maxContextMessagesPerChat) messages",
                         value: $bindable.config.primaryTelegramPlugin.maxContextMessagesPerChat,
                         in: 10...300,
                         step: 10
                     )
+                    .font(.system(size: 13).monospacedDigit())
+                }
 
+                OBDivider()
+
+                OBFieldGroup(label: "Excluded Chats & Folders (never read)") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Excluded chats & folders (never read by the agent)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-
-                        HStack {
+                        HStack(spacing: 8) {
                             TextField("e.g., Banks, Saved Messages", text: $excludedChatInput)
                                 .textFieldStyle(.roundedBorder)
-                            Button("Add") {
+                            Button("Add Exclusion") {
                                 let trimmed = excludedChatInput.trimmingCharacters(in: .whitespacesAndNewlines)
                                 guard !trimmed.isEmpty else { return }
                                 if !state.config.primaryTelegramPlugin.excludedChatFilters.contains(trimmed) {
@@ -248,155 +380,162 @@ struct TelegramView: View {
                                 }
                                 excludedChatInput = ""
                             }
+                            .buttonStyle(.obSecondary)
+                            .disabled(excludedChatInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
 
                         if !state.config.primaryTelegramPlugin.excludedChatFilters.isEmpty {
-                            HStack(spacing: 6) {
-                                ForEach(state.config.primaryTelegramPlugin.excludedChatFilters, id: \.self) { item in
-                                    HStack(spacing: 4) {
-                                        Text(item).font(.caption)
-                                        Button {
-                                            state.config.primaryTelegramPlugin.excludedChatFilters.removeAll { $0 == item }
-                                        } label: {
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.caption2)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(state.config.primaryTelegramPlugin.excludedChatFilters, id: \.self) { item in
+                                        HStack(spacing: 5) {
+                                            Text(item)
+                                                .font(.system(size: 11.5, weight: .medium))
+                                            Button {
+                                                state.config.primaryTelegramPlugin.excludedChatFilters.removeAll { $0 == item }
+                                            } label: {
+                                                Image(systemName: "xmark")
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("Remove \(item)")
                                         }
-                                        .buttonStyle(.plain)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                                                .fill(OBColor.surfaceSubtle(scheme))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                                                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+                                        )
                                     }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(.quaternary, in: Capsule())
                                 }
                             }
                         }
                     }
+                }
 
+                if !state.primaryTGState.isConnected {
+                    OBDivider()
                     primaryAuthControls
+                        .padding(16)
                 }
-            } header: {
-                HStack {
-                    Text("Primary Telegram Account (Context)")
-                    Spacer()
-                    Text("PLUGIN")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
-                }
-            } footer: {
-                Text("Optional plugin: lets the agent understand context from your main conversations. Runs in strict read-only mode by default.")
             }
+        }
+    }
 
-            // MARK: - Live Task Progress in Telegram
-            Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("In-Chat Task Execution Format")
-                            .font(.subheadline.weight(.medium))
-                        Text("1) Quick ack \"Sure, give me a couple of minutes — I'll get on it and report back\" → 2) Second message edits live (phase + last 3 commands) → 3) Temporary status deletes automatically when done.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button {
-                        Task { await state.runTelegramLiveProgressDemo() }
-                    } label: {
-                        if state.isSimulatingTelegramTask {
+    // MARK: - Live Task Progress Preview
+
+    private var liveProgressSection: some View {
+        OBSection("Live Task Progress Format") {
+            OBRow(
+                title: "In-Chat Status Updates",
+                subtitle: "1) Instant ack message → 2) Live-edited progress message with phase and last 3 commands → 3) Temporary status auto-deletes on completion."
+            ) {
+                Button {
+                    Task { await state.runTelegramLiveProgressDemo() }
+                } label: {
+                    if state.isSimulatingTelegramTask {
+                        HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                        } else {
-                            Label("Test Live Status", systemImage: "play.fill")
+                            Text("Simulating")
                         }
+                    } else {
+                        Label("Run Preview", systemImage: "play.fill")
                     }
-                    .buttonStyle(.glass)
-                    .disabled(state.isSimulatingTelegramTask)
                 }
+                .buttonStyle(.obSecondary)
+                .disabled(state.isSimulatingTelegramTask)
+            }
 
-                if !state.liveProgressMessages.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(state.liveProgressMessages) { msg in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(msg.text)
-                                    .font(.callout)
-                                    .textSelection(.enabled)
-                                if msg.editCount > 0 {
-                                    Text("edited \(msg.editCount) times · auto-deletes on completion")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
+            if !state.liveProgressMessages.isEmpty {
+                OBDivider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(state.liveProgressMessages) { msg in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(msg.text)
+                                .font(.system(size: 12.5))
+                                .lineSpacing(2)
+                                .textSelection(.enabled)
+
+                            if msg.editCount > 0 {
+                                Text("Edited \(msg.editCount) times · auto-deletes on completion")
+                                    .font(.system(size: 11).monospacedDigit())
+                                    .foregroundStyle(.secondary)
                             }
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                .fill(OBColor.surfaceSubtle(scheme))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                        )
                     }
                 }
-            } header: {
-                Text("Live Task Progress in Telegram")
+                .padding(16)
             }
         }
-        .formStyle(.grouped)
     }
 
-    private func statusColor(for tgState: TelegramConnectionState) -> Color {
-        switch tgState {
-        case .connected: .green
-        case .error, .missingCredentials: .orange
-        case .awaitingCode, .awaitingTwoFactorPassword, .connecting: .blue
-        case .disconnected: .secondary
-        }
-    }
-
-    private var agentStatusColor: Color {
-        switch state.telegramAgentState {
-        case .online: .green
-        case .starting: .blue
-        case .error: .red
-        case .stopped: .secondary
-        }
-    }
+    // MARK: - Auth Controls
 
     @ViewBuilder
     private var secondaryAuthControls: some View {
         switch state.secondaryTGState {
         case .connecting:
-            EmptyView()
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Connecting to Telegram MTProto...")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
         case .awaitingCode(_, _, let delivery, let length):
             VStack(alignment: .leading, spacing: 8) {
                 if let delivery, !delivery.isEmpty {
                     Text(length != nil ? "\(delivery) (\(length!) digits)" : delivery)
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                HStack {
-                    TextField("Telegram code", text: $secondaryCodeInput)
+                HStack(spacing: 8) {
+                    TextField("Verification code", text: $secondaryCodeInput)
                         .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 13, design: .monospaced))
                     Button("Verify Code") {
                         let code = secondaryCodeInput
                         secondaryCodeInput = ""
                         Task { await state.submitSecondaryTelegramCode(code) }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
                     .disabled(secondaryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Button("Resend Code") {
+                    Button("Resend") {
                         Task { await state.startSecondaryTelegramAuth(forceSMS: false) }
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.obSecondary)
 
                     Button("Cancel") {
                         secondaryCodeInput = ""
                         state.cancelSecondaryTelegramAuth()
                     }
+                    .buttonStyle(.obSecondary)
                 }
             }
         case .awaitingTwoFactorPassword(_, let hint):
             VStack(alignment: .leading, spacing: 8) {
                 if let hint, !hint.isEmpty {
                     Text("2FA password hint: \(hint)")
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                HStack {
+                HStack(spacing: 8) {
                     SecureField("2FA cloud password", text: $secondary2FAInput)
                         .textFieldStyle(.roundedBorder)
                     Button("Sign In") {
@@ -404,13 +543,14 @@ struct TelegramView: View {
                         secondary2FAInput = ""
                         Task { await state.submitSecondaryTelegram2FA(pwd) }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
                     .disabled(secondary2FAInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Button("Cancel") {
                         secondary2FAInput = ""
                         state.cancelSecondaryTelegramAuth()
                     }
+                    .buttonStyle(.obSecondary)
                 }
             }
         case .connected:
@@ -424,7 +564,7 @@ struct TelegramView: View {
                 }
                 Task { await state.startSecondaryTelegramAuth() }
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.obPrimary)
         }
     }
 
@@ -432,44 +572,51 @@ struct TelegramView: View {
     private var primaryAuthControls: some View {
         switch state.primaryTGState {
         case .connecting:
-            EmptyView()
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Connecting primary account...")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
         case .awaitingCode(_, _, let delivery, let length):
             VStack(alignment: .leading, spacing: 8) {
                 if let delivery, !delivery.isEmpty {
                     Text(length != nil ? "\(delivery) (\(length!) digits)" : delivery)
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                HStack {
-                    TextField("Telegram code", text: $primaryCodeInput)
+                HStack(spacing: 8) {
+                    TextField("Verification code", text: $primaryCodeInput)
                         .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 13, design: .monospaced))
                     Button("Verify Code") {
                         let code = primaryCodeInput
                         primaryCodeInput = ""
                         Task { await state.submitPrimaryTelegramCode(code) }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
                     .disabled(primaryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    Button("Resend Code") {
+                    Button("Resend") {
                         Task { await state.startPrimaryTelegramAuth(forceSMS: false) }
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.obSecondary)
 
                     Button("Cancel") {
                         primaryCodeInput = ""
                         state.cancelPrimaryTelegramAuth()
                     }
+                    .buttonStyle(.obSecondary)
                 }
             }
         case .awaitingTwoFactorPassword(_, let hint):
             VStack(alignment: .leading, spacing: 8) {
                 if let hint, !hint.isEmpty {
                     Text("2FA password hint: \(hint)")
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
-                HStack {
+                HStack(spacing: 8) {
                     SecureField("2FA cloud password", text: $primary2FAInput)
                         .textFieldStyle(.roundedBorder)
                     Button("Sign In") {
@@ -477,19 +624,20 @@ struct TelegramView: View {
                         primary2FAInput = ""
                         Task { await state.submitPrimaryTelegram2FA(pwd) }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
                     .disabled(primary2FAInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Button("Cancel") {
                         primary2FAInput = ""
                         state.cancelPrimaryTelegramAuth()
                     }
+                    .buttonStyle(.obSecondary)
                 }
             }
         case .connected:
             EmptyView()
         default:
-            Button("Connect Primary Account (read-only)") {
+            Button("Connect Primary Account (Read-Only)") {
                 let pendingHash = primaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !pendingHash.isEmpty {
                     state.saveSecret(pendingHash, for: .primaryTelegramAPIHash)
@@ -497,7 +645,27 @@ struct TelegramView: View {
                 }
                 Task { await state.startPrimaryTelegramAuth() }
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.obSecondary)
+        }
+    }
+
+    // MARK: - Status Colors
+
+    private func statusColor(for tgState: TelegramConnectionState) -> Color {
+        switch tgState {
+        case .connected: OBColor.positive
+        case .error, .missingCredentials: OBColor.warning
+        case .awaitingCode, .awaitingTwoFactorPassword, .connecting: OBColor.info
+        case .disconnected: .secondary
+        }
+    }
+
+    private var agentStatusColor: Color {
+        switch state.telegramAgentState {
+        case .online: OBColor.positive
+        case .starting: OBColor.info
+        case .error: OBColor.critical
+        case .stopped: .secondary
         }
     }
 }
