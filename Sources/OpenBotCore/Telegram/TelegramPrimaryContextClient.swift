@@ -1,0 +1,1129 @@
+import Foundation
+
+// MARK: - Primary Telegram Read-Only Context Models
+
+public enum PrimaryTelegramAction: String, Codable, Equatable, Sendable {
+    case status
+    case dialogs
+    case read
+    case search
+}
+
+public struct PrimaryTelegramQuery: Equatable, Sendable {
+    public let action: PrimaryTelegramAction
+    public let chat: String?
+    public let query: String?
+    public let limit: Int?
+    public let unreadOnly: Bool
+
+    public init(
+        action: PrimaryTelegramAction,
+        chat: String? = nil,
+        query: String? = nil,
+        limit: Int? = nil,
+        unreadOnly: Bool = false
+    ) {
+        self.action = action
+        self.chat = chat
+        self.query = query
+        self.limit = limit
+        self.unreadOnly = unreadOnly
+    }
+
+    /// Parses an agent `[[PRIMARY_TG]] ... [[/PRIMARY_TG]]` payload (JSON or shorthand text).
+    public static func parse(_ raw: String) -> PrimaryTelegramQuery? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Strip optional fenced code block wrappers (```json ... ```)
+        var cleaned = trimmed
+        if cleaned.hasPrefix("```") {
+            let lines = cleaned.components(separatedBy: .newlines)
+            if lines.count >= 2 {
+                let bodyLines = Array(lines.dropFirst())
+                let withoutClosing = bodyLines.last?.trimmingCharacters(in: .whitespaces) == "```"
+                    ? Array(bodyLines.dropLast())
+                    : Array(bodyLines)
+                cleaned = withoutClosing.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        // 1. Try JSON object parsing first
+        if let data = cleaned.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let rawAction = ((obj["action"] as? String) ?? (obj["cmd"] as? String) ?? (obj["type"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+
+            let chatVal: String? = {
+                if let s = obj["chat"] as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return s.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if let s = obj["chat_id"] as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return s.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if let n = obj["chat_id"] as? NSNumber {
+                    return n.stringValue
+                }
+                if let n = obj["chat"] as? NSNumber {
+                    return n.stringValue
+                }
+                if let s = obj["username"] as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return s.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if let s = obj["peer"] as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return s.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                return nil
+            }()
+
+            let queryVal = ((obj["query"] as? String) ?? (obj["search"] as? String) ?? (obj["q"] as? String))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let nonEmptyQuery = (queryVal?.isEmpty == false) ? queryVal : nil
+
+            let limitVal: Int? = {
+                if let i = obj["limit"] as? Int { return i }
+                if let n = obj["limit"] as? NSNumber { return n.intValue }
+                if let s = obj["limit"] as? String, let i = Int(s) { return i }
+                return nil
+            }()
+
+            let unreadOnly: Bool = {
+                if let b = obj["unread_only"] as? Bool { return b }
+                if let b = obj["unreadOnly"] as? Bool { return b }
+                if let b = obj["unread"] as? Bool { return b }
+                return false
+            }()
+
+            switch rawAction {
+            case "status", "check", "whoami", "info", "me":
+                return PrimaryTelegramQuery(action: .status)
+            case "dialogs", "chats", "list", "list_chats", "list_dialogs", "recent":
+                return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly)
+            case "unread", "unread_chats", "unread_messages":
+                return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: true)
+            case "read", "read_chat", "read_messages", "messages", "history", "get_messages":
+                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal)
+            case "search", "search_messages", "find":
+                return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal)
+            default:
+                if chatVal != nil {
+                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal)
+                }
+                if nonEmptyQuery != nil {
+                    return PrimaryTelegramQuery(action: .search, query: nonEmptyQuery, limit: limitVal)
+                }
+                return PrimaryTelegramQuery(action: .dialogs, limit: limitVal, unreadOnly: unreadOnly)
+            }
+        }
+
+        // 2. Fallback shorthand syntax: "status", "dialogs", "unread", "read <chat>", "search <query>"
+        let firstLine = cleaned.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? cleaned
+        let parts = firstLine.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        guard let firstToken = parts.first else { return nil }
+        let cmd = firstToken.lowercased()
+        let rest = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+
+        switch cmd {
+        case "status", "check", "whoami", "info", "me":
+            return PrimaryTelegramQuery(action: .status)
+        case "dialogs", "chats", "list", "list_chats", "list_dialogs", "recent":
+            return PrimaryTelegramQuery(action: .dialogs, query: rest.isEmpty ? nil : rest)
+        case "unread", "unread_chats", "unread_messages":
+            return PrimaryTelegramQuery(action: .dialogs, query: rest.isEmpty ? nil : rest, unreadOnly: true)
+        case "read", "read_chat", "messages", "history":
+            return PrimaryTelegramQuery(action: .read, chat: rest.isEmpty ? nil : rest)
+        case "search", "find":
+            return PrimaryTelegramQuery(action: .search, query: rest.isEmpty ? nil : rest)
+        default:
+            return nil
+        }
+    }
+}
+
+public struct PrimaryTelegramAccountSummary: Codable, Equatable, Sendable {
+    public let userID: Int64?
+    public let username: String?
+    public let displayName: String?
+    public let phone: String?
+
+    enum CodingKeys: String, CodingKey {
+        case userID = "user_id"
+        case username
+        case displayName = "display_name"
+        case phone
+    }
+}
+
+public struct PrimaryTelegramDialogSummary: Codable, Equatable, Sendable {
+    public let chatID: String
+    public let title: String
+    public let username: String?
+    public let type: String
+    public let unreadCount: Int
+    public let lastMessageDate: String?
+    public let lastMessagePreview: String?
+    public let folders: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case chatID = "chat_id"
+        case title
+        case username
+        case type
+        case unreadCount = "unread_count"
+        case lastMessageDate = "last_message_date"
+        case lastMessagePreview = "last_message_preview"
+        case folders
+    }
+}
+
+public struct PrimaryTelegramMessageItem: Codable, Equatable, Sendable {
+    public let messageID: Int
+    public let chatID: String?
+    public let chatTitle: String?
+    public let sender: String
+    public let isOutgoing: Bool
+    public let date: String
+    public let text: String
+
+    enum CodingKeys: String, CodingKey {
+        case messageID = "message_id"
+        case chatID = "chat_id"
+        case chatTitle = "chat_title"
+        case sender
+        case isOutgoing = "is_outgoing"
+        case date
+        case text
+    }
+}
+
+public struct PrimaryTelegramQueryResult: Equatable, Sendable {
+    public let ok: Bool
+    public let action: PrimaryTelegramAction
+    public let account: PrimaryTelegramAccountSummary?
+    public let dialogs: [PrimaryTelegramDialogSummary]
+    public let chatTitle: String?
+    public let chatID: String?
+    public let messages: [PrimaryTelegramMessageItem]
+    public let excludedCount: Int
+    public let errorMessage: String?
+
+    /// Formats the result into a compact, unambiguous text block fed back to the LLM loop.
+    public func formatForAgent(maxCharacters: Int = 5500) -> String {
+        guard ok else {
+            let reason = errorMessage ?? "Unknown primary Telegram error."
+            return "[PRIMARY_TG_ERROR action=\(action.rawValue)]\n\(reason)"
+        }
+
+        var lines: [String] = []
+        switch action {
+        case .status:
+            lines.append("[PRIMARY_TG_STATUS ok=true read_only=true]")
+            if let acc = account {
+                let name = acc.displayName ?? "Unknown"
+                let handle = acc.username.map { "@\($0)" } ?? "no username"
+                let uid = acc.userID.map(String.init) ?? "unknown"
+                lines.append("Connected personal account: \(name) (\(handle), id=\(uid))")
+            }
+            lines.append("Visible dialogs checked: \(dialogs.count) (excluded by privacy filters: \(excludedCount))")
+
+        case .dialogs:
+            lines.append("[PRIMARY_TG_DIALOGS count=\(dialogs.count) excluded_by_filters=\(excludedCount) read_only=true]")
+            if dialogs.isEmpty {
+                lines.append("No matching chats found.")
+            } else {
+                for d in dialogs {
+                    let handle = d.username.map { " (@\($0))" } ?? ""
+                    let unread = d.unreadCount > 0 ? " [unread: \(d.unreadCount)]" : ""
+                    let folderTag = d.folders.isEmpty ? "" : " [folders: \(d.folders.joined(separator: ", "))]"
+                    let date = d.lastMessageDate.map { " · \($0)" } ?? ""
+                    let preview = (d.lastMessagePreview ?? "")
+                        .replacingOccurrences(of: "\n", with: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let clippedPreview = preview.isEmpty ? "" : " — \(String(preview.prefix(120)))"
+                    lines.append("• [id=\(d.chatID)] \(d.title)\(handle) (\(d.type))\(unread)\(folderTag)\(date)\(clippedPreview)")
+                }
+            }
+
+        case .read:
+            let headerTitle = chatTitle ?? chatID ?? "Chat"
+            lines.append("[PRIMARY_TG_MESSAGES chat=\"\(headerTitle)\" id=\(chatID ?? "") count=\(messages.count) read_only=true]")
+            if messages.isEmpty {
+                lines.append("No messages found in this chat.")
+            } else {
+                for msg in messages {
+                    let dir = msg.isOutgoing ? "Me" : msg.sender
+                    let body = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    lines.append("[\(msg.date)] \(dir): \(String(body.prefix(500)))")
+                }
+            }
+
+        case .search:
+            lines.append("[PRIMARY_TG_SEARCH count=\(messages.count) read_only=true]")
+            if messages.isEmpty {
+                lines.append("No matching messages found across allowed personal chats.")
+            } else {
+                for msg in messages {
+                    let chatLabel = msg.chatTitle ?? msg.chatID ?? "Chat"
+                    let dir = msg.isOutgoing ? "Me" : msg.sender
+                    let body = msg.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                    lines.append("[\(msg.date)] [\(chatLabel) | id=\(msg.chatID ?? "")] \(dir): \(String(body.prefix(350)))")
+                }
+            }
+        }
+
+        let joined = lines.joined(separator: "\n")
+        if joined.count > maxCharacters {
+            return String(joined.prefix(maxCharacters)) + "\n...[truncated]"
+        }
+        return joined
+    }
+}
+
+private struct PrimaryTelegramBridgePayload: Decodable {
+    let status: String
+    let message: String?
+    let account: PrimaryTelegramAccountSummary?
+    let dialogs: [PrimaryTelegramDialogSummary]?
+    let chatTitle: String?
+    let chatID: String?
+    let messages: [PrimaryTelegramMessageItem]?
+    let excludedCount: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case message
+        case account
+        case dialogs
+        case chatTitle = "chat_title"
+        case chatID = "chat_id"
+        case messages
+        case excludedCount = "excluded_count"
+    }
+}
+
+/// Strictly read-only MTProto context reader for the user's primary Telegram account.
+/// Reuses the Telethon session created by `TelegramAccountManager` and enforces
+/// `excludedChatFilters`, `allowedChatFilters`, and `maxContextMessagesPerChat`.
+/// Never sends, edits, deletes, or marks messages as read.
+public actor TelegramPrimaryContextClient {
+    private let baseSessionDirectory: URL
+    private let runtimeDirectory: URL
+
+    public init(baseSessionDirectory: URL? = nil, runtimeDirectory: URL? = nil) {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        let openBotRoot = appSupport.appendingPathComponent("OpenBot", isDirectory: true)
+
+        self.baseSessionDirectory = baseSessionDirectory
+            ?? openBotRoot.appendingPathComponent("sessions", isDirectory: true)
+        self.runtimeDirectory = runtimeDirectory
+            ?? openBotRoot
+                .appendingPathComponent("runtime", isDirectory: true)
+                .appendingPathComponent("telegram", isDirectory: true)
+    }
+
+    private var venvPythonURL: URL {
+        runtimeDirectory
+            .appendingPathComponent(".venv", isDirectory: true)
+            .appendingPathComponent("bin/python3")
+    }
+
+    private var readerScriptURL: URL {
+        runtimeDirectory.appendingPathComponent("telegram_primary_context_reader.py")
+    }
+
+    private func telethonSessionBasePath(for sessionName: String) -> String {
+        baseSessionDirectory
+            .appendingPathComponent(sessionName, isDirectory: true)
+            .appendingPathComponent("telethon")
+            .path
+    }
+
+    private func telethonSessionFileURL(for sessionName: String) -> URL {
+        baseSessionDirectory
+            .appendingPathComponent(sessionName, isDirectory: true)
+            .appendingPathComponent("telethon.session")
+    }
+
+    /// Executes a strictly read-only query against the primary Telegram session.
+    public func execute(
+        query: PrimaryTelegramQuery,
+        config: PrimaryTelegramPluginConfig,
+        apiHash: String?
+    ) async -> PrimaryTelegramQueryResult {
+        guard config.enabled else {
+            return PrimaryTelegramQueryResult(
+                ok: false,
+                action: query.action,
+                account: nil,
+                dialogs: [],
+                chatTitle: nil,
+                chatID: nil,
+                messages: [],
+                excludedCount: 0,
+                errorMessage: "Primary Telegram Context plugin is disabled in OpenBot settings."
+            )
+        }
+
+        guard let numericAPIID = Int(config.apiID.trimmingCharacters(in: .whitespacesAndNewlines)), numericAPIID > 0,
+              let trimmedHash = apiHash?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmedHash.isEmpty else {
+            return PrimaryTelegramQueryResult(
+                ok: false,
+                action: query.action,
+                account: nil,
+                dialogs: [],
+                chatTitle: nil,
+                chatID: nil,
+                messages: [],
+                excludedCount: 0,
+                errorMessage: "Missing API ID or API Hash for the primary Telegram account in macOS Keychain."
+            )
+        }
+
+        let fm = FileManager.default
+        let sessionFile = telethonSessionFileURL(for: config.sessionDirectoryName)
+        guard fm.fileExists(atPath: sessionFile.path) else {
+            return PrimaryTelegramQueryResult(
+                ok: false,
+                action: query.action,
+                account: nil,
+                dialogs: [],
+                chatTitle: nil,
+                chatID: nil,
+                messages: [],
+                excludedCount: 0,
+                errorMessage: "Primary Telegram session file (telethon.session) not found. Reconnect the primary account in OpenBot → Telegram."
+            )
+        }
+
+        guard fm.isExecutableFile(atPath: venvPythonURL.path) else {
+            return PrimaryTelegramQueryResult(
+                ok: false,
+                action: query.action,
+                account: nil,
+                dialogs: [],
+                chatTitle: nil,
+                chatID: nil,
+                messages: [],
+                excludedCount: 0,
+                errorMessage: "Telegram Python/Telethon runtime is not installed. Reconnect a Telegram account in OpenBot → Telegram."
+            )
+        }
+
+        do {
+            try fm.createDirectory(at: runtimeDirectory, withIntermediateDirectories: true)
+            try Self.generateReaderScript().write(to: readerScriptURL, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readerScriptURL.path)
+        } catch {
+            return PrimaryTelegramQueryResult(
+                ok: false,
+                action: query.action,
+                account: nil,
+                dialogs: [],
+                chatTitle: nil,
+                chatID: nil,
+                messages: [],
+                excludedCount: 0,
+                errorMessage: "Failed to prepare primary Telegram reader script: \(error.localizedDescription)"
+            )
+        }
+
+        let maxMessages = max(1, min(300, config.maxContextMessagesPerChat))
+        let effectiveLimit: Int = {
+            switch query.action {
+            case .status:
+                return 25
+            case .dialogs:
+                return max(1, min(100, query.limit ?? 25))
+            case .read, .search:
+                return max(1, min(maxMessages, query.limit ?? min(20, maxMessages)))
+            }
+        }()
+
+        var payload: [String: Any] = [
+            "action": query.action.rawValue,
+            "api_id": numericAPIID,
+            "api_hash": trimmedHash,
+            "session_path": telethonSessionBasePath(for: config.sessionDirectoryName),
+            "limit": effectiveLimit,
+            "max_messages_per_chat": maxMessages,
+            "unread_only": query.unreadOnly,
+            "allowed_filters": config.allowedChatFilters,
+            "excluded_filters": config.excludedChatFilters,
+            "read_only_enforced": true
+        ]
+        if let chat = query.chat, !chat.isEmpty {
+            payload["chat"] = chat
+        }
+        if let q = query.query, !q.isEmpty {
+            payload["query"] = q
+        }
+
+        do {
+            let jsonData = try JSONSerialization.data(withJSONObject: payload)
+            let result = try await runProcess(
+                executable: venvPythonURL.path,
+                arguments: [readerScriptURL.path],
+                stdinData: jsonData
+            )
+
+            let prefix = "OPENBOT_PRIMARY_TG_JSON:"
+            if let line = result.stdout.components(separatedBy: .newlines).last(where: { $0.hasPrefix(prefix) }) {
+                let jsonPart = String(line.dropFirst(prefix.count))
+                let decoded = try JSONDecoder().decode(PrimaryTelegramBridgePayload.self, from: Data(jsonPart.utf8))
+                if decoded.status == "ok" {
+                    return PrimaryTelegramQueryResult(
+                        ok: true,
+                        action: query.action,
+                        account: decoded.account,
+                        dialogs: decoded.dialogs ?? [],
+                        chatTitle: decoded.chatTitle,
+                        chatID: decoded.chatID,
+                        messages: decoded.messages ?? [],
+                        excludedCount: decoded.excludedCount ?? 0,
+                        errorMessage: nil
+                    )
+                } else {
+                    return PrimaryTelegramQueryResult(
+                        ok: false,
+                        action: query.action,
+                        account: decoded.account,
+                        dialogs: [],
+                        chatTitle: decoded.chatTitle,
+                        chatID: decoded.chatID,
+                        messages: [],
+                        excludedCount: decoded.excludedCount ?? 0,
+                        errorMessage: decoded.message ?? "Primary Telegram query failed (\(decoded.status))."
+                    )
+                }
+            }
+
+            let errDetail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            return PrimaryTelegramQueryResult(
+                ok: false,
+                action: query.action,
+                account: nil,
+                dialogs: [],
+                chatTitle: nil,
+                chatID: nil,
+                messages: [],
+                excludedCount: 0,
+                errorMessage: errDetail.isEmpty
+                    ? "Primary Telegram reader returned no output (exit code \(result.exitCode))."
+                    : String(errDetail.prefix(350))
+            )
+        } catch {
+            return PrimaryTelegramQueryResult(
+                ok: false,
+                action: query.action,
+                account: nil,
+                dialogs: [],
+                chatTitle: nil,
+                chatID: nil,
+                messages: [],
+                excludedCount: 0,
+                errorMessage: error.localizedDescription
+            )
+        }
+    }
+
+    // MARK: - Python Strictly Read-Only Telethon Reader Script
+
+    public nonisolated static func generateReaderScript() -> String {
+        """
+        #!/usr/bin/env python3
+        \"\"\"OpenBot Primary Telegram Strictly Read-Only Context Reader (Telethon, JSON over stdin/stdout).
+
+        This script ONLY performs passive read operations (get_me, get_dialogs, GetDialogFiltersRequest,
+        iter_messages). It never sends, edits, deletes, or marks messages as read.
+        \"\"\"
+        import asyncio
+        import json
+        import sys
+        from datetime import timezone
+        from telethon import TelegramClient, utils
+        from telethon.errors import FloodWaitError, RPCError
+        from telethon.tl.functions.messages import GetDialogFiltersRequest
+        from telethon.tl.types import (
+            Channel,
+            Chat,
+            DialogFilter,
+            DialogFilterChatlist,
+            User,
+        )
+
+        PREFIX = "OPENBOT_PRIMARY_TG_JSON:"
+        SAVED_ALIASES = {"saved messages", "saved", "избранное", "збережене", "self", "me"}
+
+
+        def emit(obj: dict) -> None:
+            print(PREFIX + json.dumps(obj, ensure_ascii=False), flush=True)
+
+
+        def extract_folder_title(raw_title) -> str:
+            if raw_title is None:
+                return ""
+            text = getattr(raw_title, "text", None)
+            if isinstance(text, str):
+                return text.strip()
+            return str(raw_title).strip()
+
+
+        def format_date(dt) -> str:
+            if dt is None:
+                return ""
+            try:
+                local_dt = dt.astimezone() if dt.tzinfo else dt.replace(tzinfo=timezone.utc).astimezone()
+                return local_dt.strftime("%Y-%m-%d %H:%M")
+            except Exception:
+                return str(dt)
+
+
+        def user_info(me) -> dict:
+            first = getattr(me, "first_name", "") or ""
+            last = getattr(me, "last_name", "") or ""
+            full = (first + " " + last).strip()
+            return {
+                "user_id": getattr(me, "id", None),
+                "username": getattr(me, "username", None),
+                "display_name": full or None,
+                "phone": getattr(me, "phone", None),
+            }
+
+
+        def entity_type_name(entity) -> str:
+            if isinstance(entity, User):
+                return "bot" if getattr(entity, "bot", False) else "private"
+            if isinstance(entity, Chat):
+                return "group"
+            if isinstance(entity, Channel):
+                if getattr(entity, "megagroup", False) or getattr(entity, "gigagroup", False):
+                    return "group"
+                return "channel"
+            return "chat"
+
+
+        def sender_display_name(msg, fallback_title: str = "") -> str:
+            if getattr(msg, "out", False):
+                return "Me"
+            sender = getattr(msg, "sender", None)
+            if sender is not None:
+                first = getattr(sender, "first_name", "") or ""
+                last = getattr(sender, "last_name", "") or ""
+                full = (first + " " + last).strip()
+                if full:
+                    uname = getattr(sender, "username", None)
+                    return f"{full} (@{uname})" if uname else full
+                title = getattr(sender, "title", None)
+                if title:
+                    return str(title)
+                uname = getattr(sender, "username", None)
+                if uname:
+                    return f"@{uname}"
+            if fallback_title:
+                return fallback_title
+            sid = getattr(msg, "sender_id", None)
+            return f"User {sid}" if sid is not None else "Unknown"
+
+
+        def message_text_or_media(msg) -> str:
+            text = (getattr(msg, "message", None) or getattr(msg, "raw_text", None) or "").strip()
+            media = getattr(msg, "media", None)
+            if media is not None:
+                media_kind = type(media).__name__.replace("MessageMedia", "").lower() or "media"
+                if getattr(msg, "voice", None):
+                    media_kind = "voice"
+                elif getattr(msg, "video_note", None):
+                    media_kind = "video_note"
+                elif getattr(msg, "photo", None):
+                    media_kind = "photo"
+                elif getattr(msg, "video", None):
+                    media_kind = "video"
+                elif getattr(msg, "sticker", None):
+                    media_kind = "sticker"
+                elif getattr(msg, "document", None):
+                    media_kind = "document"
+                if text:
+                    return f"[{media_kind}] {text}"
+                return f"[{media_kind}]"
+            return text or "[empty]"
+
+
+        async def load_folders(client: TelegramClient) -> list[dict]:
+            folders: list[dict] = []
+            try:
+                res = await client(GetDialogFiltersRequest())
+                raw_filters = getattr(res, "filters", res)
+                if not isinstance(raw_filters, (list, tuple)):
+                    return folders
+                for f in raw_filters:
+                    if not isinstance(f, (DialogFilter, DialogFilterChatlist)):
+                        continue
+                    title = extract_folder_title(getattr(f, "title", None))
+                    if not title:
+                        continue
+                    include_ids = set()
+                    for p in list(getattr(f, "pinned_peers", []) or []) + list(getattr(f, "include_peers", []) or []):
+                        try:
+                            include_ids.add(utils.get_peer_id(p))
+                        except Exception:
+                            pass
+                    exclude_ids = set()
+                    for p in list(getattr(f, "exclude_peers", []) or []):
+                        try:
+                            exclude_ids.add(utils.get_peer_id(p))
+                        except Exception:
+                            pass
+                    folders.append({
+                        "title": title,
+                        "include_ids": include_ids,
+                        "exclude_ids": exclude_ids,
+                        "is_chatlist": isinstance(f, DialogFilterChatlist),
+                        "contacts": bool(getattr(f, "contacts", False)),
+                        "non_contacts": bool(getattr(f, "non_contacts", False)),
+                        "groups": bool(getattr(f, "groups", False)),
+                        "broadcasts": bool(getattr(f, "broadcasts", False)),
+                        "bots": bool(getattr(f, "bots", False)),
+                        "exclude_muted": bool(getattr(f, "exclude_muted", False)),
+                        "exclude_read": bool(getattr(f, "exclude_read", False)),
+                        "exclude_archived": bool(getattr(f, "exclude_archived", False)),
+                    })
+            except Exception:
+                pass
+            return folders
+
+
+        def dialog_folders(dialog, folders: list[dict]) -> list[str]:
+            matched: list[str] = []
+            did = dialog.id
+            entity = dialog.entity
+            archived = bool(getattr(dialog, "archived", False))
+            unread = int(getattr(dialog, "unread_count", 0) or 0)
+            notify = getattr(getattr(dialog, "dialog", None), "notify_settings", None)
+            muted = bool(getattr(notify, "mute_until", None)) if notify else False
+
+            for f in folders:
+                if did in f["exclude_ids"]:
+                    continue
+                if did in f["include_ids"]:
+                    matched.append(f["title"])
+                    continue
+                if f["is_chatlist"]:
+                    continue
+                if f["exclude_archived"] and archived:
+                    continue
+                if f["exclude_muted"] and muted:
+                    continue
+                if f["exclude_read"] and unread == 0:
+                    continue
+
+                in_cat = False
+                if isinstance(entity, User):
+                    if getattr(entity, "bot", False):
+                        in_cat = f["bots"]
+                    elif getattr(entity, "contact", False):
+                        in_cat = f["contacts"]
+                    else:
+                        in_cat = f["non_contacts"]
+                elif isinstance(entity, Chat):
+                    in_cat = f["groups"]
+                elif isinstance(entity, Channel):
+                    if getattr(entity, "megagroup", False) or getattr(entity, "gigagroup", False):
+                        in_cat = f["groups"]
+                    elif getattr(entity, "broadcast", False):
+                        in_cat = f["broadcasts"]
+
+                if in_cat:
+                    matched.append(f["title"])
+            return matched
+
+
+        def matches_filter_entry(
+            entry: str,
+            chat_id_str: str,
+            title: str,
+            username: str,
+            folders: list[str],
+            is_self: bool,
+        ) -> bool:
+            norm = (entry or "").strip().casefold()
+            if not norm:
+                return False
+            if is_self and norm in SAVED_ALIASES:
+                return True
+            if norm == chat_id_str.casefold():
+                return True
+            if username:
+                norm_no_at = norm.lstrip("@")
+                if norm_no_at and norm_no_at == username.casefold():
+                    return True
+            title_cf = (title or "").casefold()
+            if title_cf and (norm == title_cf or norm in title_cf):
+                return True
+            for folder in folders:
+                folder_cf = folder.casefold()
+                if norm == folder_cf or norm in folder_cf:
+                    return True
+            return False
+
+
+        def is_dialog_allowed(
+            dialog,
+            me_id: int | None,
+            folders: list[str],
+            allowed_filters: list[str],
+            excluded_filters: list[str],
+        ) -> bool:
+            entity = dialog.entity
+            chat_id_str = str(dialog.id)
+            title = (dialog.name or "").strip()
+            username = (getattr(entity, "username", None) or "").strip()
+            is_self = bool(getattr(entity, "is_self", False)) or (me_id is not None and dialog.id == me_id)
+
+            for excl in excluded_filters:
+                if matches_filter_entry(excl, chat_id_str, title, username, folders, is_self):
+                    return False
+
+            if allowed_filters:
+                for allow in allowed_filters:
+                    if matches_filter_entry(allow, chat_id_str, title, username, folders, is_self):
+                        return True
+                return False
+
+            return True
+
+
+        def serialize_dialog(dialog, folders: list[str]) -> dict:
+            entity = dialog.entity
+            msg = getattr(dialog, "message", None)
+            preview = message_text_or_media(msg)[:160] if msg is not None else ""
+            return {
+                "chat_id": str(dialog.id),
+                "title": (dialog.name or str(dialog.id)).strip(),
+                "username": getattr(entity, "username", None),
+                "type": entity_type_name(entity),
+                "unread_count": int(getattr(dialog, "unread_count", 0) or 0),
+                "last_message_date": format_date(getattr(dialog, "date", None)),
+                "last_message_preview": preview,
+                "folders": folders,
+            }
+
+
+        async def run(req: dict) -> None:
+            action = str(req.get("action") or "dialogs").strip().lower()
+            api_id = int(req["api_id"])
+            api_hash = str(req["api_hash"])
+            session_path = str(req["session_path"])
+            limit = max(1, min(300, int(req.get("limit") or 25)))
+            max_per_chat = max(1, min(300, int(req.get("max_messages_per_chat") or 50)))
+            unread_only = bool(req.get("unread_only", False))
+            chat_query = str(req.get("chat") or "").strip()
+            text_query = str(req.get("query") or "").strip()
+            allowed_filters = [str(x) for x in (req.get("allowed_filters") or []) if str(x).strip()]
+            excluded_filters = [str(x) for x in (req.get("excluded_filters") or []) if str(x).strip()]
+
+            client = TelegramClient(
+                session_path,
+                api_id,
+                api_hash,
+                device_model="Mac",
+                system_version="macOS",
+                app_version="OpenBot 0.1.0",
+                lang_code="en",
+                system_lang_code="en",
+                connection_retries=2,
+                timeout=20,
+            )
+
+            await client.connect()
+            try:
+                if not await client.is_user_authorized():
+                    emit({
+                        "status": "error",
+                        "message": "Primary Telegram session is no longer authorized. Please reconnect it in OpenBot → Telegram.",
+                    })
+                    return
+
+                me = await client.get_me()
+                me_id = getattr(me, "id", None)
+                account = user_info(me)
+                folders = await load_folders(client)
+
+                # Load dialogs once to accurately resolve chats and enforce folder/chat privacy filters.
+                scan_limit = 200 if action in ("read", "search") else max(100, limit * 3)
+                all_dialogs = await client.get_dialogs(limit=scan_limit)
+
+                allowed_dialogs = []
+                excluded_dialogs = []
+                allowed_by_id = {}
+                for d in all_dialogs:
+                    d_folders = dialog_folders(d, folders)
+                    if is_dialog_allowed(d, me_id, d_folders, allowed_filters, excluded_filters):
+                        allowed_dialogs.append((d, d_folders))
+                        allowed_by_id[d.id] = (d, d_folders)
+                    else:
+                        excluded_dialogs.append((d, d_folders))
+
+                if action == "status":
+                    emit({
+                        "status": "ok",
+                        "account": account,
+                        "dialogs": [serialize_dialog(d, f) for d, f in allowed_dialogs[:limit]],
+                        "excluded_count": len(excluded_dialogs),
+                    })
+                    return
+
+                if action == "dialogs":
+                    filtered = []
+                    q_cf = text_query.casefold()
+                    for d, d_folders in allowed_dialogs:
+                        if unread_only and int(getattr(d, "unread_count", 0) or 0) <= 0:
+                            continue
+                        if q_cf:
+                            title_cf = (d.name or "").casefold()
+                            uname_cf = (getattr(d.entity, "username", None) or "").casefold()
+                            folder_match = any(q_cf in fn.casefold() for fn in d_folders)
+                            if q_cf not in title_cf and q_cf.lstrip("@") not in uname_cf and not folder_match:
+                                continue
+                        filtered.append(serialize_dialog(d, d_folders))
+                        if len(filtered) >= limit:
+                            break
+
+                    emit({
+                        "status": "ok",
+                        "account": account,
+                        "dialogs": filtered,
+                        "excluded_count": len(excluded_dialogs),
+                    })
+                    return
+
+                def resolve_target(target_str: str):
+                    t_cf = target_str.strip().casefold()
+                    t_no_at = t_cf.lstrip("@")
+
+                    def find_in(collection):
+                        # 1. Exact ID or exact @username or exact title
+                        for d, f in collection:
+                            uname = (getattr(d.entity, "username", None) or "").casefold()
+                            title = (d.name or "").strip().casefold()
+                            if str(d.id).casefold() == t_cf:
+                                return d, f
+                            if t_no_at and uname and uname == t_no_at:
+                                return d, f
+                            if title and title == t_cf:
+                                return d, f
+                        # 2. Substring match on title or username
+                        for d, f in collection:
+                            uname = (getattr(d.entity, "username", None) or "").casefold()
+                            title = (d.name or "").strip().casefold()
+                            if t_cf in title or (t_no_at and uname and t_no_at in uname):
+                                return d, f
+                        return None
+
+                    matched_allowed = find_in(allowed_dialogs)
+                    if matched_allowed is not None:
+                        return "allowed", matched_allowed
+                    matched_excluded = find_in(excluded_dialogs)
+                    if matched_excluded is not None:
+                        return "excluded", matched_excluded
+                    return "not_found", None
+
+                if action == "read":
+                    if not chat_query:
+                        emit({
+                            "status": "error",
+                            "message": "Specify a chat (`chat`: chat_id, @username, or chat title) to read messages.",
+                        })
+                        return
+
+                    status_kind, target = resolve_target(chat_query)
+                    if status_kind == "excluded":
+                        emit({
+                            "status": "error",
+                            "message": "Access to this chat is blocked by the user's Primary Telegram privacy filters (excluded chats/folders).",
+                        })
+                        return
+                    if status_kind != "allowed" or target is None:
+                        emit({
+                            "status": "error",
+                            "message": f"Chat '{chat_query}' was not found among allowed dialogs. Call action='dialogs' first to see available chat IDs and titles.",
+                        })
+                        return
+
+                    target_dialog, _ = target
+                    read_limit = min(limit, max_per_chat)
+                    raw_msgs = []
+                    async for m in client.iter_messages(
+                        target_dialog.entity,
+                        limit=read_limit,
+                        search=text_query if text_query else None,
+                    ):
+                        raw_msgs.append(m)
+
+                    # Chronological order (oldest -> newest) for natural reading
+                    raw_msgs.reverse()
+                    items = []
+                    for m in raw_msgs:
+                        items.append({
+                            "message_id": int(m.id),
+                            "chat_id": str(target_dialog.id),
+                            "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
+                            "sender": sender_display_name(m, fallback_title=target_dialog.name or ""),
+                            "is_outgoing": bool(getattr(m, "out", False)),
+                            "date": format_date(getattr(m, "date", None)),
+                            "text": message_text_or_media(m),
+                        })
+
+                    emit({
+                        "status": "ok",
+                        "account": account,
+                        "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
+                        "chat_id": str(target_dialog.id),
+                        "messages": items,
+                        "excluded_count": len(excluded_dialogs),
+                    })
+                    return
+
+                if action == "search":
+                    if not text_query:
+                        emit({
+                            "status": "error",
+                            "message": "Specify a search query (`query`) to search messages.",
+                        })
+                        return
+
+                    search_limit = min(limit, max_per_chat)
+                    items = []
+                    if chat_query:
+                        status_kind, target = resolve_target(chat_query)
+                        if status_kind == "excluded":
+                            emit({
+                                "status": "error",
+                                "message": "Access to this chat is blocked by the user's Primary Telegram privacy filters.",
+                            })
+                            return
+                        if status_kind != "allowed" or target is None:
+                            emit({
+                                "status": "error",
+                                "message": f"Chat '{chat_query}' was not found among allowed dialogs.",
+                            })
+                            return
+                        target_dialog, _ = target
+                        async for m in client.iter_messages(target_dialog.entity, limit=search_limit, search=text_query):
+                            items.append({
+                                "message_id": int(m.id),
+                                "chat_id": str(target_dialog.id),
+                                "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
+                                "sender": sender_display_name(m, fallback_title=target_dialog.name or ""),
+                                "is_outgoing": bool(getattr(m, "out", False)),
+                                "date": format_date(getattr(m, "date", None)),
+                                "text": message_text_or_media(m),
+                            })
+                    else:
+                        # Global search across chats, strictly filtering out any chat not in allowed_by_id
+                        async for m in client.iter_messages(None, limit=max(search_limit * 3, 60), search=text_query):
+                            cid = getattr(m, "chat_id", None)
+                            if cid not in allowed_by_id:
+                                continue
+                            dlg, _ = allowed_by_id[cid]
+                            items.append({
+                                "message_id": int(m.id),
+                                "chat_id": str(dlg.id),
+                                "chat_title": (dlg.name or str(dlg.id)).strip(),
+                                "sender": sender_display_name(m, fallback_title=dlg.name or ""),
+                                "is_outgoing": bool(getattr(m, "out", False)),
+                                "date": format_date(getattr(m, "date", None)),
+                                "text": message_text_or_media(m),
+                            })
+                            if len(items) >= search_limit:
+                                break
+
+                    emit({
+                        "status": "ok",
+                        "account": account,
+                        "messages": items,
+                        "excluded_count": len(excluded_dialogs),
+                    })
+                    return
+
+                emit({"status": "error", "message": f"Unsupported read-only action: {action}"})
+            finally:
+                await client.disconnect()
+
+
+        def main() -> int:
+            raw = sys.stdin.read()
+            if not raw.strip():
+                emit({"status": "error", "message": "Empty request to primary Telegram reader."})
+                return 0
+            req = json.loads(raw)
+            try:
+                asyncio.run(run(req))
+            except FloodWaitError as exc:
+                emit({"status": "error", "message": f"Telegram rate-limited requests (FloodWait). Wait {exc.seconds}s and try again."})
+            except RPCError as exc:
+                emit({"status": "error", "message": f"Telegram RPC error: {type(exc).__name__}: {exc}"})
+            except (OSError, TimeoutError, ConnectionError) as exc:
+                emit({"status": "error", "message": f"Unable to reach Telegram servers: {exc}"})
+            except Exception as exc:
+                emit({"status": "error", "message": f"Primary Telegram reader error: {type(exc).__name__}: {exc}"})
+            return 0
+
+
+        if __name__ == "__main__":
+            sys.exit(main())
+        """
+    }
+
+    // MARK: - Process Runner
+
+    private func runProcess(
+        executable: String,
+        arguments: [String],
+        stdinData: Data?
+    ) async throws -> (exitCode: Int32, stdout: String, stderr: String) {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: executable)
+                proc.arguments = arguments
+
+                var env = ProcessInfo.processInfo.environment
+                env["PYTHONUNBUFFERED"] = "1"
+                env["PYTHONIOENCODING"] = "utf-8"
+                let extraPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+                env["PATH"] = extraPath + ":" + (env["PATH"] ?? "")
+                proc.environment = env
+
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                proc.standardOutput = outPipe
+                proc.standardError = errPipe
+
+                var inPipe: Pipe?
+                if stdinData != nil {
+                    let p = Pipe()
+                    proc.standardInput = p
+                    inPipe = p
+                }
+
+                do {
+                    try proc.run()
+                    if let stdinData, let inPipe {
+                        inPipe.fileHandleForWriting.write(stdinData)
+                        try? inPipe.fileHandleForWriting.close()
+                    }
+                    let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    proc.waitUntilExit()
+                    let stdout = String(data: outData, encoding: .utf8) ?? ""
+                    let stderr = String(data: errData, encoding: .utf8) ?? ""
+                    continuation.resume(returning: (proc.terminationStatus, stdout, stderr))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+}
