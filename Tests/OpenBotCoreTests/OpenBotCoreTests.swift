@@ -705,4 +705,114 @@ struct OpenBotCoreTests {
         // Disabled skill must not be invoked as an active command
         #expect(ChatCommandRouter.parse("/hidden-skill", availableSkills: skills) == .unknown(command: "/hidden-skill"))
     }
+
+    @Test("TelegramAccountManager generates syntactically valid Python auth bridge script")
+    func telegramBridgeScriptCompilesWithPython() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-bridge-syntax-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let manager = TelegramAccountManager(baseSessionDirectory: tempDir)
+        let script = manager.generateBridgeScript()
+        let scriptURL = tempDir.appendingPathComponent("telegram_auth_bridge.py")
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-m", "py_compile", scriptURL.path]
+        let stderrPipe = Pipe()
+        process.standardError = stderrPipe
+        try process.run()
+        process.waitUntilExit()
+
+        let stderrText = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(process.terminationStatus == 0, "Python syntax error in telegram_auth_bridge.py: \(stderrText)")
+    }
+
+    @Test("KeychainSecretStore migrates legacy items safely and caches consolidated bundle in one read")
+    func keychainSecretStoreMigrationAndSingleReadCache() throws {
+        final class MockKeychainBackend: KeychainItemBackend, @unchecked Sendable {
+            private let lock = NSLock()
+            var items: [String: Data] = [:]
+            var readCount: Int = 0
+            var failReadsForAccounts: Set<String> = []
+
+            func readData(service: String, account: String) throws -> Data? {
+                lock.lock()
+                defer { lock.unlock() }
+                readCount += 1
+                if failReadsForAccounts.contains(account) {
+                    throw SecretStoreError.keychainFailure(-128) // errSecUserCanceled
+                }
+                return items[account]
+            }
+
+            func writeData(_ data: Data, service: String, account: String) throws {
+                lock.lock()
+                defer { lock.unlock() }
+                items[account] = data
+            }
+
+            func deleteItem(service: String, account: String) throws {
+                lock.lock()
+                defer { lock.unlock() }
+                items.removeValue(forKey: account)
+            }
+
+            func listAccounts(service: String) throws -> [String] {
+                lock.lock()
+                defer { lock.unlock() }
+                return Array(items.keys)
+            }
+        }
+
+        // 1. Seed legacy per-key items (simulating an existing user upgrading)
+        let backend = MockKeychainBackend()
+        backend.items[SecretKey.aiProviderAPIKey.rawValue] = Data("sk-or-legacy-123".utf8)
+        backend.items[SecretKey.secondaryTelegramAPIHash.rawValue] = Data("sec-hash-456".utf8)
+        backend.items[SecretKey.primaryTelegramAPIHash.rawValue] = Data("pri-hash-789".utf8)
+
+        // 2. If user cancels a legacy Keychain prompt, migration must abort without writing a partial bundle
+        backend.failReadsForAccounts = [SecretKey.primaryTelegramAPIHash.rawValue]
+        let abortedStore = KeychainSecretStore(service: "test.service", backend: backend)
+        #expect(abortedStore.existingSecretKeys().isEmpty)
+        #expect(backend.items[KeychainSecretStore.bundleAccount] == nil)
+        #expect(backend.items[SecretKey.aiProviderAPIKey.rawValue] != nil)
+        #expect(backend.items[SecretKey.primaryTelegramAPIHash.rawValue] != nil)
+
+        // 3. Once allowed, migration consolidates all legacy keys without deleting the legacy backup items
+        backend.failReadsForAccounts = []
+        let migratedStore = KeychainSecretStore(service: "test.service", backend: backend)
+        let existing = migratedStore.existingSecretKeys()
+        #expect(existing == [.aiProviderAPIKey, .secondaryTelegramAPIHash, .primaryTelegramAPIHash])
+        #expect(try migratedStore.loadSecret(for: .aiProviderAPIKey) == "sk-or-legacy-123")
+        #expect(try migratedStore.loadSecret(for: .secondaryTelegramAPIHash) == "sec-hash-456")
+        #expect(try migratedStore.loadSecret(for: .primaryTelegramAPIHash) == "pri-hash-789")
+        #expect(backend.items[KeychainSecretStore.bundleAccount] != nil)
+        // Legacy items remain intact as a non-destructive backup
+        #expect(backend.items[SecretKey.aiProviderAPIKey.rawValue] != nil)
+
+        // 4. Subsequent launch reads ONLY the single consolidated bundle item ONCE
+        backend.readCount = 0
+        let relaunchedStore = KeychainSecretStore(service: "test.service", backend: backend)
+        let relaunchedKeys = relaunchedStore.existingSecretKeys()
+        #expect(relaunchedKeys == [.aiProviderAPIKey, .secondaryTelegramAPIHash, .primaryTelegramAPIHash])
+        #expect(relaunchedStore.hasSecret(for: .aiProviderAPIKey))
+        #expect(relaunchedStore.hasSecret(for: .secondaryTelegramAPIHash))
+        #expect(relaunchedStore.hasSecret(for: .primaryTelegramAPIHash))
+        #expect(!relaunchedStore.hasSecret(for: .decisionModelAPIKey))
+        #expect(try relaunchedStore.loadSecret(for: .aiProviderAPIKey) == "sk-or-legacy-123")
+        #expect(try relaunchedStore.loadSecret(for: .secondaryTelegramAPIHash) == "sec-hash-456")
+        #expect(backend.readCount == 1)
+
+        // 5. Explicit delete removes the key from the bundle and deletes the legacy item so it does not reappear
+        try relaunchedStore.deleteSecret(for: .secondaryTelegramAPIHash)
+        #expect(try relaunchedStore.loadSecret(for: .secondaryTelegramAPIHash) == nil)
+        #expect(backend.items[SecretKey.secondaryTelegramAPIHash.rawValue] == nil)
+
+        let afterDeleteStore = KeychainSecretStore(service: "test.service", backend: backend)
+        #expect(try afterDeleteStore.loadSecret(for: .secondaryTelegramAPIHash) == nil)
+        #expect(try afterDeleteStore.loadSecret(for: .aiProviderAPIKey) == "sk-or-legacy-123")
+    }
 }
