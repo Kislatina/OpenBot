@@ -45,6 +45,30 @@ public enum VMSubcommand: String, Equatable, Sendable {
     case stop
 }
 
+public enum UsersSubcommand: Equatable, Sendable {
+    case list
+    case info(identifier: String)
+    case approve(identifier: String, tier: GuestTrustTier, replyMode: GuestReplyMode)
+    case deny(identifier: String)
+    case revoke(identifier: String)
+    case block(identifier: String)
+    case unblock(identifier: String)
+    case tier(identifier: String, tier: GuestTrustTier)
+    case mode(identifier: String, replyMode: GuestReplyMode)
+    case limit(identifier: String, dailyBudgetUSD: Double, dailyMaxMessages: Int?)
+    case note(identifier: String, note: String)
+    case reset(identifier: String)
+}
+
+public enum LoopsSubcommand: Equatable, Sendable {
+    case list
+    case pause(id: String)
+    case resume(id: String)
+    case delete(id: String)
+    case run(id: String)
+    case clear
+}
+
 // MARK: - Parsed Chat Command
 
 public enum ChatCommand: Equatable, Sendable {
@@ -66,6 +90,8 @@ public enum ChatCommand: Equatable, Sendable {
     case notes(query: String?)
     case vm(VMSubcommand)
     case call(purpose: String?)
+    case users(UsersSubcommand)
+    case loops(LoopsSubcommand)
     case unknown(command: String)
 }
 
@@ -193,6 +219,20 @@ public enum ChatCommandRouter {
             category: "System"
         ),
         ChatCommandDescriptor(
+            id: "loops",
+            usage: "/loops [list|pause|resume|delete|run|clear]",
+            aliases: ["/loop", "/schedule"],
+            summary: "List and manage proactive background loops, timers, and scheduled tasks",
+            category: "System"
+        ),
+        ChatCommandDescriptor(
+            id: "users",
+            usage: "/users [approve|revoke|deny|block|tier|limit|note|reset]",
+            aliases: ["/guests"],
+            summary: "Manage external Telegram users, trust tiers, spending limits, and instant access revocation",
+            category: "Security"
+        ),
+        ChatCommandDescriptor(
             id: "help",
             usage: "/help",
             aliases: ["/start", "/commands"],
@@ -257,6 +297,12 @@ public enum ChatCommandRouter {
 
         case "call":
             return .call(purpose: rawArgument.isEmpty ? nil : rawArgument)
+
+        case "users", "guests":
+            return .users(parseUsersSubcommand(rawArgument))
+
+        case "loops", "loop", "schedule":
+            return .loops(parseLoopsSubcommand(rawArgument))
 
         case "vm":
             let sub = rawArgument.split(separator: " ", maxSplits: 1).first.map { String($0).lowercased() } ?? "status"
@@ -323,6 +369,90 @@ public enum ChatCommandRouter {
         }
     }
 
+    private static func parseUsersSubcommand(_ rawArgument: String) -> UsersSubcommand {
+        let trimmed = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .list }
+
+        let (sub, rest) = splitFirstToken(trimmed)
+        let (target, afterTarget) = splitFirstToken(rest)
+        switch sub.lowercased() {
+        case "list", "ls":
+            return .list
+        case "info", "show":
+            return target.isEmpty ? .list : .info(identifier: target)
+        case "approve", "allow":
+            guard !target.isEmpty else { return .list }
+            let tokens = afterTarget.split(whereSeparator: { $0.isWhitespace }).map { String($0).lowercased() }
+            var tier: GuestTrustTier = .basic
+            var mode: GuestReplyMode = .assistant
+            for token in tokens {
+                if token == "trusted" || token == "close" || token == "partner" {
+                    tier = .trusted
+                } else if token == "basic" {
+                    tier = .basic
+                } else if token == "owner" || token == "on_behalf" || token == "on_behalf_of_owner" || token == "behalf" {
+                    mode = .onBehalfOfOwner
+                } else if token == "assistant" {
+                    mode = .assistant
+                }
+            }
+            return .approve(identifier: target, tier: tier, replyMode: mode)
+        case "deny", "reject":
+            return target.isEmpty ? .list : .deny(identifier: target)
+        case "revoke", "remove", "kick":
+            return target.isEmpty ? .list : .revoke(identifier: target)
+        case "block", "ban":
+            return target.isEmpty ? .list : .block(identifier: target)
+        case "unblock", "unban":
+            return target.isEmpty ? .list : .unblock(identifier: target)
+        case "tier":
+            guard !target.isEmpty else { return .list }
+            let tierTok = afterTarget.lowercased()
+            let tier: GuestTrustTier = (tierTok == "trusted" || tierTok == "close" || tierTok == "partner") ? .trusted : .basic
+            return .tier(identifier: target, tier: tier)
+        case "mode":
+            guard !target.isEmpty else { return .list }
+            let modeTok = afterTarget.lowercased()
+            let mode: GuestReplyMode = (modeTok == "owner" || modeTok == "on_behalf" || modeTok == "on_behalf_of_owner" || modeTok == "behalf") ? .onBehalfOfOwner : .assistant
+            return .mode(identifier: target, replyMode: mode)
+        case "limit", "budget":
+            guard !target.isEmpty else { return .list }
+            let parts = afterTarget.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            let usdRaw = (parts.first ?? "").replacingOccurrences(of: "$", with: "")
+            let usd = Double(usdRaw) ?? 0.10
+            let msgs = parts.count > 1 ? Int(parts[1]) : nil
+            return .limit(identifier: target, dailyBudgetUSD: max(0.0, usd), dailyMaxMessages: msgs)
+        case "note", "persona":
+            return target.isEmpty ? .list : .note(identifier: target, note: afterTarget)
+        case "reset":
+            return target.isEmpty ? .list : .reset(identifier: target)
+        default:
+            return .info(identifier: sub)
+        }
+    }
+
+    private static func parseLoopsSubcommand(_ rawArgument: String) -> LoopsSubcommand {
+        let trimmed = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .list }
+        let (sub, rest) = splitFirstToken(trimmed)
+        switch sub.lowercased() {
+        case "list", "ls":
+            return .list
+        case "pause", "disable", "stop":
+            return rest.isEmpty ? .list : .pause(id: rest)
+        case "resume", "enable", "start":
+            return rest.isEmpty ? .list : .resume(id: rest)
+        case "delete", "rm", "remove":
+            return rest.isEmpty ? .list : .delete(id: rest)
+        case "run", "trigger", "now":
+            return rest.isEmpty ? .list : .run(id: rest)
+        case "clear", "prune":
+            return .clear
+        default:
+            return .list
+        }
+    }
+
     private static func splitFirstToken(_ text: String) -> (first: String, rest: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let spaceIdx = trimmed.firstIndex(where: { $0.isWhitespace }) else {
@@ -362,7 +492,9 @@ public enum ChatCommandRouter {
             "• /status — OpenBot status (AI, VM, STT, memory, skills)",
             "• /model [id] — show or switch the AI model",
             "• /vm [status|start|pause|resume|stop] — control the Linux VM",
-            "• /call [purpose] — call you via Telegram voice"
+            "• /call [purpose] — call you via Telegram voice",
+            "• /loops [list|pause|resume|delete|run|clear] — manage proactive loops & timers",
+            "• /users [approve|revoke|deny|block|tier|limit|note|reset] — manage external users & access"
         ]
 
         let enabledSkills = availableSkills.filter(\.isEnabled)
