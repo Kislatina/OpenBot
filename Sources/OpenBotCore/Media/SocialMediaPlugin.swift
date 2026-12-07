@@ -1,0 +1,1352 @@
+import Foundation
+
+/// Unified media intelligence engine powering the modular YouTube and TikTok plugins.
+///
+/// Capabilities:
+/// - Video metadata, descriptions, chapters, tags, and engagement statistics
+/// - Top comments extraction (with author, likes, pinned/favorited badges)
+/// - Channel / creator profile inspection with recent uploads
+/// - Subtitle extraction (WebVTT / SRT) with automatic fallback to offline LocalVoiceSTTPlugin
+/// - Audio track export (m4a / mp3 / wav) and optional video saving (mp4)
+public final class SocialMediaPlugin: Sendable {
+    public let localSTT: LocalVoiceSTTPlugin
+    public let runtimeDirectoryPath: String
+
+    public init(
+        localSTT: LocalVoiceSTTPlugin = LocalVoiceSTTPlugin(),
+        runtimeDirectoryPath: String = SocialMediaPlugin.defaultRuntimePath()
+    ) {
+        self.localSTT = localSTT
+        self.runtimeDirectoryPath = runtimeDirectoryPath
+    }
+
+    public static func defaultRuntimePath() -> String {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return appSupport
+            .appendingPathComponent("OpenBot", isDirectory: true)
+            .appendingPathComponent("plugins", isDirectory: true)
+            .appendingPathComponent("social-media", isDirectory: true)
+            .path
+    }
+
+    public func venvDirectory() -> URL {
+        URL(fileURLWithPath: runtimeDirectoryPath, isDirectory: true)
+            .appendingPathComponent(".venv", isDirectory: true)
+    }
+
+    public func venvPythonURL() -> URL {
+        venvDirectory().appendingPathComponent("bin/python3")
+    }
+
+    public func venvYtdlpURL() -> URL {
+        venvDirectory().appendingPathComponent("bin/yt-dlp")
+    }
+
+    // MARK: - Environment Inspection & Runtime Installer
+
+    public func inspectEnvironment() -> SocialMediaEnvironmentStatus {
+        let fm = FileManager.default
+        let venvPy = venvPythonURL()
+        let venvYtdlp = venvYtdlpURL()
+        let venvInstalled = fm.isExecutableFile(atPath: venvPy.path)
+        let venvYtdlpInstalled = fm.isExecutableFile(atPath: venvYtdlp.path)
+
+        let ytdlpPath = venvYtdlpInstalled ? venvYtdlp.path : findExecutable(named: "yt-dlp", extraCandidates: [
+            "/opt/homebrew/bin/yt-dlp",
+            "/usr/local/bin/yt-dlp",
+            fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/yt-dlp").path
+        ])
+        let ffmpegPath = findExecutable(named: "ffmpeg", extraCandidates: [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg"
+        ])
+        let uvPath = findExecutable(named: "uv", extraCandidates: [
+            "/opt/homebrew/bin/uv",
+            "/usr/local/bin/uv",
+            fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/uv").path,
+            fm.homeDirectoryForCurrentUser.appendingPathComponent(".cargo/bin/uv").path
+        ])
+        let pythonPath = findExecutable(named: "python3", extraCandidates: [
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/usr/bin/python3"
+        ])
+
+        return SocialMediaEnvironmentStatus(
+            ytdlpPath: ytdlpPath,
+            ffmpegPath: ffmpegPath,
+            uvPath: uvPath,
+            pythonPath: pythonPath,
+            venvInstalled: venvInstalled,
+            venvYtdlpInstalled: venvYtdlpInstalled
+        )
+    }
+
+    /// Creates an isolated Python environment and installs/upgrades `yt-dlp`.
+    public func installRuntime(
+        onLog: (@Sendable (String) -> Void)? = nil
+    ) async throws -> SocialMediaEnvironmentStatus {
+        let env = inspectEnvironment()
+        guard env.uvPath != nil || env.pythonPath != nil else {
+            throw SocialMediaPluginError.missingPythonOrUV
+        }
+
+        let fm = FileManager.default
+        let runtimeDir = URL(fileURLWithPath: runtimeDirectoryPath, isDirectory: true)
+        try fm.createDirectory(at: runtimeDir, withIntermediateDirectories: true)
+
+        let venvDir = venvDirectory()
+        let venvPy = venvPythonURL()
+
+        if let uv = env.uvPath {
+            if !fm.isExecutableFile(atPath: venvPy.path) {
+                onLog?("Creating isolated yt-dlp environment with uv...")
+                _ = try await runProcess(executable: uv, arguments: ["venv", venvDir.path], onOutput: onLog)
+            }
+            onLog?("Installing/updating yt-dlp...")
+            _ = try await runProcess(
+                executable: uv,
+                arguments: ["pip", "install", "--python", venvPy.path, "-U", "yt-dlp"],
+                onOutput: onLog
+            )
+        } else if let python = env.pythonPath {
+            if !fm.isExecutableFile(atPath: venvPy.path) {
+                onLog?("Creating isolated yt-dlp venv with python3...")
+                _ = try await runProcess(executable: python, arguments: ["-m", "venv", venvDir.path], onOutput: onLog)
+            }
+            onLog?("Installing/updating yt-dlp with pip...")
+            _ = try await runProcess(
+                executable: venvPy.path,
+                arguments: ["-m", "pip", "install", "-U", "yt-dlp"],
+                onOutput: onLog
+            )
+        }
+
+        onLog?("yt-dlp runtime is ready for YouTube and TikTok.")
+        return inspectEnvironment()
+    }
+
+    // MARK: - Core Operations
+
+    /// Full media context pipeline: metadata, description, creator/channel, comments,
+    /// and transcript (subtitles first, with automatic Local STT fallback on exported audio).
+    public func analyzeVideo(
+        url rawURL: String,
+        includeComments: Bool? = nil,
+        maxComments: Int? = nil,
+        transcribe: Bool = true,
+        forceSTT: Bool = false,
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig,
+        sttConfig: LocalVoiceSTTPluginConfig
+    ) async throws -> MediaVideoContext {
+        let normalizedURL = normalizeMediaURL(rawURL)
+        guard let platform = SocialMediaPlatform.detect(from: normalizedURL) else {
+            throw SocialMediaPluginError.unsupportedURL(rawURL)
+        }
+        try ensureEnabled(platform: platform, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig)
+
+        let env = inspectEnvironment()
+        guard let ytdlp = env.activeYtdlpPath else {
+            throw SocialMediaPluginError.missingYtdlp
+        }
+
+        let wantComments: Bool
+        let commentLimit: Int
+        let cookies: BrowserCookiesSource
+        let wantAutoSTT: Bool
+        let subLangs: [String]
+
+        switch platform {
+        case .youtube:
+            wantComments = includeComments ?? youtubeConfig.fetchCommentsByDefault
+            commentLimit = max(1, min(200, maxComments ?? youtubeConfig.maxComments))
+            cookies = youtubeConfig.browserCookiesSource
+            wantAutoSTT = youtubeConfig.autoTranscribeWhenNoSubtitles
+            subLangs = youtubeConfig.preferredSubtitleLanguages
+        case .tiktok:
+            wantComments = includeComments ?? tiktokConfig.fetchCommentsByDefault
+            commentLimit = max(1, min(200, maxComments ?? tiktokConfig.maxComments))
+            cookies = tiktokConfig.browserCookiesSource
+            wantAutoSTT = tiktokConfig.autoTranscribeAudio
+            subLangs = ["en", "ru"]
+        }
+
+        var args: [String] = [
+            "--dump-single-json",
+            "--no-playlist",
+            "--skip-download",
+            "--no-warnings"
+        ]
+        appendCookieArgs(cookies, to: &args)
+        if wantComments {
+            args.append("--write-comments")
+            if platform == .youtube {
+                args.append(contentsOf: ["--extractor-args", "youtube:comment_sort=top;max_comments=\(commentLimit),all,20,5"])
+            }
+        }
+        args.append(normalizedURL)
+
+        let rawJSON = try await runProcess(
+            executable: ytdlp,
+            arguments: args,
+            extraPathDirs: env.ffmpegPath.map { [URL(fileURLWithPath: $0).deletingLastPathComponent().path] } ?? []
+        )
+
+        var context = try Self.parseYtdlpVideoJSON(
+            extractJSONPayload(from: rawJSON),
+            platform: platform,
+            maxComments: commentLimit
+        )
+        var warnings = context.warnings
+
+        // Transcript pipeline: subtitles first (fast & zero-cost), then local STT fallback
+        var transcriptText: String?
+        var transcriptSource: MediaTranscriptSource = .none
+
+        if transcribe {
+            if !forceSTT {
+                if let subResult = try? await extractSubtitles(
+                    url: normalizedURL,
+                    languages: subLangs,
+                    cookies: cookies,
+                    ytdlpPath: ytdlp,
+                    ffmpegPath: env.ffmpegPath
+                ) {
+                    transcriptText = subResult.text
+                    transcriptSource = subResult.isAuto ? .autoSubtitles : .subtitles
+                }
+            }
+
+            if transcriptText == nil && (forceSTT || wantAutoSTT) {
+                if sttConfig.enabled && env.ffmpegPath != nil {
+                    let sttEnv = localSTT.inspectEnvironment(config: sttConfig)
+                    if sttEnv.isReadyToTranscribe {
+                        do {
+                            let tempAudio = try await exportTempAudioForSTT(
+                                url: normalizedURL,
+                                cookies: cookies,
+                                ytdlpPath: ytdlp,
+                                ffmpegPath: env.ffmpegPath!
+                            )
+                            defer {
+                                try? FileManager.default.removeItem(at: tempAudio.deletingLastPathComponent())
+                            }
+                            let sttResult = try await localSTT.transcribeAudio(at: tempAudio, config: sttConfig)
+                            let cleaned = sttResult.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !cleaned.isEmpty {
+                                transcriptText = cleaned
+                                transcriptSource = .localSTT
+                            }
+                        } catch {
+                            warnings.append("Local STT transcription fallback failed: \(error.localizedDescription)")
+                        }
+                    } else {
+                        warnings.append("No captions found; Local Voice STT is not installed yet (install it in Voice (STT) for offline audio transcription).")
+                    }
+                } else if env.ffmpegPath == nil {
+                    warnings.append("No captions found and ffmpeg is missing for audio transcription.")
+                } else {
+                    warnings.append("No captions found and Local Voice STT plugin is disabled.")
+                }
+            }
+        }
+
+        context = MediaVideoContext(
+            id: context.id,
+            platform: context.platform,
+            url: context.url,
+            title: context.title,
+            description: context.description,
+            uploadDate: context.uploadDate,
+            durationSeconds: context.durationSeconds,
+            viewCount: context.viewCount,
+            likeCount: context.likeCount,
+            commentCount: context.commentCount,
+            language: context.language,
+            tags: context.tags,
+            chapters: context.chapters,
+            channel: context.channel,
+            comments: context.comments,
+            transcript: transcriptText,
+            transcriptSource: transcriptSource,
+            savedVideoPath: context.savedVideoPath,
+            exportedAudioPath: context.exportedAudioPath,
+            warnings: warnings,
+            fetchedAt: Date()
+        )
+        return context
+    }
+
+    /// Fetches channel or creator profile metadata along with recent uploads.
+    public func fetchChannel(
+        target rawTarget: String,
+        platformHint: SocialMediaPlatform? = nil,
+        limit: Int = 10,
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig
+    ) async throws -> MediaChannelInfo {
+        let clampedLimit = max(1, min(30, limit))
+        let resolved = try Self.resolveChannelURL(target: rawTarget, platformHint: platformHint)
+        try ensureEnabled(platform: resolved.platform, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig)
+
+        let env = inspectEnvironment()
+        guard let ytdlp = env.activeYtdlpPath else {
+            throw SocialMediaPluginError.missingYtdlp
+        }
+
+        let cookies = resolved.platform == .youtube ? youtubeConfig.browserCookiesSource : tiktokConfig.browserCookiesSource
+        var args: [String] = [
+            "--dump-single-json",
+            "--flat-playlist",
+            "--playlist-end", "\(clampedLimit)",
+            "--no-warnings"
+        ]
+        appendCookieArgs(cookies, to: &args)
+        args.append(resolved.url)
+
+        let rawJSON = try await runProcess(
+            executable: ytdlp,
+            arguments: args,
+            extraPathDirs: env.ffmpegPath.map { [URL(fileURLWithPath: $0).deletingLastPathComponent().path] } ?? []
+        )
+
+        return try Self.parseYtdlpChannelJSON(
+            extractJSONPayload(from: rawJSON),
+            platform: resolved.platform,
+            fallbackURL: resolved.url
+        )
+    }
+
+    /// Exports the audio track of a YouTube or TikTok video to disk.
+    public func exportAudio(
+        url rawURL: String,
+        formatOverride: MediaAudioFormat? = nil,
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig
+    ) async throws -> MediaFileExportResult {
+        let normalizedURL = normalizeMediaURL(rawURL)
+        guard let platform = SocialMediaPlatform.detect(from: normalizedURL) else {
+            throw SocialMediaPluginError.unsupportedURL(rawURL)
+        }
+        try ensureEnabled(platform: platform, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig)
+
+        let allowAudio = platform == .youtube ? youtubeConfig.allowAudioExport : tiktokConfig.allowAudioExport
+        guard allowAudio else {
+            throw SocialMediaPluginError.audioExportDisabled(platform)
+        }
+
+        let env = inspectEnvironment()
+        guard let ytdlp = env.activeYtdlpPath else { throw SocialMediaPluginError.missingYtdlp }
+        guard let ffmpeg = env.ffmpegPath else { throw SocialMediaPluginError.missingFFmpeg }
+
+        let format = formatOverride ?? (platform == .youtube ? youtubeConfig.audioFormat : tiktokConfig.audioFormat)
+        let cookies = platform == .youtube ? youtubeConfig.browserCookiesSource : tiktokConfig.browserCookiesSource
+        let baseDir = platform == .youtube ? youtubeConfig.saveDirectoryPath : tiktokConfig.saveDirectoryPath
+        let outputDir = URL(fileURLWithPath: baseDir, isDirectory: true).appendingPathComponent("Audio", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        let outputTemplate = outputDir.appendingPathComponent("%(title).80B [%(id)s].%(ext)s").path
+        var args: [String] = [
+            "-x",
+            "--audio-format", format.rawValue,
+            "--audio-quality", "0",
+            "--no-playlist",
+            "--no-warnings",
+            "--restrict-filenames",
+            "-o", outputTemplate,
+            "--print", "OPENBOT_TITLE:%(title)s",
+            "--print", "after_move:OPENBOT_FILE:%(filepath)s"
+        ]
+        appendCookieArgs(cookies, to: &args)
+        args.append(normalizedURL)
+
+        let output = try await runProcess(
+            executable: ytdlp,
+            arguments: args,
+            extraPathDirs: [URL(fileURLWithPath: ffmpeg).deletingLastPathComponent().path]
+        )
+
+        let parsed = parsePrintedTitleAndFile(from: output)
+        guard let filePath = parsed.filePath, FileManager.default.fileExists(atPath: filePath) else {
+            throw SocialMediaPluginError.fileNotProduced("audio .\(format.rawValue)")
+        }
+
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: filePath)[.size] as? Int64) ?? 0
+        return MediaFileExportResult(
+            platform: platform,
+            sourceURL: normalizedURL,
+            title: parsed.title ?? URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent,
+            filePath: filePath,
+            fileSizeBytes: fileSize,
+            formatDescription: format.rawValue.uppercased()
+        )
+    }
+
+    /// Saves a YouTube or TikTok video to disk when requested.
+    public func downloadVideo(
+        url rawURL: String,
+        qualityOverride: MediaVideoQuality? = nil,
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig
+    ) async throws -> MediaFileExportResult {
+        let normalizedURL = normalizeMediaURL(rawURL)
+        guard let platform = SocialMediaPlatform.detect(from: normalizedURL) else {
+            throw SocialMediaPluginError.unsupportedURL(rawURL)
+        }
+        try ensureEnabled(platform: platform, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig)
+
+        let allowVideo = platform == .youtube ? youtubeConfig.allowVideoDownloads : tiktokConfig.allowVideoDownloads
+        guard allowVideo else {
+            throw SocialMediaPluginError.downloadsDisabled(platform)
+        }
+
+        let env = inspectEnvironment()
+        guard let ytdlp = env.activeYtdlpPath else { throw SocialMediaPluginError.missingYtdlp }
+
+        let quality = qualityOverride ?? (platform == .youtube ? youtubeConfig.maxVideoQuality : tiktokConfig.maxVideoQuality)
+        let cookies = platform == .youtube ? youtubeConfig.browserCookiesSource : tiktokConfig.browserCookiesSource
+        let baseDir = platform == .youtube ? youtubeConfig.saveDirectoryPath : tiktokConfig.saveDirectoryPath
+        let outputDir = URL(fileURLWithPath: baseDir, isDirectory: true).appendingPathComponent("Videos", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        let outputTemplate = outputDir.appendingPathComponent("%(title).80B [%(id)s].%(ext)s").path
+        var args: [String] = [
+            "-f", quality.ytdlpFormatSelector,
+            "--merge-output-format", "mp4",
+            "--no-playlist",
+            "--no-warnings",
+            "--restrict-filenames",
+            "-o", outputTemplate,
+            "--print", "OPENBOT_TITLE:%(title)s",
+            "--print", "after_move:OPENBOT_FILE:%(filepath)s"
+        ]
+        appendCookieArgs(cookies, to: &args)
+        args.append(normalizedURL)
+
+        let output = try await runProcess(
+            executable: ytdlp,
+            arguments: args,
+            extraPathDirs: env.ffmpegPath.map { [URL(fileURLWithPath: $0).deletingLastPathComponent().path] } ?? []
+        )
+
+        let parsed = parsePrintedTitleAndFile(from: output)
+        guard let filePath = parsed.filePath, FileManager.default.fileExists(atPath: filePath) else {
+            throw SocialMediaPluginError.fileNotProduced("video mp4")
+        }
+
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: filePath)[.size] as? Int64) ?? 0
+        return MediaFileExportResult(
+            platform: platform,
+            sourceURL: normalizedURL,
+            title: parsed.title ?? URL(fileURLWithPath: filePath).deletingPathExtension().lastPathComponent,
+            filePath: filePath,
+            fileSizeBytes: fileSize,
+            formatDescription: "MP4 (\(quality.rawValue))"
+        )
+    }
+
+    // MARK: - Agent [[MEDIA_QUERY]] Parsing & Execution
+
+    public static func parseAgentQuery(_ raw: String) throws -> SocialMediaQueryAction {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SocialMediaPluginError.invalidQuery("Empty media query.")
+        }
+
+        let firstLine = trimmed.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? trimmed
+
+        // Support pipe-delimited form: `action | target [| option]`
+        // as well as whitespace form: `action target [option]`
+        let parts: [String]
+        if firstLine.contains("|") {
+            parts = firstLine
+                .split(separator: "|", omittingEmptySubsequences: false)
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        } else {
+            parts = firstLine
+                .split(maxSplits: 2, omittingEmptySubsequences: true, whereSeparator: { $0.isWhitespace })
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
+
+        guard let rawVerb = parts.first, !rawVerb.isEmpty else {
+            throw SocialMediaPluginError.invalidQuery("Missing media action.")
+        }
+
+        // If the model wrote just a URL directly, default to full `analyze`.
+        if SocialMediaPlatform.detect(from: rawVerb) != nil {
+            return .analyze(url: rawVerb, includeComments: true, maxComments: nil, transcribe: true)
+        }
+
+        let verb = rawVerb.lowercased()
+        let target = parts.count >= 2 ? parts[1] : ""
+        let option = parts.count >= 3 && !parts[2].isEmpty ? parts[2] : nil
+
+        guard !target.isEmpty else {
+            throw SocialMediaPluginError.invalidQuery("Missing URL or channel handle for '\(verb)'.")
+        }
+
+        switch verb {
+        case "analyze", "context", "full":
+            let maxC = option.flatMap { Int($0) }
+            return .analyze(url: target, includeComments: true, maxComments: maxC, transcribe: true)
+
+        case "info", "meta", "metadata":
+            return .info(url: target)
+
+        case "comments", "comment":
+            let limit = option.flatMap { Int($0) }
+            return .comments(url: target, limit: limit)
+
+        case "transcript", "transcribe", "stt", "captions":
+            let forceSTT = option?.lowercased() == "stt" || option?.lowercased() == "force_stt"
+            return .transcript(url: target, forceSTT: forceSTT)
+
+        case "channel", "profile", "creator":
+            var platformHint: SocialMediaPlatform? = SocialMediaPlatform.detect(from: target)
+            var limit = 10
+            if let opt = option {
+                if let n = Int(opt) {
+                    limit = max(1, min(30, n))
+                } else if opt.lowercased() == "youtube" || opt.lowercased() == "yt" {
+                    platformHint = .youtube
+                } else if opt.lowercased() == "tiktok" || opt.lowercased() == "tt" {
+                    platformHint = .tiktok
+                }
+            }
+            return .channel(target: target, platformHint: platformHint, limit: limit)
+
+        case "export_audio", "audio":
+            let fmt = option.flatMap { MediaAudioFormat(rawValue: $0.lowercased()) }
+            return .exportAudio(url: target, format: fmt)
+
+        case "download_video", "download", "save", "save_video":
+            let quality = option.flatMap { MediaVideoQuality(rawValue: $0.lowercased()) }
+            return .downloadVideo(url: target, quality: quality)
+
+        default:
+            throw SocialMediaPluginError.invalidQuery(
+                "Unsupported action '\(verb)'. Use analyze, info, comments, transcript, channel, export_audio, or download_video."
+            )
+        }
+    }
+
+    public func executeAgentQuery(
+        _ rawBlock: String,
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig,
+        sttConfig: LocalVoiceSTTPluginConfig
+    ) async -> String {
+        do {
+            let action = try Self.parseAgentQuery(rawBlock)
+            switch action {
+            case .analyze(let url, let includeComments, let maxComments, let transcribe):
+                let ctx = try await analyzeVideo(
+                    url: url,
+                    includeComments: includeComments,
+                    maxComments: maxComments,
+                    transcribe: transcribe,
+                    youtubeConfig: youtubeConfig,
+                    tiktokConfig: tiktokConfig,
+                    sttConfig: sttConfig
+                )
+                return Self.formatVideoContext(ctx)
+
+            case .info(let url):
+                let ctx = try await analyzeVideo(
+                    url: url,
+                    includeComments: false,
+                    maxComments: nil,
+                    transcribe: false,
+                    youtubeConfig: youtubeConfig,
+                    tiktokConfig: tiktokConfig,
+                    sttConfig: sttConfig
+                )
+                return Self.formatVideoContext(ctx)
+
+            case .comments(let url, let limit):
+                let ctx = try await analyzeVideo(
+                    url: url,
+                    includeComments: true,
+                    maxComments: limit,
+                    transcribe: false,
+                    youtubeConfig: youtubeConfig,
+                    tiktokConfig: tiktokConfig,
+                    sttConfig: sttConfig
+                )
+                return Self.formatCommentsOnly(ctx)
+
+            case .transcript(let url, let forceSTT):
+                let ctx = try await analyzeVideo(
+                    url: url,
+                    includeComments: false,
+                    maxComments: nil,
+                    transcribe: true,
+                    forceSTT: forceSTT,
+                    youtubeConfig: youtubeConfig,
+                    tiktokConfig: tiktokConfig,
+                    sttConfig: sttConfig
+                )
+                return Self.formatTranscriptOnly(ctx)
+
+            case .channel(let target, let platformHint, let limit):
+                let channel = try await fetchChannel(
+                    target: target,
+                    platformHint: platformHint,
+                    limit: limit,
+                    youtubeConfig: youtubeConfig,
+                    tiktokConfig: tiktokConfig
+                )
+                return Self.formatChannelInfo(channel)
+
+            case .exportAudio(let url, let format):
+                let result = try await exportAudio(
+                    url: url,
+                    formatOverride: format,
+                    youtubeConfig: youtubeConfig,
+                    tiktokConfig: tiktokConfig
+                )
+                return Self.formatFileExport(result, kind: "Audio")
+
+            case .downloadVideo(let url, let quality):
+                let result = try await downloadVideo(
+                    url: url,
+                    qualityOverride: quality,
+                    youtubeConfig: youtubeConfig,
+                    tiktokConfig: tiktokConfig
+                )
+                return Self.formatFileExport(result, kind: "Video")
+            }
+        } catch {
+            return "Media plugin error: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - System Prompt Injection
+
+    public static func buildPromptSection(
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig
+    ) -> String {
+        var enabledPlatforms: [String] = []
+        if youtubeConfig.enabled && youtubeConfig.injectContextIntoAgent {
+            enabledPlatforms.append("YouTube")
+        }
+        if tiktokConfig.enabled && tiktokConfig.injectContextIntoAgent {
+            enabledPlatforms.append("TikTok")
+        }
+        guard !enabledPlatforms.isEmpty else { return "" }
+
+        let lines: [String] = [
+            "You HAVE access to the \(enabledPlatforms.joined(separator: " and ")) Media Intelligence plugin(s).",
+            "When the user shares a \(enabledPlatforms.joined(separator: " or ")) link or asks about a video, comments, transcript, creator channel, audio export, or saving a video, output ONLY the block:",
+            "[[MEDIA_QUERY]]",
+            "<action> | <url_or_handle> [| <option>]",
+            "[[/MEDIA_QUERY]]",
+            "Supported actions:",
+            "- `analyze | <url>` — full context: metadata, description, creator/channel info, captions or local STT audio transcript, and top comments.",
+            "- `info | <url>` — fast metadata, description, stats, chapters, and channel info.",
+            "- `comments | <url> [| <limit>]` — extract top comments with authors and like counts.",
+            "- `transcript | <url> [| stt]` — extract captions or force local STT speech-to-text transcription.",
+            "- `channel | <channel_url_or_@handle> [| youtube|tiktok|<limit>]` — inspect a creator's channel/profile and recent videos.",
+            "- `export_audio | <url> [| m4a|mp3|wav]` — export audio track to disk.",
+            "- `download_video | <url> [| 1080p|720p|480p|best]` — save the video file to disk when requested.",
+            "After receiving [MEDIA_RESULT], synthesize a clear, accurate response using the transcript, description, channel context, and comments."
+        ]
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - Channel Resolution & JSON Parsers (Public for Unit Testing)
+
+    public static func resolveChannelURL(
+        target rawTarget: String,
+        platformHint: SocialMediaPlatform?
+    ) throws -> (platform: SocialMediaPlatform, url: String) {
+        let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw SocialMediaPluginError.unsupportedURL(rawTarget)
+        }
+
+        if let detected = SocialMediaPlatform.detect(from: trimmed) {
+            if trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") {
+                return (detected, trimmed)
+            }
+            // Strip explicit prefix like `yt:@mkbhd` or `tt:@creator`
+            let stripped = trimmed
+                .replacingOccurrences(of: #"^(youtube|yt|tiktok|tt):"#, with: "", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let handle = stripped.hasPrefix("@") ? stripped : "@\(stripped)"
+            let url = detected == .youtube
+                ? "https://www.youtube.com/\(handle)/videos"
+                : "https://www.tiktok.com/\(handle)"
+            return (detected, url)
+        }
+
+        guard let hint = platformHint else {
+            throw SocialMediaPluginError.unsupportedURL(rawTarget)
+        }
+        let handle = trimmed.hasPrefix("@") ? trimmed : "@\(trimmed)"
+        let url = hint == .youtube
+            ? "https://www.youtube.com/\(handle)/videos"
+            : "https://www.tiktok.com/\(handle)"
+        return (hint, url)
+    }
+
+    public static func parseYtdlpVideoJSON(
+        _ data: Data,
+        platform: SocialMediaPlatform,
+        maxComments: Int = 30
+    ) throws -> MediaVideoContext {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SocialMediaPluginError.invalidJSONOutput("Root JSON is not an object.")
+        }
+
+        let id = stringValue(root["id"]) ?? UUID().uuidString
+        let url = stringValue(root["webpage_url"]) ?? stringValue(root["original_url"]) ?? ""
+        let title = stringValue(root["title"]) ?? stringValue(root["fulltitle"]) ?? "Untitled \(platform.displayName) Video"
+        let description = stringValue(root["description"]) ?? ""
+        let uploadDate = formatUploadDate(stringValue(root["upload_date"]))
+        let duration = doubleValue(root["duration"])
+        let viewCount = intValue(root["view_count"])
+        let likeCount = intValue(root["like_count"])
+        let commentCount = intValue(root["comment_count"])
+        let language = stringValue(root["language"])
+        let tags = (root["tags"] as? [Any])?.compactMap { stringValue($0) } ?? []
+
+        // Chapters (YouTube)
+        var chapters: [MediaChapter] = []
+        if let rawChapters = root["chapters"] as? [[String: Any]] {
+            for ch in rawChapters {
+                if let chTitle = stringValue(ch["title"]), let start = doubleValue(ch["start_time"]) {
+                    chapters.append(MediaChapter(
+                        title: chTitle,
+                        startSeconds: start,
+                        endSeconds: doubleValue(ch["end_time"])
+                    ))
+                }
+            }
+        }
+
+        // Channel / Creator info
+        let channelName = stringValue(root["channel"]) ?? stringValue(root["uploader"]) ?? stringValue(root["creator"])
+        let channelHandle = stringValue(root["uploader_id"]) ?? stringValue(root["channel_handle"])
+        let channelURL = stringValue(root["channel_url"]) ?? stringValue(root["uploader_url"])
+        let channelID = stringValue(root["channel_id"])
+        let followerCount = intValue(root["channel_follower_count"])
+        let isVerified = root["channel_is_verified"] as? Bool
+
+        let channel: MediaChannelInfo? = channelName.map {
+            MediaChannelInfo(
+                platform: platform,
+                id: channelID,
+                name: $0,
+                handle: channelHandle,
+                url: channelURL,
+                followerCount: followerCount,
+                isVerified: isVerified
+            )
+        }
+
+        // Comments
+        var parsedComments: [MediaComment] = []
+        if let rawComments = root["comments"] as? [[String: Any]] {
+            for item in rawComments {
+                guard let text = stringValue(item["text"]), !text.isEmpty else { continue }
+                let cid = stringValue(item["id"]) ?? UUID().uuidString
+                let author = stringValue(item["author"]) ?? "Anonymous"
+                let authorHandle = stringValue(item["author_id"])
+                let likes = intValue(item["like_count"])
+                let ts = intValue(item["timestamp"])
+                let isPinned = (item["is_pinned"] as? Bool) ?? false
+                let isFavorited = (item["is_favorited"] as? Bool) ?? false
+                let parent = stringValue(item["parent"])
+                parsedComments.append(MediaComment(
+                    id: cid,
+                    author: author,
+                    authorHandle: authorHandle,
+                    text: text,
+                    likeCount: likes,
+                    timestamp: ts,
+                    isPinned: isPinned,
+                    isFavorited: isFavorited,
+                    parentID: (parent == nil || parent == "root") ? nil : parent
+                ))
+            }
+        }
+
+        // Sort pinned first, then by like count descending, and cap to maxComments
+        parsedComments.sort { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            return (lhs.likeCount ?? 0) > (rhs.likeCount ?? 0)
+        }
+        if parsedComments.count > maxComments {
+            parsedComments = Array(parsedComments.prefix(maxComments))
+        }
+
+        return MediaVideoContext(
+            id: id,
+            platform: platform,
+            url: url,
+            title: title,
+            description: description,
+            uploadDate: uploadDate,
+            durationSeconds: duration,
+            viewCount: viewCount,
+            likeCount: likeCount,
+            commentCount: commentCount,
+            language: language,
+            tags: tags,
+            chapters: chapters,
+            channel: channel,
+            comments: parsedComments
+        )
+    }
+
+    public static func parseYtdlpChannelJSON(
+        _ data: Data,
+        platform: SocialMediaPlatform,
+        fallbackURL: String
+    ) throws -> MediaChannelInfo {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw SocialMediaPluginError.invalidJSONOutput("Channel JSON is not an object.")
+        }
+
+        let name = stringValue(root["channel"])
+            ?? stringValue(root["uploader"])
+            ?? stringValue(root["title"])
+            ?? "Unknown \(platform.displayName) Channel"
+        let id = stringValue(root["channel_id"]) ?? stringValue(root["id"])
+        let handle = stringValue(root["uploader_id"]) ?? stringValue(root["channel_handle"])
+        let url = stringValue(root["channel_url"]) ?? stringValue(root["webpage_url"]) ?? fallbackURL
+        let description = stringValue(root["description"])
+        let followers = intValue(root["channel_follower_count"])
+        let verified = root["channel_is_verified"] as? Bool
+
+        var videos: [MediaChannelVideoSummary] = []
+        if let entries = root["entries"] as? [[String: Any]] {
+            for entry in entries {
+                let vid = stringValue(entry["id"]) ?? UUID().uuidString
+                let vTitle = stringValue(entry["title"]) ?? "Untitled"
+                let vURL = stringValue(entry["url"])
+                    ?? stringValue(entry["webpage_url"])
+                    ?? (platform == .youtube ? "https://www.youtube.com/watch?v=\(vid)" : fallbackURL)
+                videos.append(MediaChannelVideoSummary(
+                    id: vid,
+                    title: vTitle,
+                    url: vURL,
+                    durationSeconds: doubleValue(entry["duration"]),
+                    viewCount: intValue(entry["view_count"]),
+                    uploadDate: formatUploadDate(stringValue(entry["upload_date"]))
+                ))
+            }
+        }
+
+        return MediaChannelInfo(
+            platform: platform,
+            id: id,
+            name: name,
+            handle: handle,
+            url: url,
+            description: description,
+            followerCount: followers,
+            isVerified: verified,
+            recentVideos: videos
+        )
+    }
+
+    /// Strips WebVTT / SRT headers, timestamps, cue tags, and consecutive duplicate rolling lines.
+    public static func cleanWebVTT(_ raw: String) -> String {
+        let lines = raw.components(separatedBy: .newlines)
+        var cleaned: [String] = []
+        var lastLine = ""
+
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            if trimmed == "WEBVTT" || trimmed.hasPrefix("Kind:") || trimmed.hasPrefix("Language:") || trimmed.hasPrefix("NOTE") {
+                continue
+            }
+            if trimmed.contains("-->") { continue }
+            if Int(trimmed) != nil { continue }
+
+            // Strip inline HTML/VTT tags like <00:00:01.200><c>word</c>
+            let noTags = trimmed.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+            let decoded = noTags
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&nbsp;", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            guard !decoded.isEmpty else { continue }
+            if decoded == lastLine { continue }
+            cleaned.append(decoded)
+            lastLine = decoded
+        }
+
+        return cleaned.joined(separator: " ")
+    }
+
+    // MARK: - Human & Agent Formatters
+
+    public static func formatVideoContext(_ ctx: MediaVideoContext) -> String {
+        var lines: [String] = [
+            "[\(ctx.platform.displayName)] \(ctx.title)",
+            "URL: \(ctx.url)"
+        ]
+
+        if let ch = ctx.channel {
+            var chParts: [String] = [ch.name]
+            if let handle = ch.handle, !handle.isEmpty { chParts.append("(\(handle))") }
+            if let followers = ch.followerCount { chParts.append("· \(formatCount(followers)) followers") }
+            lines.append("Channel: \(chParts.joined(separator: " "))")
+            if let chURL = ch.url, !chURL.isEmpty {
+                lines.append("Channel URL: \(chURL)")
+            }
+        }
+
+        var metaParts: [String] = []
+        if let date = ctx.uploadDate { metaParts.append("Uploaded: \(date)") }
+        if let dur = ctx.durationSeconds { metaParts.append("Duration: \(formatDuration(dur))") }
+        if let views = ctx.viewCount { metaParts.append("Views: \(formatCount(views))") }
+        if let likes = ctx.likeCount { metaParts.append("Likes: \(formatCount(likes))") }
+        if let cc = ctx.commentCount { metaParts.append("Comments: \(formatCount(cc))") }
+        if !metaParts.isEmpty {
+            lines.append(metaParts.joined(separator: " · "))
+        }
+
+        if !ctx.tags.isEmpty {
+            lines.append("Tags: \(ctx.tags.prefix(12).joined(separator: ", "))")
+        }
+
+        if !ctx.description.isEmpty {
+            lines.append("")
+            lines.append("Description:")
+            lines.append(String(ctx.description.prefix(1400)))
+        }
+
+        if !ctx.chapters.isEmpty {
+            lines.append("")
+            lines.append("Chapters (\(ctx.chapters.count)):")
+            for ch in ctx.chapters.prefix(15) {
+                lines.append("- \(formatDuration(ch.startSeconds)) \(ch.title)")
+            }
+        }
+
+        if let transcript = ctx.transcript, !transcript.isEmpty {
+            lines.append("")
+            lines.append("Transcript (\(ctx.transcriptSource.displayName)):")
+            lines.append(String(transcript.prefix(4500)))
+        }
+
+        if !ctx.comments.isEmpty {
+            lines.append("")
+            lines.append("Top Comments (\(ctx.comments.count)):")
+            for comment in ctx.comments.prefix(20) {
+                let likes = comment.likeCount.map { " [♥ \($0)]" } ?? ""
+                let pinned = comment.isPinned ? " [PINNED]" : ""
+                let body = comment.text.replacingOccurrences(of: "\n", with: " ")
+                lines.append("- \(comment.author)\(pinned)\(likes): \(body.prefix(240))")
+            }
+        }
+
+        if !ctx.warnings.isEmpty {
+            lines.append("")
+            lines.append("Notes:")
+            for w in ctx.warnings {
+                lines.append("- \(w)")
+            }
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    public static func formatCommentsOnly(_ ctx: MediaVideoContext) -> String {
+        var lines: [String] = [
+            "[\(ctx.platform.displayName) Comments] \(ctx.title)",
+            "Fetched \(ctx.comments.count) top comments:"
+        ]
+        if ctx.comments.isEmpty {
+            lines.append("No comments were returned (comments may be disabled or require browser cookies).")
+        } else {
+            for comment in ctx.comments {
+                let likes = comment.likeCount.map { " [♥ \($0)]" } ?? ""
+                let pinned = comment.isPinned ? " [PINNED]" : ""
+                let body = comment.text.replacingOccurrences(of: "\n", with: " ")
+                lines.append("• \(comment.author)\(pinned)\(likes): \(body.prefix(300))")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public static func formatTranscriptOnly(_ ctx: MediaVideoContext) -> String {
+        var lines: [String] = [
+            "[\(ctx.platform.displayName) Transcript] \(ctx.title)",
+            "Source: \(ctx.transcriptSource.displayName)"
+        ]
+        if let transcript = ctx.transcript, !transcript.isEmpty {
+            lines.append("")
+            lines.append(transcript)
+        } else {
+            lines.append("No transcript available.")
+            for w in ctx.warnings {
+                lines.append("- \(w)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public static func formatChannelInfo(_ ch: MediaChannelInfo) -> String {
+        var lines: [String] = [
+            "[\(ch.platform.displayName) Channel] \(ch.name)"
+        ]
+        if let handle = ch.handle, !handle.isEmpty { lines.append("Handle: \(handle)") }
+        if let url = ch.url, !url.isEmpty { lines.append("URL: \(url)") }
+        if let followers = ch.followerCount { lines.append("Followers / Subscribers: \(formatCount(followers))") }
+        if let desc = ch.description, !desc.isEmpty {
+            lines.append("")
+            lines.append("Bio / Description:")
+            lines.append(String(desc.prefix(800)))
+        }
+        if !ch.recentVideos.isEmpty {
+            lines.append("")
+            lines.append("Recent Videos (\(ch.recentVideos.count)):")
+            for v in ch.recentVideos {
+                var meta: [String] = []
+                if let dur = v.durationSeconds { meta.append(formatDuration(dur)) }
+                if let views = v.viewCount { meta.append("\(formatCount(views)) views") }
+                let metaStr = meta.isEmpty ? "" : " (\(meta.joined(separator: " · ")))"
+                lines.append("• \(v.title)\(metaStr) — \(v.url)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public static func formatFileExport(_ result: MediaFileExportResult, kind: String) -> String {
+        let sizeMB = Double(result.fileSizeBytes) / (1024 * 1024)
+        return """
+        [\(result.platform.displayName) \(kind) Saved]
+        Title: \(result.title)
+        Format: \(result.formatDescription)
+        Size: \(String(format: "%.2f MB", sizeMB))
+        Path: \(result.filePath)
+        """
+    }
+
+    /// Formats a media analysis as a structured Markdown note for the Obsidian Vault.
+    public static func formatMarkdownForVault(_ ctx: MediaVideoContext) -> String {
+        var lines: [String] = [
+            "Source: \(ctx.url)",
+            "Platform: \(ctx.platform.displayName)"
+        ]
+        if let ch = ctx.channel {
+            lines.append("Creator: [[\(ch.name)]]\(ch.url.map { " (\($0))" } ?? "")")
+        }
+        if let dur = ctx.durationSeconds {
+            lines.append("Duration: \(formatDuration(dur))")
+        }
+        lines.append("")
+        if !ctx.description.isEmpty {
+            lines.append("## Description")
+            lines.append(ctx.description)
+            lines.append("")
+        }
+        if let transcript = ctx.transcript, !transcript.isEmpty {
+            lines.append("## Transcript (\(ctx.transcriptSource.displayName))")
+            lines.append(transcript)
+            lines.append("")
+        }
+        if !ctx.comments.isEmpty {
+            lines.append("## Top Comments")
+            for comment in ctx.comments.prefix(15) {
+                let likes = comment.likeCount.map { " (\($0) likes)" } ?? ""
+                lines.append("- **\(comment.author)**\(likes): \(comment.text.replacingOccurrences(of: "\n", with: " "))")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: - Private Helpers
+
+    private func ensureEnabled(
+        platform: SocialMediaPlatform,
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig
+    ) throws {
+        switch platform {
+        case .youtube:
+            guard youtubeConfig.enabled else { throw SocialMediaPluginError.pluginDisabled(.youtube) }
+        case .tiktok:
+            guard tiktokConfig.enabled else { throw SocialMediaPluginError.pluginDisabled(.tiktok) }
+        }
+    }
+
+    private func normalizeMediaURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") {
+            return trimmed
+        }
+        if trimmed.contains("youtube.com") || trimmed.contains("youtu.be") || trimmed.contains("tiktok.com") {
+            return "https://\(trimmed)"
+        }
+        return trimmed
+    }
+
+    private func appendCookieArgs(_ source: BrowserCookiesSource, to args: inout [String]) {
+        guard source != .none else { return }
+        args.append(contentsOf: ["--cookies-from-browser", source.rawValue])
+    }
+
+    private func extractSubtitles(
+        url: String,
+        languages: [String],
+        cookies: BrowserCookiesSource,
+        ytdlpPath: String,
+        ffmpegPath: String?
+    ) async throws -> (text: String, isAuto: Bool)? {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("openbot-subs-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let langList = languages.isEmpty ? "en,ru" : languages.joined(separator: ",")
+        let outTemplate = tempDir.appendingPathComponent("sub.%(ext)s").path
+
+        // First try manual subtitles, then auto subtitles
+        for (isAuto, flag) in [(false, "--write-subs"), (true, "--write-auto-subs")] {
+            var args: [String] = [
+                "--skip-download",
+                "--no-playlist",
+                "--no-warnings",
+                flag,
+                "--sub-langs", langList,
+                "--sub-format", "vtt/srt/best",
+                "-o", outTemplate
+            ]
+            appendCookieArgs(cookies, to: &args)
+            args.append(url)
+
+            _ = try? await runProcess(
+                executable: ytdlpPath,
+                arguments: args,
+                extraPathDirs: ffmpegPath.map { [URL(fileURLWithPath: $0).deletingLastPathComponent().path] } ?? []
+            )
+
+            let files = (try? fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)) ?? []
+            if let subFile = files.first(where: { $0.pathExtension.lowercased() == "vtt" || $0.pathExtension.lowercased() == "srt" }),
+               let raw = try? String(contentsOf: subFile, encoding: .utf8) {
+                let cleaned = Self.cleanWebVTT(raw)
+                if !cleaned.isEmpty {
+                    return (cleaned, isAuto)
+                }
+            }
+        }
+        return nil
+    }
+
+    private func exportTempAudioForSTT(
+        url: String,
+        cookies: BrowserCookiesSource,
+        ytdlpPath: String,
+        ffmpegPath: String
+    ) async throws -> URL {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("openbot-stt-audio-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let outTemplate = tempDir.appendingPathComponent("audio.%(ext)s").path
+        var args: [String] = [
+            "-x",
+            "--audio-format", "m4a",
+            "--audio-quality", "5",
+            "--no-playlist",
+            "--no-warnings",
+            "-o", outTemplate,
+            "--print", "after_move:OPENBOT_FILE:%(filepath)s"
+        ]
+        appendCookieArgs(cookies, to: &args)
+        args.append(url)
+
+        let output = try await runProcess(
+            executable: ytdlpPath,
+            arguments: args,
+            extraPathDirs: [URL(fileURLWithPath: ffmpegPath).deletingLastPathComponent().path]
+        )
+
+        if let filePath = parsePrintedTitleAndFile(from: output).filePath,
+           fm.fileExists(atPath: filePath) {
+            return URL(fileURLWithPath: filePath)
+        }
+
+        let files = (try? fm.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)) ?? []
+        if let first = files.first {
+            return first
+        }
+        throw SocialMediaPluginError.fileNotProduced("temporary audio for STT")
+    }
+
+    private func extractJSONPayload(from rawOutput: String) throws -> Data {
+        if let start = rawOutput.firstIndex(of: "{"),
+           let end = rawOutput.lastIndex(of: "}"),
+           start <= end {
+            let slice = String(rawOutput[start...end])
+            if let data = slice.data(using: .utf8) {
+                return data
+            }
+        }
+        throw SocialMediaPluginError.invalidJSONOutput(rawOutput)
+    }
+
+    private func parsePrintedTitleAndFile(from output: String) -> (title: String?, filePath: String?) {
+        var title: String?
+        var filePath: String?
+        for line in output.components(separatedBy: .newlines) {
+            if line.hasPrefix("OPENBOT_TITLE:") {
+                title = String(line.dropFirst("OPENBOT_TITLE:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if line.hasPrefix("OPENBOT_FILE:") {
+                filePath = String(line.dropFirst("OPENBOT_FILE:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return (title, filePath)
+    }
+
+    private static func stringValue(_ value: Any?) -> String? {
+        if let s = value as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return nil
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let i = value as? Int { return i }
+        if let d = value as? Double { return Int(d) }
+        if let n = value as? NSNumber { return n.intValue }
+        return nil
+    }
+
+    private static func doubleValue(_ value: Any?) -> Double? {
+        if let d = value as? Double { return d }
+        if let i = value as? Int { return Double(i) }
+        if let n = value as? NSNumber { return n.doubleValue }
+        return nil
+    }
+
+    private static func formatUploadDate(_ yyyymmdd: String?) -> String? {
+        guard let raw = yyyymmdd, raw.count == 8 else { return yyyymmdd }
+        let y = raw.prefix(4)
+        let m = raw.dropFirst(4).prefix(2)
+        let d = raw.suffix(2)
+        return "\(y)-\(m)-\(d)"
+    }
+
+    private static func formatDuration(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%d:%02d", m, s)
+    }
+
+    private static func formatCount(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.1fM", Double(count) / 1_000_000.0)
+        }
+        if count >= 1_000 {
+            return String(format: "%.1fK", Double(count) / 1_000.0)
+        }
+        return "\(count)"
+    }
+
+    // MARK: - Process Runner
+
+    private func findExecutable(named name: String, extraCandidates: [String]) -> String? {
+        let fm = FileManager.default
+        for path in extraCandidates where fm.isExecutableFile(atPath: path) {
+            return path
+        }
+        if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+            for dir in envPath.split(separator: ":") {
+                let full = String(dir) + "/" + name
+                if fm.isExecutableFile(atPath: full) {
+                    return full
+                }
+            }
+        }
+        return nil
+    }
+
+    private func runProcess(
+        executable: String,
+        arguments: [String],
+        extraPathDirs: [String] = [],
+        onOutput: (@Sendable (String) -> Void)? = nil
+    ) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = arguments
+
+                var env = ProcessInfo.processInfo.environment
+                let basePath = env["PATH"] ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+                env["PATH"] = (extraPathDirs + ["/opt/homebrew/bin", "/usr/local/bin", basePath]).joined(separator: ":")
+                env["PYTHONUNBUFFERED"] = "1"
+                process.environment = env
+
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = pipe
+
+                final class LockedBuffer: @unchecked Sendable {
+                    private let lock = NSLock()
+                    private var value = ""
+                    func append(_ chunk: String) {
+                        lock.lock()
+                        value += chunk
+                        lock.unlock()
+                    }
+                    func snapshot() -> String {
+                        lock.lock()
+                        defer { lock.unlock() }
+                        return value
+                    }
+                }
+
+                let buffer = LockedBuffer()
+                pipe.fileHandleForReading.readabilityHandler = { handle in
+                    let data = handle.availableData
+                    guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+                    buffer.append(chunk)
+                    onOutput?(chunk)
+                }
+
+                do {
+                    try process.run()
+                    process.waitUntilExit()
+                    pipe.fileHandleForReading.readabilityHandler = nil
+                    let tail = pipe.fileHandleForReading.readDataToEndOfFile()
+                    if let tailStr = String(data: tail, encoding: .utf8), !tailStr.isEmpty {
+                        buffer.append(tailStr)
+                        onOutput?(tailStr)
+                    }
+                    let finalOutput = buffer.snapshot()
+                    if process.terminationStatus == 0 {
+                        continuation.resume(returning: finalOutput)
+                    } else {
+                        continuation.resume(throwing: SocialMediaPluginError.processFailed(
+                            exitCode: process.terminationStatus,
+                            output: finalOutput
+                        ))
+                    }
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+}
