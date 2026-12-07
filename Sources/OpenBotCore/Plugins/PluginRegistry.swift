@@ -98,6 +98,24 @@ public enum PluginRegistry {
                 serverMirror: .partial
             ),
             OpenBotPluginDescriptor(
+                id: "plugin.media.youtube",
+                name: "YouTube Media Intelligence",
+                summary: "Inspect YouTube videos, descriptions, chapters, comments, and channels; extract captions or transcribe exported audio via Local STT; save videos and audio on demand.",
+                iconName: "play.rectangle.fill",
+                isCoreNonRemovable: false,
+                status: config.youtubePlugin.enabled ? .active : .disabled,
+                serverMirror: .full
+            ),
+            OpenBotPluginDescriptor(
+                id: "plugin.media.tiktok",
+                name: "TikTok Media Intelligence",
+                summary: "Analyze TikTok videos, creator profiles, captions, and comments; export audio for local STT speech-to-text context; save videos when needed.",
+                iconName: "music.note.tv",
+                isCoreNonRemovable: false,
+                status: config.tiktokPlugin.enabled ? .active : .disabled,
+                serverMirror: .full
+            ),
+            OpenBotPluginDescriptor(
                 id: "plugin.server.companion",
                 name: "24/7 Server Companion",
                 summary: "Optional memory sync and handoff to a server-side agent while your Mac is powered off.",
