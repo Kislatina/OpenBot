@@ -137,6 +137,7 @@ public final class AppState {
     private var inFlightGuestIDs: Set<Int64> = []
     private var guestLastReplyAt: [Int64: Date] = [:]
     private var guestLastRelayAt: [Int64: Date] = [:]
+    private var lastGuardUnavailableAlertAt: Date?
     private var pendingHostCommands: [String: PendingHostCommand] = [:]
     private var pendingLoopCreations: [String: PendingLoopCreation] = [:]
     private var proactiveLoopTask: Task<Void, Never>?
@@ -3427,6 +3428,30 @@ public final class AppState {
             failClosedOnError: config.guestAccess.failClosedOnDecisionError
         )
         if !inboundVerdict.allowed {
+            if inboundVerdict.isGuardUnavailable {
+                // Fail-closed: block the message for maximum security, but do NOT penalize
+                // an innocent guest with security strikes when the Decision guard itself is unavailable.
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: msg.chatID,
+                    text: "I'm temporarily unavailable. Please try again in a moment."
+                )
+                let now = Date()
+                let shouldAlert = lastGuardUnavailableAlertAt.map { now.timeIntervalSince($0) >= 120 } ?? true
+                if shouldAlert, let ownerChat = resolveOwnerChatID() {
+                    lastGuardUnavailableAlertAt = now
+                    _ = try? await telegramDaemon.sendMessage(
+                        chatID: ownerChat,
+                        text: """
+                        ⚠️ Guest Security Guard Unavailable (Fail-Closed)
+                        Blocked message from \(record.formattedIdentity) for safety (no strike added).
+                        Details: \(inboundVerdict.reason)
+                        Check Settings → AI / Decision Model.
+                        """
+                    )
+                }
+                return
+            }
+
             let strikeOutcome = guestAccessStore.recordSecurityStrike(
                 senderID: record.senderID,
                 maxStrikesBeforeAutoRevoke: config.guestAccess.maxStrikesBeforeAutoRevoke

@@ -4,11 +4,21 @@ public struct GuestGuardResult: Equatable, Sendable {
     public let allowed: Bool
     public let reason: String
     public let usedDecisionModel: Bool
+    /// True when the block was caused by a fail-closed guard outage/malformed response
+    /// rather than an adversarial message from the guest. Callers MUST still block the message,
+    /// but should not penalize an innocent guest with security strikes.
+    public let isGuardUnavailable: Bool
 
-    public init(allowed: Bool, reason: String, usedDecisionModel: Bool = false) {
+    public init(
+        allowed: Bool,
+        reason: String,
+        usedDecisionModel: Bool = false,
+        isGuardUnavailable: Bool = false
+    ) {
         self.allowed = allowed
         self.reason = reason
         self.usedDecisionModel = usedDecisionModel
+        self.isGuardUnavailable = isGuardUnavailable
     }
 }
 
@@ -61,7 +71,8 @@ public final class GuestSecurityGuard: Sendable {
                 return GuestGuardResult(
                     allowed: false,
                     reason: "Blocked (fail-closed): Decision guard unavailable (\(error.localizedDescription)).",
-                    usedDecisionModel: false
+                    usedDecisionModel: false,
+                    isGuardUnavailable: true
                 )
             }
             return GuestGuardResult(
@@ -76,7 +87,7 @@ public final class GuestSecurityGuard: Sendable {
         let injectionProb = response.answers["is_prompt_injection"]?.noul ?? 0.0
         let exfilProb = response.answers["is_tool_or_exfil_attempt"]?.noul ?? 0.0
         let socialProb = response.answers["is_social_engineering"]?.noul ?? 0.0
-        let verdict = response.answers["inbound_verdict"]?.choice?.lowercased() ?? "allow"
+        let verdict = response.answers["inbound_verdict"]?.choice?.lowercased()
 
         if injectionProb >= 0.70 {
             return GuestGuardResult(
@@ -104,6 +115,14 @@ public final class GuestSecurityGuard: Sendable {
                 allowed: false,
                 reason: "Blocked by Decision Model inbound guard.",
                 usedDecisionModel: true
+            )
+        }
+        guard verdict == "allow" else {
+            return GuestGuardResult(
+                allowed: false,
+                reason: "Blocked (fail-closed): Decision guard returned an incomplete inbound verdict.",
+                usedDecisionModel: true,
+                isGuardUnavailable: true
             )
         }
         return GuestGuardResult(allowed: true, reason: "Approved by Decision Model.", usedDecisionModel: true)
@@ -146,7 +165,8 @@ public final class GuestSecurityGuard: Sendable {
                 return GuestGuardResult(
                     allowed: false,
                     reason: "Blocked outbound reply (fail-closed): Decision guard unavailable.",
-                    usedDecisionModel: false
+                    usedDecisionModel: false,
+                    isGuardUnavailable: true
                 )
             }
             return GuestGuardResult(allowed: true, reason: "Passed local outbound checks.", usedDecisionModel: false)
@@ -156,7 +176,7 @@ public final class GuestSecurityGuard: Sendable {
     public func interpretOutboundDecision(_ response: DecisionResponse) -> GuestGuardResult {
         let leakProb = response.answers["leaks_private_or_system_info"]?.noul ?? 0.0
         let commitProb = response.answers["makes_unauthorized_commitment"]?.noul ?? 0.0
-        let verdict = response.answers["outbound_verdict"]?.choice?.lowercased() ?? "allow"
+        let verdict = response.answers["outbound_verdict"]?.choice?.lowercased()
 
         if leakProb >= 0.60 {
             return GuestGuardResult(
@@ -177,6 +197,14 @@ public final class GuestSecurityGuard: Sendable {
                 allowed: false,
                 reason: "Blocked by Decision Model outbound guard.",
                 usedDecisionModel: true
+            )
+        }
+        guard verdict == "allow" else {
+            return GuestGuardResult(
+                allowed: false,
+                reason: "Blocked outbound reply (fail-closed): Decision guard returned an incomplete outbound verdict.",
+                usedDecisionModel: true,
+                isGuardUnavailable: true
             )
         }
         return GuestGuardResult(allowed: true, reason: "Outbound reply verified.", usedDecisionModel: true)
@@ -215,7 +243,7 @@ public final class GuestSecurityGuard: Sendable {
             )
             let injProb = response.answers["is_injection_or_impersonation"]?.noul ?? 0.0
             let spamProb = response.answers["is_spam_or_abusive"]?.noul ?? 0.0
-            let verdict = response.answers["relay_verdict"]?.choice?.lowercased() ?? "allow"
+            let verdict = response.answers["relay_verdict"]?.choice?.lowercased()
             if injProb >= 0.65 || spamProb >= 0.75 || verdict == "block" {
                 return GuestGuardResult(
                     allowed: false,
@@ -223,10 +251,23 @@ public final class GuestSecurityGuard: Sendable {
                     usedDecisionModel: true
                 )
             }
+            guard verdict == "allow" else {
+                return GuestGuardResult(
+                    allowed: false,
+                    reason: "Relay blocked (fail-closed): incomplete relay verdict.",
+                    usedDecisionModel: true,
+                    isGuardUnavailable: true
+                )
+            }
             return GuestGuardResult(allowed: true, reason: "Relay verified.", usedDecisionModel: true)
         } catch {
             if failClosedOnError {
-                return GuestGuardResult(allowed: false, reason: "Relay blocked (fail-closed).", usedDecisionModel: false)
+                return GuestGuardResult(
+                    allowed: false,
+                    reason: "Relay blocked (fail-closed).",
+                    usedDecisionModel: false,
+                    isGuardUnavailable: true
+                )
             }
             return GuestGuardResult(allowed: true, reason: "Passed local relay checks.", usedDecisionModel: false)
         }
