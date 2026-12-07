@@ -19,11 +19,15 @@ public enum ProactiveLoopSchedulerError: Error, LocalizedError, Sendable {
 public final class ProactiveLoopScheduler: @unchecked Sendable {
     public static let minIntervalSeconds = 60
     public static let maxActiveLoops = 25
+    public static let maxDailyRuns = 50
+    public static let maxConcurrentRuns = 2
 
     public let storageURL: URL
     private let lock = NSLock()
     private var loops: [ProactiveLoop] = []
     private var inFlightIDs: Set<String> = []
+    private var dailyRunDayKey: String = GuestDailyUsage.currentUTCDayKey()
+    private var dailyRunCount: Int = 0
 
     public init(storageURL: URL? = nil) {
         if let storageURL {
@@ -148,17 +152,44 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         return removed
     }
 
+    /// Emergency kill switch: immediately pauses ALL active proactive loops.
+    @discardableResult
+    public func pauseAllLoops() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        var paused = 0
+        for idx in loops.indices where loops[idx].enabled {
+            loops[idx].enabled = false
+            loops[idx].lastStatus = "Paused by kill switch"
+            paused += 1
+        }
+        if paused > 0 {
+            persistLocked()
+        }
+        return paused
+    }
+
     // MARK: - Due Evaluation & Execution Tracking
 
     /// Returns loops that are currently due to fire, atomically marking them in-flight to prevent overlap.
-    /// Respects quiet hours by deferring `.oneShot`/`.daily` or advancing `.interval` loops.
+    /// Enforces:
+    /// 1) Numeric owner ID match (`verifiedOwnerID`) on `loop.ownerChatID` before firing.
+    /// 2) Global concurrency cap (`maxConcurrentRuns`) and global daily run cap (`maxDailyRuns`).
+    /// 3) Quiet hours deferral.
     public func claimDueLoops(
         now: Date = Date(),
         quietHours: QuietHoursConfig = QuietHoursConfig(),
+        verifiedOwnerID: Int64? = nil,
         calendar: Calendar = .current
     ) -> [ProactiveLoop] {
         lock.lock()
         defer { lock.unlock() }
+
+        let today = GuestDailyUsage.currentUTCDayKey(for: now)
+        if dailyRunDayKey != today {
+            dailyRunDayKey = today
+            dailyRunCount = 0
+        }
 
         let currentHour = calendar.component(.hour, from: now)
         let isQuietNow = quietHours.isQuiet(atHour: currentHour)
@@ -166,8 +197,19 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         var mutated = false
 
         for idx in loops.indices {
+            guard inFlightIDs.count < Self.maxConcurrentRuns else { break }
+            guard (dailyRunCount + inFlightIDs.count) < Self.maxDailyRuns else { break }
             guard loops[idx].enabled else { continue }
             guard !inFlightIDs.contains(loops[idx].id) else { continue }
+
+            // Re-verify loop target belongs strictly to the numeric owner ID
+            if let verifiedOwnerID, loops[idx].ownerChatID != String(verifiedOwnerID) {
+                loops[idx].enabled = false
+                loops[idx].lastStatus = "Disabled (ownerChatID mismatch)"
+                mutated = true
+                continue
+            }
+
             guard let nextRun = loops[idx].nextRunAt else {
                 loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
                 mutated = true
@@ -226,6 +268,12 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         defer { lock.unlock() }
 
         inFlightIDs.remove(id)
+        let today = GuestDailyUsage.currentUTCDayKey(for: finishedAt)
+        if dailyRunDayKey != today {
+            dailyRunDayKey = today
+            dailyRunCount = 0
+        }
+        dailyRunCount += 1
         guard let idx = loops.firstIndex(where: { $0.id == id }) else { return }
 
         loops[idx].runCount += 1
@@ -301,11 +349,17 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         do {
             let dir = storageURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: storageURL.path),
+               (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+                return
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
             let data = try encoder.encode(loops)
             try data.write(to: storageURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
         } catch {
             // Non-fatal persistence error; keep in-memory state intact
         }

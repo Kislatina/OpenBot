@@ -286,12 +286,20 @@ public struct GuestAccessConfig: Codable, Equatable, Sendable {
     public var pendingAutoReplyText: String
     /// Optional cheaper model for guest chats; empty falls back to `config.ai.backgroundModel`.
     public var guestModelOverride: String
-    /// If true, block guest messages when Decision API fails; if false, fall back to local heuristics.
+    /// Fail-closed by default: block guest messages when Decision API fails rather than falling back to heuristics.
     public var failClosedOnDecisionError: Bool
     /// Automatically revoke an approved guest after N blocked security strikes.
     public var maxStrikesBeforeAutoRevoke: Int
     /// Minimum seconds between owner notifications for the same pending external sender.
     public var pendingNotificationCooldownSeconds: Int
+    /// Global minimum seconds between pending-user notifications across ALL unknown senders (anti-flood).
+    public var globalPendingNotificationCooldownSeconds: Int
+    /// Global daily USD cap across ALL external users combined.
+    public var globalDailyBudgetUSD: Double
+    /// Global daily message cap across ALL external users combined.
+    public var globalDailyMaxMessages: Int
+    /// Maximum concurrent guest LLM requests across all external users.
+    public var maxConcurrentGuestTurns: Int
     public var defaultBasicLimits: GuestLimits
     public var defaultTrustedLimits: GuestLimits
 
@@ -301,9 +309,13 @@ public struct GuestAccessConfig: Codable, Equatable, Sendable {
         sendPendingAutoReply: Bool = false,
         pendingAutoReplyText: String = "Hi! I've let the owner know you messaged. Please wait for approval.",
         guestModelOverride: String = "",
-        failClosedOnDecisionError: Bool = false,
+        failClosedOnDecisionError: Bool = true,
         maxStrikesBeforeAutoRevoke: Int = 5,
         pendingNotificationCooldownSeconds: Int = 600,
+        globalPendingNotificationCooldownSeconds: Int = 30,
+        globalDailyBudgetUSD: Double = 2.00,
+        globalDailyMaxMessages: Int = 200,
+        maxConcurrentGuestTurns: Int = 3,
         defaultBasicLimits: GuestLimits = .basicDefault,
         defaultTrustedLimits: GuestLimits = .trustedDefault
     ) {
@@ -315,6 +327,10 @@ public struct GuestAccessConfig: Codable, Equatable, Sendable {
         self.failClosedOnDecisionError = failClosedOnDecisionError
         self.maxStrikesBeforeAutoRevoke = maxStrikesBeforeAutoRevoke
         self.pendingNotificationCooldownSeconds = pendingNotificationCooldownSeconds
+        self.globalPendingNotificationCooldownSeconds = globalPendingNotificationCooldownSeconds
+        self.globalDailyBudgetUSD = globalDailyBudgetUSD
+        self.globalDailyMaxMessages = globalDailyMaxMessages
+        self.maxConcurrentGuestTurns = maxConcurrentGuestTurns
         self.defaultBasicLimits = defaultBasicLimits
         self.defaultTrustedLimits = defaultTrustedLimits
     }
@@ -327,9 +343,13 @@ public struct GuestAccessConfig: Codable, Equatable, Sendable {
         self.pendingAutoReplyText = try c.decodeIfPresent(String.self, forKey: .pendingAutoReplyText)
             ?? "Hi! I've let the owner know you messaged. Please wait for approval."
         self.guestModelOverride = try c.decodeIfPresent(String.self, forKey: .guestModelOverride) ?? ""
-        self.failClosedOnDecisionError = try c.decodeIfPresent(Bool.self, forKey: .failClosedOnDecisionError) ?? false
+        self.failClosedOnDecisionError = try c.decodeIfPresent(Bool.self, forKey: .failClosedOnDecisionError) ?? true
         self.maxStrikesBeforeAutoRevoke = try c.decodeIfPresent(Int.self, forKey: .maxStrikesBeforeAutoRevoke) ?? 5
         self.pendingNotificationCooldownSeconds = try c.decodeIfPresent(Int.self, forKey: .pendingNotificationCooldownSeconds) ?? 600
+        self.globalPendingNotificationCooldownSeconds = try c.decodeIfPresent(Int.self, forKey: .globalPendingNotificationCooldownSeconds) ?? 30
+        self.globalDailyBudgetUSD = try c.decodeIfPresent(Double.self, forKey: .globalDailyBudgetUSD) ?? 2.00
+        self.globalDailyMaxMessages = try c.decodeIfPresent(Int.self, forKey: .globalDailyMaxMessages) ?? 200
+        self.maxConcurrentGuestTurns = try c.decodeIfPresent(Int.self, forKey: .maxConcurrentGuestTurns) ?? 3
         self.defaultBasicLimits = try c.decodeIfPresent(GuestLimits.self, forKey: .defaultBasicLimits) ?? .basicDefault
         self.defaultTrustedLimits = try c.decodeIfPresent(GuestLimits.self, forKey: .defaultTrustedLimits) ?? .trustedDefault
     }

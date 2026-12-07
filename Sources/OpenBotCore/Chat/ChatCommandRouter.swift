@@ -57,6 +57,7 @@ public enum UsersSubcommand: Equatable, Sendable {
     case mode(identifier: String, replyMode: GuestReplyMode)
     case limit(identifier: String, dailyBudgetUSD: Double, dailyMaxMessages: Int?)
     case note(identifier: String, note: String)
+    case send(identifier: String, text: String)
     case reset(identifier: String)
 }
 
@@ -66,6 +67,7 @@ public enum LoopsSubcommand: Equatable, Sendable {
     case resume(id: String)
     case delete(id: String)
     case run(id: String)
+    case pauseAll
     case clear
 }
 
@@ -424,6 +426,8 @@ public enum ChatCommandRouter {
             return .limit(identifier: target, dailyBudgetUSD: max(0.0, usd), dailyMaxMessages: msgs)
         case "note", "persona":
             return target.isEmpty ? .list : .note(identifier: target, note: afterTarget)
+        case "send", "msg", "message":
+            return (target.isEmpty || afterTarget.isEmpty) ? .list : .send(identifier: target, text: afterTarget)
         case "reset":
             return target.isEmpty ? .list : .reset(identifier: target)
         default:
@@ -446,6 +450,8 @@ public enum ChatCommandRouter {
             return rest.isEmpty ? .list : .delete(id: rest)
         case "run", "trigger", "now":
             return rest.isEmpty ? .list : .run(id: rest)
+        case "stopall", "pauseall", "kill", "disableall":
+            return .pauseAll
         case "clear", "prune":
             return .clear
         default:

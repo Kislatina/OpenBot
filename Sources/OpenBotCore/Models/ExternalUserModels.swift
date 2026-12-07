@@ -225,10 +225,33 @@ public enum GuestQuotaCheck: Equatable, Sendable {
     }
 }
 
-// MARK: - Text Sanitizer (Anti-Spoofing & Anti-Tag-Smuggling)
+// MARK: - Strict Numeric Owner Identity Verifier (Zero-Trust)
+
+public enum OwnerIdentityVerifier {
+    /// Parses a strictly numeric positive Telegram User ID.
+    /// Usernames (`@handle`) and phone numbers are NEVER accepted for owner authorization
+    /// because usernames can be released and re-registered by another user.
+    public static func parseNumericOwnerID(_ raw: String) -> Int64? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let value = Int64(trimmed), value > 0 else {
+            return nil
+        }
+        return value
+    }
+
+    public static func isVerifiedOwner(senderID: Int64, configuredOwnerID: String) -> Bool {
+        guard senderID > 0, let expected = parseNumericOwnerID(configuredOwnerID) else {
+            return false
+        }
+        return senderID == expected
+    }
+}
+
+// MARK: - Text Sanitizer (Anti-Spoofing & Full Block Parser)
 
 public enum GuestTextSanitizer {
-    /// Strips Unicode bidi override characters, control chars, and `[[...]]` tool tags for safe display.
+    /// Strips Unicode bidi override characters, control chars, and all `[[...]]` tool blocks for safe display.
     public static func sanitizeForOwnerDisplay(_ raw: String, maxLength: Int = 300) -> String {
         let strippedBidi = stripInvisibleControlAndBidi(raw)
         let strippedTags = stripToolTags(strippedBidi)
@@ -247,20 +270,85 @@ public enum GuestTextSanitizer {
         return String(cleaned.prefix(maxLength))
     }
 
-    /// Removes all `[[TAG]]...[[/TAG]]` blocks and stray `[[...]]` markers so guests cannot smuggle or see tool tags.
+    /// Deterministic control-tag block parser.
+    /// Removes:
+    /// 1) All paired `[[TAG]]...[[/TAG]]` blocks (case-insensitive, including nested/repeated blocks) WITH their entire body.
+    /// 2) Any unclosed opening `[[TAG]]` along with its trailing payload until the next blank line or end of text.
+    /// 3) Any stray closing `[[/TAG]]` markers.
     public static func stripToolTags(_ raw: String) -> String {
-        var result = raw
-        if let blockRegex = try? NSRegularExpression(
-            pattern: #"\[\[([A-Z0-9_]+)\]\][\s\S]*?\[\[/\1\]\]"#,
-            options: []
-        ) {
-            let range = NSRange(result.startIndex..<result.endIndex, in: result)
-            result = blockRegex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "")
+        var result = ""
+        var index = raw.startIndex
+
+        while index < raw.endIndex {
+            guard let openStart = raw[index...].range(of: "[[") else {
+                result.append(contentsOf: raw[index...])
+                break
+            }
+
+            result.append(contentsOf: raw[index..<openStart.lowerBound])
+
+            guard let openEnd = raw[openStart.upperBound...].range(of: "]]") else {
+                // Unclosed `[[` — drop remainder to prevent smuggled payload leakage
+                break
+            }
+
+            let rawTag = String(raw[openStart.upperBound..<openEnd.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let isClosing = rawTag.hasPrefix("/")
+            let tagName = isClosing ? String(rawTag.dropFirst()) : rawTag
+
+            let isControlTag = !tagName.isEmpty && tagName.allSatisfy {
+                $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_")
+            }
+
+            guard isControlTag else {
+                // Not a control tag (e.g. Obsidian wikilink with spaces); preserve literal text
+                result.append(contentsOf: raw[openStart.lowerBound..<openEnd.upperBound])
+                index = openEnd.upperBound
+                continue
+            }
+
+            if isClosing {
+                // Stray closing tag — discard marker
+                index = openEnd.upperBound
+                continue
+            }
+
+            // Find matching closing tag `[[/TAG]]` (case-insensitive), handling nested same-name blocks
+            let closeToken = "[[/\(tagName)]]"
+            let openToken = "[[\(tagName)]]"
+            var depth = 1
+            var scan = openEnd.upperBound
+            var matchedCloseEnd: String.Index?
+
+            while scan < raw.endIndex && depth > 0 {
+                let nextOpen = raw.range(of: openToken, options: .caseInsensitive, range: scan..<raw.endIndex)
+                let nextClose = raw.range(of: closeToken, options: .caseInsensitive, range: scan..<raw.endIndex)
+
+                switch (nextOpen, nextClose) {
+                case let (o?, c?) where o.lowerBound < c.lowerBound:
+                    depth += 1
+                    scan = o.upperBound
+                case let (_, c?):
+                    depth -= 1
+                    scan = c.upperBound
+                    if depth == 0 {
+                        matchedCloseEnd = c.upperBound
+                    }
+                default:
+                    // Unclosed control block! Drop payload until double-newline or end of text so nothing leaks.
+                    if let blankLine = raw.range(of: "\n\n", range: openEnd.upperBound..<raw.endIndex) {
+                        matchedCloseEnd = blankLine.upperBound
+                    } else {
+                        matchedCloseEnd = raw.endIndex
+                    }
+                    depth = 0
+                }
+            }
+
+            index = matchedCloseEnd ?? raw.endIndex
         }
-        if let strayRegex = try? NSRegularExpression(pattern: #"\[\[/?[A-Z0-9_]+\]\]"#, options: []) {
-            let range = NSRange(result.startIndex..<result.endIndex, in: result)
-            result = strayRegex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: "")
-        }
+
         return result
     }
 

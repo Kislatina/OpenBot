@@ -1,11 +1,27 @@
 import Foundation
 
+public struct GuestBudgetReservation: Equatable, Sendable {
+    public let id: UUID
+    public let senderID: Int64
+    public let reservedTokens: Int
+    public let reservedCostUSD: Double
+
+    public init(id: UUID = UUID(), senderID: Int64, reservedTokens: Int, reservedCostUSD: Double) {
+        self.id = id
+        self.senderID = senderID
+        self.reservedTokens = reservedTokens
+        self.reservedCostUSD = reservedCostUSD
+    }
+}
+
 /// Persists external (non-owner) Telegram users, their approval status, trust tier, and daily usage quotas.
-/// Stored in `~/Library/Application Support/OpenBot/external_users.json` with `0o600` permissions.
+/// Stored in `~/Library/Application Support/OpenBot/external_users.json` with `0o700` dir and `0o600` file permissions.
 public final class GuestAccessStore: @unchecked Sendable {
     public let storageURL: URL
     private let lock = NSLock()
     private var records: [Int64: ExternalUserRecord] = [:]
+    private var activeReservations: [UUID: GuestBudgetReservation] = [:]
+    private var lastGlobalOwnerNotifiedAt: Date?
 
     public init(storageURL: URL? = nil) {
         if let storageURL {
@@ -95,9 +111,17 @@ public final class GuestAccessStore: @unchecked Sendable {
         }
     }
 
+    public func canNotifyOwnerGlobally(cooldownSeconds: Int, now: Date = Date()) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let last = lastGlobalOwnerNotifiedAt else { return true }
+        return now.timeIntervalSince(last) >= Double(max(0, cooldownSeconds))
+    }
+
     public func markOwnerNotified(senderID: Int64, at now: Date = Date()) {
         lock.lock()
         defer { lock.unlock() }
+        lastGlobalOwnerNotifiedAt = now
         guard var rec = records[senderID] else { return }
         rec.lastOwnerNotifiedAt = now
         records[senderID] = rec
@@ -197,7 +221,94 @@ public final class GuestAccessStore: @unchecked Sendable {
         return rec
     }
 
-    // MARK: - Quota & Security Strike Enforcement
+    // MARK: - Quota, Atomic Budget Reservation & Security Strike Enforcement
+
+    /// Atomically checks BOTH per-user and global guest quotas and reserves a worst-case hold BEFORE calling the LLM.
+    public func reserveBudget(
+        senderID: Int64,
+        estimatedTokens: Int,
+        estimatedCostUSD: Double,
+        globalDailyBudgetUSD: Double,
+        globalDailyMaxMessages: Int,
+        now: Date = Date()
+    ) -> Result<GuestBudgetReservation, GuestQuotaError> {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard var rec = records[senderID] else {
+            return .failure(.exceeded("User is not registered."))
+        }
+        rec.dailyUsage.rolloverIfNeeded(now: now)
+        records[senderID] = rec
+
+        let userReservedMsgs = activeReservations.values.filter { $0.senderID == senderID }.count
+        let userReservedTokens = activeReservations.values.filter { $0.senderID == senderID }.reduce(0) { $0 + $1.reservedTokens }
+        let userReservedUSD = activeReservations.values.filter { $0.senderID == senderID }.reduce(0.0) { $0 + $1.reservedCostUSD }
+
+        if rec.dailyUsage.messagesCount + userReservedMsgs >= rec.limits.dailyMaxMessages {
+            return .failure(.exceeded("Daily message limit reached (\(rec.limits.dailyMaxMessages)/day)."))
+        }
+        if rec.dailyUsage.totalTokens + userReservedTokens >= rec.limits.dailyMaxTokens {
+            return .failure(.exceeded("Daily token limit reached (\(rec.limits.dailyMaxTokens) tokens/day)."))
+        }
+        if rec.limits.dailyBudgetUSD > 0 && (rec.dailyUsage.estimatedCostUSD + userReservedUSD) >= rec.limits.dailyBudgetUSD {
+            return .failure(.exceeded(String(format: "Daily spend limit reached ($%.2f/day).", rec.limits.dailyBudgetUSD)))
+        }
+
+        // Global cap across ALL external users
+        let today = GuestDailyUsage.currentUTCDayKey(for: now)
+        var globalMsgs = activeReservations.count
+        var globalUSD = activeReservations.values.reduce(0.0) { $0 + $1.reservedCostUSD }
+        for var other in records.values {
+            if other.dailyUsage.utcDayKey != today {
+                other.dailyUsage.rolloverIfNeeded(now: now)
+            }
+            globalMsgs += other.dailyUsage.messagesCount
+            globalUSD += other.dailyUsage.estimatedCostUSD
+        }
+        if globalDailyMaxMessages > 0 && globalMsgs >= globalDailyMaxMessages {
+            return .failure(.exceeded("Global daily guest message cap reached (\(globalDailyMaxMessages)/day)."))
+        }
+        if globalDailyBudgetUSD > 0 && globalUSD >= globalDailyBudgetUSD {
+            return .failure(.exceeded(String(format: "Global daily guest spend cap reached ($%.2f/day).", globalDailyBudgetUSD)))
+        }
+
+        let reservation = GuestBudgetReservation(
+            senderID: senderID,
+            reservedTokens: max(1, estimatedTokens),
+            reservedCostUSD: max(0.0, estimatedCostUSD)
+        )
+        activeReservations[reservation.id] = reservation
+        return .success(reservation)
+    }
+
+    /// Commits actual token/USD usage and releases the pre-request hold atomically.
+    public func commitReservation(
+        _ reservation: GuestBudgetReservation,
+        promptTokens: Int,
+        completionTokens: Int,
+        costUSD: Double,
+        now: Date = Date()
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        activeReservations.removeValue(forKey: reservation.id)
+        guard var rec = records[reservation.senderID] else { return }
+        rec.dailyUsage.rolloverIfNeeded(now: now)
+        rec.dailyUsage.messagesCount += 1
+        rec.dailyUsage.promptTokens += max(0, promptTokens)
+        rec.dailyUsage.completionTokens += max(0, completionTokens)
+        rec.dailyUsage.estimatedCostUSD += max(0.0, costUSD)
+        records[reservation.senderID] = rec
+        persistLocked()
+    }
+
+    /// Releases a pre-request reservation without charging when an LLM call fails before completion.
+    public func releaseReservation(_ reservation: GuestBudgetReservation) {
+        lock.lock()
+        defer { lock.unlock() }
+        activeReservations.removeValue(forKey: reservation.id)
+    }
 
     public func checkQuota(senderID: Int64, now: Date = Date()) -> GuestQuotaCheck {
         lock.lock()
@@ -356,6 +467,11 @@ public final class GuestAccessStore: @unchecked Sendable {
         do {
             let dir = storageURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: storageURL.path),
+               (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+                return
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
@@ -365,6 +481,16 @@ public final class GuestAccessStore: @unchecked Sendable {
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
         } catch {
             // Non-fatal persistence error
+        }
+    }
+}
+
+public enum GuestQuotaError: Error, Equatable, Sendable {
+    case exceeded(String)
+
+    public var reason: String {
+        switch self {
+        case .exceeded(let msg): msg
         }
     }
 }
