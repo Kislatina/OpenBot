@@ -479,6 +479,14 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         ])
     }
 
+    public func markMessageContentsRead(chatID: String, messageID: String) async {
+        _ = try? await sendCommand([
+            "cmd": "read_message_contents",
+            "chat_id": chatID,
+            "message_id": messageID
+        ])
+    }
+
     public func setOnline(_ online: Bool) async {
         _ = try? await sendCommand([
             "cmd": "set_online",
@@ -751,8 +759,9 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         from urllib.parse import urlencode, urlparse, urlunparse, parse_qsl
         from telethon import TelegramClient, events
         from telethon.tl.functions.account import UpdateStatusRequest
-        from telethon.tl.functions.messages import SetTypingRequest
-        from telethon.tl.types import SendMessageTypingAction
+        from telethon.tl.functions.channels import ReadMessageContentsRequest as ChannelReadMessageContentsRequest
+        from telethon.tl.functions.messages import ReadMessageContentsRequest, SetTypingRequest
+        from telethon.tl.types import InputChannel, InputPeerChannel, SendMessageTypingAction
 
         try:
             from ntgcalls import FrameData, StreamDevice
@@ -1942,6 +1951,20 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     if cmd == "set_typing":
                         peer = int(req["chat_id"]) if str(req["chat_id"]).lstrip("-").isdigit() else req["chat_id"]
                         await client(SetTypingRequest(peer=peer, action=SendMessageTypingAction()))
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        return
+
+                    if cmd == "read_message_contents":
+                        peer = int(req["chat_id"]) if str(req["chat_id"]).lstrip("-").isdigit() else req["chat_id"]
+                        msg_id = int(req["message_id"])
+                        input_entity = await client.get_input_entity(peer)
+                        if isinstance(input_entity, InputPeerChannel):
+                            await client(ChannelReadMessageContentsRequest(
+                                channel=InputChannel(input_entity.channel_id, input_entity.access_hash),
+                                id=[msg_id],
+                            ))
+                        else:
+                            await client(ReadMessageContentsRequest(id=[msg_id]))
                         emit({"event": "cmd_result", "req_id": req_id, "ok": True})
                         return
 
