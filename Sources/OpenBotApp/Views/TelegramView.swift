@@ -129,12 +129,22 @@ struct TelegramView: View {
             OBDivider()
 
             OBFieldGroup(
-                label: "Owner @username or User ID",
-                helper: "Restricts who the agent proactively messages and calls."
+                label: "Owner Numeric Telegram User ID (Required)",
+                helper: "Strictly numeric Telegram User ID (e.g. 123456789). Usernames are never accepted for owner authorization to prevent username-takeover impersonation."
             ) {
-                TextField("@username or numeric ID", text: $bindable.config.secondaryTelegram.ownerUsernameOrID)
+                TextField("123456789", text: $bindable.config.secondaryTelegram.ownerUsernameOrID)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12.5, design: .monospaced))
+            }
+
+            if !state.config.secondaryTelegram.ownerUsernameOrID.isEmpty,
+               OwnerIdentityVerifier.parseNumericOwnerID(state.config.secondaryTelegram.ownerUsernameOrID) == nil {
+                OBInlineNotice(
+                    message: "Owner ID must be strictly numeric (no @username). Until a numeric Telegram User ID is set, all incoming messages are treated as untrusted external guests.",
+                    tone: .critical
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
             }
 
             OBDivider()
@@ -391,9 +401,17 @@ struct TelegramView: View {
     private var proactiveLoopsSection: some View {
         OBSection(
             "Proactive Loops & Timers",
-            footer: "Scheduled background tasks and reminders created by you or the agent. Manage from Telegram with /loops or ask OpenBot directly.",
+            footer: "Scheduled background tasks and reminders created by you or the agent (agent_turn loops require explicit confirmation). Manage from Telegram with /loops or stop all immediately with /loops stopall.",
             trailing: {
-                OBTag(text: "\(state.proactiveLoops.filter(\.enabled).count) Active")
+                HStack(spacing: 8) {
+                    if state.proactiveLoops.contains(where: \.enabled) {
+                        Button("Pause All", role: .destructive) {
+                            state.pauseAllProactiveLoops()
+                        }
+                        .buttonStyle(.obDestructive(compact: true))
+                    }
+                    OBTag(text: "\(state.proactiveLoops.filter(\.enabled).count) Active")
+                }
             }
         ) {
             if state.proactiveLoops.isEmpty {

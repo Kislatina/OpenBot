@@ -295,7 +295,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         sessionName: String,
         ownerUsernameOrID: String,
         keepOnlineIntervalSeconds: Int = 45,
-        callConfig: TelegramDaemonCallConfig = TelegramDaemonCallConfig()
+        callConfig: TelegramDaemonCallConfig = TelegramDaemonCallConfig(),
+        allowedAvatarDirectories: [String] = []
     ) throws {
         guard let numericAPIID = Int(apiID.trimmingCharacters(in: .whitespacesAndNewlines)), numericAPIID > 0 else {
             throw TelegramAgentDaemonError.runtimeMissing("Invalid API ID for the secondary Telegram account.")
@@ -406,7 +407,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             "session_path": telethonSessionBasePath(for: sessionName),
             "owner_filter": ownerUsernameOrID.trimmingCharacters(in: .whitespacesAndNewlines),
             "keep_online_interval_seconds": max(15, keepOnlineIntervalSeconds),
-            "call_config": callConfig.toDictionary()
+            "call_config": callConfig.toDictionary(),
+            "allowed_avatar_dirs": allowedAvatarDirectories
         ]
         try writeJSONLine(bootConfig)
     }
@@ -894,25 +896,21 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             return (value or "").strip().lstrip("@").lower()
 
 
-        def sender_matches_owner(sender, sender_id: int, owner_filter: str) -> bool:
+        def parse_numeric_owner_id(owner_filter: str) -> int | None:
             raw = (owner_filter or "").strip()
-            if not raw:
-                # Fail-closed: never grant owner privileges when owner_filter is unset
+            if not raw or not raw.isdigit():
+                return None
+            val = int(raw)
+            return val if val > 0 else None
+
+
+        def sender_matches_owner(sender, sender_id: int, owner_filter: str) -> bool:
+            # Zero-Trust: owner authorization strictly requires a numeric Telegram User ID.
+            # Usernames can be released and re-registered by attackers and are NEVER trusted for auth.
+            expected_id = parse_numeric_owner_id(owner_filter)
+            if expected_id is None:
                 return False
-            target = normalize_handle(raw)
-            if not target:
-                return False
-            if str(sender_id) == target:
-                return True
-            if sender is None:
-                return False
-            username = normalize_handle(getattr(sender, "username", "") or "")
-            if username and username == target:
-                return True
-            phone = (getattr(sender, "phone", "") or "").lstrip("+")
-            if phone and phone == target.lstrip("+"):
-                return True
-            return False
+            return int(sender_id) == expected_id
 
 
         def format_sender_name(sender) -> str:
@@ -1649,6 +1647,13 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             api_hash = str(cfg["api_hash"])
             session_path = str(cfg["session_path"])
             owner_filter = str(cfg.get("owner_filter") or "")
+            allowed_avatar_dirs = [
+                os.path.realpath(str(p))
+                for p in (cfg.get("allowed_avatar_dirs") or [])
+                if str(p).strip()
+            ]
+            if parse_numeric_owner_id(owner_filter) is None:
+                emit({"event": "log", "message": "WARNING: Owner Telegram User ID is not a numeric ID — all senders will be treated as untrusted external guests until a numeric User ID is configured."})
             online_interval = max(15, int(cfg.get("keep_online_interval_seconds", 45)))
             call_cfg = dict(cfg.get("call_config") or {})
 
@@ -1711,47 +1716,61 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 emit({"event": "log", "message": f"Failed to set online status: {exc}"})
 
             last_privacy_signature = None
+            call_privacy_synced = False
 
-            async def sync_call_privacy(force: bool = False) -> None:
-                nonlocal last_privacy_signature
+            async def sync_call_privacy(force: bool = False) -> bool:
+                nonlocal last_privacy_signature, call_privacy_synced
                 if not call_cfg.get("enforce_telegram_call_privacy", True):
-                    return
+                    call_privacy_synced = True
+                    return True
                 allow_in = bool(call_cfg.get("allow_incoming_calls", True))
                 owner_only = bool(call_cfg.get("restrict_calls_to_owner_only", True))
-                sig = (allow_in, owner_only, owner_filter, last_owner_chat_id)
-                if not force and sig == last_privacy_signature:
-                    return
-                try:
-                    if not allow_in:
-                        rules = [InputPrivacyValueDisallowAll()]
-                        desc = "Disallow all incoming calls"
-                    elif owner_only:
-                        target = last_owner_chat_id or (owner_filter.strip() if owner_filter else None)
-                        owner_input = None
-                        if target:
-                            try:
-                                resolved = int(target) if isinstance(target, str) and target.lstrip("-").isdigit() else target
-                                owner_input = await client.get_input_entity(resolved)
-                            except Exception:
-                                owner_input = None
-                        if owner_input is not None:
-                            rules = [InputPrivacyValueAllowUsers(users=[owner_input]), InputPrivacyValueDisallowAll()]
-                            desc = "Allow calls from owner only"
-                        else:
-                            # Fail-closed until owner entity can be resolved
-                            rules = [InputPrivacyValueDisallowAll()]
-                            desc = "Disallow all calls (owner entity unresolved; fail-closed)"
-                    else:
-                        return
-                    await client(SetPrivacyRequest(key=InputPrivacyKeyPhoneCall(), rules=rules))
+                numeric_owner_id = parse_numeric_owner_id(owner_filter)
+                sig = (allow_in, owner_only, numeric_owner_id, last_owner_chat_id)
+                if not force and call_privacy_synced and sig == last_privacy_signature:
+                    return True
+
+                call_privacy_synced = False
+                backoff_delays = (0, 1, 3, 8)
+                for attempt, delay in enumerate(backoff_delays, start=1):
+                    if delay > 0:
+                        await asyncio.sleep(delay)
                     try:
-                        await client(SetPrivacyRequest(key=InputPrivacyKeyPhoneP2P(), rules=rules))
-                    except Exception:
-                        pass
-                    last_privacy_signature = sig
-                    emit({"event": "log", "message": f"Telegram call privacy synced: {desc}."})
-                except Exception as priv_exc:
-                    emit({"event": "log", "message": f"Failed to sync Telegram call privacy: {priv_exc}"})
+                        if not allow_in:
+                            call_rules = [InputPrivacyValueDisallowAll()]
+                            desc = "Disallow all incoming calls"
+                        elif owner_only:
+                            target_id = last_owner_chat_id or numeric_owner_id
+                            owner_input = None
+                            if target_id:
+                                try:
+                                    owner_input = await client.get_input_entity(int(target_id))
+                                except Exception:
+                                    owner_input = None
+                            if owner_input is not None:
+                                call_rules = [InputPrivacyValueAllowUsers(users=[owner_input]), InputPrivacyValueDisallowAll()]
+                                desc = "Allow calls from verified owner ID only"
+                            else:
+                                call_rules = [InputPrivacyValueDisallowAll()]
+                                desc = "Disallow all calls (owner entity unresolved; fail-closed)"
+                        else:
+                            call_privacy_synced = True
+                            return True
+
+                        # Always disallow P2P calls to prevent IP address leakage
+                        p2p_rules = [InputPrivacyValueDisallowAll()]
+                        call_res = await client(SetPrivacyRequest(key=InputPrivacyKeyPhoneCall(), rules=call_rules))
+                        p2p_res = await client(SetPrivacyRequest(key=InputPrivacyKeyPhoneP2P(), rules=p2p_rules))
+                        if call_res is not None and p2p_res is not None:
+                            last_privacy_signature = sig
+                            call_privacy_synced = True
+                            emit({"event": "log", "message": f"Telegram call privacy verified: {desc} (P2P disabled)."})
+                            return True
+                    except Exception as priv_exc:
+                        emit({"event": "log", "message": f"Call privacy sync attempt {attempt}/{len(backoff_delays)} failed: {priv_exc}"})
+
+                emit({"event": "log", "message": "WARNING: Telegram call privacy could not be verified — incoming calls remain blocked until privacy sync succeeds."})
+                return False
 
             await sync_call_privacy(force=True)
 
@@ -1823,6 +1842,14 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
                     if not call_cfg.get("allow_incoming_calls", True):
                         emit({"event": "log", "message": f"Incoming call from {caller_name} declined (incoming calls disabled in settings)."})
+                        try:
+                            await calls_client.leave_call(chat_id)
+                        except Exception:
+                            pass
+                        return
+
+                    if call_cfg.get("enforce_telegram_call_privacy", True) and not call_privacy_synced:
+                        emit({"event": "log", "message": f"Incoming call from {caller_name} declined (Telegram call privacy not yet verified)."})
                         try:
                             await calls_client.leave_call(chat_id)
                         except Exception:
@@ -1916,6 +1943,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     except Exception:
                         caller_entity = None
                     is_allowed_caller = allow_in and (
+                        not call_cfg.get("enforce_telegram_call_privacy", True) or call_privacy_synced
+                    ) and (
                         (not owner_only) or (caller_entity is not None and sender_matches_owner(caller_entity, admin_id, owner_filter))
                     )
                     if not is_allowed_caller:
@@ -2044,20 +2073,31 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         return
 
                     if cmd == "sync_call_privacy":
-                        await sync_call_privacy(force=True)
-                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        ok = await sync_call_privacy(force=True)
+                        if ok:
+                            emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        else:
+                            emit({"event": "cmd_result", "req_id": req_id, "ok": False, "error": "Failed to verify Telegram call privacy after retries."})
                         return
 
                     if cmd == "set_profile_photo":
                         image_path = str(req.get("image_path") or "").strip()
                         if not image_path or not os.path.isfile(image_path) or os.path.islink(image_path):
                             raise RuntimeError("Invalid or missing profile photo file.")
-                        ext = os.path.splitext(image_path)[1].lower()
+                        real_image_path = os.path.realpath(image_path)
+                        if allowed_avatar_dirs:
+                            in_allowed = any(
+                                os.path.commonpath([real_image_path, d]) == d
+                                for d in allowed_avatar_dirs
+                            )
+                            if not in_allowed:
+                                raise RuntimeError("Profile photo path is outside allowed resource directories.")
+                        ext = os.path.splitext(real_image_path)[1].lower()
                         if ext not in (".png", ".jpg", ".jpeg"):
                             raise RuntimeError(f"Unsupported profile photo format: {ext}")
-                        if os.path.getsize(image_path) > 5 * 1024 * 1024:
+                        if os.path.getsize(real_image_path) > 5 * 1024 * 1024:
                             raise RuntimeError("Profile photo exceeds 5 MB limit.")
-                        uploaded = await client.upload_file(image_path)
+                        uploaded = await client.upload_file(real_image_path)
                         await client(UploadProfilePhotoRequest(file=uploaded))
                         emit({"event": "log", "message": "Agent Telegram profile photo updated to OpenBot logo."})
                         emit({"event": "cmd_result", "req_id": req_id, "ok": True})
