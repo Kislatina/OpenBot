@@ -815,4 +815,148 @@ struct OpenBotCoreTests {
         #expect(try afterDeleteStore.loadSecret(for: .secondaryTelegramAPIHash) == nil)
         #expect(try afterDeleteStore.loadSecret(for: .aiProviderAPIKey) == "sk-or-legacy-123")
     }
+
+    @Test("PrimaryTelegramQuery parses JSON, fenced JSON, aliases, and shorthand syntax")
+    func testPrimaryTelegramQueryParsingAndFormatting() {
+        let statusQ = PrimaryTelegramQuery.parse(#"{"action": "status"}"#)
+        #expect(statusQ == PrimaryTelegramQuery(action: .status))
+
+        let dialogsQ = PrimaryTelegramQuery.parse("""
+        ```json
+        {"action": "dialogs", "limit": 15, "unread_only": true, "query": "work"}
+        ```
+        """)
+        #expect(dialogsQ == PrimaryTelegramQuery(action: .dialogs, query: "work", limit: 15, unreadOnly: true))
+
+        let readQ = PrimaryTelegramQuery.parse(#"{"action": "read_chat", "chat_id": -100123456, "limit": 30}"#)
+        #expect(readQ == PrimaryTelegramQuery(action: .read, chat: "-100123456", limit: 30))
+
+        let searchQ = PrimaryTelegramQuery.parse(#"{"action": "search", "query": "invoice", "chat": "@alice"}"#)
+        #expect(searchQ == PrimaryTelegramQuery(action: .search, chat: "@alice", query: "invoice"))
+
+        // Shorthand fallbacks
+        #expect(PrimaryTelegramQuery.parse("status") == PrimaryTelegramQuery(action: .status))
+        #expect(PrimaryTelegramQuery.parse("unread") == PrimaryTelegramQuery(action: .dialogs, unreadOnly: true))
+        #expect(PrimaryTelegramQuery.parse("read Alex") == PrimaryTelegramQuery(action: .read, chat: "Alex"))
+        #expect(PrimaryTelegramQuery.parse("search flight ticket") == PrimaryTelegramQuery(action: .search, query: "flight ticket"))
+        #expect(PrimaryTelegramQuery.parse("   ") == nil)
+
+        // Formatting verification
+        let dialogsResult = PrimaryTelegramQueryResult(
+            ok: true,
+            action: .dialogs,
+            account: PrimaryTelegramAccountSummary(userID: 42, username: "owner", displayName: "Owner", phone: nil),
+            dialogs: [
+                PrimaryTelegramDialogSummary(
+                    chatID: "1001",
+                    title: "Alex",
+                    username: "alex",
+                    type: "private",
+                    unreadCount: 3,
+                    lastMessageDate: "2026-12-07 22:10",
+                    lastMessagePreview: "See you tomorrow!",
+                    folders: ["Work"]
+                )
+            ],
+            chatTitle: nil,
+            chatID: nil,
+            messages: [],
+            excludedCount: 4,
+            errorMessage: nil
+        )
+        let formatted = dialogsResult.formatForAgent()
+        #expect(formatted.contains("[PRIMARY_TG_DIALOGS count=1 excluded_by_filters=4 read_only=true]"))
+        #expect(formatted.contains("[id=1001] Alex (@alex) (private) [unread: 3] [folders: Work]"))
+        #expect(formatted.contains("See you tomorrow!"))
+    }
+
+    @Test("TelegramPrimaryContextClient enforces guards and generates strictly read-only valid Python reader")
+    func testPrimaryTelegramContextClientGuardsAndScript() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-primary-reader-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let client = TelegramPrimaryContextClient(
+            baseSessionDirectory: tempDir.appendingPathComponent("sessions", isDirectory: true),
+            runtimeDirectory: tempDir.appendingPathComponent("runtime", isDirectory: true)
+        )
+
+        // 1. Disabled plugin returns clear error
+        var cfg = PrimaryTelegramPluginConfig(enabled: false, apiID: "123456", phoneNumber: "+15551234567")
+        let disabledRes = await client.execute(
+            query: PrimaryTelegramQuery(action: .status),
+            config: cfg,
+            apiHash: "0123456789abcdef0123456789abcdef"
+        )
+        #expect(!disabledRes.ok)
+        #expect(disabledRes.formatForAgent().contains("disabled"))
+
+        // 2. Enabled without session file returns missing-session error
+        cfg.enabled = true
+        let missingSessionRes = await client.execute(
+            query: PrimaryTelegramQuery(action: .dialogs),
+            config: cfg,
+            apiHash: "0123456789abcdef0123456789abcdef"
+        )
+        #expect(!missingSessionRes.ok)
+        #expect(missingSessionRes.formatForAgent().contains("telethon.session"))
+
+        // 3. Generated Python script compiles cleanly and is strictly read-only
+        let script = TelegramPrimaryContextClient.generateReaderScript()
+        #expect(script.contains("OPENBOT_PRIMARY_TG_JSON:"))
+        #expect(script.contains("GetDialogFiltersRequest"))
+        #expect(!script.contains("send_message"))
+        #expect(!script.contains("delete_messages"))
+        #expect(!script.contains("edit_message"))
+        #expect(!script.contains("send_read_acknowledge"))
+
+        let scriptURL = tempDir.appendingPathComponent("telegram_primary_context_reader.py")
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+
+        let compileProc = Process()
+        compileProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        compileProc.arguments = ["python3", "-m", "py_compile", scriptURL.path]
+        let stderrPipe = Pipe()
+        compileProc.standardError = stderrPipe
+        try compileProc.run()
+        compileProc.waitUntilExit()
+        let stderrText = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(compileProc.terminationStatus == 0, "Python syntax error in telegram_primary_context_reader.py: \(stderrText)")
+
+        // 4. Verify privacy filter matching (Saved Messages, folders, Cyrillic/emoji titles, @username, IDs)
+        let filterCheckCode = """
+        import importlib.util, sys
+        spec = importlib.util.spec_from_file_location("reader", sys.argv[1])
+        mod = importlib.util.module_from_spec(spec)
+        # Stub telethon so the pure filter helpers can be tested without the Telegram venv
+        import types
+        for name in ("telethon", "telethon.errors", "telethon.tl", "telethon.tl.functions", "telethon.tl.functions.messages", "telethon.tl.types"):
+            sys.modules[name] = types.ModuleType(name)
+        sys.modules["telethon"].TelegramClient = object
+        sys.modules["telethon"].utils = object
+        sys.modules["telethon.errors"].FloodWaitError = Exception
+        sys.modules["telethon.errors"].RPCError = Exception
+        sys.modules["telethon.tl.functions.messages"].GetDialogFiltersRequest = object
+        for cls in ("Channel", "Chat", "DialogFilter", "DialogFilterChatlist", "User"):
+            setattr(sys.modules["telethon.tl.types"], cls, type(cls, (), {}))
+        spec.loader.exec_module(mod)
+        assert mod.matches_filter_entry("Saved Messages", "99", "Owner", "owner", [], True) is True
+        assert mod.matches_filter_entry("Banks", "100", "Privat24", "", ["Banks", "Finance"], False) is True
+        assert mod.matches_filter_entry("Банки", "101", "Monobank", "", ["Банки"], False) is True
+        assert mod.matches_filter_entry("@alice", "102", "Alice", "alice", [], False) is True
+        assert mod.matches_filter_entry("102", "102", "Alice", "alice", [], False) is True
+        assert mod.matches_filter_entry("Secret Chat 🔒", "103", "Secret Chat 🔒", "", [], False) is True
+        assert mod.matches_filter_entry("Banks", "104", "Work Team", "workteam", ["Work"], False) is False
+        """
+        let filterProc = Process()
+        filterProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        filterProc.arguments = ["python3", "-c", filterCheckCode, scriptURL.path]
+        let filterErr = Pipe()
+        filterProc.standardError = filterErr
+        try filterProc.run()
+        filterProc.waitUntilExit()
+        let filterErrText = String(data: filterErr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(filterProc.terminationStatus == 0, "Privacy filter test failed: \(filterErrText)")
+    }
 }
