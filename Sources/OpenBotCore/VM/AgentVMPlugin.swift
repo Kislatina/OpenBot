@@ -667,11 +667,14 @@ public final class AgentVMPlugin: @unchecked Sendable {
         export DEBIAN_FRONTEND=noninteractive
         APT_OPTS="-o Acquire::ForceIPv4=true -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 
+        CURRENT_STEP="init"
         set_status() {
+          CURRENT_STEP="$2"
           mkdir -p /var/lib
           printf '%s|%s\\n' "$1" "$2" > /var/lib/openbot-boot-status
           echo "[OpenBot GUI] $2"
         }
+        trap 'set_status "error" "GUI setup failed during step: ${CURRENT_STEP}"' ERR
 
         ensure_network() {
           # Ensure DHCP on any virtio interface (even if the MAC address changed)
@@ -759,6 +762,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         set_status "installing_desktop" "Checking network and updating packages (APT)..."
         ensure_network
         wait_apt_lock
+        dpkg --configure -a || true
         apt-get $APT_OPTS update -y
 
         set_status "installing_desktop" "Installing Xorg, LightDM, XFCE4, and SPICE..."
@@ -1603,7 +1607,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 if stage == "error" {
                     return .error(detail.isEmpty ? "Failed to start Xorg/XFCE4." : detail)
                 }
-                if stage == "installing_desktop" || (bootstrapActive && !guiInstalled) {
+                if (bootstrapActive && !guiInstalled) || (bootstrapActive && stage == "installing_desktop") {
                     return .installingDesktop(
                         detail: detail.isEmpty ? "Installing XFCE4 desktop and Firefox browser..." : detail
                     )
