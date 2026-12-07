@@ -16,6 +16,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case memory
     case skills
     case connectors
+    case socialMedia
     case agentVM
     case security
     case plugins
@@ -31,6 +32,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .memory: "Memory"
         case .skills: "Skills"
         case .connectors: "Connectors"
+        case .socialMedia: "YouTube & TikTok"
         case .agentVM: "Linux VM"
         case .security: "Security"
         case .plugins: "Plugins"
@@ -46,6 +48,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .memory: "brain.head.profile"
         case .skills: "wand.and.stars"
         case .connectors: "tray.full"
+        case .socialMedia: "play.rectangle.on.rectangle"
         case .agentVM: "desktopcomputer.and.macbook"
         case .security: "shield.lefthalf.filled"
         case .plugins: "puzzlepiece.extension"
@@ -68,6 +71,7 @@ public final class AppState {
     private let memoryPlugin: ObsidianVaultPlugin
     private let skillManager: SkillManager
     private let connectorsPlugin: PersonalConnectorsPlugin
+    private let socialMediaPlugin: SocialMediaPlugin
     private let agentVMPlugin: AgentVMPlugin
     private let localSTTPlugin: LocalVoiceSTTPlugin
     private let riskEvaluator: CommandRiskEvaluator
@@ -171,6 +175,14 @@ public final class AppState {
     public var isAuthenticatingGoogle: Bool = false
     public var connectorsStatusMessage: String?
 
+    // YouTube & TikTok Media Intelligence state
+    public var socialMediaEnv: SocialMediaEnvironmentStatus
+    public var isInstallingSocialMediaRuntime: Bool = false
+    public var socialMediaInstallLogs: String = ""
+    public var isRunningSocialMediaQuery: Bool = false
+    public var socialMediaStatusMessage: String?
+    public var latestSocialMediaOutput: String = ""
+
     // Agent Linux VM state
     public var vmState: AgentVMState = .notProvisioned
     public var vmGuestStatus: AgentVMGuestStatus = .offline
@@ -215,6 +227,7 @@ public final class AppState {
         memoryPlugin: ObsidianVaultPlugin = ObsidianVaultPlugin(),
         skillManager: SkillManager = SkillManager(),
         connectorsPlugin: PersonalConnectorsPlugin = PersonalConnectorsPlugin(),
+        socialMediaPlugin: SocialMediaPlugin = SocialMediaPlugin(),
         agentVMPlugin: AgentVMPlugin = AgentVMPlugin(),
         localSTTPlugin: LocalVoiceSTTPlugin = LocalVoiceSTTPlugin(),
         proactiveLoopScheduler: ProactiveLoopScheduler = ProactiveLoopScheduler(),
@@ -231,6 +244,7 @@ public final class AppState {
         self.memoryPlugin = memoryPlugin
         self.skillManager = skillManager
         self.connectorsPlugin = connectorsPlugin
+        self.socialMediaPlugin = socialMediaPlugin
         self.agentVMPlugin = agentVMPlugin
         self.localSTTPlugin = localSTTPlugin
         self.proactiveLoopScheduler = proactiveLoopScheduler
@@ -249,6 +263,7 @@ public final class AppState {
         self.externalUsers = guestAccessStore.allUsers()
         self.vmReadiness = agentVMPlugin.inspectReadiness(config: loadedConfig.agentVMPlugin)
         self.sttEnvironment = localSTTPlugin.inspectEnvironment(config: loadedConfig.localVoiceSTTPlugin)
+        self.socialMediaEnv = socialMediaPlugin.inspectEnvironment()
 
         refreshSecretFlags()
         refreshConnectorPermissions()
@@ -1296,6 +1311,26 @@ public final class AppState {
                     continue
                 }
 
+                // 4c. YouTube & TikTok Media Intelligence
+                if let rawMediaQuery = extractBlock(named: "MEDIA_QUERY", from: reply), step < 5 {
+                    if let reporter {
+                        _ = try? await reporter.updatePhase(
+                            .readingMemory,
+                            detail: "Inspecting YouTube / TikTok media context",
+                            forceEdit: true
+                        )
+                    }
+                    let resultText = await socialMediaPlugin.executeAgentQuery(
+                        rawMediaQuery,
+                        youtubeConfig: config.youtubePlugin,
+                        tiktokConfig: config.tiktokPlugin,
+                        sttConfig: config.localVoiceSTTPlugin
+                    )
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: "[MEDIA_RESULT]\n\(resultText)"))
+                    continue
+                }
+
                 // 5. Load full skill instructions on agent request (progressive disclosure)
                 if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < 5 {
                     let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
@@ -1411,6 +1446,7 @@ public final class AppState {
                 cleaned = stripBlock(named: "VM_EXEC", from: cleaned)
                 cleaned = stripBlock(named: "PRIMARY_TG", from: cleaned)
                 cleaned = stripBlock(named: "CONNECTOR_QUERY", from: cleaned)
+                cleaned = stripBlock(named: "MEDIA_QUERY", from: cleaned)
                 cleaned = stripBlock(named: "SKILL_READ", from: cleaned)
                 cleaned = stripBlock(named: "SKILL_CREATE", from: cleaned)
                 cleaned = stripBlock(named: "LOOP_CREATE", from: cleaned)
@@ -1580,6 +1616,14 @@ public final class AppState {
         let connectorsPrompt = PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin)
         if !connectorsPrompt.isEmpty {
             parts.append(connectorsPrompt)
+        }
+
+        let mediaPrompt = SocialMediaPlugin.buildPromptSection(
+            youtubeConfig: config.youtubePlugin,
+            tiktokConfig: config.tiktokPlugin
+        )
+        if !mediaPrompt.isEmpty {
+            parts.append(mediaPrompt)
         }
 
         if config.skillsPlugin.enabled {
@@ -2665,6 +2709,12 @@ public final class AppState {
             )
             let summary = PersonalConnectorsPlugin.formatNotesSummary(result.items, warnings: result.warnings, query: query)
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: summary)
+
+        case .youtube(let sub):
+            await handleSocialMediaChatCommand(platform: .youtube, subcommand: sub, chatID: chatID)
+
+        case .tiktok(let sub):
+            await handleSocialMediaChatCommand(platform: .tiktok, subcommand: sub, chatID: chatID)
 
         case .vm(let sub):
             switch sub {
@@ -3898,5 +3948,114 @@ public final class AppState {
         guard let data = try? Data(contentsOf: url) else { return nil }
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - YouTube & TikTok Media Intelligence Plugin
+
+    public func refreshSocialMediaEnvironment() {
+        socialMediaEnv = socialMediaPlugin.inspectEnvironment()
+    }
+
+    public func installSocialMediaRuntime() async {
+        guard !isInstallingSocialMediaRuntime else { return }
+        isInstallingSocialMediaRuntime = true
+        socialMediaInstallLogs = ""
+        socialMediaStatusMessage = "Installing isolated yt-dlp runtime..."
+        defer { isInstallingSocialMediaRuntime = false }
+
+        do {
+            let env = try await socialMediaPlugin.installRuntime { [weak self] chunk in
+                Task { @MainActor in
+                    self?.socialMediaInstallLogs.append(chunk)
+                }
+            }
+            socialMediaEnv = env
+            socialMediaStatusMessage = env.isReady
+                ? "yt-dlp runtime is installed and ready."
+                : "Installation completed, but yt-dlp binary was not detected."
+        } catch {
+            socialMediaStatusMessage = "Runtime installation failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func runSocialMediaQuery(rawQuery: String) async {
+        guard !isRunningSocialMediaQuery else { return }
+        isRunningSocialMediaQuery = true
+        socialMediaStatusMessage = nil
+        defer { isRunningSocialMediaQuery = false }
+
+        let result = await socialMediaPlugin.executeAgentQuery(
+            rawQuery,
+            youtubeConfig: config.youtubePlugin,
+            tiktokConfig: config.tiktokPlugin,
+            sttConfig: config.localVoiceSTTPlugin
+        )
+        latestSocialMediaOutput = result
+        socialMediaStatusMessage = result.hasPrefix("Media plugin error:")
+            ? result
+            : "Media query completed."
+    }
+
+    public func openSocialMediaFolder(platform: SocialMediaPlatform) {
+        let path = platform == .youtube
+            ? config.youtubePlugin.saveDirectoryPath
+            : config.tiktokPlugin.saveDirectoryPath
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    private func handleSocialMediaChatCommand(
+        platform: SocialMediaPlatform,
+        subcommand: SocialMediaSubcommand,
+        chatID: String
+    ) async {
+        let isEnabled = platform == .youtube ? config.youtubePlugin.enabled : config.tiktokPlugin.enabled
+        guard isEnabled else {
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: "\(platform.displayName) plugin is disabled. Enable it in OpenBot → YouTube & TikTok."
+            )
+            return
+        }
+
+        let cmdPrefix = platform == .youtube ? "/yt" : "/tt"
+        let query: String
+        switch subcommand {
+        case .help:
+            let usage = """
+            \(platform.displayName) Media Intelligence commands:
+            • \(cmdPrefix) <url> — full context (metadata, description, channel, transcript/STT, top comments)
+            • \(cmdPrefix) comments <url> — top comments
+            • \(cmdPrefix) transcript <url> — captions or local STT transcription
+            • \(cmdPrefix) channel <@handle or url> — creator profile & recent videos
+            • \(cmdPrefix) audio <url> — export audio track to disk
+            • \(cmdPrefix) save <url> — save video file to disk
+            """
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: usage)
+            return
+        case .analyze(let url):
+            query = "analyze | \(url)"
+        case .comments(let url):
+            query = "comments | \(url)"
+        case .transcript(let url):
+            query = "transcript | \(url)"
+        case .channel(let target):
+            query = "channel | \(target) | \(platform.rawValue)"
+        case .audio(let url):
+            query = "export_audio | \(url)"
+        case .save(let url):
+            query = "download_video | \(url)"
+        }
+
+        await telegramDaemon.sendTyping(chatID: chatID)
+        let output = await socialMediaPlugin.executeAgentQuery(
+            query,
+            youtubeConfig: config.youtubePlugin,
+            tiktokConfig: config.tiktokPlugin,
+            sttConfig: config.localVoiceSTTPlugin
+        )
+        let clipped = output.count > 3800 ? String(output.prefix(3800)) + "\n…(truncated)" : output
+        _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: clipped)
     }
 }

@@ -42,6 +42,10 @@ struct ContentView: View {
                         .connectors,
                         dotColor: connectorsDotColor
                     )
+                    sidebarRow(
+                        .socialMedia,
+                        dotColor: socialMediaDotColor
+                    )
                 }
 
                 Section("Runtime") {
@@ -151,6 +155,12 @@ struct ContentView: View {
         return OBColor.warning
     }
 
+    private var socialMediaDotColor: Color? {
+        let anyEnabled = state.config.youtubePlugin.enabled || state.config.tiktokPlugin.enabled
+        guard anyEnabled else { return nil }
+        return state.socialMediaEnv.isReady ? OBColor.positive : OBColor.warning
+    }
+
     @ViewBuilder
     private func sidebarRow(
         _ section: SidebarSection,
@@ -192,6 +202,8 @@ struct ContentView: View {
             SkillsView()
         case .connectors:
             PersonalConnectorsView()
+        case .socialMedia:
+            SocialMediaView()
         case .agentVM:
             AgentVMView()
         case .security:
