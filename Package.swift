@@ -24,7 +24,10 @@ let package = Package(
         .executableTarget(
             name: "OpenBotApp",
             dependencies: ["OpenBotCore"],
-            path: "Sources/OpenBotApp"
+            path: "Sources/OpenBotApp",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "OpenBotCoreTests",
