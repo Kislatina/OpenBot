@@ -506,43 +506,12 @@ public final class DecisionModelClient: Sendable {
         }
 
         let modelName = config.model.trimmingCharacters(in: .whitespacesAndNewlines)
-        if config.provider == .openRouterDecisions {
-            // OpenRouter /api/alpha/decisions uses `state` and `options` (array of strings) for choice
-            struct OpenRouterQuestion: Encodable {
-                let type: String
-                let instructions: String
-                let options: [String]?
-                let criteria: [String]?
-            }
-            struct OpenRouterDecisionPayload: Encodable {
-                let model: String
-                let state: String
-                let questions: [String: OpenRouterQuestion]
-            }
-
-            let mappedQuestions = questions.mapValues { q -> OpenRouterQuestion in
-                switch q.type {
-                case .noul:
-                    return OpenRouterQuestion(type: "noul", instructions: q.instructions, options: nil, criteria: nil)
-                case .choice:
-                    let opts = q.criteria.keys.sorted()
-                    return OpenRouterQuestion(type: "choice", instructions: q.instructions, options: opts, criteria: nil)
-                case .score:
-                    let crits = q.criteria.keys.sorted()
-                    return OpenRouterQuestion(type: "score", instructions: q.instructions, options: nil, criteria: crits)
-                }
-            }
-            let payload = OpenRouterDecisionPayload(model: modelName, state: input, questions: mappedQuestions)
-            request.httpBody = try JSONEncoder().encode(payload)
-        } else {
-            struct GeminiStylePayload: Encodable {
-                let model: String
-                let input: String
-                let questions: [String: DecisionQuestion]
-            }
-            let payload = GeminiStylePayload(model: modelName, input: input, questions: questions)
-            request.httpBody = try JSONEncoder().encode(payload)
-        }
+        request.httpBody = try Self.encodeRequestBody(
+            provider: config.provider,
+            model: modelName,
+            input: input,
+            questions: questions
+        )
 
         let started = Date()
         let (data, response) = try await session.data(for: request)
@@ -558,17 +527,103 @@ public final class DecisionModelClient: Sendable {
 
         do {
             let raw = try JSONDecoder().decode(DecisionResponse.self, from: data)
+            if !questions.isEmpty && raw.answers.isEmpty {
+                throw DecisionClientError.decodingError("Decision API returned empty answers.")
+            }
             return DecisionResponse(
                 answers: raw.answers,
                 usageMetadata: raw.usageMetadata,
                 latencyMs: latencyMs
             )
+        } catch let error as DecisionClientError {
+            throw error
         } catch {
             throw DecisionClientError.decodingError(error.localizedDescription)
         }
     }
 
-    /// Verifies connectivity to the Decision API with a simple single-pass `noul` probe (0 output tokens).
+    /// Encodes the provider-specific JSON request body for the Decisions API.
+    /// OpenRouter `/api/alpha/decisions` requires `state` and `criteria` as a key-value record
+    /// for `choice` (and optional `true`/`false` record for `noul`), and an ordered string array for `score`.
+    public static func encodeRequestBody(
+        provider: DecisionProviderKind,
+        model: String,
+        input: String,
+        questions: [String: DecisionQuestion]
+    ) throws -> Data {
+        if provider == .openRouterDecisions {
+            enum OpenRouterCriteria: Encodable {
+                case record([String: String])
+                case list([String])
+
+                func encode(to encoder: Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    switch self {
+                    case .record(let map):
+                        try container.encode(map)
+                    case .list(let items):
+                        try container.encode(items)
+                    }
+                }
+            }
+            struct OpenRouterQuestion: Encodable {
+                let type: String
+                let instructions: String
+                let criteria: OpenRouterCriteria?
+            }
+            struct OpenRouterDecisionPayload: Encodable {
+                let model: String
+                let state: String
+                let questions: [String: OpenRouterQuestion]
+            }
+
+            let mappedQuestions = questions.mapValues { q -> OpenRouterQuestion in
+                switch q.type {
+                case .noul:
+                    var mapped: [String: String] = [:]
+                    if let trueDesc = q.criteria["true"] ?? q.criteria["true_description"], !trueDesc.isEmpty {
+                        mapped["true"] = trueDesc
+                    }
+                    if let falseDesc = q.criteria["false"] ?? q.criteria["false_description"], !falseDesc.isEmpty {
+                        mapped["false"] = falseDesc
+                    }
+                    return OpenRouterQuestion(
+                        type: "noul",
+                        instructions: q.instructions,
+                        criteria: mapped.isEmpty ? nil : .record(mapped)
+                    )
+                case .choice:
+                    return OpenRouterQuestion(
+                        type: "choice",
+                        instructions: q.instructions,
+                        criteria: .record(q.criteria)
+                    )
+                case .score:
+                    let ordered = q.criteria.keys.sorted().map { key -> String in
+                        let desc = q.criteria[key] ?? ""
+                        return desc.isEmpty ? key : "\(key): \(desc)"
+                    }
+                    return OpenRouterQuestion(
+                        type: "score",
+                        instructions: q.instructions,
+                        criteria: .list(ordered)
+                    )
+                }
+            }
+            let payload = OpenRouterDecisionPayload(model: model, state: input, questions: mappedQuestions)
+            return try JSONEncoder().encode(payload)
+        } else {
+            struct GeminiStylePayload: Encodable {
+                let model: String
+                let input: String
+                let questions: [String: DecisionQuestion]
+            }
+            let payload = GeminiStylePayload(model: model, input: input, questions: questions)
+            return try JSONEncoder().encode(payload)
+        }
+    }
+
+    /// Verifies connectivity to the Decision API with a single-pass `noul` + `choice` probe (0 output tokens).
     public func verifyConnection(config: DecisionModelConfig, apiKey: String?) async -> DecisionHealthCheck {
         var checkConfig = config
         checkConfig.enabled = true
@@ -578,6 +633,13 @@ public final class DecisionModelClient: Sendable {
                 instructions: "Is this a connectivity test message?",
                 trueDescription: "The input states it is a ping or connectivity check.",
                 falseDescription: "Anything else."
+            ),
+            "probe_status": .choice(
+                instructions: "Classify this message.",
+                options: [
+                    "ping": "A connectivity check or health probe.",
+                    "other": "Any other message."
+                ]
             )
         ]
 
