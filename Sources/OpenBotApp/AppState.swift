@@ -298,11 +298,12 @@ public final class AppState {
     }
 
     public func refreshSecretFlags() {
-        hasAIKey = secretStore.hasSecret(for: .aiProviderAPIKey)
-        hasDecisionKey = secretStore.hasSecret(for: .decisionModelAPIKey)
-        hasRealtimeKey = secretStore.hasSecret(for: .realtimeVoiceAPIKey)
-        hasSecondaryTGHash = secretStore.hasSecret(for: .secondaryTelegramAPIHash)
-        hasPrimaryTGHash = secretStore.hasSecret(for: .primaryTelegramAPIHash)
+        let existing = secretStore.existingSecretKeys()
+        hasAIKey = existing.contains(.aiProviderAPIKey)
+        hasDecisionKey = existing.contains(.decisionModelAPIKey)
+        hasRealtimeKey = existing.contains(.realtimeVoiceAPIKey)
+        hasSecondaryTGHash = existing.contains(.secondaryTelegramAPIHash)
+        hasPrimaryTGHash = existing.contains(.primaryTelegramAPIHash)
     }
 
     public func saveSecret(_ value: String, for key: SecretKey) {
