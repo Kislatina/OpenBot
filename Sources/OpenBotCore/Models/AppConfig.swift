@@ -185,6 +185,27 @@ public struct RealtimeVoiceConfig: Codable, Equatable, Sendable {
 
 // MARK: - Telegram Accounts (Secondary Agent Core + Primary Context Plugin)
 
+public struct AgentProfileBirthday: Codable, Equatable, Sendable {
+    public var day: Int
+    public var month: Int
+    public var year: Int?
+
+    public init(day: Int = 7, month: Int = 12, year: Int? = 2026) {
+        self.day = min(max(day, 1), 31)
+        self.month = min(max(month, 1), 12)
+        self.year = year
+    }
+
+    public var displayString: String {
+        let dd = String(format: "%02d", day)
+        let mm = String(format: "%02d", month)
+        if let year {
+            return "\(dd).\(mm).\(year)"
+        }
+        return "\(dd).\(mm)"
+    }
+}
+
 public struct SecondaryTelegramConfig: Codable, Equatable, Sendable {
     public var apiID: String
     public var phoneNumber: String
@@ -192,6 +213,17 @@ public struct SecondaryTelegramConfig: Codable, Equatable, Sendable {
     public var allowProactiveMessages: Bool
     public var allowOutgoingCalls: Bool
     public var allowIncomingCalls: Bool
+    /// Restrict incoming calls strictly to the verified owner (non-owners are actively declined).
+    public var restrictCallsToOwnerOnly: Bool
+    /// Enforce Telegram protocol-level call privacy via MTProto `account.setPrivacy` (PhoneCall + PhoneP2P).
+    public var enforceTelegramCallPrivacy: Bool
+    /// Automatically upload the OpenBot logo as avatar and set the agent's Telegram birthday on connect.
+    public var autoSyncProfileIdentity: Bool
+    public var profileBirthday: AgentProfileBirthday
+    public var lastSyncedAvatarSHA256: String?
+    public var lastSyncedBirthday: AgentProfileBirthday?
+    /// Persisted numeric owner chat ID learned from verified owner messages for proactive outreach.
+    public var lastOwnerChatID: String?
     public var sessionDirectoryName: String
 
     public init(
@@ -201,6 +233,13 @@ public struct SecondaryTelegramConfig: Codable, Equatable, Sendable {
         allowProactiveMessages: Bool = true,
         allowOutgoingCalls: Bool = true,
         allowIncomingCalls: Bool = true,
+        restrictCallsToOwnerOnly: Bool = true,
+        enforceTelegramCallPrivacy: Bool = true,
+        autoSyncProfileIdentity: Bool = true,
+        profileBirthday: AgentProfileBirthday = AgentProfileBirthday(),
+        lastSyncedAvatarSHA256: String? = nil,
+        lastSyncedBirthday: AgentProfileBirthday? = nil,
+        lastOwnerChatID: String? = nil,
         sessionDirectoryName: String = "telegram_secondary"
     ) {
         self.apiID = apiID
@@ -209,7 +248,90 @@ public struct SecondaryTelegramConfig: Codable, Equatable, Sendable {
         self.allowProactiveMessages = allowProactiveMessages
         self.allowOutgoingCalls = allowOutgoingCalls
         self.allowIncomingCalls = allowIncomingCalls
+        self.restrictCallsToOwnerOnly = restrictCallsToOwnerOnly
+        self.enforceTelegramCallPrivacy = enforceTelegramCallPrivacy
+        self.autoSyncProfileIdentity = autoSyncProfileIdentity
+        self.profileBirthday = profileBirthday
+        self.lastSyncedAvatarSHA256 = lastSyncedAvatarSHA256
+        self.lastSyncedBirthday = lastSyncedBirthday
+        self.lastOwnerChatID = lastOwnerChatID
         self.sessionDirectoryName = sessionDirectoryName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.apiID = try c.decodeIfPresent(String.self, forKey: .apiID) ?? ""
+        self.phoneNumber = try c.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
+        self.ownerUsernameOrID = try c.decodeIfPresent(String.self, forKey: .ownerUsernameOrID) ?? ""
+        self.allowProactiveMessages = try c.decodeIfPresent(Bool.self, forKey: .allowProactiveMessages) ?? true
+        self.allowOutgoingCalls = try c.decodeIfPresent(Bool.self, forKey: .allowOutgoingCalls) ?? true
+        self.allowIncomingCalls = try c.decodeIfPresent(Bool.self, forKey: .allowIncomingCalls) ?? true
+        self.restrictCallsToOwnerOnly = try c.decodeIfPresent(Bool.self, forKey: .restrictCallsToOwnerOnly) ?? true
+        self.enforceTelegramCallPrivacy = try c.decodeIfPresent(Bool.self, forKey: .enforceTelegramCallPrivacy) ?? true
+        self.autoSyncProfileIdentity = try c.decodeIfPresent(Bool.self, forKey: .autoSyncProfileIdentity) ?? true
+        self.profileBirthday = try c.decodeIfPresent(AgentProfileBirthday.self, forKey: .profileBirthday) ?? AgentProfileBirthday()
+        self.lastSyncedAvatarSHA256 = try c.decodeIfPresent(String.self, forKey: .lastSyncedAvatarSHA256)
+        self.lastSyncedBirthday = try c.decodeIfPresent(AgentProfileBirthday.self, forKey: .lastSyncedBirthday)
+        self.lastOwnerChatID = try c.decodeIfPresent(String.self, forKey: .lastOwnerChatID)
+        self.sessionDirectoryName = try c.decodeIfPresent(String.self, forKey: .sessionDirectoryName) ?? "telegram_secondary"
+    }
+}
+
+// MARK: - Zero-Trust External Guest Access Config
+
+public struct GuestAccessConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var notifyOwnerOnUnknownMessage: Bool
+    public var sendPendingAutoReply: Bool
+    public var pendingAutoReplyText: String
+    /// Optional cheaper model for guest chats; empty falls back to `config.ai.backgroundModel`.
+    public var guestModelOverride: String
+    /// If true, block guest messages when Decision API fails; if false, fall back to local heuristics.
+    public var failClosedOnDecisionError: Bool
+    /// Automatically revoke an approved guest after N blocked security strikes.
+    public var maxStrikesBeforeAutoRevoke: Int
+    /// Minimum seconds between owner notifications for the same pending external sender.
+    public var pendingNotificationCooldownSeconds: Int
+    public var defaultBasicLimits: GuestLimits
+    public var defaultTrustedLimits: GuestLimits
+
+    public init(
+        enabled: Bool = true,
+        notifyOwnerOnUnknownMessage: Bool = true,
+        sendPendingAutoReply: Bool = false,
+        pendingAutoReplyText: String = "Hi! I've let the owner know you messaged. Please wait for approval.",
+        guestModelOverride: String = "",
+        failClosedOnDecisionError: Bool = false,
+        maxStrikesBeforeAutoRevoke: Int = 5,
+        pendingNotificationCooldownSeconds: Int = 600,
+        defaultBasicLimits: GuestLimits = .basicDefault,
+        defaultTrustedLimits: GuestLimits = .trustedDefault
+    ) {
+        self.enabled = enabled
+        self.notifyOwnerOnUnknownMessage = notifyOwnerOnUnknownMessage
+        self.sendPendingAutoReply = sendPendingAutoReply
+        self.pendingAutoReplyText = pendingAutoReplyText
+        self.guestModelOverride = guestModelOverride
+        self.failClosedOnDecisionError = failClosedOnDecisionError
+        self.maxStrikesBeforeAutoRevoke = maxStrikesBeforeAutoRevoke
+        self.pendingNotificationCooldownSeconds = pendingNotificationCooldownSeconds
+        self.defaultBasicLimits = defaultBasicLimits
+        self.defaultTrustedLimits = defaultTrustedLimits
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.notifyOwnerOnUnknownMessage = try c.decodeIfPresent(Bool.self, forKey: .notifyOwnerOnUnknownMessage) ?? true
+        self.sendPendingAutoReply = try c.decodeIfPresent(Bool.self, forKey: .sendPendingAutoReply) ?? false
+        self.pendingAutoReplyText = try c.decodeIfPresent(String.self, forKey: .pendingAutoReplyText)
+            ?? "Hi! I've let the owner know you messaged. Please wait for approval."
+        self.guestModelOverride = try c.decodeIfPresent(String.self, forKey: .guestModelOverride) ?? ""
+        self.failClosedOnDecisionError = try c.decodeIfPresent(Bool.self, forKey: .failClosedOnDecisionError) ?? false
+        self.maxStrikesBeforeAutoRevoke = try c.decodeIfPresent(Int.self, forKey: .maxStrikesBeforeAutoRevoke) ?? 5
+        self.pendingNotificationCooldownSeconds = try c.decodeIfPresent(Int.self, forKey: .pendingNotificationCooldownSeconds) ?? 600
+        self.defaultBasicLimits = try c.decodeIfPresent(GuestLimits.self, forKey: .defaultBasicLimits) ?? .basicDefault
+        self.defaultTrustedLimits = try c.decodeIfPresent(GuestLimits.self, forKey: .defaultTrustedLimits) ?? .trustedDefault
     }
 }
 
@@ -677,6 +799,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var localVoiceSTTPlugin: LocalVoiceSTTPluginConfig
     public var skillsPlugin: SkillsPluginConfig
     public var personalConnectorsPlugin: PersonalConnectorsPluginConfig
+    public var guestAccess: GuestAccessConfig
     public var security: CoreSecurityConfig
 
     public init(
@@ -691,6 +814,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         localVoiceSTTPlugin: LocalVoiceSTTPluginConfig = LocalVoiceSTTPluginConfig(),
         skillsPlugin: SkillsPluginConfig = SkillsPluginConfig(),
         personalConnectorsPlugin: PersonalConnectorsPluginConfig = PersonalConnectorsPluginConfig(),
+        guestAccess: GuestAccessConfig = GuestAccessConfig(),
         security: CoreSecurityConfig = CoreSecurityConfig()
     ) {
         self.schemaVersion = schemaVersion
@@ -704,6 +828,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.localVoiceSTTPlugin = localVoiceSTTPlugin
         self.skillsPlugin = skillsPlugin
         self.personalConnectorsPlugin = personalConnectorsPlugin
+        self.guestAccess = guestAccess
         self.security = security
     }
 
@@ -720,6 +845,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.localVoiceSTTPlugin = try container.decodeIfPresent(LocalVoiceSTTPluginConfig.self, forKey: .localVoiceSTTPlugin) ?? LocalVoiceSTTPluginConfig()
         self.skillsPlugin = try container.decodeIfPresent(SkillsPluginConfig.self, forKey: .skillsPlugin) ?? SkillsPluginConfig()
         self.personalConnectorsPlugin = try container.decodeIfPresent(PersonalConnectorsPluginConfig.self, forKey: .personalConnectorsPlugin) ?? PersonalConnectorsPluginConfig()
+        self.guestAccess = try container.decodeIfPresent(GuestAccessConfig.self, forKey: .guestAccess) ?? GuestAccessConfig()
         self.security = try container.decodeIfPresent(CoreSecurityConfig.self, forKey: .security) ?? CoreSecurityConfig()
     }
 }
