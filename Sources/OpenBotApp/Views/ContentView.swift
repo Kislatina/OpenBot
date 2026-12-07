@@ -3,69 +3,161 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var toastDismissTask: Task<Void, Never>?
 
     var body: some View {
         @Bindable var bindableState = state
 
         NavigationSplitView {
             List(selection: $bindableState.selectedSection) {
-                Section("General") {
+                Section("Workspace") {
                     sidebarRow(.overview)
                 }
 
-                Section("Connections") {
-                    sidebarRow(.aiAndCalls, badge: state.hasAIKey ? "OK" : nil)
-                    sidebarRow(.telegram, badge: state.secondaryTGState.isConnected ? "ON" : nil)
-                    sidebarRow(.localVoice, badge: state.sttEnvironment.isReadyToTranscribe ? "MLX" : nil)
-                    sidebarRow(.memory, badge: state.memoryGraph.notes.isEmpty ? nil : "\(state.memoryGraph.notes.count)")
-                    sidebarRow(.skills, badge: state.skills.isEmpty ? nil : "\(state.skills.filter(\.isEnabled).count)")
+                Section("Capabilities") {
+                    sidebarRow(
+                        .aiAndCalls,
+                        dotColor: (state.hasAIKey || state.config.ai.provider == .ollama) ? OBColor.positive : nil
+                    )
+                    sidebarRow(
+                        .telegram,
+                        dotColor: telegramDotColor,
+                        isLive: state.telegramAgentState.isRunning
+                    )
+                    sidebarRow(
+                        .localVoice,
+                        dotColor: state.sttEnvironment.isReadyToTranscribe ? OBColor.positive : nil
+                    )
+                    sidebarRow(
+                        .memory,
+                        count: state.memoryGraph.notes.isEmpty ? nil : state.memoryGraph.notes.count
+                    )
+                    sidebarRow(
+                        .skills,
+                        count: state.skills.isEmpty ? nil : state.skills.filter(\.isEnabled).count
+                    )
                 }
 
-                Section("System") {
-                    sidebarRow(.agentVM, badge: state.vmState.isRunning ? "RUN" : (state.vmReadiness.storagePrepared ? "VM" : nil))
-                    sidebarRow(.security, badge: state.config.security.commandRiskCheckEnabled ? "ON" : "OFF")
+                Section("Runtime") {
+                    sidebarRow(
+                        .agentVM,
+                        dotColor: vmDotColor,
+                        isLive: state.vmState.isRunning
+                    )
+                    sidebarRow(
+                        .security,
+                        dotColor: state.config.security.commandRiskCheckEnabled ? OBColor.positive : OBColor.critical
+                    )
                     sidebarRow(.plugins)
                 }
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 270)
+            .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 268)
         } detail: {
-            detailContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle(state.selectedSection.title)
-                .toolbar {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        if let banner = state.statusBanner {
-                            Text(banner)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                        }
+            ZStack(alignment: .bottomTrailing) {
+                detailContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        Button {
-                            state.saveConfig()
-                        } label: {
-                            Label("Save", systemImage: "checkmark.circle")
+                if let banner = state.statusBanner, !banner.isEmpty {
+                    OBToastBanner(message: banner) {
+                        withAnimation(OBMotion.resolve(OBMotion.fluid, reduceMotion: reduceMotion)) {
+                            state.statusBanner = nil
                         }
-                        .buttonStyle(.glass)
+                    }
+                    .padding(20)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.96)),
+                                removal: .opacity
+                            )
+                    )
+                    .zIndex(50)
+                }
+            }
+            .animation(OBMotion.resolve(OBMotion.fluid, reduceMotion: reduceMotion), value: state.statusBanner)
+            .onChange(of: state.statusBanner) { _, newValue in
+                toastDismissTask?.cancel()
+                guard let newValue, !newValue.isEmpty else { return }
+                toastDismissTask = Task {
+                    try? await Task.sleep(for: .seconds(3.5))
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        if state.statusBanner == newValue {
+                            withAnimation(OBMotion.resolve(OBMotion.panel, reduceMotion: reduceMotion)) {
+                                state.statusBanner = nil
+                            }
+                        }
                     }
                 }
+            }
+            .navigationTitle(state.selectedSection.title)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        state.selectedSection = .telegram
+                    } label: {
+                        HStack(spacing: 6) {
+                            OBStatusDot(
+                                color: telegramDotColor ?? .secondary,
+                                isLive: state.telegramAgentState.isRunning,
+                                size: 6
+                            )
+                            Text(state.telegramAgentState.isRunning ? "Agent Online" : "Agent Standby")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                    }
+                    .buttonStyle(.glass)
+                    .help("Open Telegram Agent status")
+
+                    Button {
+                        state.saveConfig()
+                    } label: {
+                        Label("Save", systemImage: "checkmark")
+                    }
+                    .buttonStyle(.glassProminent)
+                    .help("Save configuration (⌘S)")
+                }
+            }
         }
         .navigationSplitViewStyle(.balanced)
     }
 
+    private var telegramDotColor: Color? {
+        if state.telegramAgentState.isRunning { return OBColor.positive }
+        if state.secondaryTGState.isConnected { return OBColor.warning }
+        return nil
+    }
+
+    private var vmDotColor: Color? {
+        if state.vmState.isRunning { return OBColor.positive }
+        if state.vmState.isPaused { return OBColor.info }
+        if state.vmReadiness.readyToBoot { return .secondary }
+        return nil
+    }
+
     @ViewBuilder
-    private func sidebarRow(_ section: SidebarSection, badge: String? = nil) -> some View {
-        HStack {
+    private func sidebarRow(
+        _ section: SidebarSection,
+        dotColor: Color? = nil,
+        isLive: Bool = false,
+        count: Int? = nil
+    ) -> some View {
+        HStack(spacing: 8) {
             Label(section.title, systemImage: section.systemImage)
-            Spacer()
-            if let badge {
-                Text(badge)
-                    .font(.caption2.weight(.medium))
+                .font(.system(size: 13, weight: .medium))
+
+            Spacer(minLength: 4)
+
+            if let count {
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.quaternary, in: Capsule())
+            } else if let dotColor {
+                OBStatusDot(color: dotColor, isLive: isLive, size: 6)
             }
         }
         .tag(section)
