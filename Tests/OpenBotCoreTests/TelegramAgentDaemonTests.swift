@@ -63,4 +63,156 @@ struct TelegramAgentDaemonTests {
         #expect(script.contains("processed_message_keys"))
         #expect(script.contains("catchup_task = asyncio.create_task(catch_up_unread_messages())"))
     }
+
+    @Test("Daemon script uses 10ms ntgcalls framing, stateful DSP, low-latency WS, and passes Python DSP verification")
+    func testDaemonScriptVoiceAudioPipeline() throws {
+        let daemon = TelegramAgentDaemon()
+        let script = daemon.generateDaemonScript()
+
+        // Native 10ms ntgcalls AudioSink framing + low-latency WebSocket + handshake sync
+        #expect(script.contains("FRAME_DURATION_MS = 10"))
+        #expect(script.contains("INBOUND_BATCH_FRAMES = 4"))
+        #expect(script.contains("compression=None"))
+        #expect(script.contains("TCP_NODELAY"))
+        #expect(script.contains("max_queue=64"))
+        #expect(script.contains("class PCMResampler:"))
+        #expect(script.contains("class OutboundAudioBuffer:"))
+        #expect(script.contains("def apply_soft_limiter("))
+        #expect(script.contains("def extract_negotiated_sample_rates("))
+        #expect(script.contains("self.session_confirmed = asyncio.Event()"))
+        #expect(script.contains("self.suppressed_response_ids"))
+        #expect(script.contains("Call audio telemetry:"))
+
+        // Extract DSP & framing definitions (from PREFIX to VOICE_TOOLS_SPEC) and execute real DSP verification in Python
+        guard let startRange = script.range(of: "PREFIX = \"OPENBOT_AGENT_JSON:\""),
+              let endRange = script.range(of: "VOICE_TOOLS_SPEC = [") else {
+            Issue.record("Missing PREFIX or VOICE_TOOLS_SPEC marker in generated daemon script")
+            return
+        }
+        let dspSlice = String(script[startRange.lowerBound..<endRange.lowerBound])
+
+        let harness = """
+        from __future__ import annotations
+        import array
+        from collections import deque
+        import json
+        import math
+        import socket
+        import warnings
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                import audioop
+            HAS_AUDIOOP = True
+        except Exception:
+            audioop = None
+            HAS_AUDIOOP = False
+
+        \(dspSlice)
+
+        # Verify 10ms native ntgcalls framing constants
+        assert FRAME_SAMPLES == 480, f"Expected 480 samples, got {FRAME_SAMPLES}"
+        assert FRAME_BYTES == 960, f"Expected 960 bytes, got {FRAME_BYTES}"
+        assert INBOUND_BATCH_BYTES == 3840, f"Expected 3840 bytes, got {INBOUND_BATCH_BYTES}"
+
+        # 1. Soft limiter preserves normal speech and tames hot clipping peaks
+        normal = array.array("h", [10000, -10000] * 240).tobytes()
+        assert apply_soft_limiter(normal) == normal
+        hot = array.array("h", [32767, -32768] * 240).tobytes()
+        limited_bytes = apply_soft_limiter(hot)
+        limited = array.array("h")
+        limited.frombytes(limited_bytes)
+        assert max(abs(s) for s in limited) <= SOFT_LIMIT_CEILING
+        assert min(abs(s) for s in limited) >= SOFT_LIMIT_THRESHOLD
+
+        # 2. PCMResampler preserves odd-byte alignment and converts 48k <-> 24k <-> 16k
+        passthru = PCMResampler(48000, 48000)
+        raw10 = array.array("h", [100, 200, 300, 400, 500]).tobytes()
+        p1 = passthru.process(raw10[:5])
+        p2 = passthru.process(raw10[5:])
+        assert p1 + p2 == raw10
+
+        down24 = PCMResampler(48000, 24000)
+        sine48 = array.array("h", [int(12000 * math.sin(2 * math.pi * 440 * i / 48000.0)) for i in range(4800)]).tobytes()
+        out24 = down24.process(sine48)
+        assert abs(len(out24) - 4800) <= 8
+
+        down16 = PCMResampler(48000, 16000)
+        out16 = down16.process(sine48)
+        assert abs(len(out16) - 3200) <= 8
+
+        up48 = PCMResampler(24000, 48000)
+        back48 = up48.process(out24)
+        assert abs(len(back48) - len(sine48)) <= 16
+
+        # 3. OutboundAudioBuffer prebuffer, smooth fade-in, adaptive underrun fade-out, and barge-in fade-out
+        buf = OutboundAudioBuffer(initial_prebuffer_ms=140)
+        tone_frame = array.array("h", [15000] * FRAME_SAMPLES).tobytes()
+        # Push 10 frames (100ms < 140ms) -> should still output silence while prebuffering
+        for _ in range(10):
+            buf.push(tone_frame)
+        assert buf.pop_frame() == SILENCE_FRAME
+        # Push 4 more frames (total 140ms) -> starts playing with smooth fade-in from 0
+        for _ in range(4):
+            buf.push(tone_frame)
+        first_audio = buf.pop_frame()
+        assert len(first_audio) == FRAME_BYTES
+        s_first = array.array("h")
+        s_first.frombytes(first_audio)
+        assert s_first[0] == 0
+        assert s_first[-1] > 14000
+
+        # Drain remaining 13 frames, then trigger mid-utterance underrun
+        for _ in range(13):
+            f = buf.pop_frame()
+            assert len(f) == FRAME_BYTES
+        underrun_frame = buf.pop_frame()
+        assert len(underrun_frame) == FRAME_BYTES
+        s_ur = array.array("h")
+        s_ur.frombytes(underrun_frame)
+        assert s_ur[0] > 10000 and s_ur[-1] == 0
+        assert buf.underrun_count == 1
+        assert buf.prebuffer_ms == 160
+
+        # Recover with 80ms resume threshold, then barge-in interrupt -> smooth fade-out frame then silence
+        for _ in range(8):
+            buf.push(tone_frame)
+        _ = buf.pop_frame()
+        buf.interrupt()
+        barge_fade = buf.pop_frame()
+        s_bf = array.array("h")
+        s_bf.frombytes(barge_fade)
+        assert s_bf[0] > 10000 and s_bf[-1] == 0
+        assert buf.pop_frame() == SILENCE_FRAME
+
+        # 4. Negotiated sample rate extraction
+        in_r, out_r = extract_negotiated_sample_rates(
+            {"audio": {"input": {"format": {"rate": 24000}}, "output": {"format": {"rate": 48000}}}},
+            48000,
+            48000,
+        )
+        assert (in_r, out_r) == (24000, 48000)
+        print("ALL_DSP_ASSERTIONS_PASSED")
+        """
+
+        let tempFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-dsp-test-\(UUID().uuidString).py")
+        defer { try? FileManager.default.removeItem(at: tempFile) }
+        try harness.write(to: tempFile, atomically: true, encoding: .utf8)
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3", tempFile.path]
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+
+        let stdoutStr = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let stderrStr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(proc.terminationStatus == 0, "Python DSP test failed: \(stderrStr)")
+        #expect(stdoutStr.contains("ALL_DSP_ASSERTIONS_PASSED"))
+    }
 }
