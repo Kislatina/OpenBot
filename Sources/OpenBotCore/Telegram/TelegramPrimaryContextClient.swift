@@ -538,6 +538,7 @@ public actor TelegramPrimaryContextClient {
         This script ONLY performs passive read operations (get_me, get_dialogs, GetDialogFiltersRequest,
         iter_messages). It never sends, edits, deletes, or marks messages as read.
         \"\"\"
+        from __future__ import annotations
         import asyncio
         import json
         import sys
