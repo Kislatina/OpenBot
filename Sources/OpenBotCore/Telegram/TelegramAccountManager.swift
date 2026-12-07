@@ -634,7 +634,7 @@ public final class TelegramAccountManager: Sendable {
         def describe_code_type(code_type) -> tuple[str, str]:
             name = type(code_type).__name__ if code_type else "Unknown"
             mapping = {
-                "SentCodeTypeApp": ("app", "Code sent to the Telegram app on another device (\"Telegram\" chat)"),
+                "SentCodeTypeApp": ("app", "Code sent to the Telegram app on another device ('Telegram' chat)"),
                 "SentCodeTypeSms": ("sms", "Code sent via SMS"),
                 "SentCodeTypeCall": ("call", "Telegram will call your number and dictate the code"),
                 "SentCodeTypeFlashCall": ("call", "Incoming flash call from Telegram"),
