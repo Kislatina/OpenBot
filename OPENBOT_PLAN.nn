@@ -83,10 +83,11 @@ sparkle | Сдержанный цвет | Монохромная база с а�
 ### Реестр модулей и плагинов
 
 ```cards
-message | Вторичный Telegram (Core) | Выделенный аккаунт агента для отдельного диалога, проактивных уведомлений и голосовых звонков
+message | Вторичный Telegram (Core) | Выделенный аккаунт агента для отдельного диалога, проактивных уведомлений, живого прогресса задач (последние 3 команды) и голосовых звонков
 user | Основной Telegram (Плагин) | Опциональный read-only доступ к контексту основного аккаунта с белым/чёрным списком чатов и лимитом глубины
 brain | Долгосрочная память (Плагин) | Локальное хранилище в формате Obsidian Vault: Markdown, YAML frontmatter, теги, [[wikilinks]], обратные ссылки и граф нейронных связей
-server | Linux VM Sandbox (Плагин) | Лёгкая изолированная Linux VM на базе нативного Apple Virtualization.framework для безопасного выполнения задач агента
+server | Linux VM Sandbox (Плагин) | Изолированная Linux VM на Apple Virtualization.framework с VirtioFS /workspace, NAT, vsock-агентом и набором инструментов (Python/uv, Node, Git, Playwright, FFmpeg)
+mic | Локальные голосовые STT (Плагин) | 100% офлайн-расшифровка голосовых сообщений пользователя (.ogg/.opus) на Apple Silicon с автоустановкой NVIDIA Parakeet TDT 0.6B v3 (MLX)
 ```
 
 ## 5. Матрица локальной и серверной частей
@@ -115,8 +116,12 @@ Liquid Glass UI | ✓ | ✗ | Нативный интерфейс macOS; сер�
 [x] OpenBotCore: менеджер Telegram-аккаунтов (вторичный + плагин основного)
 [x] OpenBotCore: плагин Obsidian Vault с парсером [[wikilinks]], backlinks и графом
 [x] OpenBotCore: встроенный Command Risk Evaluator (эвристики + LLM-аудит)
-[x] OpenBotApp: нативное SwiftUI-приложение в стиле Liquid Glass
-[x] Юнит-тесты ядра и проверка сборки
+[x] OpenBotApp: нативное SwiftUI-приложение в стиле Liquid Glass + нативный AppIcon
+[x] OpenBotCore: поддержка специализированных Decision-моделей (Gemini Decisions API / GPT-6 Luna / Custom, 0 output tokens)
+[x] OpenBotCore: плагин Linux VM на Apple Virtualization.framework + OpenBot.entitlements
+[x] OpenBotCore: плагин локальной расшифровки голосовых (Parakeet v3 / MLX Whisper) с автоустановщиком
+[x] OpenBotCore: живой прогресс задач в Telegram (ack → редактируемый статус с 3 командами → автоудаление)
+[x] Юнит-тесты ядра и проверка сборки OpenBot.app
 ```
 
 ```steps Следующие этапы (после MVP)
