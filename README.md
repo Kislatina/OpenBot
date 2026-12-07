@@ -15,6 +15,7 @@ An open-source personal proactive AI agent for macOS (native Swift / SwiftUI wit
 - **Linux VM Sandbox Plugin** — isolated Linux VM powered by Apple `Virtualization.framework` with VirtioFS `/workspace`, NAT networking, a vsock guest agent, and preinstalled developer tools.
 - **Local Voice STT Plugin** — 100% offline transcription of voice messages (`.ogg`/`.opus`, `.m4a`, `.wav`) on Apple Silicon with auto-install for NVIDIA Parakeet TDT 0.6B v3 (MLX).
 - **Modular Skills System (`SKILL.md`)** — install, create, enable, and invoke agent skills from the app or directly in Telegram (`/skills`, `/use`, `/<skill-id>`).
+- **Mail, Calendar & Notes Plugin** — connect Apple Mail, Apple Calendar (native EventKit), Apple Notes, Gmail, and Google Calendar (OAuth 2.0 PKCE with Keychain token storage) with read-only defaults, live preview, Telegram commands (`/mail`, `/calendar`, `/notes`), and on-demand agent queries (`[[CONNECTOR_QUERY]]`).
 - **Built-in Security (Core, non-removable)** — risk evaluation for every terminal and host command (instant heuristics + LLM/Decision auditor) before execution.
 - **Secure Secret Storage** — all API keys and Telegram API Hashes are stored exclusively in macOS Keychain.
 
