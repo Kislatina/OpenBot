@@ -111,12 +111,12 @@ Liquid Glass UI | ✓ | ✗ | Нативный интерфейс macOS; сер�
 ```checklist Этап 1 — Базовый фундамент (MVP)
 [x] Инициализация публичного git-репозитория, .gitignore и политики безопасности
 [x] Документирование архитектуры и матрицы серверного дублирования в NullNote
-[ ] OpenBotCore: Keychain, хранилище конфигов, AI-роутер (OpenRouter + Realtime Voice)
-[ ] OpenBotCore: менеджер Telegram-аккаунтов (вторичный + плагин основного)
-[ ] OpenBotCore: плагин Obsidian Vault с парсером [[wikilinks]], backlinks и графом
-[ ] OpenBotCore: встроенный Command Risk Evaluator (эвристики + LLM-аудит)
-[ ] OpenBotApp: нативное SwiftUI-приложение в стиле Liquid Glass
-[ ] Юнит-тесты ядра и проверка сборки
+[x] OpenBotCore: Keychain, хранилище конфигов, AI-роутер (OpenRouter + Realtime Voice)
+[x] OpenBotCore: менеджер Telegram-аккаунтов (вторичный + плагин основного)
+[x] OpenBotCore: плагин Obsidian Vault с парсером [[wikilinks]], backlinks и графом
+[x] OpenBotCore: встроенный Command Risk Evaluator (эвристики + LLM-аудит)
+[x] OpenBotApp: нативное SwiftUI-приложение в стиле Liquid Glass
+[x] Юнит-тесты ядра и проверка сборки
 ```
 
 ```steps Следующие этапы (после MVP)
