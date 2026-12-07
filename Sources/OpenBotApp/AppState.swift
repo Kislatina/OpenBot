@@ -14,6 +14,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case localVoice
     case memory
     case skills
+    case connectors
     case agentVM
     case security
     case plugins
@@ -28,6 +29,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .localVoice: "Voice (STT)"
         case .memory: "Memory"
         case .skills: "Skills"
+        case .connectors: "Connectors"
         case .agentVM: "Linux VM"
         case .security: "Security"
         case .plugins: "Plugins"
@@ -42,6 +44,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .localVoice: "waveform.badge.mic"
         case .memory: "brain.head.profile"
         case .skills: "wand.and.stars"
+        case .connectors: "tray.full"
         case .agentVM: "desktopcomputer.and.macbook"
         case .security: "shield.lefthalf.filled"
         case .plugins: "puzzlepiece.extension"
@@ -60,8 +63,10 @@ public final class AppState {
     private let realtimeService: RealtimeVoiceService
     private let telegramManager: TelegramAccountManager
     private let telegramDaemon: TelegramAgentDaemon
+    private let primaryTelegramClient: TelegramPrimaryContextClient
     private let memoryPlugin: ObsidianVaultPlugin
     private let skillManager: SkillManager
+    private let connectorsPlugin: PersonalConnectorsPlugin
     private let agentVMPlugin: AgentVMPlugin
     private let localSTTPlugin: LocalVoiceSTTPlugin
     private let riskEvaluator: CommandRiskEvaluator
@@ -88,6 +93,8 @@ public final class AppState {
     public var hasRealtimeKey: Bool = false
     public var hasSecondaryTGHash: Bool = false
     public var hasPrimaryTGHash: Bool = false
+    public var hasGoogleClientSecret: Bool = false
+    public var hasGoogleOAuthTokens: Bool = false
 
     // AI & OpenRouter live state
     public var isCheckingAI: Bool = false
@@ -130,6 +137,17 @@ public final class AppState {
     public var isInstallingSkill: Bool = false
     private var activeChatSkills: [String: [String]] = [:]
 
+    // Personal Connectors state (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
+    public var appleCalendarPermission: AppleCalendarPermissionState = .notDetermined
+    public var connectorMail: [ConnectorMailMessage] = []
+    public var connectorEvents: [ConnectorCalendarEvent] = []
+    public var connectorNotes: [ConnectorNoteItem] = []
+    public var connectorWarnings: [String] = []
+    public var connectorLastSyncedAt: Date?
+    public var isSyncingConnectors: Bool = false
+    public var isAuthenticatingGoogle: Bool = false
+    public var connectorsStatusMessage: String?
+
     // Agent Linux VM state
     public var vmState: AgentVMState = .notProvisioned
     public var vmGuestStatus: AgentVMGuestStatus = .offline
@@ -170,8 +188,10 @@ public final class AppState {
         realtimeService: RealtimeVoiceService = RealtimeVoiceService(),
         telegramManager: TelegramAccountManager = TelegramAccountManager(),
         telegramDaemon: TelegramAgentDaemon = TelegramAgentDaemon(),
+        primaryTelegramClient: TelegramPrimaryContextClient = TelegramPrimaryContextClient(),
         memoryPlugin: ObsidianVaultPlugin = ObsidianVaultPlugin(),
         skillManager: SkillManager = SkillManager(),
+        connectorsPlugin: PersonalConnectorsPlugin = PersonalConnectorsPlugin(),
         agentVMPlugin: AgentVMPlugin = AgentVMPlugin(),
         localSTTPlugin: LocalVoiceSTTPlugin = LocalVoiceSTTPlugin()
     ) {
@@ -182,8 +202,10 @@ public final class AppState {
         self.realtimeService = realtimeService
         self.telegramManager = telegramManager
         self.telegramDaemon = telegramDaemon
+        self.primaryTelegramClient = primaryTelegramClient
         self.memoryPlugin = memoryPlugin
         self.skillManager = skillManager
+        self.connectorsPlugin = connectorsPlugin
         self.agentVMPlugin = agentVMPlugin
         self.localSTTPlugin = localSTTPlugin
         let evaluator = CommandRiskEvaluator(openRouterClient: openRouterClient, decisionClient: decisionClient)
@@ -196,6 +218,7 @@ public final class AppState {
         self.sttEnvironment = localSTTPlugin.inspectEnvironment(config: loadedConfig.localVoiceSTTPlugin)
 
         refreshSecretFlags()
+        refreshConnectorPermissions()
         restoreTelegramSessions()
         refreshRealtimeValidation()
         refreshVMReadiness()
@@ -304,6 +327,8 @@ public final class AppState {
         hasRealtimeKey = existing.contains(.realtimeVoiceAPIKey)
         hasSecondaryTGHash = existing.contains(.secondaryTelegramAPIHash)
         hasPrimaryTGHash = existing.contains(.primaryTelegramAPIHash)
+        hasGoogleClientSecret = existing.contains(.googleOAuthClientSecret)
+        hasGoogleOAuthTokens = existing.contains(.googleOAuthAccessToken) || existing.contains(.googleOAuthRefreshToken)
     }
 
     public func saveSecret(_ value: String, for key: SecretKey) {
@@ -619,6 +644,10 @@ public final class AppState {
             parts.append("Purpose of this call: \(purpose)")
         }
 
+        if config.primaryTelegramPlugin.enabled && primaryTGState.isConnected {
+            parts.append("The main OpenBot agent also has strictly read-only access to the user's primary Telegram account (chats, unread messages, and message search) — use handoff_to_agent if the user asks to check or read their personal Telegram messages.")
+        }
+
         if config.memoryVaultPlugin.enabled && !memoryGraph.notes.isEmpty {
             let recentTitles = memoryGraph.notes.prefix(8).map(\.title).joined(separator: ", ")
             parts.append("Notes in your long-term memory: \(recentTitles).")
@@ -925,7 +954,7 @@ public final class AppState {
         var reporter = initialReporter
 
         do {
-            for step in 0..<5 {
+            for step in 0..<6 {
                 await telegramDaemon.sendTyping(chatID: chatID)
                 let reply = try await openRouterClient.completeChat(
                     config: config.ai,
@@ -963,7 +992,7 @@ public final class AppState {
                 }
 
                 // 2. Execute command on the user's Mac with mandatory security check
-                if let hostCommand = extractHostExecCommand(from: reply), step < 4 {
+                if let hostCommand = extractHostExecCommand(from: reply), step < 5 {
                     let assessment = await hostCommandExecutor.evaluate(
                         command: hostCommand,
                         securityConfig: config.security,
@@ -1041,7 +1070,7 @@ public final class AppState {
                 }
 
                 // 3. Execute command in the isolated Linux VM
-                if vmAvailable, let vmCommand = extractVMExecCommand(from: reply), step < 4 {
+                if vmAvailable, let vmCommand = extractVMExecCommand(from: reply), step < 5 {
                     if reporter == nil {
                         let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
                         _ = try? await rep.beginTask(
@@ -1080,8 +1109,57 @@ public final class AppState {
                     continue
                 }
 
-                // 4. Load full skill instructions on agent request (progressive disclosure)
-                if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < 4 {
+                // 4. Read-only access to the user's primary Telegram account (Context Plugin)
+                if let rawPrimaryQuery = extractBlock(named: "PRIMARY_TG", from: reply), step < 5 {
+                    let primaryFeedback: String
+                    if !config.primaryTelegramPlugin.enabled {
+                        primaryFeedback = "[PRIMARY_TG_ERROR] Primary Telegram Context plugin is disabled in OpenBot settings."
+                    } else if !primaryTGState.isConnected {
+                        primaryFeedback = "[PRIMARY_TG_ERROR] Primary Telegram account is not connected (\(primaryTGState.label)). Ask the user to connect it in OpenBot → Telegram."
+                    } else if let parsedQuery = PrimaryTelegramQuery.parse(rawPrimaryQuery) {
+                        if let reporter {
+                            _ = try? await reporter.updatePhase(
+                                .readingMemory,
+                                detail: "Reading personal Telegram (\(parsedQuery.action.rawValue))",
+                                forceEdit: true
+                            )
+                        }
+                        let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
+                        let result = await primaryTelegramClient.execute(
+                            query: parsedQuery,
+                            config: config.primaryTelegramPlugin,
+                            apiHash: primaryHash
+                        )
+                        primaryFeedback = result.formatForAgent()
+                    } else {
+                        primaryFeedback = "[PRIMARY_TG_ERROR] Invalid [[PRIMARY_TG]] payload. Use JSON such as {\"action\": \"status\"}, {\"action\": \"dialogs\", \"limit\": 20, \"unread_only\": false}, {\"action\": \"read\", \"chat\": \"<chat_id_or_title>\", \"limit\": 20}, or {\"action\": \"search\", \"query\": \"<text>\", \"limit\": 20}."
+                    }
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: primaryFeedback))
+                    continue
+                }
+
+                // 4b. Personal Connectors (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
+                if let rawConnectorQuery = extractBlock(named: "CONNECTOR_QUERY", from: reply), step < 5 {
+                    if let reporter {
+                        _ = try? await reporter.updatePhase(
+                            .readingMemory,
+                            detail: "Querying connected Mail / Calendar / Notes",
+                            forceEdit: true
+                        )
+                    }
+                    let resultText = await connectorsPlugin.executeAgentQuery(
+                        rawConnectorQuery,
+                        config: config.personalConnectorsPlugin,
+                        secretStore: secretStore
+                    )
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: "[CONNECTOR_RESULT]\n\(resultText)"))
+                    continue
+                }
+
+                // 5. Load full skill instructions on agent request (progressive disclosure)
+                if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < 5 {
                     let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
                     if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID }) {
                         let skillPayload = """
@@ -1097,11 +1175,11 @@ public final class AppState {
                     continue
                 }
 
-                // 5. Create a new skill by the agent itself upon user request
+                // 6. Create a new skill by the agent itself upon user request
                 if config.skillsPlugin.enabled,
                    config.skillsPlugin.allowAgentSelfCreateSkills,
                    let rawSkillSpec = extractBlock(named: "SKILL_CREATE", from: reply),
-                   step < 4 {
+                   step < 5 {
                     let resultFeedback: String
                     do {
                         let preferredSlug = extractSlugHint(fromSkillSpec: rawSkillSpec)
@@ -1127,6 +1205,7 @@ public final class AppState {
                 var cleaned = stripBlock(named: "CALL_OWNER", from: reply)
                 cleaned = stripBlock(named: "HOST_EXEC", from: cleaned)
                 cleaned = stripBlock(named: "VM_EXEC", from: cleaned)
+                cleaned = stripBlock(named: "PRIMARY_TG", from: cleaned)
                 cleaned = stripBlock(named: "SKILL_READ", from: cleaned)
                 cleaned = stripBlock(named: "SKILL_CREATE", from: cleaned)
                 let finalText = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1164,7 +1243,7 @@ public final class AppState {
         let now = formatter.string(from: Date())
 
         var parts: [String] = [
-            "You are OpenBot, the user's personal AI agent on macOS, communicating via your own dedicated Telegram account.",
+            "You are OpenBot, the user's personal AI agent on macOS, communicating via your own dedicated secondary Telegram MTProto user account (NOT a Telegram Bot API bot).",
             "Current local time: \(now).",
             "Reply naturally, concisely, and to the point in the user's language. Avoid unnecessary filler."
         ]
@@ -1224,9 +1303,46 @@ public final class AppState {
             """)
         }
 
+        if config.primaryTelegramPlugin.enabled && primaryTGState.isConnected {
+            let excludedCount = config.primaryTelegramPlugin.excludedChatFilters.count
+            let maxDepth = config.primaryTelegramPlugin.maxContextMessagesPerChat
+            parts.append("""
+            You HAVE live, strictly READ-ONLY access to the user's personal (primary) Telegram account via OpenBot's built-in Primary Telegram Context Plugin (MTProto/Telethon: \(primaryTGState.label)).
+            - Privacy & safety rules enforced automatically by the plugin: strict read-only (you can ONLY read — you cannot send, edit, delete, or mark messages as read on the personal account), max \(maxDepth) messages per chat, and \(excludedCount) excluded chat/folder filter(s) are automatically hidden and blocked.
+            - Use [[PRIMARY_TG]] whenever the user asks you to check access to their personal Telegram account, list their chats or unread messages, read messages from a chat/person/channel, or search their Telegram message history.
+            - When querying the personal Telegram account, output ONLY the block with JSON:
+            [[PRIMARY_TG]]
+            {"action": "status"}
+            [[/PRIMARY_TG]]
+            Available actions:
+            1) Check live connection & account details: {"action": "status"}
+            2) List recent or unread chats: {"action": "dialogs", "limit": 25, "unread_only": false, "query": ""}
+            3) Read recent messages from a chat (by chat_id, @username, or chat title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20}
+            4) Search messages across allowed personal chats (optionally scoped to "chat"): {"action": "search", "query": "<text>", "limit": 20}
+            - When the user asks to verify whether you have access to their personal account, immediately call {"action": "status"} to verify the live session before answering.
+            - NEVER claim you lack access to the user's personal Telegram account or that you are only a Bot API bot without MTProto/userbot access.
+            - After receiving [PRIMARY_TG_*], give the user a concise, accurate answer in their language.
+            """)
+        } else if config.primaryTelegramPlugin.enabled {
+            parts.append("""
+            OpenBot's built-in Primary Telegram Context Plugin (read-only access to the user's personal Telegram account) is enabled, but the personal account is currently not connected (\(primaryTGState.label)).
+            If the user asks you to check or read messages from their personal Telegram account, honestly inform them of this status and tell them to connect or re-authorize it in OpenBot → Telegram → "Primary Telegram Account (Context)".
+            """)
+        } else {
+            parts.append("""
+            OpenBot has a built-in Primary Telegram Account (Read-Only Context) plugin, which is currently disabled in settings.
+            If the user asks you to read messages from their personal Telegram account, tell them they can enable and connect it in OpenBot → Telegram → "Primary Telegram Account (Context)".
+            """)
+        }
+
         if config.memoryVaultPlugin.enabled && !memoryGraph.notes.isEmpty {
             let recentTitles = memoryGraph.notes.prefix(8).map(\.title).joined(separator: ", ")
             parts.append("Your long-term memory (Obsidian Vault) currently contains these notes: \(recentTitles).")
+        }
+
+        let connectorsPrompt = PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin)
+        if !connectorsPrompt.isEmpty {
+            parts.append(connectorsPrompt)
         }
 
         if config.skillsPlugin.enabled {
@@ -1331,6 +1447,9 @@ public final class AppState {
             }
         }
         primaryTGState = result
+        if result.isConnected {
+            syncTelegramCallConfig()
+        }
     }
 
     public func submitPrimaryTelegramCode(_ code: String) async {
@@ -1355,6 +1474,9 @@ public final class AppState {
             primaryTGState = previousState
         } else {
             primaryTGState = result
+            if result.isConnected {
+                syncTelegramCallConfig()
+            }
         }
     }
 
@@ -1378,6 +1500,9 @@ public final class AppState {
             primaryTGState = previousState
         } else {
             primaryTGState = result
+            if result.isConnected {
+                syncTelegramCallConfig()
+            }
         }
     }
 
@@ -1395,6 +1520,7 @@ public final class AppState {
             sessionName: config.primaryTelegramPlugin.sessionDirectoryName
         )
         primaryTGState = .disconnected
+        syncTelegramCallConfig()
     }
 
     /// Demo of live task progress in Telegram (ack -> editable message with last 3 commands -> auto-delete -> final summary).
@@ -2153,10 +2279,19 @@ public final class AppState {
             let pinned = activeChatSkills[chatID] ?? []
             let alwaysOn = enabledSkills.filter(\.alwaysActive).map(\.id)
             let activeSummary = Array(Set(pinned + alwaysOn)).sorted().map { "/\($0)" }.joined(separator: ", ")
+            let primaryTGStatus: String
+            if !config.primaryTelegramPlugin.enabled {
+                primaryTGStatus = "Disabled"
+            } else if primaryTGState.isConnected {
+                primaryTGStatus = "Connected (read-only, max \(config.primaryTelegramPlugin.maxContextMessagesPerChat) msgs/chat, \(config.primaryTelegramPlugin.excludedChatFilters.count) exclusions)"
+            } else {
+                primaryTGStatus = primaryTGState.label
+            }
             let text = """
             OpenBot Status:
             • AI: \(config.ai.provider.displayName) · `\(config.ai.primaryModel)`
             • Background model: `\(config.ai.backgroundModel)`
+            • Primary Telegram (Context): \(primaryTGStatus)
             • Linux VM: \(vmState.label)
             • Local STT: \(sttEnvironment.isReadyToTranscribe ? "Ready (\(config.localVoiceSTTPlugin.activeModelID))" : "Not configured")
             • Memory (Obsidian): \(config.memoryVaultPlugin.enabled ? "\(memoryGraph.notes.count) notes, \(memoryGraph.edges.count) links" : "Disabled")
@@ -2251,6 +2386,48 @@ public final class AppState {
             } catch {
                 _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Failed to save note: \(error.localizedDescription)")
             }
+
+        case .mail(let query):
+            guard config.personalConnectorsPlugin.enabled else {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Mail, Calendar & Notes plugin is disabled. Enable it in OpenBot → Connectors.")
+                return
+            }
+            await telegramDaemon.sendTyping(chatID: chatID)
+            let result = await connectorsPlugin.fetchMail(
+                query: query,
+                config: config.personalConnectorsPlugin,
+                secretStore: secretStore
+            )
+            let summary = PersonalConnectorsPlugin.formatMailSummary(result.items, warnings: result.warnings, query: query)
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: summary)
+
+        case .calendar(let days):
+            guard config.personalConnectorsPlugin.enabled else {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Mail, Calendar & Notes plugin is disabled. Enable it in OpenBot → Connectors.")
+                return
+            }
+            await telegramDaemon.sendTyping(chatID: chatID)
+            let lookahead = days ?? config.personalConnectorsPlugin.appleCalendarLookaheadDays
+            let result = await connectorsPlugin.fetchCalendarEvents(
+                days: lookahead,
+                config: config.personalConnectorsPlugin,
+                secretStore: secretStore
+            )
+            let summary = PersonalConnectorsPlugin.formatCalendarSummary(result.items, warnings: result.warnings, days: lookahead)
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: summary)
+
+        case .notes(let query):
+            guard config.personalConnectorsPlugin.enabled else {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Mail, Calendar & Notes plugin is disabled. Enable it in OpenBot → Connectors.")
+                return
+            }
+            await telegramDaemon.sendTyping(chatID: chatID)
+            let result = await connectorsPlugin.fetchNotes(
+                query: query,
+                config: config.personalConnectorsPlugin
+            )
+            let summary = PersonalConnectorsPlugin.formatNotesSummary(result.items, warnings: result.warnings, query: query)
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: summary)
 
         case .vm(let sub):
             switch sub {
@@ -2519,5 +2696,105 @@ public final class AppState {
                 text: "Failed to compact context: \(error.localizedDescription)"
             )
         }
+    }
+
+    // MARK: - Personal Connectors (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
+
+    public func refreshConnectorPermissions() {
+        appleCalendarPermission = connectorsPlugin.apple.calendarAuthorizationState()
+    }
+
+    public func requestAppleCalendarAccess() async {
+        let updated = await connectorsPlugin.apple.requestCalendarAccess()
+        appleCalendarPermission = updated
+        if updated.isReadable {
+            connectorsStatusMessage = "Apple Calendar access granted."
+            statusBanner = "Apple Calendar access granted"
+        } else {
+            connectorsStatusMessage = "Apple Calendar permission: \(updated.rawValue). Check System Settings → Privacy & Security → Calendars."
+        }
+    }
+
+    public func syncPersonalConnectors() async {
+        guard config.personalConnectorsPlugin.enabled else {
+            connectorsStatusMessage = "Enable the Mail, Calendar & Notes plugin first."
+            return
+        }
+        isSyncingConnectors = true
+        connectorsStatusMessage = "Syncing connected sources..."
+        defer { isSyncingConnectors = false }
+
+        refreshConnectorPermissions()
+        let result = await connectorsPlugin.syncAll(
+            config: config.personalConnectorsPlugin,
+            secretStore: secretStore
+        )
+        connectorMail = result.mail
+        connectorEvents = result.events
+        connectorNotes = result.notes
+        connectorWarnings = result.warnings
+        connectorLastSyncedAt = result.syncedAt
+
+        let total = result.mail.count + result.events.count + result.notes.count
+        if result.warnings.isEmpty {
+            connectorsStatusMessage = "Synced \(result.mail.count) emails, \(result.events.count) events, \(result.notes.count) notes."
+            statusBanner = "Connectors synced (\(total) items)"
+        } else {
+            connectorsStatusMessage = "Synced with \(result.warnings.count) warning(s)."
+        }
+    }
+
+    public func startGoogleOAuthSignIn() async {
+        let clientID = config.personalConnectorsPlugin.googleClientID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clientID.isEmpty else {
+            connectorsStatusMessage = PersonalConnectorError.googleClientIDMissing.localizedDescription
+            return
+        }
+
+        isAuthenticatingGoogle = true
+        connectorsStatusMessage = "Opening Google Sign-In in your browser..."
+        defer { isAuthenticatingGoogle = false }
+
+        let clientSecret = try? secretStore.loadSecret(for: .googleOAuthClientSecret)
+        do {
+            let email = try await connectorsPlugin.google.performInteractiveOAuth(
+                clientID: clientID,
+                clientSecret: clientSecret,
+                readOnly: config.personalConnectorsPlugin.readOnlyEnforced,
+                secretStore: secretStore,
+                openAuthURL: { url in
+                    _ = await MainActor.run {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            )
+            if !email.isEmpty {
+                config.personalConnectorsPlugin.googleAccountEmail = email
+            }
+            if !config.personalConnectorsPlugin.gmailEnabled && !config.personalConnectorsPlugin.googleCalendarEnabled {
+                config.personalConnectorsPlugin.gmailEnabled = true
+                config.personalConnectorsPlugin.googleCalendarEnabled = true
+            }
+            saveConfig()
+            refreshSecretFlags()
+            connectorsStatusMessage = email.isEmpty
+                ? "Google account connected."
+                : "Connected Google account: \(email)"
+            statusBanner = "Google account connected"
+        } catch {
+            connectorsStatusMessage = error.localizedDescription
+        }
+    }
+
+    public func disconnectGoogleAccount() {
+        try? secretStore.deleteSecret(for: .googleOAuthAccessToken)
+        try? secretStore.deleteSecret(for: .googleOAuthRefreshToken)
+        config.personalConnectorsPlugin.googleAccountEmail = ""
+        saveConfig()
+        refreshSecretFlags()
+        connectorMail.removeAll { $0.source == .gmail }
+        connectorEvents.removeAll { $0.source == .googleCalendar }
+        connectorsStatusMessage = "Disconnected Google account and cleared OAuth tokens from Keychain."
+        statusBanner = "Google account disconnected"
     }
 }

@@ -125,6 +125,7 @@ extension SidebarSection {
         case .localVoice: "Offline Apple Silicon MLX speech recognition"
         case .memory: "Local Obsidian Markdown vault and knowledge graph"
         case .skills: "Modular SKILL.md instructions and chat slash commands"
+        case .connectors: "Apple Mail, Calendar, Notes, Gmail, and Google Calendar"
         case .agentVM: "Isolated Ubuntu ARM64 Linux sandbox and human takeover"
         case .security: "Built-in command risk guard and action policies"
         case .plugins: "Modular capabilities and 24/7 server compatibility"
@@ -139,9 +140,10 @@ extension SidebarSection {
         case .localVoice: "4"
         case .memory: "5"
         case .skills: "6"
-        case .agentVM: "7"
-        case .security: "8"
-        case .plugins: "9"
+        case .connectors: "7"
+        case .agentVM: "8"
+        case .security: "9"
+        case .plugins: "0"
         }
     }
 }

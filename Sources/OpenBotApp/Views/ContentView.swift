@@ -38,6 +38,10 @@ struct ContentView: View {
                         .skills,
                         count: state.skills.isEmpty ? nil : state.skills.filter(\.isEnabled).count
                     )
+                    sidebarRow(
+                        .connectors,
+                        dotColor: connectorsDotColor
+                    )
                 }
 
                 Section("Runtime") {
@@ -139,6 +143,14 @@ struct ContentView: View {
         return nil
     }
 
+    private var connectorsDotColor: Color? {
+        guard state.config.personalConnectorsPlugin.enabled else { return nil }
+        if state.config.personalConnectorsPlugin.hasAnySourceEnabled {
+            return OBColor.positive
+        }
+        return OBColor.warning
+    }
+
     @ViewBuilder
     private func sidebarRow(
         _ section: SidebarSection,
@@ -178,6 +190,8 @@ struct ContentView: View {
             MemoryVaultView()
         case .skills:
             SkillsView()
+        case .connectors:
+            PersonalConnectorsView()
         case .agentVM:
             AgentVMView()
         case .security:
