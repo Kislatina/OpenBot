@@ -302,6 +302,9 @@ struct TelegramView: View {
                     Toggle("Strict Read-Only Mode", isOn: $bindable.config.primaryTelegramPlugin.readOnlyEnforced)
                         .toggleStyle(.switch)
                         .labelsHidden()
+                        .onChange(of: state.config.primaryTelegramPlugin.readOnlyEnforced) { _, _ in
+                            state.saveConfig()
+                        }
                 }
 
                 OBDivider()
@@ -363,6 +366,9 @@ struct TelegramView: View {
                         step: 10
                     )
                     .font(.system(size: 13).monospacedDigit())
+                    .onChange(of: state.config.primaryTelegramPlugin.maxContextMessagesPerChat) { _, _ in
+                        state.saveConfig()
+                    }
                 }
 
                 OBDivider()
@@ -377,6 +383,7 @@ struct TelegramView: View {
                                 guard !trimmed.isEmpty else { return }
                                 if !state.config.primaryTelegramPlugin.excludedChatFilters.contains(trimmed) {
                                     state.config.primaryTelegramPlugin.excludedChatFilters.append(trimmed)
+                                    state.saveConfig()
                                 }
                                 excludedChatInput = ""
                             }
@@ -393,6 +400,7 @@ struct TelegramView: View {
                                                 .font(.system(size: 11.5, weight: .medium))
                                             Button {
                                                 state.config.primaryTelegramPlugin.excludedChatFilters.removeAll { $0 == item }
+                                                state.saveConfig()
                                             } label: {
                                                 Image(systemName: "xmark")
                                                     .font(.system(size: 9, weight: .bold))
