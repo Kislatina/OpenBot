@@ -61,6 +61,9 @@ public enum ChatCommand: Equatable, Sendable {
     case invokeSkill(id: String, prompt: String?)
     case memory(query: String?)
     case remember(text: String)
+    case mail(query: String?)
+    case calendar(days: Int?)
+    case notes(query: String?)
     case vm(VMSubcommand)
     case call(purpose: String?)
     case unknown(command: String)
@@ -137,6 +140,29 @@ public enum ChatCommandRouter {
             aliases: [],
             summary: "Quickly save a fact or idea to the Obsidian Vault",
             category: "Memory"
+        ),
+
+        // Personal Connectors
+        ChatCommandDescriptor(
+            id: "mail",
+            usage: "/mail [query]",
+            aliases: ["/email", "/inbox"],
+            summary: "List or search recent emails across connected Apple Mail and Gmail",
+            category: "Connectors"
+        ),
+        ChatCommandDescriptor(
+            id: "calendar",
+            usage: "/calendar [days]",
+            aliases: ["/cal", "/events"],
+            summary: "Show upcoming events across Apple Calendar and Google Calendar",
+            category: "Connectors"
+        ),
+        ChatCommandDescriptor(
+            id: "notes",
+            usage: "/notes [query]",
+            aliases: [],
+            summary: "List or search Apple Notes",
+            category: "Connectors"
         ),
         ChatCommandDescriptor(
             id: "status",
@@ -219,6 +245,15 @@ public enum ChatCommandRouter {
 
         case "remember":
             return .remember(text: rawArgument)
+
+        case "mail", "email", "inbox":
+            return .mail(query: rawArgument.isEmpty ? nil : rawArgument)
+
+        case "calendar", "cal", "events":
+            return .calendar(days: Int(rawArgument))
+
+        case "notes":
+            return .notes(query: rawArgument.isEmpty ? nil : rawArgument)
 
         case "call":
             return .call(purpose: rawArgument.isEmpty ? nil : rawArgument)
@@ -321,6 +356,9 @@ public enum ChatCommandRouter {
             "Memory & System:",
             "• /memory [query] — overview or search in Obsidian Vault",
             "• /remember <text> — quickly save a note to memory",
+            "• /mail [query] — recent or searched emails (Apple Mail + Gmail)",
+            "• /calendar [days] — upcoming events (Apple Calendar + Google Calendar)",
+            "• /notes [query] — list or search Apple Notes",
             "• /status — OpenBot status (AI, VM, STT, memory, skills)",
             "• /model [id] — show or switch the AI model",
             "• /vm [status|start|pause|resume|stop] — control the Linux VM",
