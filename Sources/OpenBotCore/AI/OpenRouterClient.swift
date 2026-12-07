@@ -47,6 +47,90 @@ public struct ChatMessage: Codable, Equatable, Sendable {
     }
 }
 
+public struct TokenUsage: Codable, Equatable, Sendable {
+    public let promptTokens: Int
+    public let completionTokens: Int
+    public let totalTokens: Int
+    public let costUSD: Double
+    public let isEstimated: Bool
+
+    public init(
+        promptTokens: Int,
+        completionTokens: Int,
+        totalTokens: Int? = nil,
+        costUSD: Double,
+        isEstimated: Bool = false
+    ) {
+        self.promptTokens = max(0, promptTokens)
+        self.completionTokens = max(0, completionTokens)
+        self.totalTokens = totalTokens ?? (max(0, promptTokens) + max(0, completionTokens))
+        self.costUSD = max(0.0, costUSD)
+        self.isEstimated = isEstimated
+    }
+
+    /// Estimates USD cost from token counts using conservative per-million-token pricing.
+    public static func estimateCostUSD(
+        model: String,
+        provider: AIProviderKind,
+        promptTokens: Int,
+        completionTokens: Int
+    ) -> Double {
+        if provider == .ollama {
+            return 0.0
+        }
+        let m = model.lowercased()
+        let (inputPerM, outputPerM): (Double, Double)
+        if m.contains("flash-lite") || m.contains("nano") {
+            (inputPerM, outputPerM) = (0.10, 0.40)
+        } else if m.contains("flash") || m.contains("mini") || m.contains("haiku") {
+            (inputPerM, outputPerM) = (0.30, 1.50)
+        } else if m.contains("sonnet") || m.contains("gpt-4o") || m.contains("pro") {
+            (inputPerM, outputPerM) = (3.00, 15.00)
+        } else if m.contains("opus") {
+            (inputPerM, outputPerM) = (15.00, 75.00)
+        } else {
+            // Conservative fallback so quotas can never be under-counted
+            (inputPerM, outputPerM) = (3.00, 15.00)
+        }
+        return (Double(max(0, promptTokens)) / 1_000_000.0) * inputPerM
+            + (Double(max(0, completionTokens)) / 1_000_000.0) * outputPerM
+    }
+
+    /// Fallback estimation when an API provider omits `usage` in its JSON response.
+    public static func fallbackEstimate(
+        messages: [ChatMessage],
+        outputText: String,
+        model: String,
+        provider: AIProviderKind
+    ) -> TokenUsage {
+        let inputChars = messages.reduce(0) { $0 + $1.content.count + 12 }
+        let promptTokens = max(1, inputChars / 4)
+        let completionTokens = max(1, outputText.count / 4)
+        let cost = estimateCostUSD(
+            model: model,
+            provider: provider,
+            promptTokens: promptTokens,
+            completionTokens: completionTokens
+        )
+        return TokenUsage(
+            promptTokens: promptTokens,
+            completionTokens: completionTokens,
+            costUSD: cost,
+            isEstimated: true
+        )
+    }
+}
+
+public struct ChatCompletionResult: Equatable, Sendable {
+    public let text: String
+    public let usage: TokenUsage
+
+    public init(text: String, usage: TokenUsage) {
+        self.text = text
+        self.usage = usage
+    }
+}
+
 public struct OpenRouterHealthCheck: Equatable, Sendable {
     public let isConnected: Bool
     public let message: String
@@ -176,6 +260,26 @@ public final class OpenRouterClient: Sendable {
         temperature: Double? = nil,
         maxTokens: Int? = 512
     ) async throws -> String {
+        let result = try await completeChatWithUsage(
+            config: config,
+            apiKey: apiKey,
+            model: model,
+            messages: messages,
+            temperature: temperature,
+            maxTokens: maxTokens
+        )
+        return result.text
+    }
+
+    /// Sends a chat completion request and returns both the reply text and exact/estimated token & USD usage.
+    public func completeChatWithUsage(
+        config: AIRoutingConfig,
+        apiKey: String?,
+        model: String? = nil,
+        messages: [ChatMessage],
+        temperature: Double? = nil,
+        maxTokens: Int? = 512
+    ) async throws -> ChatCompletionResult {
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
             guard let trimmedKey, !trimmedKey.isEmpty else {
@@ -183,11 +287,12 @@ public final class OpenRouterClient: Sendable {
             }
         }
 
+        let resolvedModel = model ?? config.primaryModel
         if config.provider == .anthropic {
             return try await completeAnthropicMessages(
                 config: config,
                 apiKey: trimmedKey,
-                model: model ?? config.primaryModel,
+                model: resolvedModel,
                 messages: messages,
                 temperature: temperature ?? config.temperature,
                 maxTokens: maxTokens ?? 512
@@ -199,11 +304,16 @@ public final class OpenRouterClient: Sendable {
             throw OpenRouterError.invalidURL(config.baseURL)
         }
 
+        struct UsageOption: Encodable {
+            let include: Bool
+        }
+
         struct ChatRequest: Encodable {
             let model: String
             let messages: [ChatMessage]
             let temperature: Double
             let max_tokens: Int?
+            let usage: UsageOption?
         }
 
         struct ChatResponse: Decodable {
@@ -213,7 +323,14 @@ public final class OpenRouterClient: Sendable {
                 }
                 let message: Message
             }
+            struct ResponseUsage: Decodable {
+                let prompt_tokens: Int?
+                let completion_tokens: Int?
+                let total_tokens: Int?
+                let cost: Double?
+            }
             let choices: [Choice]
+            let usage: ResponseUsage?
         }
 
         var request = URLRequest(url: url)
@@ -223,10 +340,11 @@ public final class OpenRouterClient: Sendable {
         applyAuthHeaders(to: &request, provider: config.provider, apiKey: trimmedKey, siteName: config.siteName)
 
         let payload = ChatRequest(
-            model: model ?? config.primaryModel,
+            model: resolvedModel,
             messages: messages,
             temperature: temperature ?? config.temperature,
-            max_tokens: maxTokens
+            max_tokens: maxTokens,
+            usage: config.provider == .openRouter ? UsageOption(include: true) : nil
         )
         request.httpBody = try JSONEncoder().encode(payload)
 
@@ -240,7 +358,33 @@ public final class OpenRouterClient: Sendable {
         }
 
         let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
-        return decoded.choices.first?.message.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = decoded.choices.first?.message.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let usage: TokenUsage
+        if let u = decoded.usage, (u.prompt_tokens != nil || u.completion_tokens != nil) {
+            let pTokens = u.prompt_tokens ?? 0
+            let cTokens = u.completion_tokens ?? 0
+            let cost = u.cost ?? TokenUsage.estimateCostUSD(
+                model: resolvedModel,
+                provider: config.provider,
+                promptTokens: pTokens,
+                completionTokens: cTokens
+            )
+            usage = TokenUsage(
+                promptTokens: pTokens,
+                completionTokens: cTokens,
+                totalTokens: u.total_tokens,
+                costUSD: cost,
+                isEstimated: u.cost == nil
+            )
+        } else {
+            usage = TokenUsage.fallbackEstimate(
+                messages: messages,
+                outputText: text,
+                model: resolvedModel,
+                provider: config.provider
+            )
+        }
+        return ChatCompletionResult(text: text, usage: usage)
     }
 
     // MARK: - Private Provider Helpers
@@ -277,7 +421,7 @@ public final class OpenRouterClient: Sendable {
         messages: [ChatMessage],
         temperature: Double,
         maxTokens: Int
-    ) async throws -> String {
+    ) async throws -> ChatCompletionResult {
         let normalizedBase = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: "\(normalizedBase)/messages") else {
             throw OpenRouterError.invalidURL(config.baseURL)
@@ -302,7 +446,12 @@ public final class OpenRouterClient: Sendable {
                 let type: String
                 let text: String?
             }
+            struct AnthropicUsage: Decodable {
+                let input_tokens: Int?
+                let output_tokens: Int?
+            }
             let content: [Block]
+            let usage: AnthropicUsage?
         }
 
         var request = URLRequest(url: url)
@@ -330,9 +479,24 @@ public final class OpenRouterClient: Sendable {
         }
 
         let decoded = try JSONDecoder().decode(AnthropicResponse.self, from: data)
-        return decoded.content
+        let text = decoded.content
             .compactMap(\.text)
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let usage: TokenUsage
+        if let u = decoded.usage, (u.input_tokens != nil || u.output_tokens != nil) {
+            let pTokens = u.input_tokens ?? 0
+            let cTokens = u.output_tokens ?? 0
+            let cost = TokenUsage.estimateCostUSD(
+                model: model,
+                provider: .anthropic,
+                promptTokens: pTokens,
+                completionTokens: cTokens
+            )
+            usage = TokenUsage(promptTokens: pTokens, completionTokens: cTokens, costUSD: cost, isEstimated: true)
+        } else {
+            usage = TokenUsage.fallbackEstimate(messages: messages, outputText: text, model: model, provider: .anthropic)
+        }
+        return ChatCompletionResult(text: text, usage: usage)
     }
 }
