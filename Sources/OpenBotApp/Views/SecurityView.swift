@@ -3,27 +3,72 @@ import SwiftUI
 
 struct SecurityView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.colorScheme) private var scheme
     @State private var showDisableConfirmAlert: Bool = false
 
     var body: some View {
+        OBPageContainer {
+            OBPageHeader(
+                title: "Security",
+                subtitle: SidebarSection.security.subtitle
+            ) {
+                OBStatusBadge(
+                    text: state.config.security.commandRiskCheckEnabled ? "Guard Active" : "Guard Disabled",
+                    color: state.config.security.commandRiskCheckEnabled ? OBColor.positive : OBColor.critical
+                )
+            }
+
+            coreProtectionSection
+            decisionCoverageSection
+            riskTesterSection
+        }
+        .alert("Disable command risk checking?", isPresented: $showDisableConfirmAlert) {
+            Button("Cancel", role: .cancel) {}
+            Button("Disable at My Own Risk", role: .destructive) {
+                state.config.security.commandRiskCheckEnabled = false
+                state.saveConfig()
+                state.evaluateTestCommandLocally()
+            }
+        } message: {
+            Text("Without risk checking, the agent can execute terminal commands without prior threat evaluation. Are you sure?")
+        }
+    }
+
+    // MARK: - Core Protection Module
+
+    private var coreProtectionSection: some View {
         @Bindable var bindable = state
+        return OBSection(
+            "Local Terminal & Desktop Action Protection",
+            trailing: {
+                OBTag(text: "Core Module")
+            }
+        ) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(state.config.security.commandRiskCheckEnabled ? OBColor.positive : OBColor.critical)
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
 
-        Form {
-            Section {
-                HStack(spacing: 12) {
-                    Image(systemName: "shield.lefthalf.filled")
-                        .font(.title2)
-                        .foregroundStyle(state.config.security.commandRiskCheckEnabled ? .green : .red)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Built-in Core Module (Not a Plugin)")
-                            .font(.headline)
-                        Text("Evaluates the risk of every terminal command before running it on your Mac. It cannot be removed like a plugin, but can be temporarily disabled with confirmation.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Built-in Core Protection (Not a Removable Plugin)")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Evaluates the risk of every terminal command before execution on this Mac. It can only be paused temporarily after explicit confirmation.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, 4)
+            }
+            .padding(16)
 
+            OBDivider()
+
+            OBRow(
+                title: "Check Risk of Every Terminal Command",
+                subtitle: "Runs local heuristics and policy rules prior to shell execution"
+            ) {
                 Toggle(
                     "Check risk of every terminal command",
                     isOn: Binding(
@@ -39,40 +84,95 @@ struct SecurityView: View {
                         }
                     )
                 )
+                .toggleStyle(.switch)
+                .labelsHidden()
+            }
 
-                Toggle("Additional LLM command audit (via risk evaluation model)", isOn: $bindable.config.security.useLLMRiskEvaluator)
+            OBDivider()
+
+            OBRow(
+                title: "Additional LLM Command Audit",
+                subtitle: "Escalates ambiguous or elevated commands to the Decision Model"
+            ) {
+                Toggle("Additional LLM command audit", isOn: $bindable.config.security.useLLMRiskEvaluator)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
                     .disabled(!state.config.security.commandRiskCheckEnabled)
+            }
 
-                Toggle("Auto-approve strictly safe read-only commands (ls, pwd, git status)", isOn: $bindable.config.security.autoApproveSafeReadOnly)
+            OBDivider()
+
+            OBRow(
+                title: "Auto-Approve Strictly Safe Read-Only Commands",
+                subtitle: "Allows commands such as ls, pwd, and git status without friction"
+            ) {
+                Toggle("Auto-approve safe read-only commands", isOn: $bindable.config.security.autoApproveSafeReadOnly)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
                     .disabled(!state.config.security.commandRiskCheckEnabled)
                     .onChange(of: state.config.security.autoApproveSafeReadOnly) { _, _ in
                         state.evaluateTestCommandLocally()
                     }
-            } header: {
-                Text("Local Terminal & Desktop Action Protection")
             }
+        }
+    }
 
-            Section("What the Decision Model Controls (\(state.config.ai.riskEvaluatorModel))") {
-                Toggle("Terminal commands directly on Mac", isOn: $bindable.config.decisionModel.useForCommandRisk)
-                Toggle("File modifications and deletions on Mac", isOn: $bindable.config.decisionModel.useForHostFileChanges)
-                Toggle("macOS app and system control", isOn: $bindable.config.decisionModel.useForHostAppControl)
-                Toggle("Logins, 2FA, passwords, and payments (human takeover)", isOn: $bindable.config.decisionModel.useForCredentialsAndLogins)
-                Toggle("External messages, calls, and posts", isOn: $bindable.config.decisionModel.useForProactiveRouting)
-                Toggle("Sensitive actions and browser in Linux VM", isOn: $bindable.config.decisionModel.useForVMActions)
+    // MARK: - Decision Model Coverage
+
+    private var decisionCoverageSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Decision Model Coverage",
+            trailing: {
+                OBTag(text: state.config.ai.riskEvaluatorModel, monospaced: true)
             }
-            .disabled(!state.config.security.commandRiskCheckEnabled)
+        ) {
+            policyRow("Terminal commands directly on Mac", isOn: $bindable.config.decisionModel.useForCommandRisk)
+            OBDivider()
+            policyRow("File modifications and deletions on Mac", isOn: $bindable.config.decisionModel.useForHostFileChanges)
+            OBDivider()
+            policyRow("macOS app and system control", isOn: $bindable.config.decisionModel.useForHostAppControl)
+            OBDivider()
+            policyRow("Logins, 2FA, passwords, and payments (human takeover)", isOn: $bindable.config.decisionModel.useForCredentialsAndLogins)
+            OBDivider()
+            policyRow("External messages, calls, and posts", isOn: $bindable.config.decisionModel.useForProactiveRouting)
+            OBDivider()
+            policyRow("Sensitive actions and browser in Linux VM", isOn: $bindable.config.decisionModel.useForVMActions)
+        }
+        .disabled(!state.config.security.commandRiskCheckEnabled)
+        .opacity(state.config.security.commandRiskCheckEnabled ? 1.0 : 0.55)
+    }
 
-            Section("Interactive Decision Guard Tester (Mac & Linux VM)") {
+    private func policyRow(_ title: String, isOn: Binding<Bool>) -> some View {
+        OBRow(title: title) {
+            Toggle(title, isOn: isOn)
+                .toggleStyle(.switch)
+                .labelsHidden()
+        }
+    }
+
+    // MARK: - Interactive Risk Tester
+
+    private var riskTesterSection: some View {
+        @Bindable var bindable = state
+        return OBSection("Interactive Decision Guard Tester (Mac & Linux VM)") {
+            OBRow(title: "Agent Action Category") {
                 Picker("Agent action category", selection: $bindable.testActionCategory) {
                     ForEach(AgentActionCategory.allCases) { cat in
                         Text(cat.displayName).tag(cat)
                     }
                 }
+                .labelsHidden()
+                .frame(width: 260)
+            }
 
-                HStack {
-                    TextField("Describe an agent action or command", text: $bindable.testCommandInput)
+            OBDivider()
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    TextField("Describe an agent action or shell command...", text: $bindable.testCommandInput)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(.body, design: .monospaced))
+                        .font(.system(size: 12.5, design: .monospaced))
                         .onChange(of: state.testCommandInput) { _, _ in
                             state.evaluateTestCommandLocally()
                         }
@@ -80,78 +180,77 @@ struct SecurityView: View {
                     Button("Heuristic") {
                         state.evaluateTestCommandLocally()
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.obSecondary)
 
-                    Button("Decision Audit") {
+                    Button {
                         Task { await state.evaluateTestCommandWithLLM() }
+                    } label: {
+                        if state.isEvaluatingRisk {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Evaluating")
+                            }
+                        } else {
+                            Text("Decision Audit")
+                        }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.obPrimary)
                     .disabled(state.isEvaluatingRisk)
                 }
 
-                if state.isEvaluatingRisk {
-                    ProgressView("Decision model is evaluating risk and verdict...")
-                        .controlSize(.small)
-                } else if let result = state.latestRiskAssessment {
+                if let result = state.latestRiskAssessment {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(result.level.displayName)
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .background(riskColor(result.level).opacity(0.18), in: Capsule())
-                                .foregroundStyle(riskColor(result.level))
+                        HStack(spacing: 8) {
+                            OBTag(
+                                text: result.level.displayName,
+                                tint: riskColor(result.level)
+                            )
 
-                            Text(result.verdict.displayName)
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(.quaternary, in: Capsule())
+                            OBTag(text: result.verdict.displayName)
 
                             Spacer()
 
                             Text(result.evaluatedByLLM ? "Heuristic + Decision API" : "Local Heuristic")
-                                .font(.caption2)
+                                .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                         }
 
                         Text(result.summary)
-                            .font(.callout)
+                            .font(.system(size: 12.5))
+                            .lineSpacing(2)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         if result.verdict == .handoverToHuman {
                             Button("Take Over Linux VM Control") {
                                 state.selectedSection = .agentVM
                                 state.takeOverVMControl(reason: "Login / 2FA required per Decision Guard")
                             }
-                            .buttonStyle(.glassProminent)
+                            .buttonStyle(.obPrimary)
                         }
                     }
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+                    .background(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .fill(OBColor.surfaceSubtle(scheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                    )
                 }
             }
-        }
-        .formStyle(.grouped)
-        .alert("Disable command risk checking?", isPresented: $showDisableConfirmAlert) {
-            Button("Cancel", role: .cancel) {}
-            Button("Disable at My Own Risk", role: .destructive) {
-                state.config.security.commandRiskCheckEnabled = false
-                state.saveConfig()
-                state.evaluateTestCommandLocally()
-            }
-        } message: {
-            Text("Without risk checking, the agent will be able to execute terminal commands without prior threat evaluation. Are you sure?")
+            .padding(16)
         }
     }
 
     private func riskColor(_ level: CommandRiskLevel) -> Color {
         switch level {
-        case .safe: .green
-        case .low: .blue
-        case .medium: .orange
-        case .high: .red
-        case .critical: .purple
+        case .safe: OBColor.positive
+        case .low: OBColor.info
+        case .medium: OBColor.warning
+        case .high: Color(red: 0.90, green: 0.40, blue: 0.16)
+        case .critical: OBColor.critical
         }
     }
 }
