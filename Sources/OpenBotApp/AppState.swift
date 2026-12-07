@@ -813,6 +813,10 @@ public final class AppState {
                     )
                     let decoded = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !decoded.isEmpty {
+                        await telegramDaemon.markMessageContentsRead(
+                            chatID: msg.chatID,
+                            messageID: msg.messageID
+                        )
                         let voiceLine = "[User voice message, transcribed by local STT]: \(decoded)"
                         userText = userText.isEmpty ? voiceLine : "\(userText)\n\(voiceLine)"
                     } else {
