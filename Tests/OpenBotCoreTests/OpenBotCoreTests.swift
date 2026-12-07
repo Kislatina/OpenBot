@@ -46,26 +46,26 @@ struct OpenBotCoreTests {
         _ = try plugin.initializeVault(at: tempVault.path)
 
         _ = try plugin.saveNote(
-            title: "Звонки через Grok",
-            folder: "Проекты",
-            body: "Используем xAI Realtime для голоса #voice #grok и связываем с [[Индекс памяти|главной]].",
+            title: "Grok Calls",
+            folder: "Projects",
+            body: "Using xAI Realtime for voice #voice #grok and linking to [[Memory Index|home]].",
             tags: ["realtime"],
-            links: ["Правила коммуникации"],
+            links: ["Communication Rules"],
             inVaultAt: tempVault.path
         )
 
         let graph = try plugin.loadGraph(at: tempVault.path)
         #expect(graph.notes.count >= 5)
 
-        let grokNote = try #require(graph.notes.first(where: { $0.id == "Звонки через Grok" }))
+        let grokNote = try #require(graph.notes.first(where: { $0.id == "Grok Calls" }))
         #expect(grokNote.tags.contains("realtime"))
         #expect(grokNote.tags.contains("voice"))
         #expect(grokNote.tags.contains("grok"))
-        #expect(grokNote.outgoingLinks.contains("Индекс памяти"))
-        #expect(grokNote.outgoingLinks.contains("Правила коммуникации"))
+        #expect(grokNote.outgoingLinks.contains("Memory Index"))
+        #expect(grokNote.outgoingLinks.contains("Communication Rules"))
 
-        let indexBacklinks = graph.backlinks(for: "Индекс памяти")
-        #expect(indexBacklinks.contains("Звонки через Grok"))
+        let indexBacklinks = graph.backlinks(for: "Memory Index")
+        #expect(indexBacklinks.contains("Grok Calls"))
     }
 
     @Test("CommandRiskEvaluator flags dangerous commands and honors safe read-only policy")
@@ -111,7 +111,7 @@ struct OpenBotCoreTests {
         let validationReady = service.validate(config: config, hasAPIKey: true)
         #expect(validationReady.isReady)
 
-        // В 02:00 тихие часы -> звонок откладывается
+        // At 02:00 quiet hours are active -> call is deferred
         let nightDecision = service.evaluateProactiveCall(
             config: config,
             isUrgent: true,
@@ -124,7 +124,7 @@ struct OpenBotCoreTests {
             Issue.record("Expected deferToSilentMessage during quiet hours")
         }
 
-        // В 14:00 после 15 мин без ответа на срочное -> звонок разрешён
+        // At 14:00 after 15 min without a reply to an urgent message -> call is allowed
         let dayDecision = service.evaluateProactiveCall(
             config: config,
             isUrgent: true,
@@ -178,7 +178,7 @@ struct OpenBotCoreTests {
         )
         #expect(connected.isConnected)
 
-        // Без реального файла telethon.session восстановление в продакшн-режиме должно возвращать .disconnected
+        // Without a real telethon.session file, production restore should return .disconnected
         let missingSessionFile = manager.restoreConnectionState(
             role: .secondaryAgent,
             apiID: "123456",
@@ -189,7 +189,7 @@ struct OpenBotCoreTests {
         )
         #expect(missingSessionFile == .disconnected)
 
-        // Проверка восстановления сессии по метаданным (оффлайн-режим теста)
+        // Verify metadata-based session restore (offline test mode)
         let restored = manager.restoreConnectionState(
             role: .secondaryAgent,
             apiID: "123456",
@@ -200,13 +200,13 @@ struct OpenBotCoreTests {
         )
         #expect(restored.isConnected)
 
-        // Проверка генерации MTProto bridge скрипта (Telethon)
+        // Verify MTProto bridge script generation (Telethon)
         let bridgeScript = manager.generateBridgeScript()
         #expect(bridgeScript.contains("send_code_request"))
         #expect(bridgeScript.contains("SessionPasswordNeededError"))
         #expect(bridgeScript.contains("OPENBOT_TG_JSON:"))
 
-        // Проверка защиты от совпадения номеров вторичного и основного аккаунта
+        // Verify protection against using the same phone number for secondary and primary accounts
         let duplicate = manager.beginAuthorization(
             role: .primaryContextPlugin,
             apiID: "654321",
@@ -217,16 +217,16 @@ struct OpenBotCoreTests {
             sessionName: "primary"
         )
         if case .missingCredentials(let reason) = duplicate {
-            #expect(reason.contains("один и тот же номер"))
+            #expect(reason.contains("same phone number"))
         } else {
             Issue.record("Expected duplicate phone rejection")
         }
 
-        // Проверка валидации 32-hex API Hash
+        // Verify 32-hex API Hash validation
         #expect(manager.isValidAPIHash("0123456789abcdef0123456789abcdef"))
         #expect(!manager.isValidAPIHash("too-short-hash"))
 
-        // Проверка очистки сессии при отключении
+        // Verify session cleanup on disconnect
         manager.disconnect(sessionName: "secondary")
         let afterDisconnect = manager.restoreConnectionState(
             role: .secondaryAgent,
@@ -280,7 +280,7 @@ struct OpenBotCoreTests {
         #expect(decoded.answers["touches_secrets"]?.noul == 0.96)
         #expect(decoded.usageMetadata?.candidatesTokenCount == 0)
 
-        // Проверка формата OpenRouter /api/alpha/decisions (answers как массив + probabilities как массив)
+        // Verify OpenRouter /api/alpha/decisions format (answers as array + probabilities as array)
         let openRouterJSON = """
         {
           "answers": [
@@ -314,7 +314,7 @@ struct OpenBotCoreTests {
 
         let snap = try await reporter.beginTask(
             chatID: "chat_42",
-            ackText: "Хорошо, пару минут — сделаю и сообщу.",
+            ackText: "Got it, give me a couple of minutes — I'll handle it and report back.",
             initialPhase: .thinking
         )
         #expect(snap.ackMessageID != nil)
@@ -335,12 +335,12 @@ struct OpenBotCoreTests {
         #expect(statusMsg.text.contains("cmd_four"))
         #expect(statusMsg.editCount >= 4)
 
-        _ = try await reporter.finishTask(finalReply: "Готово!")
+        _ = try await reporter.finishTask(finalReply: "Done!")
         let finalVisible = await transport.visibleMessages()
-        // Временное статус-сообщение удалено — остались только ack и финальный ответ
+        // Temporary status message is deleted — only ack and final reply remain
         #expect(finalVisible.count == 2)
-        #expect(finalVisible[0].text == "Хорошо, пару минут — сделаю и сообщу.")
-        #expect(finalVisible[1].text == "Готово!")
+        #expect(finalVisible[0].text == "Got it, give me a couple of minutes — I'll handle it and report back.")
+        #expect(finalVisible[1].text == "Done!")
     }
 
     @Test("AgentVMPlugin provisions workspace, sparse disk, bootstrap, guest vsock agent, and enforces risk guard")
@@ -367,9 +367,9 @@ struct OpenBotCoreTests {
         #expect(FileManager.default.fileExists(atPath: artifacts.bootstrapScriptURL.path))
         #expect(FileManager.default.fileExists(atPath: artifacts.guestAgentScriptURL.path))
         #expect(FileManager.default.fileExists(atPath: artifacts.cloudInitMetaURL.path))
-        // Пустой zero-filled rootfs.img НЕ должен считаться загрузочной ОС
+        // Empty zero-filled rootfs.img MUST NOT be treated as a bootable OS image
         #expect(!vmPlugin.isBootableDiskImage(at: artifacts.rootDiskURL))
-        // cloud-init NoCloud ISO должен собираться через hdiutil
+        // cloud-init NoCloud ISO should be built via hdiutil
         let isoURL = try #require(artifacts.cloudInitISOURL)
         #expect(FileManager.default.fileExists(atPath: isoURL.path))
 
@@ -381,7 +381,7 @@ struct OpenBotCoreTests {
         #expect(bootstrap.contains("virtiofs workspace /workspace"))
         #expect(bootstrap.contains("playwright"))
 
-        // Критическая команда должна быть заблокирована Risk Guard ещё до отправки в VM
+        // Critical commands must be blocked by Risk Guard before reaching the VM
         let blocked = await vmPlugin.executeCommandInVM(
             "rm -rf /",
             config: vmConfig,
@@ -414,7 +414,7 @@ struct OpenBotCoreTests {
 
         let evaluator = CommandRiskEvaluator()
         var decisionCfg = DecisionModelConfig()
-        decisionCfg.enabled = false // проверяем локальный слой без сетевого вызова
+        decisionCfg.enabled = false // test the local layer without network calls
 
         let loginResult = await evaluator.evaluateAgentAction(
             category: .vmActionOrBrowser,
@@ -440,7 +440,7 @@ struct OpenBotCoreTests {
         #expect(hostFileResult.level >= .high)
         #expect(hostFileResult.verdict == .requireConfirmation)
 
-        // Проверка Human Takeover паузы, автоустановки GUI + браузера и протокола готовности в AgentVMPlugin
+        // Verify Human Takeover pause, GUI + browser auto-install, and readiness protocol in AgentVMPlugin
         let vmPlugin = AgentVMPlugin()
         let vmConfig = AgentVMPluginConfig()
         let bootstrap = vmPlugin.generateBootstrapScript(config: vmConfig)
@@ -469,7 +469,7 @@ struct OpenBotCoreTests {
         #expect(AgentVMGuestStatus.desktopReady(browserName: "firefox", toolsInstalling: false).isDesktopReady)
         #expect(!AgentVMGuestStatus.desktopReady(browserName: "firefox", toolsInstalling: false).isBootingOrPreparing)
 
-        _ = vmPlugin.takeOverControl(reason: "Вход в аккаунт")
+        _ = vmPlugin.takeOverControl(reason: "Account login")
         #expect(vmPlugin.currentControlMode().isHumanInControl)
         let paused = await vmPlugin.executeCommandInVM(
             "ls /workspace",
@@ -543,14 +543,14 @@ struct OpenBotCoreTests {
         #expect(execResult.exitCode == 0)
         #expect(execResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "openbot_host_ok")
 
-        // Проверка парсера подтверждений в Telegram (текст и расшифрованное голосовое)
-        #expect(HostCommandApprovalParser.parse("Да!") == .approve)
-        #expect(HostCommandApprovalParser.parse("выполни") == .approve)
-        #expect(HostCommandApprovalParser.parse("[Голосовое сообщение пользователя, расшифровано локальным STT]: Да, давай.") == .unrelated)
-        #expect(HostCommandApprovalParser.parse("[Голосовое сообщение пользователя, расшифровано локальным STT]: Да.") == .approve)
-        #expect(HostCommandApprovalParser.parse("нет") == .reject)
-        #expect(HostCommandApprovalParser.parse("отмена") == .reject)
-        #expect(HostCommandApprovalParser.parse("открой другой сайт") == .unrelated)
+        // Verify Telegram approval parser (text and transcribed voice)
+        #expect(HostCommandApprovalParser.parse("Yes!") == .approve)
+        #expect(HostCommandApprovalParser.parse("run") == .approve)
+        #expect(HostCommandApprovalParser.parse("[User voice message, transcribed by local STT]: Yes, let's do it.") == .unrelated)
+        #expect(HostCommandApprovalParser.parse("[User voice message, transcribed by local STT]: Yes.") == .approve)
+        #expect(HostCommandApprovalParser.parse("no") == .reject)
+        #expect(HostCommandApprovalParser.parse("cancel") == .reject)
+        #expect(HostCommandApprovalParser.parse("open another website") == .unrelated)
     }
 
     @Test("SkillManager creates, reloads, updates, installs presets/local/raw, and builds prompt section")
@@ -573,14 +573,14 @@ struct OpenBotCoreTests {
 
         // 3. Create custom skill
         let created = try manager.createSkill(
-            name: "Помощник по почте",
-            description: "Пишет вежливые ответы на письма.",
-            instructions: "# Почта\nОтвечай кратко и структурно.",
-            triggers: ["письмо", "email"],
+            name: "Email Assistant",
+            description: "Drafts polite email replies.",
+            instructions: "# Email\nReply concisely and clearly.",
+            triggers: ["email", "reply"],
             tags: ["mail"],
             inDirectory: skillsDir
         )
-        #expect(created.id == "pomoschnik-po-pochte")
+        #expect(created.id == "email-assistant")
         #expect(FileManager.default.fileExists(atPath: created.skillFilePath))
 
         // 4. Install built-in preset
@@ -633,11 +633,11 @@ struct OpenBotCoreTests {
             sessionActiveSkillIDs: [],
             allowAgentSelfCreate: true
         )
-        #expect(promptSection.contains("[АКТИВНЫЕ СКИЛЛЫ"))
-        #expect(promptSection.contains("Утренний брифинг"))
+        #expect(promptSection.contains("[ACTIVE SKILLS"))
+        #expect(promptSection.contains("Daily Briefing"))
         #expect(promptSection.contains("[[SKILL_READ]]"))
         #expect(promptSection.contains("[[SKILL_CREATE]]"))
-        #expect(!promptSection.contains("local-tool")) // выключенный не попадает в промпт
+        #expect(!promptSection.contains("local-tool")) // disabled skill is excluded from prompt
 
         // 9. Delete skill
         try manager.deleteSkill(id: "local-tool", inDirectory: skillsDir)
@@ -649,17 +649,17 @@ struct OpenBotCoreTests {
     func testChatCommandRouterParsing() {
         let sampleSkill = AgentSkill(
             id: "daily-briefing",
-            name: "Утренний брифинг",
-            description: "Сводка дня",
-            instructions: "# Брифинг",
+            name: "Daily Briefing",
+            description: "Daily summary",
+            instructions: "# Briefing",
             isEnabled: true,
             directoryPath: "/tmp/daily-briefing",
             skillFilePath: "/tmp/daily-briefing/SKILL.md"
         )
         let disabledSkill = AgentSkill(
             id: "hidden-skill",
-            name: "Скрытый",
-            description: "Выключен",
+            name: "Hidden",
+            description: "Disabled",
             instructions: "",
             isEnabled: false,
             directoryPath: "/tmp/hidden",
@@ -667,10 +667,10 @@ struct OpenBotCoreTests {
         )
         let skills = [sampleSkill, disabledSkill]
 
-        // Обычное сообщение — не команда
-        #expect(ChatCommandRouter.parse("Привет, как дела?", availableSkills: skills) == nil)
+        // Regular message is not a command
+        #expect(ChatCommandRouter.parse("Hello, how are you?", availableSkills: skills) == nil)
 
-        // Базовые команды и алиасы
+        // Built-in commands and aliases
         #expect(ChatCommandRouter.parse("/new", availableSkills: skills) == .newSession)
         #expect(ChatCommandRouter.parse("/clear", availableSkills: skills) == .clearHistory)
         #expect(ChatCommandRouter.parse("/reset@openbot_ai", availableSkills: skills) == .clearHistory)
@@ -679,30 +679,30 @@ struct OpenBotCoreTests {
         #expect(ChatCommandRouter.parse("/cancel", availableSkills: skills) == .cancel)
         #expect(ChatCommandRouter.parse("/status", availableSkills: skills) == .status)
         #expect(ChatCommandRouter.parse("/model anthropic/claude-sonnet-4", availableSkills: skills) == .model(newModel: "anthropic/claude-sonnet-4"))
-        #expect(ChatCommandRouter.parse("/memory проект", availableSkills: skills) == .memory(query: "проект"))
-        #expect(ChatCommandRouter.parse("/remember купить кофе", availableSkills: skills) == .remember(text: "купить кофе"))
+        #expect(ChatCommandRouter.parse("/memory project", availableSkills: skills) == .memory(query: "project"))
+        #expect(ChatCommandRouter.parse("/remember buy coffee", availableSkills: skills) == .remember(text: "buy coffee"))
         #expect(ChatCommandRouter.parse("/vm start", availableSkills: skills) == .vm(.start))
-        #expect(ChatCommandRouter.parse("/call обсудить релиз", availableSkills: skills) == .call(purpose: "обсудить релиз"))
+        #expect(ChatCommandRouter.parse("/call discuss release", availableSkills: skills) == .call(purpose: "discuss release"))
 
-        // Подкоманды /skills
+        // /skills subcommands
         #expect(ChatCommandRouter.parse("/skills", availableSkills: skills) == .skills(.list))
         #expect(ChatCommandRouter.parse("/skills catalog", availableSkills: skills) == .skills(.catalog))
         #expect(ChatCommandRouter.parse("/skills install daily-briefing", availableSkills: skills) == .skills(.install(target: "daily-briefing")))
         #expect(ChatCommandRouter.parse("/skills enable daily-briefing", availableSkills: skills) == .skills(.enable(id: "daily-briefing")))
         #expect(ChatCommandRouter.parse("/skills disable daily-briefing", availableSkills: skills) == .skills(.disable(id: "daily-briefing")))
         #expect(ChatCommandRouter.parse("/skills delete daily-briefing", availableSkills: skills) == .skills(.delete(id: "daily-briefing")))
-        #expect(ChatCommandRouter.parse("/skills new my-skill | Мой скилл | Описание", availableSkills: skills) == .skills(.create(rawSpec: "my-skill | Мой скилл | Описание")))
+        #expect(ChatCommandRouter.parse("/skills new my-skill | My Skill | Description", availableSkills: skills) == .skills(.create(rawSpec: "my-skill | My Skill | Description")))
 
-        // /use и /unuse
+        // /use and /unuse
         #expect(ChatCommandRouter.parse("/use daily-briefing", availableSkills: skills) == .useSkill(id: "daily-briefing", prompt: nil))
-        #expect(ChatCommandRouter.parse("/use daily-briefing на сегодня", availableSkills: skills) == .useSkill(id: "daily-briefing", prompt: "на сегодня"))
+        #expect(ChatCommandRouter.parse("/use daily-briefing for today", availableSkills: skills) == .useSkill(id: "daily-briefing", prompt: "for today"))
         #expect(ChatCommandRouter.parse("/use off", availableSkills: skills) == .unuseSkill(id: nil))
         #expect(ChatCommandRouter.parse("/unuse daily-briefing", availableSkills: skills) == .unuseSkill(id: "daily-briefing"))
 
-        // Динамический вызов включённого скилла через `/<id>`
-        #expect(ChatCommandRouter.parse("/daily-briefing сделай кратко", availableSkills: skills) == .invokeSkill(id: "daily-briefing", prompt: "сделай кратко"))
+        // Dynamic invocation of an enabled skill via `/<id>`
+        #expect(ChatCommandRouter.parse("/daily-briefing keep it brief", availableSkills: skills) == .invokeSkill(id: "daily-briefing", prompt: "keep it brief"))
 
-        // Выключенный скилл не должен вызываться как активная команда
+        // Disabled skill must not be invoked as an active command
         #expect(ChatCommandRouter.parse("/hidden-skill", availableSkills: skills) == .unknown(command: "/hidden-skill"))
     }
 }
