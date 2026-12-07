@@ -570,6 +570,99 @@ public struct SkillsPluginConfig: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Personal Connectors Plugin (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
+
+public struct PersonalConnectorsPluginConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    /// Strictly read-only by default — agent can read/search but cannot create notes or events unless disabled.
+    public var readOnlyEnforced: Bool
+    /// Allow the AI agent to query connected sources via [[CONNECTOR_QUERY]] blocks.
+    public var injectContextIntoAgent: Bool
+
+    // Apple Ecosystem (macOS native EventKit + Mail/Notes automation)
+    public var appleMailEnabled: Bool
+    public var appleCalendarEnabled: Bool
+    public var appleNotesEnabled: Bool
+    public var appleMailMaxMessages: Int
+    public var appleCalendarLookaheadDays: Int
+    public var appleNotesMaxNotes: Int
+    public var appleNotesFolderFilter: String
+
+    // Google Workspace (OAuth 2.0 PKCE — Gmail + Google Calendar)
+    public var googleClientID: String
+    public var googleAccountEmail: String
+    public var gmailEnabled: Bool
+    public var googleCalendarEnabled: Bool
+    public var gmailMaxMessages: Int
+    public var googleCalendarLookaheadDays: Int
+
+    public init(
+        enabled: Bool = false,
+        readOnlyEnforced: Bool = true,
+        injectContextIntoAgent: Bool = true,
+        appleMailEnabled: Bool = false,
+        appleCalendarEnabled: Bool = false,
+        appleNotesEnabled: Bool = false,
+        appleMailMaxMessages: Int = 15,
+        appleCalendarLookaheadDays: Int = 7,
+        appleNotesMaxNotes: Int = 20,
+        appleNotesFolderFilter: String = "",
+        googleClientID: String = "",
+        googleAccountEmail: String = "",
+        gmailEnabled: Bool = false,
+        googleCalendarEnabled: Bool = false,
+        gmailMaxMessages: Int = 15,
+        googleCalendarLookaheadDays: Int = 7
+    ) {
+        self.enabled = enabled
+        self.readOnlyEnforced = readOnlyEnforced
+        self.injectContextIntoAgent = injectContextIntoAgent
+        self.appleMailEnabled = appleMailEnabled
+        self.appleCalendarEnabled = appleCalendarEnabled
+        self.appleNotesEnabled = appleNotesEnabled
+        self.appleMailMaxMessages = appleMailMaxMessages
+        self.appleCalendarLookaheadDays = appleCalendarLookaheadDays
+        self.appleNotesMaxNotes = appleNotesMaxNotes
+        self.appleNotesFolderFilter = appleNotesFolderFilter
+        self.googleClientID = googleClientID
+        self.googleAccountEmail = googleAccountEmail
+        self.gmailEnabled = gmailEnabled
+        self.googleCalendarEnabled = googleCalendarEnabled
+        self.gmailMaxMessages = gmailMaxMessages
+        self.googleCalendarLookaheadDays = googleCalendarLookaheadDays
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.readOnlyEnforced = try c.decodeIfPresent(Bool.self, forKey: .readOnlyEnforced) ?? true
+        self.injectContextIntoAgent = try c.decodeIfPresent(Bool.self, forKey: .injectContextIntoAgent) ?? true
+        self.appleMailEnabled = try c.decodeIfPresent(Bool.self, forKey: .appleMailEnabled) ?? false
+        self.appleCalendarEnabled = try c.decodeIfPresent(Bool.self, forKey: .appleCalendarEnabled) ?? false
+        self.appleNotesEnabled = try c.decodeIfPresent(Bool.self, forKey: .appleNotesEnabled) ?? false
+        self.appleMailMaxMessages = try c.decodeIfPresent(Int.self, forKey: .appleMailMaxMessages) ?? 15
+        self.appleCalendarLookaheadDays = try c.decodeIfPresent(Int.self, forKey: .appleCalendarLookaheadDays) ?? 7
+        self.appleNotesMaxNotes = try c.decodeIfPresent(Int.self, forKey: .appleNotesMaxNotes) ?? 20
+        self.appleNotesFolderFilter = try c.decodeIfPresent(String.self, forKey: .appleNotesFolderFilter) ?? ""
+        self.googleClientID = try c.decodeIfPresent(String.self, forKey: .googleClientID) ?? ""
+        self.googleAccountEmail = try c.decodeIfPresent(String.self, forKey: .googleAccountEmail) ?? ""
+        self.gmailEnabled = try c.decodeIfPresent(Bool.self, forKey: .gmailEnabled) ?? false
+        self.googleCalendarEnabled = try c.decodeIfPresent(Bool.self, forKey: .googleCalendarEnabled) ?? false
+        self.gmailMaxMessages = try c.decodeIfPresent(Int.self, forKey: .gmailMaxMessages) ?? 15
+        self.googleCalendarLookaheadDays = try c.decodeIfPresent(Int.self, forKey: .googleCalendarLookaheadDays) ?? 7
+    }
+
+    public var hasAnySourceEnabled: Bool {
+        appleMailEnabled || appleCalendarEnabled || appleNotesEnabled || gmailEnabled || googleCalendarEnabled
+    }
+
+    public var enabledSourcesCount: Int {
+        [appleMailEnabled, appleCalendarEnabled, appleNotesEnabled, gmailEnabled, googleCalendarEnabled]
+            .filter { $0 }
+            .count
+    }
+}
+
 // MARK: - Root Application Config
 
 public struct AppConfig: Codable, Equatable, Sendable {
@@ -583,6 +676,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var agentVMPlugin: AgentVMPluginConfig
     public var localVoiceSTTPlugin: LocalVoiceSTTPluginConfig
     public var skillsPlugin: SkillsPluginConfig
+    public var personalConnectorsPlugin: PersonalConnectorsPluginConfig
     public var security: CoreSecurityConfig
 
     public init(
@@ -596,6 +690,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         agentVMPlugin: AgentVMPluginConfig = AgentVMPluginConfig(),
         localVoiceSTTPlugin: LocalVoiceSTTPluginConfig = LocalVoiceSTTPluginConfig(),
         skillsPlugin: SkillsPluginConfig = SkillsPluginConfig(),
+        personalConnectorsPlugin: PersonalConnectorsPluginConfig = PersonalConnectorsPluginConfig(),
         security: CoreSecurityConfig = CoreSecurityConfig()
     ) {
         self.schemaVersion = schemaVersion
@@ -608,6 +703,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.agentVMPlugin = agentVMPlugin
         self.localVoiceSTTPlugin = localVoiceSTTPlugin
         self.skillsPlugin = skillsPlugin
+        self.personalConnectorsPlugin = personalConnectorsPlugin
         self.security = security
     }
 
@@ -623,6 +719,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.agentVMPlugin = try container.decodeIfPresent(AgentVMPluginConfig.self, forKey: .agentVMPlugin) ?? AgentVMPluginConfig()
         self.localVoiceSTTPlugin = try container.decodeIfPresent(LocalVoiceSTTPluginConfig.self, forKey: .localVoiceSTTPlugin) ?? LocalVoiceSTTPluginConfig()
         self.skillsPlugin = try container.decodeIfPresent(SkillsPluginConfig.self, forKey: .skillsPlugin) ?? SkillsPluginConfig()
+        self.personalConnectorsPlugin = try container.decodeIfPresent(PersonalConnectorsPluginConfig.self, forKey: .personalConnectorsPlugin) ?? PersonalConnectorsPluginConfig()
         self.security = try container.decodeIfPresent(CoreSecurityConfig.self, forKey: .security) ?? CoreSecurityConfig()
     }
 }

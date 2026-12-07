@@ -7,6 +7,9 @@ public enum SecretKey: String, CaseIterable, Sendable {
     case realtimeVoiceAPIKey = "realtime.voice.api_key"
     case secondaryTelegramAPIHash = "telegram.secondary.api_hash"
     case primaryTelegramAPIHash = "telegram.primary.api_hash"
+    case googleOAuthClientSecret = "connectors.google.oauth_client_secret"
+    case googleOAuthAccessToken = "connectors.google.oauth_access_token"
+    case googleOAuthRefreshToken = "connectors.google.oauth_refresh_token"
 }
 
 public protocol SecretStore: Sendable {

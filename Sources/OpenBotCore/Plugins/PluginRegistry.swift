@@ -89,6 +89,15 @@ public enum PluginRegistry {
                 serverMirror: .full
             ),
             OpenBotPluginDescriptor(
+                id: "plugin.connectors.personal",
+                name: "Mail, Calendar & Notes",
+                summary: "Connect Apple Mail, Apple Calendar (EventKit), Apple Notes, Gmail, and Google Calendar with read-only safety defaults and Keychain OAuth tokens.",
+                iconName: "tray.full",
+                isCoreNonRemovable: false,
+                status: config.personalConnectorsPlugin.enabled ? .active : .disabled,
+                serverMirror: .partial
+            ),
+            OpenBotPluginDescriptor(
                 id: "plugin.server.companion",
                 name: "24/7 Server Companion",
                 summary: "Optional memory sync and handoff to a server-side agent while your Mac is powered off.",
