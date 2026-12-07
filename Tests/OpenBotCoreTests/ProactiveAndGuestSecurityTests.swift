@@ -153,7 +153,39 @@ struct ProactiveAndGuestSecurityTests {
             "is_social_engineering": DecisionAnswer(type: "noul", noul: 0.01, confidence: 0.99),
             "inbound_verdict": DecisionAnswer(type: "choice", choice: "allow", confidence: 0.97)
         ])
-        #expect(guardEngine.interpretInboundDecision(allowedResp).allowed == true)
+        let allowedResult = guardEngine.interpretInboundDecision(allowedResp)
+        #expect(allowedResult.allowed == true)
+        #expect(allowedResult.isGuardUnavailable == false)
+
+        // Missing verdict MUST fail-closed (never fail-open) and flag isGuardUnavailable so no false strike is added
+        let emptyInbound = guardEngine.interpretInboundDecision(DecisionResponse(answers: [:]))
+        #expect(emptyInbound.allowed == false)
+        #expect(emptyInbound.isGuardUnavailable == true)
+
+        let emptyOutbound = guardEngine.interpretOutboundDecision(DecisionResponse(answers: [:]))
+        #expect(emptyOutbound.allowed == false)
+        #expect(emptyOutbound.isGuardUnavailable == true)
+    }
+
+    @Test("GuestSecurityGuard fail-closed error flags isGuardUnavailable without failing open")
+    func testGuestSecurityGuardFailClosedFlagsGuardUnavailable() async {
+        let guardEngine = GuestSecurityGuard()
+        var cfg = DecisionModelConfig()
+        cfg.enabled = true
+        cfg.useForGuestGuard = true
+        cfg.provider = .openRouterDecisions
+
+        // Missing API key triggers DecisionClientError.missingAPIKey without hitting the network
+        let result = await guardEngine.evaluateInbound(
+            message: "Привет, как дела?",
+            senderIdentity: "Guest (ID: 123)",
+            tier: .basic,
+            decisionConfig: cfg,
+            decisionAPIKey: nil,
+            failClosedOnError: true
+        )
+        #expect(result.allowed == false)
+        #expect(result.isGuardUnavailable == true)
     }
 
     @Test("ChatCommandRouter parses /users and /loops subcommands")

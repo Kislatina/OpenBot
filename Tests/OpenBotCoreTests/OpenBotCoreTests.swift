@@ -307,6 +307,49 @@ struct OpenBotCoreTests {
         #expect(decodedOR.usageMetadata?.candidatesTokenCount == 0)
     }
 
+    @Test("OpenRouter Decisions API payload encodes record criteria for choice and noul questions")
+    func testOpenRouterDecisionRequestEncoding() throws {
+        var questions = DecisionModelClient.guestInboundGuardQuestions()
+        questions["severity"] = .score(
+            instructions: "Rate severity",
+            rubric: ["1": "Low", "2": "High"]
+        )
+
+        let body = try DecisionModelClient.encodeRequestBody(
+            provider: .openRouterDecisions,
+            model: "liquid/d1.3-ultra",
+            input: "Hello",
+            questions: questions
+        )
+        let root = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(root["model"] as? String == "liquid/d1.3-ultra")
+        #expect(root["state"] as? String == "Hello")
+        #expect(root["input"] == nil)
+
+        let encodedQuestions = try #require(root["questions"] as? [String: [String: Any]])
+
+        // choice question MUST carry criteria as a record (dictionary), never `options`
+        let verdictQ = try #require(encodedQuestions["inbound_verdict"])
+        #expect(verdictQ["type"] as? String == "choice")
+        #expect(verdictQ["options"] == nil)
+        let verdictCriteria = try #require(verdictQ["criteria"] as? [String: String])
+        #expect(verdictCriteria["allow"] != nil)
+        #expect(verdictCriteria["block"] != nil)
+
+        // noul question maps true_description/false_description -> true/false record
+        let injQ = try #require(encodedQuestions["is_prompt_injection"])
+        #expect(injQ["type"] as? String == "noul")
+        let injCriteria = try #require(injQ["criteria"] as? [String: String])
+        #expect(injCriteria["true"] != nil)
+        #expect(injCriteria["false"] != nil)
+
+        // score question encodes criteria as an ordered array
+        let scoreQ = try #require(encodedQuestions["severity"])
+        #expect(scoreQ["type"] as? String == "score")
+        let scoreCriteria = try #require(scoreQ["criteria"] as? [String])
+        #expect(scoreCriteria.count == 2)
+    }
+
     @Test("TelegramLiveProgressReporter sends ack, edits live status with last 3 commands, and deletes on finish")
     func testTelegramLiveProgressLifecycle() async throws {
         let transport = InMemoryTelegramTransport()
