@@ -135,6 +135,9 @@ struct TelegramView: View {
                 TextField("123456789", text: $bindable.config.secondaryTelegram.ownerUsernameOrID)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12.5, design: .monospaced))
+                    .onChange(of: state.config.secondaryTelegram.ownerUsernameOrID) { _, _ in
+                        state.saveConfig()
+                    }
             }
 
             if !state.config.secondaryTelegram.ownerUsernameOrID.isEmpty,

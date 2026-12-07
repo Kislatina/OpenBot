@@ -133,6 +133,7 @@ public final class AppState {
     public var isSimulatingTelegramTask: Bool = false
     private var telegramChatHistories: [String: [ChatMessage]] = [:]
     private var guestChatHistories: [Int64: [ChatMessage]] = [:]
+    private var incomingChatTasks: [String: Task<Void, Never>] = [:]
     private var inFlightGuestIDs: Set<Int64> = []
     private var guestLastReplyAt: [Int64: Date] = [:]
     private var guestLastRelayAt: [Int64: Date] = [:]
@@ -241,6 +242,9 @@ public final class AppState {
         let loadedConfig = configStore.load()
         self.config = loadedConfig
         self.proactiveLoops = proactiveLoopScheduler.allLoops()
+        if let ownerID = OwnerIdentityVerifier.parseNumericOwnerID(loadedConfig.secondaryTelegram.ownerUsernameOrID) {
+            _ = guestAccessStore.removeUser(senderID: ownerID)
+        }
         self.externalUsers = guestAccessStore.allUsers()
         self.vmReadiness = agentVMPlugin.inspectReadiness(config: loadedConfig.agentVMPlugin)
         self.sttEnvironment = localSTTPlugin.inspectEnvironment(config: loadedConfig.localVoiceSTTPlugin)
@@ -304,7 +308,7 @@ public final class AppState {
         }
         self.telegramDaemon.onIncomingMessage = { [weak self] message in
             Task { @MainActor in
-                await self?.handleIncomingTelegramMessage(message)
+                self?.enqueueIncomingTelegramMessage(message)
             }
         }
         self.telegramDaemon.onCallStateChange = { [weak self] nextCallState in
@@ -349,6 +353,7 @@ public final class AppState {
             refreshRealtimeValidation()
             refreshVMReadiness()
             refreshSTTEnvironment()
+            syncOwnerIdentityToDaemonAndStore()
             syncTelegramCallConfig()
             statusBanner = "Settings saved"
         } catch {
@@ -657,6 +662,18 @@ public final class AppState {
         )
     }
 
+    private func syncOwnerIdentityToDaemonAndStore() {
+        let configuredOwner = config.secondaryTelegram.ownerUsernameOrID
+        if let ownerID = OwnerIdentityVerifier.parseNumericOwnerID(configuredOwner),
+           guestAccessStore.removeUser(senderID: ownerID) {
+            externalUsers = guestAccessStore.allUsers()
+        }
+        guard telegramDaemon.isAlive else { return }
+        Task {
+            await telegramDaemon.updateOwnerFilter(configuredOwner)
+        }
+    }
+
     private func syncTelegramCallConfig(chatID: String? = nil) {
         guard telegramDaemon.isAlive else { return }
         let callCfg = buildDaemonCallConfig(chatID: chatID)
@@ -829,11 +846,31 @@ public final class AppState {
         )
     }
 
+    /// Serializes incoming Telegram messages per chat so startup unread catch-up and rapid bursts
+    /// are processed strictly in chronological FIFO order without racing on chat history.
+    private func enqueueIncomingTelegramMessage(_ msg: IncomingTelegramMessage) {
+        let key = msg.chatID
+        let previousTask = incomingChatTasks[key]
+        let nextTask = Task { @MainActor [weak self] in
+            if let previousTask {
+                await previousTask.value
+            }
+            guard let self else { return }
+            await self.handleIncomingTelegramMessage(msg)
+        }
+        incomingChatTasks[key] = nextTask
+    }
+
     private func handleIncomingTelegramMessage(_ msg: IncomingTelegramMessage) async {
         // Hard zero-trust gate: non-owners NEVER reach owner commands, memory, tools, or runAgentLoop.
         guard isVerifiedOwner(msg) else {
             await handleIncomingGuestMessage(msg)
             return
+        }
+
+        // If the Python daemon had a stale owner_filter (e.g. edited at runtime), sync it immediately.
+        if !msg.isOwner {
+            syncOwnerIdentityToDaemonAndStore()
         }
 
         // Persist the verified owner's numeric chat ID for proactive loops and guest notifications.
@@ -3201,10 +3238,11 @@ public final class AppState {
 
     // MARK: - Zero-Trust External Guest Access & Isolated Guest Loop
 
-    /// Strictly numeric Telegram User ID verification. Usernames are NEVER accepted for owner auth.
+    /// Strictly numeric Telegram User ID verification against live config.
+    /// Usernames are NEVER accepted for owner auth, and stale `msg.isOwner` flags from the daemon
+    /// cannot downgrade the verified owner into the guest approval flow.
     private func isVerifiedOwner(_ msg: IncomingTelegramMessage) -> Bool {
-        guard msg.isOwner else { return false }
-        return OwnerIdentityVerifier.isVerifiedOwner(
+        OwnerIdentityVerifier.isVerifiedOwner(
             senderID: msg.senderID,
             configuredOwnerID: config.secondaryTelegram.ownerUsernameOrID
         )
@@ -3222,6 +3260,9 @@ public final class AppState {
     }
 
     private func handleIncomingGuestMessage(_ msg: IncomingTelegramMessage) async {
+        // Defensive guard: never record or prompt approval for the verified owner.
+        guard !isVerifiedOwner(msg) else { return }
+
         let previewSource = msg.isVoice
             ? (msg.text.isEmpty ? "[Voice message]" : "[Voice] \(msg.text)")
             : msg.text
@@ -3255,7 +3296,7 @@ public final class AppState {
                 return Date().timeIntervalSince(lastNotified) >= Double(max(60, config.guestAccess.pendingNotificationCooldownSeconds))
             }()
 
-            if shouldNotify, let ownerChat = resolveOwnerChatID() {
+            if shouldNotify, let ownerChat = resolveOwnerChatID(), ownerChat != String(record.senderID) {
                 let isFirstContact = record.lastOwnerNotifiedAt == nil
                 guestAccessStore.markOwnerNotified(senderID: record.senderID)
                 externalUsers = guestAccessStore.allUsers()
