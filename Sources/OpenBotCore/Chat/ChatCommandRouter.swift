@@ -70,124 +70,124 @@ public enum ChatCommand: Equatable, Sendable {
 
 public enum ChatCommandRouter {
     public static let builtInCommands: [ChatCommandDescriptor] = [
-        // Диалог и контекст
+        // Conversation & context
         ChatCommandDescriptor(
             id: "new",
             usage: "/new",
             aliases: [],
-            summary: "Начать новый диалог: очистить историю, активные скиллы и ожидания",
-            category: "Диалог"
+            summary: "Start a new conversation: clear history, active skills, and pending approvals",
+            category: "Conversation"
         ),
         ChatCommandDescriptor(
             id: "clear",
             usage: "/clear",
             aliases: ["/reset"],
-            summary: "Очистить историю сообщений текущего чата",
-            category: "Диалог"
+            summary: "Clear message history for the current chat",
+            category: "Conversation"
         ),
         ChatCommandDescriptor(
             id: "compact",
             usage: "/compact",
             aliases: [],
-            summary: "Сжать длинный контекст чата в краткое резюме без потери сути",
-            category: "Диалог"
+            summary: "Compress long chat context into a concise summary without losing key details",
+            category: "Conversation"
         ),
         ChatCommandDescriptor(
             id: "cancel",
             usage: "/cancel",
             aliases: [],
-            summary: "Отменить ожидающее подтверждение команды на Mac",
-            category: "Диалог"
+            summary: "Cancel a pending Mac command approval",
+            category: "Conversation"
         ),
 
-        // Скиллы
+        // Skills
         ChatCommandDescriptor(
             id: "skills",
             usage: "/skills [catalog|install|new|info|enable|disable|delete]",
             aliases: [],
-            summary: "Управление скиллами: список, каталог, установка по URL/пресету, создание и удаление",
-            category: "Скиллы"
+            summary: "Manage skills: list, browse catalog, install from URL/preset, create, and delete",
+            category: "Skills"
         ),
         ChatCommandDescriptor(
             id: "use",
-            usage: "/use <id-скилла> [запрос]",
+            usage: "/use <skill-id> [prompt]",
             aliases: ["/skill"],
-            summary: "Активировать скилл в этом чате (или сразу выполнить запрос с ним). `/use off` — снять",
-            category: "Скиллы"
+            summary: "Activate a skill in this chat (or run a prompt with it right away). `/use off` clears active skills",
+            category: "Skills"
         ),
         ChatCommandDescriptor(
             id: "unuse",
-            usage: "/unuse [id-скилла]",
+            usage: "/unuse [skill-id]",
             aliases: [],
-            summary: "Открепить конкретный скилл или все активные скиллы в этом чате",
-            category: "Скиллы"
+            summary: "Deactivate a specific skill or all active skills in this chat",
+            category: "Skills"
         ),
 
-        // Память и система
+        // Memory & system
         ChatCommandDescriptor(
             id: "memory",
-            usage: "/memory [поиск]",
+            usage: "/memory [query]",
             aliases: ["/mem"],
-            summary: "Статистика Obsidian Vault или быстрый поиск по заметкам",
-            category: "Память"
+            summary: "Show Obsidian Vault statistics or search notes",
+            category: "Memory"
         ),
         ChatCommandDescriptor(
             id: "remember",
-            usage: "/remember <текст заметки>",
+            usage: "/remember <note text>",
             aliases: [],
-            summary: "Мгновенно сохранить факт или идею в Obsidian Vault",
-            category: "Память"
+            summary: "Quickly save a fact or idea to the Obsidian Vault",
+            category: "Memory"
         ),
         ChatCommandDescriptor(
             id: "status",
             usage: "/status",
             aliases: [],
-            summary: "Сводка состояния OpenBot: AI-модель, VM, STT, память, скиллы и контекст",
-            category: "Система"
+            summary: "OpenBot status summary: AI model, VM, STT, memory, skills, and context",
+            category: "System"
         ),
         ChatCommandDescriptor(
             id: "model",
             usage: "/model [provider/model-id]",
             aliases: [],
-            summary: "Показать текущую AI-модель или переключить основную модель на лету",
-            category: "Система"
+            summary: "Show the current AI model or switch the primary model on the fly",
+            category: "System"
         ),
         ChatCommandDescriptor(
             id: "vm",
             usage: "/vm [status|start|pause|resume|stop]",
             aliases: [],
-            summary: "Статус и управление локальной Linux VM из чата",
-            category: "Система"
+            summary: "Check status and control the local Linux VM from chat",
+            category: "System"
         ),
         ChatCommandDescriptor(
             id: "call",
-            usage: "/call [цель звонка]",
+            usage: "/call [call purpose]",
             aliases: [],
-            summary: "Позвонить владельцу голосом в Telegram (Realtime Voice)",
-            category: "Система"
+            summary: "Call the owner via Telegram voice (Realtime Voice)",
+            category: "System"
         ),
         ChatCommandDescriptor(
             id: "help",
             usage: "/help",
             aliases: ["/start", "/commands"],
-            summary: "Показать список всех команд и доступных скиллов",
-            category: "Система"
+            summary: "Show all available commands and installed skills",
+            category: "System"
         )
     ]
 
-    /// Разбирает входящее сообщение. Возвращает `nil`, если сообщение не является slash-командой.
+    /// Parses an incoming message. Returns `nil` if the message is not a slash command.
     public static func parse(_ rawText: String, availableSkills: [AgentSkill] = []) -> ChatCommand? {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("/"), trimmed.count > 1 else {
             return nil
         }
 
-        // Извлекаем первое слово (саму команду) и остаток строки (аргументы)
+        // Extract the first token (command name) and the remaining string (arguments)
         let firstSpace = trimmed.firstIndex(where: { $0.isWhitespace })
         let rawCommandToken = firstSpace.map { String(trimmed[..<$0]) } ?? trimmed
         let rawArgument = firstSpace.map { String(trimmed[$0...]).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
 
-        // Убираем ведущий "/" и возможный суффикс "@botname"
+        // Strip leading "/" and optional "@botname" suffix
         let withoutSlash = String(rawCommandToken.dropFirst())
         let commandName = withoutSlash.split(separator: "@", maxSplits: 1).first.map(String.init)?.lowercased() ?? ""
         guard !commandName.isEmpty else { return nil }
@@ -252,7 +252,7 @@ public enum ChatCommandRouter {
             return .skills(parseSkillsSubcommand(rawArgument))
 
         default:
-            // Проверяем, не является ли команда прямым вызовом установленного скилла `/<skill-id>`
+            // Check whether the command directly invokes an installed skill `/<skill-id>`
             if let matched = availableSkills.first(where: { $0.isEnabled && $0.id.lowercased() == commandName }) {
                 return .invokeSkill(id: matched.id, prompt: rawArgument.isEmpty ? nil : rawArgument)
             }
@@ -283,7 +283,7 @@ public enum ChatCommandRouter {
         case "delete", "remove", "rm", "uninstall":
             return .delete(id: rest.lowercased())
         default:
-            // Если написали просто `/skills daily-briefing`, показываем info
+            // If the user wrote `/skills daily-briefing`, show info for that skill
             return .info(id: sub.lowercased())
         }
     }
@@ -302,37 +302,37 @@ public enum ChatCommandRouter {
 
     public static func renderHelpText(availableSkills: [AgentSkill], activeSkillIDs: [String]) -> String {
         var lines: [String] = [
-            "Команды OpenBot:",
+            "OpenBot Commands:",
             "",
-            "Диалог:",
-            "• /new — начать новый диалог (сброс контекста и активных скиллов)",
-            "• /clear — очистить историю сообщений",
-            "• /compact — сжать историю чата в краткое резюме",
-            "• /cancel — отменить ожидающую команду на Mac",
+            "Conversation:",
+            "• /new — start a new conversation (reset context and active skills)",
+            "• /clear — clear message history",
+            "• /compact — compress chat history into a concise summary",
+            "• /cancel — cancel a pending Mac command",
             "",
-            "Скиллы:",
-            "• /skills — список установленных скиллов",
-            "• /skills catalog — встроенный каталог готовых скиллов",
-            "• /skills install <пресет или URL/Git> — установить скилл",
-            "• /skills new <id> | <название> | <описание> — создать скилл",
-            "• /skills enable|disable|info|delete <id> — управление",
-            "• /use <id> [запрос] — активировать скилл в чате (`/use off` — снять)",
+            "Skills:",
+            "• /skills — list installed skills",
+            "• /skills catalog — browse the built-in skill catalog",
+            "• /skills install <preset or URL/Git> — install a skill",
+            "• /skills new <id> | <name> | <description> — create a skill",
+            "• /skills enable|disable|info|delete <id> — manage a skill",
+            "• /use <id> [prompt] — activate a skill in chat (`/use off` to clear)",
             "",
-            "Память и система:",
-            "• /memory [поиск] — обзор или поиск по Obsidian Vault",
-            "• /remember <текст> — быстро сохранить заметку в память",
-            "• /status — состояние OpenBot (AI, VM, STT, память, скиллы)",
-            "• /model [id] — показать или сменить AI-модель",
-            "• /vm [status|start|pause|resume|stop] — управление Linux VM",
-            "• /call [цель] — позвонить тебе голосом в Telegram"
+            "Memory & System:",
+            "• /memory [query] — overview or search in Obsidian Vault",
+            "• /remember <text> — quickly save a note to memory",
+            "• /status — OpenBot status (AI, VM, STT, memory, skills)",
+            "• /model [id] — show or switch the AI model",
+            "• /vm [status|start|pause|resume|stop] — control the Linux VM",
+            "• /call [purpose] — call you via Telegram voice"
         ]
 
         let enabledSkills = availableSkills.filter(\.isEnabled)
         if !enabledSkills.isEmpty {
             lines.append("")
-            lines.append("Быстрый вызов установленных скиллов:")
+            lines.append("Quick-invoke installed skills:")
             for skill in enabledSkills.prefix(10) {
-                let mark = activeSkillIDs.contains(skill.id) || skill.alwaysActive ? " [активен]" : ""
+                let mark = activeSkillIDs.contains(skill.id) || skill.alwaysActive ? " [active]" : ""
                 lines.append("• /\(skill.id)\(mark) — \(skill.name)")
             }
         }

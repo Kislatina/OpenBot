@@ -16,9 +16,9 @@ public enum AgentVMControlMode: Equatable, Sendable {
     public var label: String {
         switch self {
         case .agentAutonomous:
-            "Агент работает автономно"
+            "Agent running autonomously"
         case .humanTakeover(let reason, _):
-            "Управление у вас (агент на паузе) · \(reason)"
+            "You are in control (agent paused) · \(reason)"
         }
     }
 }
@@ -43,7 +43,7 @@ public enum AgentVMState: Equatable, Sendable {
         return false
     }
 
-    /// VM запущена или на аппаратной паузе (может быть мгновенно разбужена).
+    /// VM is running or hardware-paused (can be woken instantly).
     public var isActive: Bool {
         isRunning || isPaused
     }
@@ -59,14 +59,14 @@ public enum AgentVMState: Equatable, Sendable {
 
     public var label: String {
         switch self {
-        case .notProvisioned: "Не инициализирована"
+        case .notProvisioned: "Not provisioned"
         case .downloadingImage(let progress): progress
-        case .stopped: "Остановлена"
-        case .starting: "Запуск Linux VM..."
-        case .running: "Запущена (Virtualization.framework · UEFI)"
-        case .paused: "На паузе (0% CPU · автосон)"
-        case .stopping: "Остановка..."
-        case .error(let msg): "Ошибка: \(msg)"
+        case .stopped: "Stopped"
+        case .starting: "Starting Linux VM..."
+        case .running: "Running (Virtualization.framework · UEFI)"
+        case .paused: "Paused (0% CPU · auto-sleep)"
+        case .stopping: "Stopping..."
+        case .error(let msg): "Error: \(msg)"
         }
     }
 }
@@ -104,29 +104,29 @@ public enum AgentVMGuestStatus: Equatable, Sendable {
     public var headline: String {
         switch self {
         case .offline:
-            return "Linux VM остановлена"
+            return "Linux VM is stopped"
         case .bootingSystem:
-            return "Система ещё запускается..."
+            return "System is still booting..."
         case .installingDesktop:
-            return "Первичная установка рабочего стола и браузера..."
+            return "Installing desktop environment and browser..."
         case .startingDesktop:
-            return "Запуск графического интерфейса..."
+            return "Starting graphical desktop..."
         case .desktopReady(let browser, _):
             if let browser, !browser.isEmpty {
-                return "Рабочий стол готов (XFCE4 · \(browser.capitalized))"
+                return "Desktop ready (XFCE4 · \(browser.capitalized))"
             }
-            return "Рабочий стол готов (XFCE4)"
+            return "Desktop ready (XFCE4)"
         case .cliOnly:
-            return "VM работает в консольном режиме (без GUI)"
+            return "VM is running in console mode (no GUI)"
         case .error:
-            return "Ошибка запуска графического интерфейса"
+            return "Failed to start graphical desktop"
         }
     }
 
     public var detail: String {
         switch self {
         case .offline:
-            return "Запустите виртуальную машину, чтобы открыть экран."
+            return "Start the virtual machine to open the screen."
         case .bootingSystem(let detail),
              .installingDesktop(let detail),
              .startingDesktop(let detail),
@@ -135,8 +135,8 @@ public enum AgentVMGuestStatus: Equatable, Sendable {
             return detail
         case .desktopReady(_, let toolsInstalling):
             return toolsInstalling
-                ? "Рабочий стол XFCE4 и браузер готовы. Дополнительные CLI-инструменты доустанавливаются в фоне."
-                : "Графический рабочий стол XFCE4 и браузер полностью готовы к работе."
+                ? "XFCE4 desktop and browser are ready. Additional CLI tools are finishing installation in the background."
+                : "XFCE4 graphical desktop and browser are fully ready."
         }
     }
 }
@@ -156,7 +156,7 @@ public struct AgentVMHostReadiness: Equatable, Sendable {
     public let cloudInitISOPresent: Bool
     public let workspacePresent: Bool
 
-    /// VM готова к запуску, если есть Virtualization + entitlement + (загрузочный UEFI-диск ИЛИ кастомное ядро vmlinuz + rootfs.img).
+    /// VM is ready to boot when Virtualization + entitlement + (bootable UEFI disk OR custom vmlinuz + rootfs.img) are present.
     public var readyToBoot: Bool {
         virtualizationSupported
             && entitlementPresent
@@ -242,21 +242,21 @@ public enum AgentVMError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .virtualizationUnavailable:
-            return "Apple Virtualization.framework недоступен на этой системе."
+            return "Apple Virtualization.framework is unavailable on this system."
         case .missingEntitlement:
-            return "У процесса отсутствует entitlement `com.apple.security.virtualization`. Запустите приложение через собранный `OpenBot.app` (scripts/build-app.sh), а не напрямую через `swift run`."
+            return "The process is missing the `com.apple.security.virtualization` entitlement. Launch the app via the built `OpenBot.app` (scripts/build-app.sh) rather than directly via `swift run`."
         case .missingBootArtifacts(let details):
-            return "Не хватает файлов Linux-образа для запуска VM: \(details)"
+            return "Missing Linux image files required to boot the VM: \(details)"
         case .configurationInvalid(let reason):
-            return "Некорректная конфигурация VM: \(reason)"
+            return "Invalid VM configuration: \(reason)"
         case .vmNotRunning:
-            return "Linux VM не запущена. Сначала запустите VM."
+            return "Linux VM is not running. Start the VM first."
         case .alreadyRunning:
-            return "Linux VM уже запущена."
+            return "Linux VM is already running."
         case .imageDownloadFailed(let reason):
-            return "Не удалось скачать или подготовить образ Linux: \(reason)"
+            return "Failed to download or prepare the Linux image: \(reason)"
         case .runtimeFailure(let msg):
-            return "Ошибка виртуальной машины: \(msg)"
+            return "Virtual machine error: \(msg)"
         }
     }
 }
@@ -283,9 +283,9 @@ private final class VMDelegateBridge: NSObject, VZVirtualMachineDelegate {
 }
 #endif
 
-/// Плагин изолированной Linux VM для агента на базе нативного Apple Virtualization.framework (UEFI + Cloud-Init).
-/// Загружает официальный образ Ubuntu 24.04 LTS ARM64 через `VZEFIBootLoader`, автоматически применяет
-/// cloud-init (`cidata.iso`), монтирует VirtioFS `/workspace` и запускает `openbot-vm-agent.py` на `AF_VSOCK`.
+/// Isolated Linux VM plugin for the agent built on native Apple Virtualization.framework (UEFI + Cloud-Init).
+/// Downloads the official Ubuntu 24.04 LTS ARM64 image via `VZEFIBootLoader`, automatically applies
+/// cloud-init (`cidata.iso`), mounts VirtioFS `/workspace`, and launches `openbot-vm-agent.py` over `AF_VSOCK`.
 public final class AgentVMPlugin: @unchecked Sendable {
     public static let vsockAgentPort: UInt32 = 5123
     public static let defaultUbuntuARM64ImageURL = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img"
@@ -302,11 +302,11 @@ public final class AgentVMPlugin: @unchecked Sendable {
     private var controlMode: AgentVMControlMode = .agentAutonomous
     private var lastActivityDate: Date = Date()
 
-    /// Колбэк живого вывода serial console (вызывается на произвольном потоке).
+    /// Callback for live serial console output (invoked on an arbitrary thread).
     public var onSerialLogUpdate: (@Sendable (String) -> Void)?
-    /// Колбэк асинхронной остановки VM (guestDidStop / didStopWithError).
+    /// Callback for asynchronous VM stop events (guestDidStop / didStopWithError).
     public var onVMStopped: (@Sendable (String?) -> Void)?
-    /// Колбэк смены состояния питания (например, при автопробуждении из паузы).
+    /// Callback for power state changes (e.g. auto-wake from pause).
     public var onVMResumed: (@Sendable () -> Void)?
 
     public init() {}
@@ -333,12 +333,12 @@ public final class AgentVMPlugin: @unchecked Sendable {
     }
 
     @discardableResult
-    public func takeOverControl(reason: String = "Ручной вход / настройка") -> AgentVMControlMode {
+    public func takeOverControl(reason: String = "Manual login / setup") -> AgentVMControlMode {
         let next = AgentVMControlMode.humanTakeover(reason: reason, startedAt: Date())
         logLock.lock()
         controlMode = next
         logLock.unlock()
-        appendSerialLog("[OpenBot VM] Перехват управления пользователем: \(reason). Агент на паузе.\n")
+        appendSerialLog("[OpenBot VM] Human takeover enabled: \(reason). Agent paused.\n")
         return next
     }
 
@@ -347,12 +347,12 @@ public final class AgentVMPlugin: @unchecked Sendable {
         logLock.lock()
         controlMode = .agentAutonomous
         logLock.unlock()
-        appendSerialLog("[OpenBot VM] Управление возвращено агенту.\n")
+        appendSerialLog("[OpenBot VM] Control returned to agent.\n")
         return .agentAutonomous
     }
 
     #if canImport(Virtualization)
-    /// Нативный объект `VZVirtualMachine` (инициализируется на главной очереди для совместимости с `VZVirtualMachineView`).
+    /// Native `VZVirtualMachine` instance (initialized on the main queue for compatibility with `VZVirtualMachineView`).
     public var liveVirtualMachine: VZVirtualMachine? {
         virtualMachine
     }
@@ -402,7 +402,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
 
     // MARK: - Host Readiness Inspection
 
-    /// Проверяет, имеет ли текущий процесс entitlement `com.apple.security.virtualization`.
+    /// Checks whether the current process has the `com.apple.security.virtualization` entitlement.
     public func hasVirtualizationEntitlement() -> Bool {
         guard let task = SecTaskCreateFromSelf(nil) else { return false }
         guard let value = SecTaskCopyValueForEntitlement(task, "com.apple.security.virtualization" as CFString, nil) else {
@@ -411,8 +411,8 @@ public final class AgentVMPlugin: @unchecked Sendable {
         return (value as? Bool) == true
     }
 
-    /// Проверяет, содержит ли `rootfs.img` реальную таблицу разделов (MBR `0x55AA` или GPT `EFI PART`),
-    /// а не пустой файл из нулей.
+    /// Checks whether `rootfs.img` contains a valid partition table (MBR `0x55AA` or GPT `EFI PART`)
+    /// rather than an empty zero-filled file.
     public func isBootableDiskImage(at url: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path),
               let handle = try? FileHandle(forReadingFrom: url) else {
@@ -466,8 +466,8 @@ public final class AgentVMPlugin: @unchecked Sendable {
 
     // MARK: - Storage, Cloud-Init ISO & Official Ubuntu ARM64 Image Download
 
-    /// Создаёт директории VM, общий workspace, скрипты оснащения и NoCloud ISO (`cidata.iso`) для cloud-init.
-    /// Если `rootfs.img` ещё не существует, создаёт sparse-заготовку (при скачивании Ubuntu она будет заменена реальным образом).
+    /// Creates VM directories, shared workspace, provisioning scripts, and NoCloud ISO (`cidata.iso`) for cloud-init.
+    /// If `rootfs.img` does not exist yet, creates a sparse placeholder (replaced by the real image when downloading Ubuntu).
     public func prepareStorageAndScripts(
         config: AgentVMPluginConfig,
         obsidianVaultPath: String? = nil
@@ -479,7 +479,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         try fm.createDirectory(at: storageDir, withIntermediateDirectories: true)
         try fm.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
 
-        // Создаём sparse raw disk image только если диска ещё нет
+        // Create sparse raw disk image only if it does not exist yet
         let diskURL = rootDiskURL(in: config)
         if !fm.fileExists(atPath: diskURL.path) {
             fm.createFile(atPath: diskURL.path, contents: nil)
@@ -489,34 +489,34 @@ public final class AgentVMPlugin: @unchecked Sendable {
             try handle.truncate(atOffset: targetBytes)
         }
 
-        // Генерируем скрипт оснащения Linux-системы для агента
+        // Generate the Linux provisioning script for the agent
         let bootstrapURL = bootstrapScriptURL(in: config)
         let bootstrapContent = generateBootstrapScript(config: config)
         try bootstrapContent.write(to: bootstrapURL, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bootstrapURL.path)
 
-        // Генерируем легковесный vsock exec-демон внутри VM
+        // Generate the lightweight vsock exec daemon inside the VM
         let guestAgentURL = guestAgentScriptURL(in: config)
         let guestAgentContent = generateGuestAgentPythonScript()
         try guestAgentContent.write(to: guestAgentURL, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: guestAgentURL.path)
 
-        // Генерируем полноценный cloud-init user-data со встроенным vsock-агентом и systemd unit
+        // Generate full cloud-init user-data with embedded vsock agent and systemd unit
         let cloudInit = cloudInitURL(in: config)
         let cloudInitContent = generateCloudInitUserData(config: config, hasVault: obsidianVaultPath != nil)
         try cloudInitContent.write(to: cloudInit, atomically: true, encoding: .utf8)
 
-        // Собираем NoCloud seed ISO (cidata.iso) с помощью системного hdiutil
+        // Build NoCloud seed ISO (cidata.iso) using system hdiutil
         let isoURL = try? buildCloudInitSeedISO(config: config, userData: cloudInitContent)
 
-        // Создаём README в общем workspace
+        // Create README in the shared workspace
         let workspaceReadme = workspaceDir.appendingPathComponent("README_OPENBOT_VM.md")
         if !fm.fileExists(atPath: workspaceReadme.path) {
             let readmeText = """
             # OpenBot Agent Workspace
 
-            Эта папка проброшена внутрь Linux VM агента по пути `/workspace` через Apple VirtioFS.
-            Все файлы, которые агент создаёт в `/workspace`, мгновенно доступны здесь на macOS.
+            This folder is shared into the agent's Linux VM at `/workspace` via Apple VirtioFS.
+            All files the agent creates in `/workspace` are immediately available here on macOS.
             """
             try readmeText.write(to: workspaceReadme, atomically: true, encoding: .utf8)
         }
@@ -532,8 +532,8 @@ public final class AgentVMPlugin: @unchecked Sendable {
         )
     }
 
-    /// Скачивает официальный Ubuntu 24.04 LTS ARM64 Cloud Image, конвертирует в raw `rootfs.img`,
-    /// расширяет до `config.diskSizeGB` и собирает `cidata.iso` для автоматической настройки при первом старте.
+    /// Downloads the official Ubuntu 24.04 LTS ARM64 Cloud Image, converts it to raw `rootfs.img`,
+    /// resizes it to `config.diskSizeGB`, and builds `cidata.iso` for automatic first-boot provisioning.
     public func downloadAndProvisionLinuxImage(
         config: AgentVMPluginConfig,
         obsidianVaultPath: String? = nil,
@@ -541,7 +541,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async throws -> AgentVMPreparedArtifacts {
         guard let qemuImg = findQemuImgPath() else {
-            throw AgentVMError.imageDownloadFailed("Не найден `qemu-img` для конвертации облачного образа Ubuntu в raw-диск. Установите: `brew install qemu`.")
+            throw AgentVMError.imageDownloadFailed("`qemu-img` was not found to convert the Ubuntu cloud image to a raw disk. Install it with: `brew install qemu`.")
         }
 
         let fm = FileManager.default
@@ -553,28 +553,28 @@ public final class AgentVMPlugin: @unchecked Sendable {
         let rawDiskURL = rootDiskURL(in: config)
         let tempRawURL = storageDir.appendingPathComponent("rootfs.img.new")
 
-        // 1. Скачиваем официальный Ubuntu ARM64 cloud image (с поддержкой докачки -C -)
-        onProgress?("Скачивание Ubuntu 24.04 LTS ARM64 (~600 МБ)...")
-        appendSerialLog("[OpenBot VM] Скачивание \(imageURL)...\n")
+        // 1. Download official Ubuntu ARM64 cloud image (with resume support -C -)
+        onProgress?("Downloading Ubuntu 24.04 LTS ARM64 (~600 MB)...")
+        appendSerialLog("[OpenBot VM] Downloading \(imageURL)...\n")
 
         let downloadExit = try await runCommandStreaming(
             executable: "/usr/bin/curl",
             arguments: ["-fL", "--retry", "3", "-C", "-", "--connect-timeout", "20", "-o", partURL.path, imageURL]
         ) { chunk in
             if let pct = Self.extractLastPercentage(from: chunk) {
-                onProgress?("Скачивание Ubuntu 24.04 ARM64: \(pct)")
+                onProgress?("Downloading Ubuntu 24.04 ARM64: \(pct)")
             }
         }
         guard downloadExit == 0 else {
-            throw AgentVMError.imageDownloadFailed("Ошибка curl (код \(downloadExit)). Проверьте подключение к интернету.")
+            throw AgentVMError.imageDownloadFailed("curl failed (exit code \(downloadExit)). Check your internet connection.")
         }
 
         try? fm.removeItem(at: qcowURL)
         try fm.moveItem(at: partURL, to: qcowURL)
 
-        // 2. Конвертируем qcow2 -> raw
-        onProgress?("Конвертация образа в raw-диск (qemu-img)...")
-        appendSerialLog("[OpenBot VM] Конвертация qcow2 -> raw...\n")
+        // 2. Convert qcow2 -> raw
+        onProgress?("Converting image to raw disk (qemu-img)...")
+        appendSerialLog("[OpenBot VM] Converting qcow2 -> raw...\n")
         try? fm.removeItem(at: tempRawURL)
         let convertExit = try await runCommandStreaming(
             executable: qemuImg,
@@ -582,31 +582,31 @@ public final class AgentVMPlugin: @unchecked Sendable {
             onOutput: nil
         )
         guard convertExit == 0 else {
-            throw AgentVMError.imageDownloadFailed("Ошибка конвертации qemu-img (код \(convertExit)).")
+            throw AgentVMError.imageDownloadFailed("qemu-img conversion failed (exit code \(convertExit)).")
         }
 
-        // 3. Расширяем диск до нужного размера (cloud-init автоматически расширит ext4 при первом запуске)
+        // 3. Resize disk to target size (cloud-init automatically expands ext4 on first boot)
         let targetGB = max(8, config.diskSizeGB)
-        onProgress?("Расширение диска до \(targetGB) ГБ...")
+        onProgress?("Resizing disk to \(targetGB) GB...")
         let resizeExit = try await runCommandStreaming(
             executable: qemuImg,
             arguments: ["resize", "-f", "raw", tempRawURL.path, "\(targetGB)G"],
             onOutput: nil
         )
         guard resizeExit == 0 else {
-            throw AgentVMError.imageDownloadFailed("Ошибка изменения размера диска (код \(resizeExit)).")
+            throw AgentVMError.imageDownloadFailed("Disk resize failed (exit code \(resizeExit)).")
         }
 
-        // Заменяем старый (пустой) rootfs.img и сбрасываем EFI vars для чистой загрузки
+        // Replace old (empty) rootfs.img and reset EFI vars for a clean boot
         try? fm.removeItem(at: rawDiskURL)
         try fm.moveItem(at: tempRawURL, to: rawDiskURL)
         try? fm.removeItem(at: qcowURL)
         try? fm.removeItem(at: efiVariableStoreURL(in: config))
 
-        // 4. Генерируем скрипты и cloud-init NoCloud ISO (cidata.iso)
-        onProgress?("Генерация cloud-init (cidata.iso) и скриптов агента...")
+        // 4. Generate scripts and cloud-init NoCloud ISO (cidata.iso)
+        onProgress?("Generating cloud-init (cidata.iso) and agent scripts...")
         let artifacts = try prepareStorageAndScripts(config: config, obsidianVaultPath: obsidianVaultPath)
-        appendSerialLog("[OpenBot VM] Образ Ubuntu 24.04 LTS ARM64 готов к запуску (\(targetGB) ГБ).\n")
+        appendSerialLog("[OpenBot VM] Ubuntu 24.04 LTS ARM64 image is ready to boot (\(targetGB) GB).\n")
         return artifacts
     }
 
@@ -652,14 +652,14 @@ public final class AgentVMPlugin: @unchecked Sendable {
 
         guard proc.terminationStatus == 0, fm.fileExists(atPath: isoURL.path) else {
             let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            throw AgentVMError.runtimeFailure("Не удалось создать cidata.iso: \(errText)")
+            throw AgentVMError.runtimeFailure("Failed to create cidata.iso: \(errText)")
         }
         return isoURL
     }
 
-    /// Генерирует легковесный установщик оконного рабочего стола (XFCE4 минимальный + LightDM автологин + Firefox ARM64 .deb + GUI-инструменты агента).
-    /// Автоматически настраивает Xorg для Apple Virtualization.framework (modesetting без glamor с автооткатом на fbdev),
-    /// переключает активный VT и проверяет реальный запуск Xorg + xfce4-session.
+    /// Generates a lightweight desktop environment installer (minimal XFCE4 + LightDM autologin + Firefox ARM64 .deb + agent GUI tools).
+    /// Automatically configures Xorg for Apple Virtualization.framework (modesetting without glamor with fbdev fallback),
+    /// switches the active VT, and verifies that Xorg + xfce4-session actually started.
     public func generateDesktopSetupScript() -> String {
         """
         #!/usr/bin/env bash
@@ -674,7 +674,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         }
 
         ensure_network() {
-          # Гарантируем DHCP на любом virtio-интерфейсе (даже если MAC-адрес менялся)
+          # Ensure DHCP on any virtio interface (even if the MAC address changed)
           if [ ! -f /etc/netplan/99-openbot-dhcp.yaml ]; then
             mkdir -p /etc/netplan
             cat > /etc/netplan/99-openbot-dhcp.yaml <<'EOF'
@@ -756,12 +756,12 @@ public final class AgentVMPlugin: @unchecked Sendable {
           done
         }
 
-        set_status "installing_desktop" "Проверка сети и обновление пакетов (APT)..."
+        set_status "installing_desktop" "Checking network and updating packages (APT)..."
         ensure_network
         wait_apt_lock
         apt-get $APT_OPTS update -y
 
-        set_status "installing_desktop" "Установка Xorg, LightDM, XFCE4 и SPICE..."
+        set_status "installing_desktop" "Installing Xorg, LightDM, XFCE4, and SPICE..."
         echo "lightdm shared/default-x-display-manager select lightdm" | debconf-set-selections || true
         apt-get $APT_OPTS install -y --no-install-recommends \\
           xorg xserver-xorg-core xserver-xorg-legacy xserver-xorg-video-fbdev xserver-xorg-input-libinput \\
@@ -773,7 +773,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
           spice-vdagent xclip xdotool scrot wmctrl ca-certificates curl gpg
         apt-get $APT_OPTS install -y --no-install-recommends policykit-1-gnome || true
 
-        # Гарантируем выбор LightDM как display manager по умолчанию
+        # Ensure LightDM is selected as the default display manager
         echo "/usr/sbin/lightdm" > /etc/X11/default-display-manager
         if [ -f /usr/lib/systemd/system/lightdm.service ]; then
           ln -sf /usr/lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
@@ -781,15 +781,15 @@ public final class AgentVMPlugin: @unchecked Sendable {
           ln -sf /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
         fi
 
-        # Настраиваем Xorg для Apple Virtualization.framework (simpledrm/virtio-gpu без glamor или fbdev)
+        # Configure Xorg for Apple Virtualization.framework (simpledrm/virtio-gpu without glamor, or fbdev)
         if [ -e /dev/dri/card0 ]; then
           write_xorg_modesetting
         else
           write_xorg_fbdev
         fi
 
-        # Нативный Firefox .deb из официального APT-репозитория Mozilla (без snapd), с резервным Falkon/Epiphany
-        set_status "installing_desktop" "Установка браузера Firefox ARM64..."
+        # Native Firefox .deb from Mozilla's official APT repo (no snapd), with Falkon/Epiphany fallback
+        set_status "installing_desktop" "Installing Firefox ARM64 browser..."
         if ! command -v firefox >/dev/null 2>&1; then
           install -d -m 0755 /etc/apt/keyrings
           if curl -fsSL --retry 3 --connect-timeout 15 https://packages.mozilla.org/apt/repo-signing-key.gpg -o /etc/apt/keyrings/packages.mozilla.org.asc; then
@@ -800,7 +800,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
           fi
         fi
         if ! command -v firefox >/dev/null 2>&1 && ! command -v falkon >/dev/null 2>&1 && ! command -v epiphany-browser >/dev/null 2>&1; then
-          set_status "installing_desktop" "Установка резервного браузера (Falkon)..."
+          set_status "installing_desktop" "Installing fallback browser (Falkon)..."
           apt-get $APT_OPTS install -y --no-install-recommends falkon || apt-get $APT_OPTS install -y --no-install-recommends epiphany-browser || true
         fi
 
@@ -813,8 +813,8 @@ public final class AgentVMPlugin: @unchecked Sendable {
           BROWSER_BIN="epiphany-browser"
         fi
 
-        # Автоматический вход пользователя openbot (без экрана ввода пароля)
-        set_status "starting_desktop" "Настройка автовхода LightDM и сессии XFCE4..."
+        # Automatic login for user openbot (no password screen)
+        set_status "starting_desktop" "Configuring LightDM autologin and XFCE4 session..."
         id -u openbot >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo openbot
         groupadd -f autologin || true
         usermod -aG autologin,video,render,input openbot 2>/dev/null || true
@@ -833,7 +833,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         Session=xfce
         EOF
 
-        # Отключаем композитор и настраиваем браузер по умолчанию
+        # Disable compositor and configure default browser
         mkdir -p /home/openbot/.config/xfce4/xfconf/xfce-perchannel-xml /home/openbot/Desktop
         cat > /home/openbot/.config/xfce4/helpers.rc <<EOF
         WebBrowser=${BROWSER_BIN}
@@ -851,7 +851,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         </channel>
         EOF
 
-        # Ярлыки на рабочем столе: Browser, Terminal и OpenBot Workspace (/workspace)
+        # Desktop shortcuts: Browser, Terminal, and OpenBot Workspace (/workspace)
         cat > /home/openbot/Desktop/Browser.desktop <<EOF
         [Desktop Entry]
         Type=Application
@@ -892,18 +892,18 @@ public final class AgentVMPlugin: @unchecked Sendable {
         systemctl enable lightdm 2>/dev/null || true
         systemctl set-default graphical.target
 
-        set_status "starting_desktop" "Запуск графического рабочего стола XFCE4..."
+        set_status "starting_desktop" "Starting XFCE4 graphical desktop..."
         if ! start_and_verify_gui; then
-          set_status "starting_desktop" "Переключение драйвера дисплея на fbdev (/dev/fb0)..."
+          set_status "starting_desktop" "Switching display driver to fbdev (/dev/fb0)..."
           write_xorg_fbdev
           start_and_verify_gui || true
         fi
 
         if pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x xfce4-session >/dev/null 2>&1 || pgrep -x xfwm4 >/dev/null 2>&1 || pgrep -x xfdesktop >/dev/null 2>&1); then
           touch /var/lib/openbot-gui.done
-          set_status "desktop_ready" "Рабочий стол XFCE4 и браузер (${BROWSER_BIN}) готовы!"
+          set_status "desktop_ready" "XFCE4 desktop and browser (${BROWSER_BIN}) are ready!"
         else
-          set_status "error" "Xorg/XFCE4 не запустились (см. /var/log/Xorg.0.log и /var/log/lightdm/lightdm.log)"
+          set_status "error" "Xorg/XFCE4 failed to start (see /var/log/Xorg.0.log and /var/log/lightdm/lightdm.log)"
           tail -n 30 /var/log/Xorg.0.log 2>/dev/null || true
           tail -n 30 /var/log/lightdm/lightdm.log 2>/dev/null || true
           exit 1
@@ -931,7 +931,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             "#!/usr/bin/env bash",
             "set -euo pipefail",
             "",
-            "# OpenBot Agent VM Bootstrap (автогенерируется из настроек AgentVMPluginConfig)",
+            "# OpenBot Agent VM Bootstrap (auto-generated from AgentVMPluginConfig)",
             "export DEBIAN_FRONTEND=noninteractive",
             "APT_OPTS=\"-o Acquire::ForceIPv4=true -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold\"",
             "",
@@ -949,48 +949,48 @@ public final class AgentVMPlugin: @unchecked Sendable {
         lines.append("")
 
         if caps.enableInteractiveDesktopTakeover {
-            lines.append("# 1. Гарантируем установку и запуск оконного рабочего стола (XFCE4 + LightDM autologin + Firefox)")
+            lines.append("# 1. Ensure the graphical desktop environment is installed and running (XFCE4 + LightDM autologin + Firefox)")
             lines.append("if [ ! -f \"$GUI_STAMP\" ]; then")
             lines.append("  bash /opt/openbot/openbot-gui-setup.sh")
             lines.append("else")
             lines.append("  systemctl set-default graphical.target 2>/dev/null || true")
             lines.append("  systemctl disable --now getty@tty1.service 2>/dev/null || true")
             lines.append("  if ! pgrep -x Xorg >/dev/null 2>&1; then")
-            lines.append("    printf 'starting_desktop|Запуск LightDM и рабочего стола XFCE4...\\n' > /var/lib/openbot-boot-status")
+            lines.append("    printf 'starting_desktop|Starting LightDM and XFCE4 desktop...\\n' > /var/lib/openbot-boot-status")
             lines.append("    systemctl start lightdm || systemctl restart lightdm || true")
             lines.append("  fi")
             lines.append("fi")
             lines.append("")
         }
 
-        lines.append("if [ -f \"$STAMP_FILE\" ]; then echo '[OpenBot VM] Bootstrap уже выполнен.'; exit 0; fi")
+        lines.append("if [ -f \"$STAMP_FILE\" ]; then echo '[OpenBot VM] Bootstrap already completed.'; exit 0; fi")
         lines.append("")
 
-        lines.append("# 2. Устанавливаем базовые CLI-инструменты агента (в фоне после запуска GUI)")
+        lines.append("# 2. Install base CLI agent tools (in background after GUI starts)")
         lines.append("apt-get $APT_OPTS update -y")
         lines.append("apt-get $APT_OPTS install -y --no-install-recommends \(aptPackages.joined(separator: " "))")
 
         if caps.installPythonAndUV {
             lines.append("")
-            lines.append("# Установка uv для мгновенного запуска Python-инструментов агента")
+            lines.append("# Install uv for fast Python tool execution")
             lines.append("if ! command -v uv >/dev/null 2>&1; then curl -LsSf https://astral.sh/uv/install.sh | sh || true; fi")
         }
 
         if caps.installNodeAndNPM {
             lines.append("")
-            lines.append("# Установка Node.js LTS + npm")
+            lines.append("# Install Node.js LTS + npm")
             lines.append("if ! command -v node >/dev/null 2>&1; then (curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get $APT_OPTS install -y nodejs) || true; fi")
         }
 
         if caps.installBrowserAutomation {
             lines.append("")
-            lines.append("# Установка Playwright + Chromium для веб-автоматизации агента")
+            lines.append("# Install Playwright + Chromium for web automation")
             lines.append("python3 -m pip install --break-system-packages playwright && python3 -m playwright install chromium --with-deps || true")
         }
 
         lines.append("")
         lines.append("touch \"$STAMP_FILE\"")
-        lines.append("echo '[OpenBot VM] Оснащение среды агента завершено.'")
+        lines.append("echo '[OpenBot VM] Agent environment provisioning completed.'")
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -1235,8 +1235,8 @@ public final class AgentVMPlugin: @unchecked Sendable {
     // MARK: - Apple Virtualization.framework Lifecycle (UEFI + Direct Kernel Fallback)
 
     #if canImport(Virtualization)
-    /// Собирает и валидирует нативную конфигурацию `VZVirtualMachineConfiguration`.
-    /// Приоритет — современный `VZEFIBootLoader` (Ubuntu 24.04 ARM64). Если на диске лежит кастомный `vmlinuz`, использует `VZLinuxBootLoader`.
+    /// Builds and validates a native `VZVirtualMachineConfiguration`.
+    /// Prefers modern `VZEFIBootLoader` (Ubuntu 24.04 ARM64). If a custom `vmlinuz` is present on disk, uses `VZLinuxBootLoader`.
     public func buildVZConfiguration(
         config: AgentVMPluginConfig,
         obsidianVaultPath: String? = nil
@@ -1248,15 +1248,15 @@ public final class AgentVMPlugin: @unchecked Sendable {
         let hasBootableDisk = isBootableDiskImage(at: rootDisk)
 
         guard FileManager.default.fileExists(atPath: rootDisk.path) else {
-            throw AgentVMError.missingBootArtifacts("Не найден образ диска rootfs.img по пути \(rootDisk.path). Нажмите «Установить Ubuntu ARM64».")
+            throw AgentVMError.missingBootArtifacts("Disk image rootfs.img not found at \(rootDisk.path). Click \"Install Ubuntu ARM64\".")
         }
         guard hasBootableDisk || useDirectKernel else {
-            throw AgentVMError.missingBootArtifacts("Диск rootfs.img пустой (без ОС). Нажмите «Установить Ubuntu ARM64», чтобы скачать и подготовить загрузочный Linux-образ.")
+            throw AgentVMError.missingBootArtifacts("Disk rootfs.img is empty (no OS). Click \"Install Ubuntu ARM64\" to download and prepare a bootable Linux image.")
         }
 
         let vzConfig = VZVirtualMachineConfiguration()
 
-        // CPU & RAM с безопасным ограничением по возможностям хоста
+        // CPU & RAM clamped safely to host limits
         let minCPU = VZVirtualMachineConfiguration.minimumAllowedCPUCount
         let maxCPU = VZVirtualMachineConfiguration.maximumAllowedCPUCount
         vzConfig.cpuCount = min(max(config.cpuCount, minCPU), maxCPU)
@@ -1266,7 +1266,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         let maxRAM = VZVirtualMachineConfiguration.maximumAllowedMemorySize
         vzConfig.memorySize = min(max(requestedRAM, minRAM), maxRAM)
 
-        // Boot Loader: современный UEFI (VZEFIBootLoader) или кастомное ядро (VZLinuxBootLoader)
+        // Boot Loader: modern UEFI (VZEFIBootLoader) or custom kernel (VZLinuxBootLoader)
         if useDirectKernel {
             let bootLoader = VZLinuxBootLoader(kernelURL: kernel)
             if FileManager.default.fileExists(atPath: initrd.path) {
@@ -1287,7 +1287,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             vzConfig.bootLoader = efiBootLoader
         }
 
-        // Platform со стабильным Machine Identifier
+        // Platform with a stable Machine Identifier
         let platform = VZGenericPlatformConfiguration()
         let idURL = machineIdentifierURL(in: config)
         if let savedData = try? Data(contentsOf: idURL),
@@ -1300,7 +1300,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         }
         vzConfig.platform = platform
 
-        // Диски: основной rootfs.img + read-only cloud-init NoCloud ISO (cidata.iso)
+        // Disks: primary rootfs.img + read-only cloud-init NoCloud ISO (cidata.iso)
         let diskAttachment = try VZDiskImageStorageDeviceAttachment(url: rootDisk, readOnly: false)
         var storageDevices: [VZStorageDeviceConfiguration] = [
             VZVirtioBlockDeviceConfiguration(attachment: diskAttachment)
@@ -1313,7 +1313,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         }
         vzConfig.storageDevices = storageDevices
 
-        // Сеть (NAT или полная изоляция) со стабильным MAC-адресом, чтобы netplan/DHCP в Ubuntu не терял enp0s1 между перезагрузками
+        // Network (NAT or full isolation) with a stable MAC address so Ubuntu netplan/DHCP keeps enp0s1 across reboots
         if config.networkMode == .nat {
             let networkDevice = VZVirtioNetworkDeviceConfiguration()
             let macURL = networkMACAddressURL(in: config)
@@ -1329,7 +1329,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             vzConfig.networkDevices = [networkDevice]
         }
 
-        // Общие папки VirtioFS (/workspace + опционально read-only Obsidian Vault + Rosetta)
+        // VirtioFS shared folders (/workspace + optional read-only Obsidian Vault + Rosetta)
         var directoryDevices: [VZDirectorySharingDeviceConfiguration] = []
         let workspaceURL = URL(fileURLWithPath: config.sharedWorkspacePath, isDirectory: true)
         if FileManager.default.fileExists(atPath: workspaceURL.path) {
@@ -1360,7 +1360,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         #endif
         vzConfig.directorySharingDevices = directoryDevices
 
-        // Serial Console (живой вывод загрузки Linux и cloud-init)
+        // Serial Console (live Linux boot and cloud-init output)
         let readPipe = Pipe()
         let writePipe = Pipe()
         self.serialReadPipe = readPipe
@@ -1377,10 +1377,10 @@ public final class AgentVMPlugin: @unchecked Sendable {
         )
         vzConfig.serialPorts = [serialPort]
 
-        // Virtio Socket (vsock) для быстрого RPC между OpenBot на macOS и агентом в Linux VM
+        // Virtio Socket (vsock) for fast RPC between OpenBot on macOS and the agent inside the Linux VM
         vzConfig.socketDevices = [VZVirtioSocketDeviceConfiguration()]
 
-        // Графический дисплей + клавиатура + мышь + SPICE буфер обмена для Human Takeover
+        // Graphical display + keyboard + mouse + SPICE clipboard for Human Takeover
         if config.capabilities.enableInteractiveDesktopTakeover {
             let graphics = VZVirtioGraphicsDeviceConfiguration()
             graphics.scanouts = [VZVirtioGraphicsScanoutConfiguration(widthInPixels: 1440, heightInPixels: 900)]
@@ -1410,7 +1410,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         return vzConfig
     }
 
-    /// Запускает нативную Linux VM через Apple Virtualization.framework (строго на главной очереди для `VZVirtualMachineView`).
+    /// Starts the native Linux VM via Apple Virtualization.framework (strictly on the main queue for `VZVirtualMachineView`).
     @MainActor
     public func startVM(config: AgentVMPluginConfig, obsidianVaultPath: String? = nil) async throws {
         guard hasVirtualizationEntitlement() else {
@@ -1421,16 +1421,16 @@ public final class AgentVMPlugin: @unchecked Sendable {
         }
 
         let vzConfig = try buildVZConfiguration(config: config, obsidianVaultPath: obsidianVaultPath)
-        // Инициализация на DispatchQueue.main обязательна для VZVirtualMachineView
+        // Initialization on DispatchQueue.main is required for VZVirtualMachineView
         let vm = VZVirtualMachine(configuration: vzConfig)
         let delegate = VMDelegateBridge()
         delegate.onGuestStop = { [weak self] in
-            self?.appendSerialLog("[OpenBot VM] Гостевая ОС завершила работу.\n")
+            self?.appendSerialLog("[OpenBot VM] Guest OS shut down.\n")
             self?.cleanupAfterStop()
             self?.onVMStopped?(nil)
         }
         delegate.onStopWithError = { [weak self] error in
-            self?.appendSerialLog("[OpenBot VM] VM остановлена с ошибкой: \(error.localizedDescription)\n")
+            self?.appendSerialLog("[OpenBot VM] VM stopped with error: \(error.localizedDescription)\n")
             self?.cleanupAfterStop()
             self?.onVMStopped?(error.localizedDescription)
         }
@@ -1439,7 +1439,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         self.virtualMachine = vm
 
         let bootModeLabel = FileManager.default.fileExists(atPath: kernelURL(in: config).path) ? "Direct Kernel" : "UEFI"
-        appendSerialLog("[OpenBot VM] Запуск \(config.vmName) (\(bootModeLabel), \(vzConfig.cpuCount) vCPU, \(config.memoryGB) ГБ RAM, сеть: \(config.networkMode.rawValue))...\n")
+        appendSerialLog("[OpenBot VM] Starting \(config.vmName) (\(bootModeLabel), \(vzConfig.cpuCount) vCPU, \(config.memoryGB) GB RAM, network: \(config.networkMode.rawValue))...\n")
 
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -1459,12 +1459,12 @@ public final class AgentVMPlugin: @unchecked Sendable {
         }
     }
 
-    /// Ставит Linux VM на аппаратную паузу (0% CPU на хосте, все открытые окна и вкладки сохраняются в RAM).
+    /// Pauses the Linux VM in hardware (0% host CPU; all open windows and tabs stay in RAM).
     @MainActor
     public func pauseVM() async throws {
         guard let vm = virtualMachine, vm.state == .running else { return }
         guard vm.canPause else {
-            throw AgentVMError.runtimeFailure("Текущее состояние VM не поддерживает аппаратную паузу.")
+            throw AgentVMError.runtimeFailure("Current VM state does not support hardware pause.")
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             vm.pause { result in
@@ -1476,15 +1476,15 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 }
             }
         }
-        appendSerialLog("[OpenBot VM] Аппаратная пауза (0% CPU). Пробуждение произойдёт автоматически при задаче или открытии экрана.\n")
+        appendSerialLog("[OpenBot VM] Hardware paused (0% CPU). Will wake automatically on next task or screen open.\n")
     }
 
-    /// Мгновенно пробуждает Linux VM из аппаратной паузы (~50 мс).
+    /// Instantly resumes the Linux VM from hardware pause (~50 ms).
     @MainActor
     public func resumeVM() async throws {
         guard let vm = virtualMachine, vm.state == .paused else { return }
         guard vm.canResume else {
-            throw AgentVMError.runtimeFailure("Невозможно возобновить VM из текущего состояния.")
+            throw AgentVMError.runtimeFailure("Cannot resume VM from its current state.")
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             vm.resume { result in
@@ -1497,11 +1497,11 @@ public final class AgentVMPlugin: @unchecked Sendable {
             }
         }
         recordActivity()
-        appendSerialLog("[OpenBot VM] Пробуждение из паузы выполнено.\n")
+        appendSerialLog("[OpenBot VM] Resumed from pause.\n")
         onVMResumed?()
     }
 
-    /// Останавливает запущенную или поставленную на паузу Linux VM.
+    /// Stops a running or paused Linux VM.
     @MainActor
     public func stopVM() async throws {
         guard let vm = virtualMachine else { return }
@@ -1512,7 +1512,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             if vm.canRequestStop {
                 do {
                     try vm.requestStop()
-                    // Если гость не успел выключиться за 3 сек — принудительно останавливаем
+                    // If the guest does not shut down within 3 seconds, force-stop it
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                         if vm.state == .running || vm.state == .stopping {
                             vm.stop { _ in
@@ -1524,7 +1524,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
                     }
                     return
                 } catch {
-                    // Переходим к принудительной остановке
+                    // Fall back to force-stop
                 }
             }
             vm.stop { error in
@@ -1536,11 +1536,11 @@ public final class AgentVMPlugin: @unchecked Sendable {
             }
         }
         cleanupAfterStop()
-        appendSerialLog("[OpenBot VM] Виртуальная машина остановлена.\n")
+        appendSerialLog("[OpenBot VM] Virtual machine stopped.\n")
     }
 
-    /// Устанавливает легковесный оконный рабочий стол (XFCE4 + LightDM автологин + Firefox + GUI-инструменты)
-    /// прямо внутрь уже запущенной VM по vsock (без переустановки образа Ubuntu).
+    /// Installs the lightweight desktop environment (XFCE4 + LightDM autologin + Firefox + GUI tools)
+    /// directly inside an already running VM over vsock (without reinstalling the Ubuntu image).
     public func installDesktopInRunningVM(timeoutSeconds: Int = 420) async throws -> AgentVMCommandResult {
         recordActivity()
         let isPaused = await MainActor.run { self.virtualMachine?.state == .paused }
@@ -1560,30 +1560,30 @@ public final class AgentVMPlugin: @unchecked Sendable {
         return try await sendVsockCommand(installCmd, timeout: timeoutSeconds)
     }
 
-    /// Проверяет реальную готовность гостевой ОС и графического рабочего стола (XFCE4 + Xorg + браузер) по vsock.
-    /// Не сбрасывает таймер простоя (чтобы не мешать умному автосну).
+    /// Probes real guest OS and graphical desktop readiness (XFCE4 + Xorg + browser) over vsock.
+    /// Does not reset the idle timer (so it does not interfere with smart auto-sleep).
     public func probeGuestReadiness(expectGUI: Bool = true) async -> AgentVMGuestStatus {
         let vmState = await MainActor.run { self.virtualMachine?.state }
         switch vmState {
         case .none, .stopped, .stopping, .error:
             return .offline
         case .starting:
-            return .bootingSystem(detail: "Запуск гипервизора Apple Virtualization и UEFI...")
+            return .bootingSystem(detail: "Starting Apple Virtualization hypervisor and UEFI...")
         case .paused, .pausing, .saving, .restoring, .resuming:
-            return .startingDesktop(detail: "Пробуждение виртуальной машины из паузы...")
+            return .startingDesktop(detail: "Waking virtual machine from pause...")
         case .running:
             break
         @unknown default:
-            return .bootingSystem(detail: "Инициализация виртуальной машины...")
+            return .bootingSystem(detail: "Initializing virtual machine...")
         }
 
         do {
             let responseData = try await sendVsockRawPayload(["action": "status"])
             guard let json = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
-                return .bootingSystem(detail: "Ожидание ответа гостевого vsock-агента...")
+                return .bootingSystem(detail: "Waiting for guest vsock agent response...")
             }
 
-            // Новый протокол статуса (openbot-vm-agent.py v2)
+            // New status protocol (openbot-vm-agent.py v2)
             if (json["vsock_ready"] as? Bool) == true {
                 let xorgRunning = (json["xorg_running"] as? Bool) ?? false
                 let desktopRunning = (json["desktop_running"] as? Bool) ?? false
@@ -1601,25 +1601,25 @@ public final class AgentVMPlugin: @unchecked Sendable {
                     )
                 }
                 if stage == "error" {
-                    return .error(detail.isEmpty ? "Не удалось запустить Xorg/XFCE4." : detail)
+                    return .error(detail.isEmpty ? "Failed to start Xorg/XFCE4." : detail)
                 }
                 if stage == "installing_desktop" || (bootstrapActive && !guiInstalled) {
                     return .installingDesktop(
-                        detail: detail.isEmpty ? "Первичная установка XFCE4 и браузера Firefox..." : detail
+                        detail: detail.isEmpty ? "Installing XFCE4 desktop and Firefox browser..." : detail
                     )
                 }
                 if guiInstalled || stage == "starting_desktop" {
                     return .startingDesktop(
-                        detail: detail.isEmpty ? "Запуск LightDM и рабочего стола XFCE4..." : detail
+                        detail: detail.isEmpty ? "Starting LightDM and XFCE4 desktop..." : detail
                     )
                 }
                 if !expectGUI {
-                    return .cliOnly(detail: "Интерактивный рабочий стол отключён в настройках VM.")
+                    return .cliOnly(detail: "Interactive desktop is disabled in VM settings.")
                 }
-                return .cliOnly(detail: "Графический рабочий стол ещё не установлен в этом образе VM.")
+                return .cliOnly(detail: "Graphical desktop is not installed in this VM image yet.")
             }
 
-            // Фолбэк для старой версии openbot-vm-agent.py (без action=status)
+            // Fallback for older openbot-vm-agent.py (without action=status)
             let fallbackCmd = "if pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x xfce4-session >/dev/null 2>&1 || pgrep -x xfwm4 >/dev/null 2>&1); then echo READY; elif systemctl is-active --quiet openbot-vm-bootstrap.service; then echo BOOTSTRAPPING; else echo CLI; fi"
             let probe = try await sendVsockRawPayload(["command": fallbackCmd, "cwd": "/", "timeout": 5])
             if let pJson = try JSONSerialization.jsonObject(with: probe) as? [String: Any],
@@ -1628,13 +1628,13 @@ public final class AgentVMPlugin: @unchecked Sendable {
                     return .desktopReady(browserName: nil, toolsInstalling: false)
                 }
                 if out.contains("BOOTSTRAPPING") {
-                    return .installingDesktop(detail: "Первичная настройка рабочего стола XFCE4 и браузера...")
+                    return .installingDesktop(detail: "Setting up XFCE4 desktop and browser...")
                 }
-                return .cliOnly(detail: "VM запущена в консольном режиме. Установите GUI или переустановите VM.")
+                return .cliOnly(detail: "VM is running in console mode. Install GUI or reprovision the VM.")
             }
-            return .bootingSystem(detail: "Загрузка служб Linux...")
+            return .bootingSystem(detail: "Starting Linux services...")
         } catch {
-            return .bootingSystem(detail: "Загрузка ядра Linux, сети и vsock-агента...")
+            return .bootingSystem(detail: "Booting Linux kernel, network, and vsock agent...")
         }
     }
 
@@ -1685,7 +1685,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 riskAssessment: nil
             )
         }
-        throw AgentVMError.runtimeFailure("Некорректный JSON-ответ от vsock-агента внутри VM.")
+        throw AgentVMError.runtimeFailure("Invalid JSON response from the vsock agent inside the VM.")
     }
 
     private func cleanupAfterStop() {
@@ -1699,7 +1699,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
 
     // MARK: - Command Execution Bridge (Risk Guard + Vsock)
 
-    /// Проверяет команду через CommandRiskEvaluator (если включён) и выполняет её внутри Linux VM по vsock.
+    /// Evaluates the command with CommandRiskEvaluator (if enabled) and executes it inside the Linux VM over vsock.
     public func executeCommandInVM(
         _ command: String,
         config: AgentVMPluginConfig,
@@ -1712,7 +1712,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 executed: false,
                 exitCode: -2,
                 stdout: "",
-                stderr: "Управление Linux VM сейчас у пользователя (Human Takeover). Нажмите «Вернуть управление агенту», чтобы продолжить.",
+                stderr: "Linux VM control is currently held by the user (Human Takeover). Click \"Return Control to Agent\" to continue.",
                 riskAssessment: nil
             )
         }
@@ -1727,14 +1727,14 @@ public final class AgentVMPlugin: @unchecked Sendable {
                     executed: false,
                     exitCode: -1,
                     stdout: "",
-                    stderr: "Команда заблокирована Command Risk Guard (\(evaluated.level.displayName)): \(evaluated.summary)",
+                    stderr: "Command blocked by Command Risk Guard (\(evaluated.level.displayName)): \(evaluated.summary)",
                     riskAssessment: evaluated
                 )
             }
         }
 
         #if canImport(Virtualization)
-        // Если VM в умном автосне (paused) — мгновенно пробуждаем перед выполнением команды агента
+        // If the VM is in smart auto-sleep (paused), wake it immediately before running the agent's command
         let wasPaused = await MainActor.run {
             self.virtualMachine?.state == .paused
         }
@@ -1747,7 +1747,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
                     executed: false,
                     exitCode: -1,
                     stdout: "",
-                    stderr: "Не удалось пробудить VM из паузы: \(error.localizedDescription)",
+                    stderr: "Failed to wake VM from pause: \(error.localizedDescription)",
                     riskAssessment: assessment
                 )
             }
@@ -1783,7 +1783,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 executed: false,
                 exitCode: -1,
                 stdout: "",
-                stderr: "Ошибка vsock-выполнения (если VM только запустилась, подождите 20–40 сек пока завершится cloud-init): \(error.localizedDescription)",
+                stderr: "vsock execution error (if the VM just started, wait 20–40s for cloud-init to finish): \(error.localizedDescription)",
                 riskAssessment: assessment
             )
         }

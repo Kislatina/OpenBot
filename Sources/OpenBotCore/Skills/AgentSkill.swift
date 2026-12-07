@@ -11,11 +11,11 @@ public enum SkillSource: Codable, Equatable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .builtInPreset: "Каталог OpenBot"
-        case .local: "Локальный"
+        case .builtInPreset: "OpenBot Catalog"
+        case .local: "Local"
         case .url: "URL"
         case .git: "Git"
-        case .agentCreated: "Создан агентом"
+        case .agentCreated: "Agent-created"
         }
     }
 
@@ -50,7 +50,7 @@ public enum SkillSource: Codable, Equatable, Sendable {
 // MARK: - Agent Skill
 
 public struct AgentSkill: Equatable, Sendable, Identifiable {
-    /// Уникальный slug (имя папки скилла, используется также как `/<id>` команда в чате)
+    /// Unique slug (skill folder name, also used as `/<id>` chat command)
     public let id: String
     public var name: String
     public var description: String
@@ -98,7 +98,7 @@ public struct AgentSkill: Equatable, Sendable, Identifiable {
         self.updatedAt = updatedAt
     }
 
-    /// Slash-команда для прямого вызова скилла в чате, например `/daily-briefing`
+    /// Slash command for invoking the skill directly in chat, e.g. `/daily-briefing`
     public var slashCommand: String {
         "/\(id)"
     }
@@ -152,21 +152,21 @@ public enum SkillManagerError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidNameOrSlug:
-            return "Некорректное имя или идентификатор скилла. Используйте латинские буквы, цифры и дефис."
+            return "Invalid skill name or identifier. Use Latin letters, digits, and hyphens."
         case .skillNotFound(let id):
-            return "Скилл «\(id)» не найден."
+            return "Skill \"\(id)\" was not found."
         case .skillAlreadyExists(let id):
-            return "Скилл с идентификатором «\(id)» уже существует."
+            return "A skill with identifier \"\(id)\" already exists."
         case .invalidURL(let url):
-            return "Некорректный URL скилла: \(url)"
+            return "Invalid skill URL: \(url)"
         case .downloadFailed(let details):
-            return "Не удалось скачать скилл: \(details)"
+            return "Failed to download skill: \(details)"
         case .gitCloneFailed(let details):
-            return "Не удалось клонировать Git-репозиторий: \(details)"
+            return "Failed to clone Git repository: \(details)"
         case .noSkillFileFound(let path):
-            return "В «\(path)» не найдено ни одного файла SKILL.md."
+            return "No SKILL.md file found in \"\(path)\"."
         case .invalidSkillContent(let reason):
-            return "Некорректный формат SKILL.md: \(reason)"
+            return "Invalid SKILL.md format: \(reason)"
         }
     }
 }

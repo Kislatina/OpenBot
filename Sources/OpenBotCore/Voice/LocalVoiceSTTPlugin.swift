@@ -93,25 +93,25 @@ public enum LocalSTTError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .pluginDisabled:
-            return "Плагин локальной обработки голосовых выключен."
+            return "The local voice transcription plugin is disabled."
         case .missingFFmpeg:
-            return "Не найден ffmpeg (нужен для декодирования голосовых Telegram .ogg/.opus). Установите: brew install ffmpeg."
+            return "ffmpeg was not found (required to decode Telegram .ogg/.opus voice messages). Install it with: brew install ffmpeg."
         case .missingPythonOrUV:
-            return "Не найден uv или python3 для создания изолированного MLX-окружения."
+            return "Neither uv nor python3 was found to create an isolated MLX environment."
         case .runtimeNotInstalled:
-            return "Локальный движок (Parakeet v3 / MLX) ещё не установлен. Нажмите «Установить окружение и модель»."
+            return "The local STT engine (Parakeet v3 / MLX) is not installed yet. Click \"Install Environment & Model\"."
         case .audioFileNotFound(let path):
-            return "Аудиофайл не найден: \(path)"
+            return "Audio file not found: \(path)"
         case .processFailed(let code, let output):
-            return "Ошибка локального STT (код \(code)): \(output.suffix(300))"
+            return "Local STT error (exit code \(code)): \(output.suffix(300))"
         case .invalidRunnerOutput(let raw):
-            return "Не удалось разобрать JSON-вывод локальной модели: \(raw.prefix(200))"
+            return "Failed to parse JSON output from local model: \(raw.prefix(200))"
         }
     }
 }
 
-/// Плагин 100% локальной расшифровки голосовых сообщений пользователя (Telegram .ogg/.opus, .m4a, .wav, .mp3)
-/// на Apple Silicon с помощью NVIDIA Parakeet TDT 0.6B v3 (`parakeet-mlx`) или `mlx-whisper`.
+/// Plugin for 100% local voice message transcription (Telegram .ogg/.opus, .m4a, .wav, .mp3)
+/// on Apple Silicon using NVIDIA Parakeet TDT 0.6B v3 (`parakeet-mlx`) or `mlx-whisper`.
 public final class LocalVoiceSTTPlugin: Sendable {
     public init() {}
 
@@ -186,8 +186,8 @@ public final class LocalVoiceSTTPlugin: Sendable {
 
     // MARK: - One-Click Local Runtime & Model Installer
 
-    /// Создаёт изолированное Python-окружение, устанавливает `parakeet-mlx` (или `mlx-whisper`)
-    /// и при `preloadWeights == true` сразу загружает веса модели (например, Parakeet v3 ~2.5 ГБ) локально.
+    /// Creates an isolated Python environment, installs `parakeet-mlx` (or `mlx-whisper`),
+    /// and when `preloadWeights == true`, downloads the model weights locally (e.g. Parakeet v3 ~2.5 GB).
     public func installRuntimeAndModel(
         config: LocalVoiceSTTPluginConfig,
         preloadWeights: Bool = true,
@@ -205,7 +205,7 @@ public final class LocalVoiceSTTPlugin: Sendable {
         let runtimeDir = URL(fileURLWithPath: config.runtimeDirectoryPath, isDirectory: true)
         try fm.createDirectory(at: runtimeDir, withIntermediateDirectories: true)
 
-        // 1. Записываем Python runner-скрипт
+        // 1. Write the Python runner script
         let runnerURL = runnerScriptURL(for: config)
         try generateRunnerScript().write(to: runnerURL, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: runnerURL.path)
@@ -214,13 +214,13 @@ public final class LocalVoiceSTTPlugin: Sendable {
         let venvPy = venvPythonURL(for: config)
         let package = config.modelPreset.backendPackage
 
-        // 2. Создаём venv и ставим пакет
+        // 2. Create venv and install the backend package
         if let uv = env.uvPath {
             if !fm.isExecutableFile(atPath: venvPy.path) {
-                onLog?("Создание изолированного окружения через uv...")
+                onLog?("Creating isolated environment with uv...")
                 _ = try await runProcess(executable: uv, arguments: ["venv", venvDir.path], onOutput: onLog)
             }
-            onLog?("Установка \(package) в изолированное окружение...")
+            onLog?("Installing \(package) into isolated environment...")
             _ = try await runProcess(
                 executable: uv,
                 arguments: ["pip", "install", "--python", venvPy.path, "-U", package],
@@ -228,10 +228,10 @@ public final class LocalVoiceSTTPlugin: Sendable {
             )
         } else if let python = env.pythonPath {
             if !fm.isExecutableFile(atPath: venvPy.path) {
-                onLog?("Создание venv через python3...")
+                onLog?("Creating venv with python3...")
                 _ = try await runProcess(executable: python, arguments: ["-m", "venv", venvDir.path], onOutput: onLog)
             }
-            onLog?("Установка \(package) через pip...")
+            onLog?("Installing \(package) with pip...")
             _ = try await runProcess(
                 executable: venvPy.path,
                 arguments: ["-m", "pip", "install", "-U", package],
@@ -239,9 +239,9 @@ public final class LocalVoiceSTTPlugin: Sendable {
             )
         }
 
-        // 3. Предзагрузка весов модели с HuggingFace в локальный кэш
+        // 3. Pre-download model weights from HuggingFace into the local cache
         if preloadWeights {
-            onLog?("Загрузка весов локальной модели \(config.activeModelID)...")
+            onLog?("Downloading local model weights for \(config.activeModelID)...")
             let backendFlag = config.modelPreset.isParakeet ? "parakeet" : "whisper"
             _ = try await runProcess(
                 executable: venvPy.path,
@@ -255,14 +255,14 @@ public final class LocalVoiceSTTPlugin: Sendable {
             )
         }
 
-        onLog?("Локальная модель \(config.activeModelID) готова к работе офлайн.")
+        onLog?("Local model \(config.activeModelID) is ready for offline use.")
         return inspectEnvironment(config: config)
     }
 
     // MARK: - Local Voice Transcription Pipeline
 
-    /// Расшифровывает голосовое сообщение пользователя (включая Telegram `.ogg`/`.oga`/`.opus`, `.m4a`, `.wav`, `.mp3`)
-    /// полностью локально на Mac без отправки аудио в облако.
+    /// Transcribes a user voice message (including Telegram `.ogg`/`.oga`/`.opus`, `.m4a`, `.wav`, `.mp3`)
+    /// completely locally on Mac without sending audio to the cloud.
     public func transcribeAudio(
         at audioURL: URL,
         config: LocalVoiceSTTPluginConfig
@@ -305,7 +305,7 @@ public final class LocalVoiceSTTPlugin: Sendable {
             extraPathDirs: [URL(fileURLWithPath: env.ffmpegPath!).deletingLastPathComponent().path]
         )
 
-        // Runner печатает финальный JSON с префиксом OPENBOT_STT_JSON:
+        // The runner prints the final JSON prefixed with OPENBOT_STT_JSON:
         let lines = output.components(separatedBy: .newlines)
         guard let jsonLine = lines.last(where: { $0.hasPrefix("OPENBOT_STT_JSON:") }) else {
             throw LocalSTTError.invalidRunnerOutput(output)

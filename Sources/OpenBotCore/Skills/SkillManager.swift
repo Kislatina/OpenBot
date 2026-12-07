@@ -1,9 +1,9 @@
 import Foundation
 
-/// Менеджер скиллов OpenBot: хранит скиллы в формате `<skillsDir>/<slug>/SKILL.md`
-/// (совместимом с экосистемой Agent Skills: YAML frontmatter + Markdown-инструкции).
-/// Поддерживает создание, редактирование, удаление, установку из встроенного каталога,
-/// по URL (включая GitHub blob -> raw), из локальной папки/файла, из Git-репозитория и из сырого текста.
+/// OpenBot skill manager: stores skills in `<skillsDir>/<slug>/SKILL.md` format
+/// (compatible with the Agent Skills ecosystem: YAML frontmatter + Markdown instructions).
+/// Supports creating, editing, deleting, installing from the built-in catalog,
+/// from URLs (including GitHub blob -> raw), from a local folder/file, from a Git repository, and from raw text.
 public final class SkillManager: Sendable {
     private let urlSession: URLSession
 
@@ -16,112 +16,112 @@ public final class SkillManager: Sendable {
     public static let starterPresets: [SkillPreset] = [
         SkillPreset(
             id: "daily-briefing",
-            name: "Утренний брифинг",
-            description: "Собирает краткую утреннюю сводку: заметки из Obsidian Vault, задачи, статус Mac и важные напоминания.",
-            category: "Продуктивность",
+            name: "Daily Briefing",
+            description: "Compiles a concise morning summary: notes from Obsidian Vault, tasks, Mac status, and important reminders.",
+            category: "Productivity",
             iconName: "sun.max",
-            triggers: ["брифинг", "сводка", "утро", "briefing"],
+            triggers: ["briefing", "summary", "morning", "daily"],
             tags: ["productivity", "daily", "summary"],
             instructions: """
-            # Утренний брифинг
+            # Daily Briefing
 
-            Когда пользователь просит утренний брифинг или сводку дня:
-            1. Проверь ключевые заметки и задачи из долгосрочной памяти (Obsidian Vault).
-            2. При необходимости проверь локальные файлы задач или календарь на Mac через безопасную read-only команду.
-            3. Сформируй компактную структурированную сводку на русском языке:
-               - **Главный фокус дня** (1–3 приоритета)
-               - **Открытые задачи и договорённости**
-               - **Напоминания / риски**
-            4. Не пиши длинных вступлений — сразу к делу, удобно для чтения в Telegram.
+            When the user asks for a morning briefing or daily summary:
+            1. Check key notes and tasks from long-term memory (Obsidian Vault).
+            2. If needed, check local task files or calendar on Mac using a safe read-only command.
+            3. Build a compact, structured summary:
+               - **Main Focus Today** (1–3 priorities)
+               - **Open Tasks & Commitments**
+               - **Reminders / Risks**
+            4. Skip long introductions — get straight to the point, formatted cleanly for reading in Telegram.
             """
         ),
         SkillPreset(
             id: "code-reviewer",
-            name: "Ревью кода и Git",
-            description: "Анализирует git diff, PR или файлы проекта: находит баги, гонки, проблемы безопасности и предлагает конкретные правки.",
-            category: "Разработка",
+            name: "Code & Git Reviewer",
+            description: "Analyzes git diff, PRs, or project files: finds bugs, race conditions, and security issues, and suggests concrete fixes.",
+            category: "Development",
             iconName: "chevron.left.forwardslash.chevron.right",
-            triggers: ["ревью", "review", "git diff", "проверь код"],
+            triggers: ["review", "git diff", "check code", "code review"],
             tags: ["dev", "git", "code-review"],
             instructions: """
-            # Ревью кода и Git
+            # Code & Git Reviewer
 
-            Когда пользователь просит проверить код, коммит или `git diff`:
-            1. Сначала собери контекст (`git status`, `git diff` или нужные файлы) через `[[HOST_EXEC]]` или `[[VM_EXEC]]`.
-            2. Проверь изменения по чеклисту:
-               - Логические ошибки, граничные случаи, обработка nil/ошибок.
-               - Безопасность: секреты в коде, shell-инъекции, небезопасные пути.
-               - Производительность и конкурентность (race conditions, блокировки main thread).
-            3. Оформи ответ структурированно:
-               - **Критично** (если есть)
-               - **Замечания и улучшения**
-               - **Итог** (готово к мержу или что поправить)
-            4. Указывай конкретные файлы и строки.
+            When the user asks to review code, a commit, or a `git diff`:
+            1. First gather context (`git status`, `git diff`, or relevant files) via `[[HOST_EXEC]]` or `[[VM_EXEC]]`.
+            2. Review changes against this checklist:
+               - Logic bugs, edge cases, nil/error handling.
+               - Security: hardcoded secrets, shell injection, unsafe paths.
+               - Performance and concurrency (race conditions, main-thread blocking).
+            3. Structure your response clearly:
+               - **Critical** (if any)
+               - **Suggestions & Improvements**
+               - **Verdict** (ready to merge or what to fix)
+            4. Cite specific files and line numbers.
             """
         ),
         SkillPreset(
             id: "mac-power-user",
-            name: "Автоматизация macOS",
-            description: "Помогает управлять macOS: приложения, буфер обмена, скриншоты, поиск файлов (mdfind), Homebrew и системная диагностика.",
+            name: "macOS Automation",
+            description: "Helps control macOS: apps, clipboard, screenshots, file search (mdfind), Homebrew, and system diagnostics.",
             category: "macOS",
             iconName: "laptopcomputer",
-            triggers: ["mac", "macos", "finder", "brew", "система"],
+            triggers: ["mac", "macos", "finder", "brew", "system"],
             tags: ["macos", "automation", "system"],
             instructions: """
-            # Автоматизация macOS
+            # macOS Automation
 
-            Используй встроенные утилиты macOS через `[[HOST_EXEC]]`:
-            - Открытие приложений и ссылок: `open -a "AppName"`, `open "https://..."`
-            - Быстрый поиск файлов через Spotlight: `mdfind "запрос"`
-            - Буфер обмена: `pbpaste` / `pbcopy`
-            - Информация о системе и диске: `df -h`, `vm_stat`, `pmset -g batt`, `sw_vers`
-            - Пакеты Homebrew: `brew list`, `brew outdated`
+            Use built-in macOS utilities via `[[HOST_EXEC]]`:
+            - Opening apps and URLs: `open -a "AppName"`, `open "https://..."`
+            - Fast file search via Spotlight: `mdfind "query"`
+            - Clipboard: `pbpaste` / `pbcopy`
+            - System & disk info: `df -h`, `vm_stat`, `pmset -g batt`, `sw_vers`
+            - Homebrew packages: `brew list`, `brew outdated`
 
-            Правила безопасности:
-            - Предпочитай read-only диагностику перед любыми изменениями.
-            - Не удаляй файлы без явного подтверждения пользователя (Decision Guard также запросит подтверждение).
-            - Давай краткий и понятный отчёт по результатам команды.
+            Safety rules:
+            - Prefer read-only diagnostics before making any changes.
+            - Never delete files without explicit user confirmation (Decision Guard will also request approval).
+            - Provide a concise, clear report of the command results.
             """
         ),
         SkillPreset(
             id: "research-analyst",
-            name: "Ресёрч-аналитик",
-            description: "Проводит структурированный разбор темы, сравнивает варианты с плюсами/минусами и сохраняет выводы в Obsidian Vault.",
-            category: "Исследования",
+            name: "Research Analyst",
+            description: "Conducts a structured breakdown of a topic, compares options with pros/cons, and saves findings to Obsidian Vault.",
+            category: "Research",
             iconName: "magnifyingglass.circle",
-            triggers: ["ресёрч", "исследуй", "сравни", "анализ", "research"],
+            triggers: ["research", "investigate", "compare", "analysis"],
             tags: ["research", "analysis", "obsidian"],
             instructions: """
-            # Ресёрч-аналитик
+            # Research Analyst
 
-            Когда пользователь просит изучить тему, сравнить инструменты или подготовить аналитическую справку:
-            1. Уточни ключевой критерий выбора (если неочевиден, сделай разумное допущение и укажи его).
-            2. Структурируй ответ:
-               - **Краткий вывод (TL;DR)** — 2–3 предложения и чёткая рекомендация.
-               - **Сравнение вариантов** — плюсы, минусы, стоимость/сложность.
-               - **Следующие шаги** — конкретный план действий.
-            3. Избегай воды и общих фраз — опирайся на факты, цифры и практические компромиссы.
+            When the user asks to research a topic, compare tools, or prepare an analytical brief:
+            1. Clarify the key decision criterion (if not obvious, make a reasonable assumption and state it).
+            2. Structure the response:
+               - **TL;DR** — 2–3 sentences and a clear recommendation.
+               - **Option Comparison** — pros, cons, cost/complexity.
+               - **Next Steps** — a concrete action plan.
+            3. Avoid fluff and vague generalities — rely on facts, numbers, and practical trade-offs.
             """
         ),
         SkillPreset(
             id: "meeting-notes",
-            name: "Конспект встреч и голосовых",
-            description: "Превращает расшифровки звонков, голосовых сообщений и сырых заметок в структурированный протокол с задачами (Action Items).",
-            category: "Память",
+            name: "Meeting & Voice Notes",
+            description: "Turns call transcripts, voice messages, and raw notes into structured minutes with Action Items.",
+            category: "Memory",
             iconName: "note.text",
-            triggers: ["конспект", "итоги встречи", "протокол", "action items"],
+            triggers: ["minutes", "meeting notes", "summary", "action items"],
             tags: ["notes", "voice", "meetings"],
             instructions: """
-            # Конспект встреч и голосовых
+            # Meeting & Voice Notes
 
-            Когда пользователь присылает голосовое сообщение, транскрипт звонка или сырые заметки с просьбой оформить итоги:
-            1. Выдели суть без потери важных деталей, имён, дат и цифр.
-            2. Оформи в следующем формате:
-               - **Тема и контекст** (1–2 предложения)
-               - **Ключевые решения** (маркированный список)
-               - **Задачи (Action Items)** — кто, что и к какому сроку
-               - **Открытые вопросы** (если остались)
-            3. Предложи сохранить конспект в Obsidian Vault (или напомни, что можно сохранить через `/remember`).
+            When the user sends a voice message, call transcript, or raw notes asking for a summary:
+            1. Extract the essence without losing important details, names, dates, or numbers.
+            2. Format as follows:
+               - **Topic & Context** (1–2 sentences)
+               - **Key Decisions** (bulleted list)
+               - **Action Items** — who, what, and by when
+               - **Open Questions** (if any remain)
+            3. Offer to save the notes to Obsidian Vault (or remind them they can save via `/remember`).
             """
         )
     ]
@@ -161,7 +161,7 @@ public final class SkillManager: Sendable {
         return String(cleaned.prefix(48))
     }
 
-    /// Преобразует обычную GitHub-ссылку (`/blob/...`) в `raw.githubusercontent.com/...`.
+    /// Converts a standard GitHub URL (`/blob/...`) to `raw.githubusercontent.com/...`.
     public static func normalizeSkillDownloadURL(_ rawURL: String) -> URL? {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -298,14 +298,14 @@ public final class SkillManager: Sendable {
         let cleanInstructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
         let markdown = renderSkillMarkdown(
             name: cleanName,
-            description: cleanDescription.isEmpty ? "Пользовательский скилл \(cleanName)." : cleanDescription,
+            description: cleanDescription.isEmpty ? "Custom skill \(cleanName)." : cleanDescription,
             triggers: triggers,
             tags: tags,
             version: version,
             author: author,
             source: source,
             alwaysActive: alwaysActive,
-            instructions: cleanInstructions.isEmpty ? "# \(cleanName)\n\nОпишите здесь инструкции для агента." : cleanInstructions
+            instructions: cleanInstructions.isEmpty ? "# \(cleanName)\n\nWrite agent instructions here." : cleanInstructions
         )
 
         try markdown.write(to: skillFile, atomically: true, encoding: .utf8)
@@ -313,8 +313,8 @@ public final class SkillManager: Sendable {
         return AgentSkill(
             id: slug,
             name: cleanName,
-            description: cleanDescription.isEmpty ? "Пользовательский скилл \(cleanName)." : cleanDescription,
-            instructions: cleanInstructions.isEmpty ? "# \(cleanName)\n\nОпишите здесь инструкции для агента." : cleanInstructions,
+            description: cleanDescription.isEmpty ? "Custom skill \(cleanName)." : cleanDescription,
+            instructions: cleanInstructions.isEmpty ? "# \(cleanName)\n\nWrite agent instructions here." : cleanInstructions,
             triggers: triggers,
             tags: tags,
             version: version,
@@ -405,7 +405,7 @@ public final class SkillManager: Sendable {
         )
     }
 
-    /// Установка скилла из сырого текста `SKILL.md` (с frontmatter или без него).
+    /// Installs a skill from raw `SKILL.md` text (with or without frontmatter).
     public func installFromRawMarkdown(
         _ rawMarkdown: String,
         preferredSlug: String? = nil,
@@ -415,7 +415,7 @@ public final class SkillManager: Sendable {
     ) throws -> AgentSkill {
         let trimmed = rawMarkdown.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            throw SkillManagerError.invalidSkillContent("Пустой файл SKILL.md.")
+            throw SkillManagerError.invalidSkillContent("Empty SKILL.md file.")
         }
 
         let tempParsed = parseSkillMarkdown(
@@ -447,7 +447,7 @@ public final class SkillManager: Sendable {
         )
     }
 
-    /// Импорт скилла (или нескольких скиллов) из локальной директории или файла `.md`.
+    /// Imports one or more skills from a local directory or `.md` file.
     public func installFromLocalPath(
         _ sourcePath: String,
         inDirectory directoryPath: String,
@@ -478,11 +478,11 @@ public final class SkillManager: Sendable {
             )
             return SkillInstallResult(
                 installedSkills: [installed],
-                summary: "Установлен скилл «\(installed.name)» (/\(installed.id))."
+                summary: "Installed skill \"\(installed.name)\" (/\(installed.id))."
             )
         }
 
-        // Если это директория — ищем SKILL.md прямо внутри или в подпапках (до глубины 3)
+        // If this is a directory, search for SKILL.md directly inside or in subdirectories (up to depth 3)
         let discoveredSkillFiles = findSkillFiles(in: sourceURL, maxDepth: 3)
         guard !discoveredSkillFiles.isEmpty else {
             throw SkillManagerError.noSkillFileFound(sourcePath)
@@ -512,7 +512,7 @@ public final class SkillManager: Sendable {
                 }
             }
 
-            // Копируем всю папку скилла (включая scripts/, references/, если есть)
+            // Copy the entire skill folder (including scripts/, references/, if present)
             try fm.copyItem(at: parentDir, to: destDir)
             let destFile = destDir.appendingPathComponent("SKILL.md")
             let reloaded = parseSkillMarkdown(
@@ -529,14 +529,14 @@ public final class SkillManager: Sendable {
             throw SkillManagerError.noSkillFileFound(sourcePath)
         }
 
-        let names = installed.map { "«\($0.name)» (/\($0.id))" }.joined(separator: ", ")
+        let names = installed.map { "\"\($0.name)\" (/\($0.id))" }.joined(separator: ", ")
         return SkillInstallResult(
             installedSkills: installed,
-            summary: "Установлено скиллов (\(installed.count)): \(names)."
+            summary: "Installed skills (\(installed.count)): \(names)."
         )
     }
 
-    /// Установка скилла по URL (прямой `SKILL.md`, GitHub `blob` URL или Git-репозиторий).
+    /// Installs a skill from a URL (direct `SKILL.md`, GitHub `blob` URL, or Git repository).
     public func installFromURLOrGit(
         _ rawURL: String,
         inDirectory directoryPath: String,
@@ -547,18 +547,18 @@ public final class SkillManager: Sendable {
             throw SkillManagerError.invalidURL(rawURL)
         }
 
-        // Если передали короткий пресет без URL (например "daily-briefing")
+        // If a short preset ID was passed instead of a URL (e.g. "daily-briefing")
         if !trimmed.contains("://") && !trimmed.contains("/") && !trimmed.hasPrefix("~") {
             if let preset = Self.starterPresets.first(where: { $0.id.lowercased() == trimmed.lowercased() }) {
                 let skill = try installPreset(preset.id, inDirectory: directoryPath, overwrite: overwrite)
                 return SkillInstallResult(
                     installedSkills: [skill],
-                    summary: "Установлен скилл из каталога OpenBot: «\(skill.name)» (/\(skill.id))."
+                    summary: "Installed skill from OpenBot Catalog: \"\(skill.name)\" (/\(skill.id))."
                 )
             }
         }
 
-        // Если это Git-репозиторий — клонируем во временную папку и импортируем все найденные SKILL.md
+        // If this is a Git repository, clone it to a temp folder and import all discovered SKILL.md files
         if Self.isLikelyGitRepoURL(trimmed) {
             return try await installFromGitRepository(trimmed, inDirectory: directoryPath, overwrite: overwrite)
         }
@@ -585,10 +585,10 @@ public final class SkillManager: Sendable {
         }
 
         guard let content = String(data: data, encoding: .utf8), !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw SkillManagerError.invalidSkillContent("Сервер вернул пустой или не-UTF8 ответ.")
+            throw SkillManagerError.invalidSkillContent("Server returned an empty or non-UTF8 response.")
         }
 
-        // Определяем slug из пути URL (если это .../my-skill/SKILL.md -> my-skill)
+        // Derive slug from URL path (e.g. .../my-skill/SKILL.md -> my-skill)
         let lastComponent = url.lastPathComponent
         let preferredSlug: String
         if lastComponent.uppercased() == "SKILL.MD" {
@@ -607,7 +607,7 @@ public final class SkillManager: Sendable {
 
         return SkillInstallResult(
             installedSkills: [installed],
-            summary: "Установлен скилл «\(installed.name)» (/\(installed.id)) по URL."
+            summary: "Installed skill \"\(installed.name)\" (/\(installed.id)) from URL."
         )
     }
 
@@ -626,7 +626,7 @@ public final class SkillManager: Sendable {
         }
 
         let localResult = try installFromLocalPath(tempDir.path, inDirectory: directoryPath, overwrite: overwrite)
-        // Помечаем источник как .git(repoURL)
+        // Mark source as .git(repoURL)
         var updated: [AgentSkill] = []
         for var skill in localResult.installedSkills {
             skill.source = .git(repoURL)
@@ -636,10 +636,10 @@ public final class SkillManager: Sendable {
                 updated.append(skill)
             }
         }
-        let names = updated.map { "«\($0.name)» (/\($0.id))" }.joined(separator: ", ")
+        let names = updated.map { "\"\($0.name)\" (/\($0.id))" }.joined(separator: ", ")
         return SkillInstallResult(
             installedSkills: updated,
-            summary: "Установлено из Git (\(updated.count)): \(names)."
+            summary: "Installed from Git (\(updated.count)): \(names)."
         )
     }
 
@@ -737,7 +737,7 @@ public final class SkillManager: Sendable {
         let name = metadata["name"]?.isEmpty == false ? metadata["name"]! : fallbackSlug
         let description = metadata["description"]?.isEmpty == false
             ? metadata["description"]!
-            : extractFirstSentence(from: body, fallback: "Скилл \(name)")
+            : extractFirstSentence(from: body, fallback: "Skill \(name)")
         let triggers = parseList(metadata["triggers"])
         let tags = parseList(metadata["tags"])
         let version = metadata["version"]?.isEmpty == false ? metadata["version"]! : "1.0.0"
@@ -853,9 +853,9 @@ public final class SkillManager: Sendable {
 
     // MARK: - Prompt Builder Helper
 
-    /// Собирает секцию системного промпта для скиллов:
-    /// 1) Полные инструкции для активных в чате и `alwaysActive` скиллов.
-    /// 2) Компактный каталог остальных включённых скиллов + инструкции по `[[SKILL_READ]]` и `[[SKILL_CREATE]]`.
+    /// Builds the skills section of the system prompt:
+    /// 1) Full instructions for active chat skills and `alwaysActive` skills.
+    /// 2) Compact catalog of other enabled skills + `[[SKILL_READ]]` and `[[SKILL_CREATE]]` instructions.
     public static func buildSkillsPromptSection(
         allSkills: [AgentSkill],
         sessionActiveSkillIDs: [String],
@@ -872,47 +872,47 @@ public final class SkillManager: Sendable {
         if !activeSkills.isEmpty {
             let renderedActive = activeSkills.map { skill in
                 """
-                ### Скилл: \(skill.name) (`/\(skill.id)`)
+                ### Skill: \(skill.name) (`/\(skill.id)`)
                 \(skill.instructions)
                 """
             }.joined(separator: "\n\n")
             blocks.append("""
-            [АКТИВНЫЕ СКИЛЛЫ — СТРОГО СЛЕДУЙ ИХ ИНСТРУКЦИЯМ]
+            [ACTIVE SKILLS — STRICTLY FOLLOW THEIR INSTRUCTIONS]
             \(renderedActive)
             """)
         }
 
         if !catalogSkills.isEmpty {
             let catalogLines = catalogSkills.map { skill in
-                let trig = skill.triggers.isEmpty ? "" : " [триггеры: \(skill.triggers.joined(separator: ", "))]"
+                let trig = skill.triggers.isEmpty ? "" : " [triggers: \(skill.triggers.joined(separator: ", "))]"
                 return "- `\(skill.id)` (\(skill.name)): \(skill.description)\(trig)"
             }.joined(separator: "\n")
 
             blocks.append("""
-            У тебя есть установленные скиллы (специализированные инструкции). Если задача пользователя подходит под один из них, сначала загрузи его полные инструкции, выведя ТОЛЬКО блок:
+            You have installed skills (specialized instructions). If the user's request matches one of them, first load its full instructions by outputting ONLY this block:
             [[SKILL_READ]]
-            <id-скилла>
+            <skill-id>
             [[/SKILL_READ]]
-            Доступные скиллы:
+            Available skills:
             \(catalogLines)
             """)
         }
 
         if allowAgentSelfCreate {
             blocks.append("""
-            Если пользователь просит создать новый скилл для тебя (например «создай скилл для...»), выведи ТОЛЬКО блок:
+            If the user asks you to create a new skill (for example, "create a skill for..."), output ONLY this block:
             [[SKILL_CREATE]]
             ---
             slug: short-latin-id
-            name: Название скилла
-            description: Когда применять скилл (1 предложение)
-            triggers: [ключевое слово 1, ключевое слово 2]
+            name: Skill Name
+            description: When to apply this skill (1 sentence)
+            triggers: [keyword 1, keyword 2]
             tags: [tag1, tag2]
             ---
-            # Название скилла
-            Подробные пошаговые инструкции в Markdown...
+            # Skill Name
+            Detailed step-by-step instructions in Markdown...
             [[/SKILL_CREATE]]
-            После получения [SKILL_CREATED] кратко подтверди пользователю, что скилл создан и доступен как `/<slug>`.
+            After receiving [SKILL_CREATED], briefly confirm to the user that the skill has been created and is available as `/<slug>`.
             """)
         }
 
