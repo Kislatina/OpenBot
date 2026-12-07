@@ -539,6 +539,14 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         ])
     }
 
+    public func updateOwnerFilter(_ ownerUsernameOrID: String) async {
+        guard isAlive else { return }
+        _ = try? await sendCommand([
+            "cmd": "update_owner_filter",
+            "owner_filter": ownerUsernameOrID.trimmingCharacters(in: .whitespacesAndNewlines)
+        ])
+    }
+
     // MARK: - Profile Identity, Privacy & User Blocking
 
     public func setProfilePhoto(imagePath: String) async throws {
@@ -1958,22 +1966,29 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 except Exception as raw_call_exc:
                     emit({"event": "log", "message": f"Raw phone call handler error: {raw_call_exc}"})
 
-            @client.on(events.NewMessage(incoming=True))
-            async def on_new_message(event):
+            processed_message_keys: set[tuple[int, int]] = set()
+
+            async def process_incoming_message(msg, chat_id: int, sender, is_catchup: bool = False) -> None:
                 nonlocal last_owner_chat_id
                 try:
-                    if not event.is_private:
-                        return
-                    sender_id = event.sender_id or 0
+                    msg_id = int(getattr(msg, "id", 0) or 0)
+                    dedup_key = (int(chat_id), msg_id)
+                    if msg_id > 0:
+                        if dedup_key in processed_message_keys:
+                            return
+                        if len(processed_message_keys) > 2000:
+                            processed_message_keys.clear()
+                        processed_message_keys.add(dedup_key)
+
+                    sender_id = int(getattr(msg, "sender_id", None) or getattr(sender, "id", 0) or 0)
                     if sender_id == 777000 or (my_id is not None and sender_id == my_id):
                         return
-                    sender = await event.get_sender()
                     if getattr(sender, "bot", False):
                         return
 
                     is_owner = sender_matches_owner(sender, sender_id, owner_filter)
-                    text = event.raw_text or ""
-                    is_voice = bool(event.message and event.message.voice)
+                    text = getattr(msg, "raw_text", None) or getattr(msg, "message", None) or ""
+                    is_voice = bool(getattr(msg, "voice", False))
 
                     if not is_owner:
                         if not text.strip() and not is_voice:
@@ -1981,11 +1996,11 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         # Zero-trust: do NOT send read ack, typing indicator, or download media for non-owners
                         emit({
                             "event": "incoming_message",
-                            "chat_id": str(event.chat_id),
+                            "chat_id": str(chat_id),
                             "sender_id": sender_id,
                             "sender_username": getattr(sender, "username", None),
                             "sender_name": format_sender_name(sender) or None,
-                            "message_id": str(event.id),
+                            "message_id": str(msg_id),
                             "text": text[:4000],
                             "is_voice": is_voice,
                             "media_path": None,
@@ -1993,8 +2008,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         })
                         return
 
-                    if last_owner_chat_id != int(event.chat_id):
-                        last_owner_chat_id = int(event.chat_id)
+                    if last_owner_chat_id != int(chat_id):
+                        last_owner_chat_id = int(chat_id)
                         asyncio.create_task(sync_call_privacy(force=False))
 
                     media_path = None
@@ -2002,8 +2017,9 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         try:
                             tmp_dir = os.path.join(tempfile.gettempdir(), "openbot_tg_voice")
                             os.makedirs(tmp_dir, exist_ok=True)
-                            media_path = await event.download_media(
-                                file=os.path.join(tmp_dir, f"voice_{event.chat_id}_{event.id}.ogg")
+                            media_path = await client.download_media(
+                                msg,
+                                file=os.path.join(tmp_dir, f"voice_{chat_id}_{msg_id}.ogg"),
                             )
                         except Exception as dl_exc:
                             emit({"event": "log", "message": f"Failed to download voice message: {dl_exc}"})
@@ -2013,26 +2029,94 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
                     # Mark message as read and show typing indicator for owner
                     try:
-                        await client.send_read_acknowledge(event.chat_id, event.message)
+                        await client.send_read_acknowledge(chat_id, msg)
                         await client(UpdateStatusRequest(offline=False))
-                        await client(SetTypingRequest(peer=event.chat_id, action=SendMessageTypingAction()))
+                        await client(SetTypingRequest(peer=chat_id, action=SendMessageTypingAction()))
                     except Exception:
                         pass
 
                     emit({
                         "event": "incoming_message",
-                        "chat_id": str(event.chat_id),
+                        "chat_id": str(chat_id),
                         "sender_id": sender_id,
                         "sender_username": getattr(sender, "username", None),
                         "sender_name": format_sender_name(sender) or None,
-                        "message_id": str(event.id),
+                        "message_id": str(msg_id),
                         "text": text,
                         "is_voice": is_voice,
                         "media_path": media_path,
                         "is_owner": True,
                     })
                 except Exception as exc:
+                    prefix = "Error handling unread backlog message" if is_catchup else "Error handling incoming message"
+                    emit({"event": "log", "message": f"{prefix}: {exc}"})
+
+            @client.on(events.NewMessage(incoming=True))
+            async def on_new_message(event):
+                try:
+                    if not event.is_private:
+                        return
+                    sender = await event.get_sender()
+                    await process_incoming_message(event.message, int(event.chat_id), sender, is_catchup=False)
+                except Exception as exc:
                     emit({"event": "log", "message": f"Error handling incoming message: {exc}"})
+
+            async def catch_up_unread_messages() -> None:
+                try:
+                    owner_backlog_count = 0
+                    guest_backlog_count = 0
+                    async for dialog in client.iter_dialogs(limit=50):
+                        if stop_event.is_set():
+                            return
+                        if not dialog.is_user:
+                            continue
+                        unread_count = int(getattr(dialog, "unread_count", 0) or 0)
+                        if unread_count <= 0:
+                            continue
+                        entity = dialog.entity
+                        sender_id = int(getattr(entity, "id", 0) or 0)
+                        if sender_id == 777000 or (my_id is not None and sender_id == my_id):
+                            continue
+                        if getattr(entity, "bot", False):
+                            continue
+
+                        is_owner_dialog = sender_matches_owner(entity, sender_id, owner_filter)
+                        read_inbox_max_id = int(getattr(getattr(dialog, "dialog", None), "read_inbox_max_id", 0) or 0)
+                        fetch_limit = min(max(unread_count, 1) + 5, 50) if read_inbox_max_id > 0 else min(max(unread_count, 1), 25)
+
+                        unread_msgs = []
+                        async for msg in client.iter_messages(entity, min_id=read_inbox_max_id, limit=fetch_limit):
+                            if getattr(msg, "out", False):
+                                continue
+                            if getattr(msg, "action", None) is not None:
+                                continue
+                            unread_msgs.append(msg)
+
+                        if not unread_msgs:
+                            continue
+
+                        unread_msgs.sort(key=lambda m: m.id)
+                        if is_owner_dialog:
+                            selected = unread_msgs[-20:]
+                            owner_backlog_count += len(selected)
+                        else:
+                            selected = unread_msgs[-1:]
+                            guest_backlog_count += len(selected)
+
+                        for msg in selected:
+                            if stop_event.is_set():
+                                return
+                            await process_incoming_message(msg, int(dialog.id), entity, is_catchup=True)
+
+                    if owner_backlog_count > 0 or guest_backlog_count > 0:
+                        emit({
+                            "event": "log",
+                            "message": f"Startup unread catch-up complete: {owner_backlog_count} owner message(s), {guest_backlog_count} external message(s).",
+                        })
+                except asyncio.CancelledError:
+                    pass
+                except Exception as exc:
+                    emit({"event": "log", "message": f"Startup unread catch-up error: {exc}"})
 
             async def online_heartbeat():
                 while not stop_event.is_set():
@@ -2057,11 +2141,22 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 return int(entity.id), name
 
             async def handle_command(req: dict):
+                nonlocal owner_filter
                 cmd = req.get("cmd")
                 req_id = req.get("req_id")
                 try:
                     if cmd == "shutdown":
                         stop_event.set()
+                        return
+
+                    if cmd == "update_owner_filter":
+                        owner_filter = str(req.get("owner_filter") or "").strip()
+                        if parse_numeric_owner_id(owner_filter) is None:
+                            emit({"event": "log", "message": "WARNING: Owner Telegram User ID is not a numeric ID — all senders will be treated as untrusted external guests until a numeric User ID is configured."})
+                        else:
+                            emit({"event": "log", "message": f"Updated verified owner Telegram User ID: {owner_filter}"})
+                        await sync_call_privacy(force=False)
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
                         return
 
                     if cmd == "update_call_config":
@@ -2281,12 +2376,14 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
             hb_task = asyncio.create_task(online_heartbeat())
             stdin_task = asyncio.create_task(stdin_reader())
+            catchup_task = asyncio.create_task(catch_up_unread_messages())
 
             try:
                 await stop_event.wait()
             finally:
                 hb_task.cancel()
                 stdin_task.cancel()
+                catchup_task.cancel()
                 for sess in list(active_calls.values()):
                     try:
                         await sess.close(reason="Agent stopped", leave_telegram=True)

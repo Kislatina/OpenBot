@@ -55,5 +55,12 @@ struct TelegramAgentDaemonTests {
         #expect(script.contains("UpdateBirthdayRequest(birthday=bday)"))
         #expect(script.contains("if cmd == \"block_user\":"))
         #expect(script.contains("BlockRequest(id=input_peer)"))
+        // Live owner filter sync & startup unread backlog catch-up
+        #expect(script.contains("if cmd == \"update_owner_filter\":"))
+        #expect(script.contains("async def catch_up_unread_messages()"))
+        #expect(script.contains("client.iter_dialogs("))
+        #expect(script.contains("read_inbox_max_id"))
+        #expect(script.contains("processed_message_keys"))
+        #expect(script.contains("catchup_task = asyncio.create_task(catch_up_unread_messages())"))
     }
 }
