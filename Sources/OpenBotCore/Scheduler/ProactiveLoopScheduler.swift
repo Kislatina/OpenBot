@@ -91,7 +91,9 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
             respectQuietHours: request.respectQuietHours,
             allowCallEscalation: request.allowCallEscalation,
             maxRuns: request.maxRuns,
-            createdAt: now
+            createdAt: now,
+            preCheckCommand: request.preCheckCommand,
+            webhookSecret: request.webhookSecret
         )
         loop.nextRunAt = loop.computeNextRun(after: now, calendar: calendar)
         loops.append(loop)
@@ -202,6 +204,11 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
             guard loops[idx].enabled else { continue }
             guard !inFlightIDs.contains(loops[idx].id) else { continue }
 
+            // Webhook-driven loops only fire on incoming events, never on timer ticks
+            if case .webhook = loops[idx].schedule {
+                continue
+            }
+
             // Re-verify loop target belongs strictly to the numeric owner ID
             if let verifiedOwnerID, loops[idx].ownerChatID != String(verifiedOwnerID) {
                 loops[idx].enabled = false
@@ -226,6 +233,8 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
                     loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
                 case .oneShot, .daily:
                     loops[idx].nextRunAt = nextQuietHoursEnd(after: now, endHour: quietHours.endHour, calendar: calendar)
+                case .webhook:
+                    break
                 }
                 loops[idx].lastStatus = "Deferred (quiet hours)"
                 mutated = true
@@ -240,6 +249,67 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
             persistLocked()
         }
         return due
+    }
+
+    /// Claims all enabled webhook loops matching `slug` for immediate event-driven execution.
+    /// Enforces owner ID verification, concurrency cap, daily run cap, and quiet hours.
+    public func claimForWebhook(
+        slug rawSlug: String,
+        now: Date = Date(),
+        quietHours: QuietHoursConfig = QuietHoursConfig(),
+        verifiedOwnerID: Int64? = nil,
+        calendar: Calendar = .current
+    ) -> [ProactiveLoop] {
+        let needle = ProactiveLoopCreateRequest.sanitizeWebhookSlug(rawSlug)
+        guard !needle.isEmpty else { return [] }
+
+        lock.lock()
+        defer { lock.unlock() }
+
+        let today = GuestDailyUsage.currentUTCDayKey(for: now)
+        if dailyRunDayKey != today {
+            dailyRunDayKey = today
+            dailyRunCount = 0
+        }
+
+        let currentHour = calendar.component(.hour, from: now)
+        let isQuietNow = quietHours.isQuiet(atHour: currentHour)
+        var matched: [ProactiveLoop] = []
+        var mutated = false
+
+        for idx in loops.indices {
+            guard inFlightIDs.count < Self.maxConcurrentRuns else { break }
+            guard (dailyRunCount + inFlightIDs.count) < Self.maxDailyRuns else { break }
+            guard loops[idx].enabled else { continue }
+            guard !inFlightIDs.contains(loops[idx].id) else { continue }
+
+            guard case .webhook(let loopSlug) = loops[idx].schedule,
+                  loopSlug.lowercased() == needle else {
+                continue
+            }
+
+            if let verifiedOwnerID, loops[idx].ownerChatID != String(verifiedOwnerID) {
+                loops[idx].enabled = false
+                loops[idx].lastStatus = "Disabled (ownerChatID mismatch)"
+                mutated = true
+                continue
+            }
+
+            let bypassQuiet = loops[idx].allowCallEscalation && quietHours.allowCriticalCalls
+            if isQuietNow && loops[idx].respectQuietHours && !bypassQuiet {
+                loops[idx].lastStatus = "Webhook skipped (quiet hours)"
+                mutated = true
+                continue
+            }
+
+            inFlightIDs.insert(loops[idx].id)
+            matched.append(loops[idx])
+        }
+
+        if mutated {
+            persistLocked()
+        }
+        return matched
     }
 
     /// Claims a specific loop for immediate manual execution (`/loops run <id>`).
@@ -307,9 +377,10 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
 
         return items.map { loop in
             let stateIcon = loop.enabled ? "🟢" : "⏸"
-            let nextText = loop.nextRunAt.map { df.string(from: $0) } ?? "—"
+            let nextText = loop.nextRunAt.map { df.string(from: $0) } ?? (loop.schedule.summary.hasPrefix("webhook") ? "on event" : "—")
             let modeTag = loop.actionMode.displayName
-            return "\(stateIcon) `\(loop.id)` · **\(loop.name)** [\(modeTag)]\n   Schedule: \(loop.schedule.summary) · Next: \(nextText) · Runs: \(loop.runCount)"
+            let preCheckTag = (loop.preCheckCommand?.isEmpty == false) ? " · no-agent pre-check" : ""
+            return "\(stateIcon) `\(loop.id)` · **\(loop.name)** [\(modeTag)\(preCheckTag)]\n   Schedule: \(loop.schedule.summary) · Next: \(nextText) · Runs: \(loop.runCount)"
         }.joined(separator: "\n")
     }
 

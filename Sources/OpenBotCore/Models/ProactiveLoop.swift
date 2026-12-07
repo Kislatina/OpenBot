@@ -8,6 +8,8 @@ public enum ProactiveLoopSchedule: Codable, Equatable, Sendable {
     /// Daily schedule at local `hour` (0...23) and `minute` (0...59).
     /// Optional `weekdays` uses Calendar weekday numbering: 1 = Sunday ... 7 = Saturday. `nil` or empty = every day.
     case daily(hour: Int, minute: Int, weekdays: [Int]?)
+    /// Event-driven trigger fired immediately by an incoming local HTTP POST `/webhooks/<slug>`.
+    case webhook(slug: String)
 
     public var summary: String {
         switch self {
@@ -32,6 +34,8 @@ public enum ProactiveLoopSchedule: Codable, Equatable, Sendable {
                 return "at \(hh):\(mm) (\(names))"
             }
             return "daily at \(hh):\(mm)"
+        case .webhook(let slug):
+            return "webhook /webhooks/\(slug)"
         }
     }
 
@@ -82,6 +86,11 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
     public var nextRunAt: Date?
     public var lastStatus: String?
     public var lastError: String?
+    /// Optional lightweight shell command run before waking the LLM (No-Agent Pre-Check).
+    /// If non-empty stdout + exit 0, the output is passed to the LLM; otherwise the run is skipped at zero token cost.
+    public var preCheckCommand: String?
+    /// Optional per-loop secret token for authenticating incoming `/webhooks/<slug>` requests.
+    public var webhookSecret: String?
 
     public init(
         id: String = "loop-\(String(UUID().uuidString.prefix(8)).lowercased())",
@@ -99,7 +108,9 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
         lastRunAt: Date? = nil,
         nextRunAt: Date? = nil,
         lastStatus: String? = nil,
-        lastError: String? = nil
+        lastError: String? = nil,
+        preCheckCommand: String? = nil,
+        webhookSecret: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -117,6 +128,8 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
         self.nextRunAt = nextRunAt
         self.lastStatus = lastStatus
         self.lastError = lastError
+        self.preCheckCommand = preCheckCommand
+        self.webhookSecret = webhookSecret
     }
 
     /// Computes the next fire date strictly after `reference` (or at `fireAt` for one-shot).
@@ -158,6 +171,10 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
                 }
             }
             return nil
+
+        case .webhook:
+            // Event-driven triggers do not fire on a timer schedule
+            return nil
         }
     }
 }
@@ -172,6 +189,44 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
     public let respectQuietHours: Bool
     public let allowCallEscalation: Bool
     public let maxRuns: Int?
+    public let preCheckCommand: String?
+    public let webhookSecret: String?
+
+    public init(
+        name: String,
+        prompt: String,
+        schedule: ProactiveLoopSchedule,
+        actionMode: ProactiveLoopActionMode = .agentTurn,
+        respectQuietHours: Bool = true,
+        allowCallEscalation: Bool = false,
+        maxRuns: Int? = nil,
+        preCheckCommand: String? = nil,
+        webhookSecret: String? = nil
+    ) {
+        self.name = name
+        self.prompt = prompt
+        self.schedule = schedule
+        self.actionMode = actionMode
+        self.respectQuietHours = respectQuietHours
+        self.allowCallEscalation = allowCallEscalation
+        self.maxRuns = maxRuns
+        self.preCheckCommand = preCheckCommand
+        self.webhookSecret = webhookSecret
+    }
+
+    public static func sanitizeWebhookSlug(_ raw: String) -> String {
+        let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowed = lowered.map { ch -> Character in
+            if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_") {
+                return ch
+            }
+            return "-"
+        }
+        let collapsed = String(allowed)
+            .split(separator: "-", omittingEmptySubsequences: true)
+            .joined(separator: "-")
+        return String(collapsed.prefix(64))
+    }
 
     public static func parse(from rawBlock: String, now: Date = Date()) -> Result<ProactiveLoopCreateRequest, ProactiveLoopParseError> {
         let cleaned = stripMarkdownCodeFences(rawBlock)
@@ -236,8 +291,16 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
             }
             schedule = .daily(hour: hour, minute: minute, weekdays: weekdays)
 
+        case "webhook", "event", "trigger":
+            let rawSlug = ((json["webhook_slug"] as? String) ?? (json["slug"] as? String) ?? (json["event"] as? String) ?? name)
+            let slug = sanitizeWebhookSlug(rawSlug)
+            guard !slug.isEmpty else {
+                return .failure(.invalidSchedule("webhook requires a valid 'webhook_slug' or 'slug'."))
+            }
+            schedule = .webhook(slug: slug)
+
         default:
-            return .failure(.invalidSchedule("Unsupported schedule_type '\(scheduleType)'. Use 'one_shot', 'interval', or 'daily'."))
+            return .failure(.invalidSchedule("Unsupported schedule_type '\(scheduleType)'. Use 'one_shot', 'interval', 'daily', or 'webhook'."))
         }
 
         let rawMode = (json["action_mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "agent_turn"
@@ -245,6 +308,11 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
         let respectQuietHours = (json["respect_quiet_hours"] as? Bool) ?? true
         let allowCallEscalation = (json["allow_call_escalation"] as? Bool) ?? false
         let maxRuns = intValue(json["max_runs"]).flatMap { $0 > 0 ? $0 : nil }
+        let rawPreCheck = ((json["pre_check_command"] as? String) ?? (json["precheck_command"] as? String) ?? (json["no_agent_command"] as? String))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let preCheckCommand = rawPreCheck?.isEmpty == false ? String(rawPreCheck!.prefix(500)) : nil
+        let rawSecret = (json["webhook_secret"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let webhookSecret = rawSecret?.isEmpty == false ? String(rawSecret!.prefix(200)) : nil
 
         return .success(ProactiveLoopCreateRequest(
             name: String(name.prefix(80)),
@@ -253,7 +321,9 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
             actionMode: actionMode,
             respectQuietHours: respectQuietHours,
             allowCallEscalation: allowCallEscalation,
-            maxRuns: maxRuns
+            maxRuns: maxRuns,
+            preCheckCommand: preCheckCommand,
+            webhookSecret: webhookSecret
         ))
     }
 
