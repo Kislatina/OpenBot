@@ -188,12 +188,110 @@ public enum OpenRouterError: Error, LocalizedError, Sendable {
     }
 }
 
+public struct OpenRouterProviderPayload: Codable, Equatable, Sendable {
+    public let sort: String?
+    public let order: [String]?
+    public let only: [String]?
+    public let ignore: [String]?
+    public let allow_fallbacks: Bool?
+    public let data_collection: String?
+
+    public init(
+        sort: String? = nil,
+        order: [String]? = nil,
+        only: [String]? = nil,
+        ignore: [String]? = nil,
+        allow_fallbacks: Bool? = nil,
+        data_collection: String? = nil
+    ) {
+        self.sort = sort
+        self.order = order
+        self.only = only
+        self.ignore = ignore
+        self.allow_fallbacks = allow_fallbacks
+        self.data_collection = data_collection
+    }
+}
+
 public final class OpenRouterClient: Sendable {
     private let session: URLSession
     private static let anthropicAPIVersion = "2023-06-01"
 
     public init(session: URLSession = .shared) {
         self.session = session
+    }
+
+    /// Resolves the outgoing model identifier, applying OpenRouter `:nitro` or `:floor` shortcuts
+    /// when configured and when the model ID does not already specify a `:variant` suffix.
+    public static func resolvedModelID(_ model: String, config: AIRoutingConfig) -> String {
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard config.provider == .openRouter, !trimmed.isEmpty, !trimmed.contains(":") else {
+            return trimmed
+        }
+        switch config.openRouterRouting.routingMode {
+        case .nitro:
+            return "\(trimmed):nitro"
+        case .floor:
+            return "\(trimmed):floor"
+        case .balanced, .fastestThroughput, .lowestLatency, .cheapestPrice:
+            return trimmed
+        }
+    }
+
+    /// Builds the OpenRouter `provider` routing payload from `AIRoutingConfig`, returning `nil`
+    /// when using non-OpenRouter providers or when all routing settings are at their defaults.
+    public static func buildProviderRoutingPayload(
+        for model: String,
+        config: AIRoutingConfig
+    ) -> OpenRouterProviderPayload? {
+        guard config.provider == .openRouter else { return nil }
+        let prefs = config.openRouterRouting
+        let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasVariantSuffix = trimmedModel.contains(":")
+
+        let sort: String?
+        switch prefs.routingMode {
+        case .balanced:
+            sort = nil
+        case .fastestThroughput:
+            sort = "throughput"
+        case .lowestLatency:
+            sort = "latency"
+        case .cheapestPrice:
+            sort = "price"
+        case .nitro:
+            // `:nitro` already sorts by throughput + admits priority tier; if model already has a `:variant` suffix,
+            // fall back to `sort: "throughput"` instead of appending a second suffix.
+            sort = hasVariantSuffix ? "throughput" : nil
+        case .floor:
+            // `:floor` already sorts by price + admits flex tier; fall back to `sort: "price"` if already suffixed.
+            sort = hasVariantSuffix ? "price" : nil
+        }
+
+        let order = OpenRouterProviderPreferences.normalizeProviderList(prefs.preferredProviders)
+        let only = OpenRouterProviderPreferences.normalizeProviderList(prefs.onlyProviders)
+        let ignore = OpenRouterProviderPreferences.normalizeProviderList(prefs.ignoredProviders)
+        let allowFallbacks: Bool? = prefs.allowFallbacks ? nil : false
+        let dataCollection: String? = prefs.denyDataCollection ? "deny" : nil
+
+        if sort == nil
+            && order.isEmpty
+            && only.isEmpty
+            && ignore.isEmpty
+            && allowFallbacks == nil
+            && dataCollection == nil
+        {
+            return nil
+        }
+
+        return OpenRouterProviderPayload(
+            sort: sort,
+            order: order.isEmpty ? nil : order,
+            only: only.isEmpty ? nil : only,
+            ignore: ignore.isEmpty ? nil : ignore,
+            allow_fallbacks: allowFallbacks,
+            data_collection: dataCollection
+        )
     }
 
     /// Checks connectivity and fetches the list of available models according to provider specifics.
@@ -315,12 +413,14 @@ public final class OpenRouterClient: Sendable {
             }
         }
 
-        let resolvedModel = model ?? config.primaryModel
+        let baseModel = model ?? config.primaryModel
+        let resolvedModel = Self.resolvedModelID(baseModel, config: config)
+        let providerRouting = Self.buildProviderRoutingPayload(for: baseModel, config: config)
         if config.provider == .anthropic {
             return try await completeAnthropicMessages(
                 config: config,
                 apiKey: trimmedKey,
-                model: resolvedModel,
+                model: baseModel,
                 messages: messages,
                 temperature: temperature ?? config.temperature,
                 maxTokens: maxTokens ?? 512,
@@ -404,6 +504,7 @@ public final class OpenRouterClient: Sendable {
             let usage: UsageOption?
             let tools: [OpenAIToolSpec]?
             let parallel_tool_calls: Bool?
+            let provider: OpenRouterProviderPayload?
         }
 
         struct ChatResponse: Decodable {
@@ -521,7 +622,8 @@ public final class OpenRouterClient: Sendable {
             max_tokens: maxTokens,
             usage: config.provider == .openRouter ? UsageOption(include: true) : nil,
             tools: outgoingTools,
-            parallel_tool_calls: (outgoingTools != nil && config.provider != .ollama) ? true : nil
+            parallel_tool_calls: (outgoingTools != nil && config.provider != .ollama) ? true : nil,
+            provider: providerRouting
         )
         request.httpBody = try JSONEncoder().encode(payload)
 
