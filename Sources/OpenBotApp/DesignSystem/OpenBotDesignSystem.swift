@@ -120,6 +120,7 @@ extension SidebarSection {
     var subtitle: String {
         switch self {
         case .overview: "System readiness and quick actions"
+        case .cronInbox: "Background proactive runs, interactive chat continuation, and SQLite Task Ledger"
         case .aiAndCalls: "Language models, decision routing, and realtime voice calls"
         case .telegram: "MTProto agent account, context plugin, and live daemon"
         case .localVoice: "Offline Apple Silicon MLX speech recognition"
@@ -136,6 +137,7 @@ extension SidebarSection {
     var shortcutDigit: KeyEquivalent {
         switch self {
         case .overview: "1"
+        case .cronInbox: "i"
         case .aiAndCalls: "2"
         case .telegram: "3"
         case .localVoice: "4"

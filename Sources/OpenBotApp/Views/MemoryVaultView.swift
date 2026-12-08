@@ -98,6 +98,29 @@ struct MemoryVaultView: View {
 
             HStack(spacing: 6) {
                 Button {
+                    state.selectedNoteID = "USER"
+                    showGraphMode = false
+                } label: {
+                    Label("USER.md", systemImage: "person.text.rectangle")
+                }
+                .buttonStyle(.obSecondary(compact: true))
+                .help("Open owner dialectical profile (USER.md)")
+
+                Button {
+                    Task {
+                        let added = await state.refreshDialecticalUserProfile()
+                        state.statusBanner = added > 0
+                            ? "Updated USER.md with \(added) new observation(s)."
+                            : "USER.md is already up to date."
+                    }
+                } label: {
+                    Image(systemName: state.isRefreshingUserProfile ? "sparkles" : "person.crop.circle.badge.checkmark")
+                }
+                .buttonStyle(.obSecondary(compact: true))
+                .disabled(state.isRefreshingUserProfile)
+                .help("Dialectically update USER.md from recent conversations")
+
+                Button {
                     showNewNoteSheet = true
                 } label: {
                     Label("New Note", systemImage: "plus")

@@ -1,0 +1,688 @@
+import OpenBotCore
+import SwiftUI
+
+struct CronInboxView: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.colorScheme) private var scheme
+
+    enum InboxTab: String, CaseIterable, Identifiable {
+        case cronInbox = "Cron Inbox"
+        case taskLedger = "Task Ledger"
+        var id: String { rawValue }
+    }
+
+    enum RunStatusFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case completed = "Completed"
+        case skipped = "Skipped"
+        case failed = "Failed"
+        var id: String { rawValue }
+    }
+
+    enum LedgerFilter: String, CaseIterable, Identifiable {
+        case active = "Active"
+        case done = "Done"
+        case all = "All"
+        var id: String { rawValue }
+    }
+
+    @State private var activeTab: InboxTab = .cronInbox
+    @State private var runFilter: RunStatusFilter = .all
+    @State private var ledgerFilter: LedgerFilter = .active
+    @State private var searchText: String = ""
+
+    @State private var selectedRunID: Int64?
+    @State private var followUpText: String = ""
+    @State private var isContinuingRun: Bool = false
+
+    @State private var showNewTaskSheet: Bool = false
+    @State private var newTaskTitle: String = ""
+    @State private var newTaskDetails: String = ""
+    @State private var newTaskPriority: TaskLedgerPriority = .normal
+    @State private var hasDueDate: Bool = false
+    @State private var newTaskDueDate: Date = Date().addingTimeInterval(3600 * 24)
+
+    private var filteredRuns: [ProactiveRunRecord] {
+        state.proactiveRunHistory.filter { run in
+            let matchesFilter: Bool
+            let lowerStatus = run.status.lowercased()
+            switch runFilter {
+            case .all:
+                matchesFilter = true
+            case .completed:
+                matchesFilter = run.error == nil && !lowerStatus.contains("skip") && !lowerStatus.contains("block") && !lowerStatus.contains("fail")
+            case .skipped:
+                matchesFilter = lowerStatus.contains("skip")
+            case .failed:
+                matchesFilter = run.error != nil || lowerStatus.contains("fail") || lowerStatus.contains("block")
+            }
+            guard matchesFilter else { return false }
+            guard !searchText.isEmpty else { return true }
+            let q = searchText.lowercased()
+            return run.loopName.lowercased().contains(q)
+                || run.status.lowercased().contains(q)
+                || (run.resultPreview?.lowercased().contains(q) ?? false)
+                || (run.error?.lowercased().contains(q) ?? false)
+        }
+    }
+
+    private var selectedRun: ProactiveRunRecord? {
+        if let id = selectedRunID, let found = filteredRuns.first(where: { $0.id == id }) {
+            return found
+        }
+        return filteredRuns.first
+    }
+
+    private var filteredTasks: [TaskLedgerItem] {
+        state.taskLedgerItems.filter { item in
+            let matchesFilter: Bool
+            switch ledgerFilter {
+            case .active: matchesFilter = item.status.isActive
+            case .done: matchesFilter = !item.status.isActive
+            case .all: matchesFilter = true
+            }
+            guard matchesFilter else { return false }
+            guard !searchText.isEmpty else { return true }
+            let q = searchText.lowercased()
+            return item.title.lowercased().contains(q)
+                || item.details.lowercased().contains(q)
+                || item.id.lowercased().contains(q)
+        }
+    }
+
+    private var activeTaskCount: Int {
+        state.taskLedgerItems.filter { $0.status.isActive }.count
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerBar
+            Rectangle()
+                .fill(OBColor.border(scheme))
+                .frame(height: 1)
+
+            if activeTab == .cronInbox {
+                cronInboxContent
+            } else {
+                taskLedgerContent
+            }
+        }
+        .background(OBColor.canvas(scheme))
+        .onAppear {
+            state.reloadCronInboxAndLedger()
+        }
+        .sheet(isPresented: $showNewTaskSheet) {
+            newTaskModal
+        }
+    }
+
+    // MARK: - Top Header
+
+    private var headerBar: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Cron Inbox & Task Ledger")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text("\(state.proactiveRunHistory.count) background runs · \(activeTaskCount) active commitments · \(state.subagentRuns.filter { $0.status == .running }.count) running subagents")
+                    .font(.system(size: 11.5).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 12)
+
+            Picker("Mode", selection: $activeTab) {
+                Label("Cron Inbox", systemImage: "tray.and.arrow.down").tag(InboxTab.cronInbox)
+                Label("Task Ledger (\(activeTaskCount))", systemImage: "checklist").tag(InboxTab.taskLedger)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 280)
+
+            HStack(spacing: 6) {
+                if activeTab == .taskLedger {
+                    Button {
+                        showNewTaskSheet = true
+                    } label: {
+                        Label("New Task", systemImage: "plus")
+                    }
+                    .buttonStyle(.obPrimary(compact: true))
+                }
+
+                Button {
+                    state.reloadCronInboxAndLedger()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.obSecondary(compact: true))
+                .help("Reload Cron Inbox and Task Ledger from SQLite")
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
+        .background(OBColor.surface(scheme))
+    }
+
+    // MARK: - Cron Inbox Split View
+
+    private var cronInboxContent: some View {
+        Group {
+            if state.proactiveRunHistory.isEmpty && state.subagentRuns.isEmpty {
+                emptyCronInboxState
+            } else {
+                HSplitView {
+                    cronRunsSidebar
+                        .frame(minWidth: 260, idealWidth: 300, maxWidth: 360)
+
+                    cronRunInspector
+                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+
+    private var emptyCronInboxState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "tray.and.arrow.down")
+                .font(.system(size: 32, weight: .regular))
+                .foregroundStyle(.secondary)
+            Text("Cron Inbox is Empty")
+                .font(.system(size: 16, weight: .semibold))
+            Text("Background proactive loops, webhook triggers, and No-Agent Pre-Check runs will appear here so you can inspect logs and continue any run directly in Telegram chat.")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 440)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(32)
+    }
+
+    private var cronRunsSidebar: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    TextField("Filter runs or output", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+
+                Picker("Status", selection: $runFilter) {
+                    ForEach(RunStatusFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            .padding(10)
+            .background(OBColor.surface(scheme))
+
+            Rectangle()
+                .fill(OBColor.divider(scheme))
+                .frame(height: 1)
+
+            List(filteredRuns, selection: $selectedRunID) { run in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        OBStatusDot(color: runStatusColor(run), isLive: false, size: 6)
+                        Text(run.loopName)
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+                        Spacer()
+                        Text(run.triggerType.uppercased())
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: 4))
+                    }
+
+                    Text(run.status)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+
+                    Text(run.startedAt, style: .relative)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 3)
+                .tag(run.id)
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    private var cronRunInspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: OBSpace.lg) {
+                if let run = selectedRun {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(run.loopName)
+                                    .font(.system(size: 18, weight: .semibold))
+                                HStack(spacing: 8) {
+                                    statusPill(run.status, color: runStatusColor(run))
+                                    Text("Loop ID: \(run.loopID)")
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                    Text("· Trigger: \(run.triggerType)")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if let loop = state.proactiveLoops.first(where: { $0.id == run.loopID }) {
+                                Button {
+                                    Task { await state.runProactiveLoopNow(id: loop.id) }
+                                } label: {
+                                    Label("Re-run Now", systemImage: "play.fill")
+                                }
+                                .buttonStyle(.obSecondary(compact: true))
+                            }
+                        }
+
+                        HStack(spacing: 16) {
+                            Label("Started: \(formatTimestamp(run.startedAt))", systemImage: "clock")
+                            Label(
+                                String(format: "Duration: %.1fs", max(0, run.finishedAt.timeIntervalSince(run.startedAt))),
+                                systemImage: "timer"
+                            )
+                        }
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+
+                        if let preCheck = run.preCheckOutput, !preCheck.isEmpty {
+                            inspectorSection(title: "No-Agent Pre-Check Output", text: preCheck, isMonospaced: true)
+                        }
+
+                        if let preview = run.resultPreview, !preview.isEmpty {
+                            inspectorSection(title: "Background Run Output", text: preview, isMonospaced: false)
+                        }
+
+                        if let err = run.error, !err.isEmpty {
+                            inspectorSection(title: "Error Details", text: err, isMonospaced: true, accentColor: OBColor.critical)
+                        }
+                    }
+                    .padding(16)
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.card)
+                            .stroke(OBColor.border(scheme), lineWidth: 1)
+                    )
+
+                    // Interactive Continue-in-Chat Card
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Continue Interactively in Telegram Chat", systemImage: "bubble.left.and.text.bubble.right")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Text("Inject this background run's full context into your Telegram session and continue the workflow right from where it stopped.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+
+                        TextField("Optional follow-up instruction (leave blank to summarize & propose next step)...", text: $followUpText, axis: .vertical)
+                            .lineLimit(2...4)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.5))
+                            .padding(10)
+                            .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+
+                        HStack {
+                            Button {
+                                isContinuingRun = true
+                                let instruction = followUpText
+                                followUpText = ""
+                                Task {
+                                    await state.continueProactiveRunInChat(run: run, followUpPrompt: instruction)
+                                    isContinuingRun = false
+                                }
+                            } label: {
+                                Label(isContinuingRun ? "Sending..." : "Continue in Telegram", systemImage: "paperplane.fill")
+                            }
+                            .buttonStyle(.obPrimary(compact: true))
+                            .disabled(isContinuingRun)
+
+                            Spacer()
+
+                            if !state.telegramAgentState.isRunning {
+                                Text("Telegram Agent is offline")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(OBColor.warning)
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.card)
+                            .stroke(OBColor.border(scheme), lineWidth: 1)
+                    )
+                }
+
+                // Background Subagent Runs Summary
+                if !state.subagentRuns.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Background Subagents (\(state.subagentRuns.count))")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        ForEach(state.subagentRuns.prefix(8)) { sub in
+                            HStack(spacing: 10) {
+                                OBStatusDot(color: subagentStatusColor(sub.status), isLive: sub.status == .running, size: 6)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(sub.role) · \(sub.id)")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                    Text(sub.task)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                Spacer()
+                                statusPill(sub.status.rawValue, color: subagentStatusColor(sub.status))
+                            }
+                            .padding(10)
+                            .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+                        }
+                    }
+                    .padding(16)
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.card)
+                            .stroke(OBColor.border(scheme), lineWidth: 1)
+                    )
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    // MARK: - Task Ledger View
+
+    private var taskLedgerContent: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    TextField("Search active tasks, promises, and follow-ups...", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+                .frame(maxWidth: 340)
+
+                Spacer()
+
+                Picker("Ledger Filter", selection: $ledgerFilter) {
+                    ForEach(LedgerFilter.allCases) { f in
+                        Text(f.rawValue).tag(f)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(OBColor.surface(scheme))
+
+            Rectangle()
+                .fill(OBColor.divider(scheme))
+                .frame(height: 1)
+
+            if filteredTasks.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "checklist")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.secondary)
+                    Text("No Tasks in This View")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("Track open commitments, promises, and multi-session follow-ups in SQLite. The agent also updates this ledger automatically via [[TASK_LEDGER]] or /tasks.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 440)
+                    Button("Add Task") {
+                        showNewTaskSheet = true
+                    }
+                    .buttonStyle(.obPrimary(compact: true))
+                    .padding(.top, 4)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(32)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(filteredTasks) { item in
+                            taskRowCard(item)
+                        }
+                    }
+                    .padding(20)
+                    .frame(maxWidth: OBSpace.pageMaxWidth)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func taskRowCard(_ item: TaskLedgerItem) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Button {
+                let nextStatus: TaskLedgerStatus = item.status == .done ? .open : .done
+                state.setLedgerTaskStatus(id: item.id, status: nextStatus)
+            } label: {
+                Image(systemName: item.status == .done ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18))
+                    .foregroundStyle(item.status == .done ? OBColor.positive : .secondary)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(item.title)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .strikethrough(item.status == .done || item.status == .cancelled)
+                    statusPill(item.priority.displayName, color: priorityColor(item.priority))
+                    statusPill(item.status.displayName, color: taskStatusColor(item.status))
+                    if item.isOverdue {
+                        statusPill("Overdue", color: OBColor.critical)
+                    }
+                }
+
+                if !item.details.isEmpty {
+                    Text(item.details)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                }
+
+                HStack(spacing: 12) {
+                    Text(item.id)
+                        .font(.system(size: 11, design: .monospaced))
+                    Text("source: \(item.source)")
+                        .font(.system(size: 11))
+                    if let due = item.dueAt {
+                        Label("Due \(formatTimestamp(due))", systemImage: "calendar")
+                            .font(.system(size: 11))
+                    }
+                }
+                .foregroundStyle(.tertiary)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                if item.status.isActive {
+                    Button {
+                        Task { await state.followUpLedgerTaskInChat(item) }
+                    } label: {
+                        Label("Follow Up", systemImage: "paperplane")
+                    }
+                    .buttonStyle(.obSecondary(compact: true))
+                    .help("Ask OpenBot in Telegram to follow up on this commitment")
+                }
+
+                Menu {
+                    ForEach(TaskLedgerStatus.allCases) { st in
+                        Button(st.displayName) {
+                            state.setLedgerTaskStatus(id: item.id, status: st)
+                        }
+                    }
+                    Divider()
+                    Button("Delete", role: .destructive) {
+                        state.deleteLedgerTask(id: item.id)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .frame(width: 24)
+            }
+        }
+        .padding(14)
+        .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
+        .overlay(
+            RoundedRectangle(cornerRadius: OBRadius.card)
+                .stroke(item.isOverdue ? OBColor.critical.opacity(0.4) : OBColor.border(scheme), lineWidth: 1)
+        )
+    }
+
+    // MARK: - New Task Modal
+
+    private var newTaskModal: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Add Task to Ledger")
+                .font(.system(size: 16, weight: .semibold))
+
+            TextField("Task or commitment title", text: $newTaskTitle)
+                .textFieldStyle(.roundedBorder)
+
+            TextField("Details / context (optional)", text: $newTaskDetails, axis: .vertical)
+                .lineLimit(3...5)
+                .textFieldStyle(.roundedBorder)
+
+            HStack {
+                Text("Priority")
+                    .font(.system(size: 12.5))
+                Picker("Priority", selection: $newTaskPriority) {
+                    ForEach(TaskLedgerPriority.allCases) { p in
+                        Text(p.displayName).tag(p)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            Toggle("Set due date", isOn: $hasDueDate)
+            if hasDueDate {
+                DatePicker("Due", selection: $newTaskDueDate)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    showNewTaskSheet = false
+                }
+                .buttonStyle(.obSecondary(compact: true))
+
+                Button("Add Task") {
+                    let trimmed = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    state.createLedgerTask(
+                        title: trimmed,
+                        details: newTaskDetails,
+                        priority: newTaskPriority,
+                        dueAt: hasDueDate ? newTaskDueDate : nil
+                    )
+                    newTaskTitle = ""
+                    newTaskDetails = ""
+                    newTaskPriority = .normal
+                    hasDueDate = false
+                    showNewTaskSheet = false
+                }
+                .buttonStyle(.obPrimary(compact: true))
+                .disabled(newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+
+    // MARK: - Helpers
+
+    private func inspectorSection(title: String, text: String, isMonospaced: Bool, accentColor: Color? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(accentColor ?? .secondary)
+            Text(text)
+                .font(isMonospaced ? .system(size: 12, design: .monospaced) : .system(size: 12.5))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+        }
+    }
+
+    private func statusPill(_ label: String, color: Color) -> some View {
+        Text(label)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: OBRadius.badge))
+    }
+
+    private func runStatusColor(_ run: ProactiveRunRecord) -> Color {
+        if run.error != nil || run.status.lowercased().contains("fail") || run.status.lowercased().contains("block") {
+            return OBColor.critical
+        }
+        if run.status.lowercased().contains("skip") {
+            return OBColor.warning
+        }
+        return OBColor.positive
+    }
+
+    private func subagentStatusColor(_ status: SubagentStatus) -> Color {
+        switch status {
+        case .running: return OBColor.info
+        case .completed: return OBColor.positive
+        case .failed: return OBColor.critical
+        case .cancelled: return OBColor.warning
+        }
+    }
+
+    private func priorityColor(_ priority: TaskLedgerPriority) -> Color {
+        switch priority {
+        case .urgent: return OBColor.critical
+        case .high: return OBColor.warning
+        case .normal: return OBColor.info
+        case .low: return .secondary
+        }
+    }
+
+    private func taskStatusColor(_ status: TaskLedgerStatus) -> Color {
+        switch status {
+        case .open: return OBColor.info
+        case .inProgress: return OBColor.accent
+        case .waiting: return OBColor.warning
+        case .done: return OBColor.positive
+        case .cancelled: return .secondary
+        }
+    }
+
+    private func formatTimestamp(_ date: Date) -> String {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm"
+        return df.string(from: date)
+    }
+}

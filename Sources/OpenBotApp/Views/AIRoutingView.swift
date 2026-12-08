@@ -23,6 +23,7 @@ struct AIRoutingView: View {
             }
 
             primaryAISection
+            promptCacheSection
             quickTestSection
             realtimeVoiceSection
         }
@@ -284,6 +285,45 @@ struct AIRoutingView: View {
             .font(.system(size: 12.5, weight: .medium))
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+        }
+    }
+
+    // MARK: - Prompt Cache & Context Efficiency
+
+    private var promptCacheSection: some View {
+        @Bindable var bindable = state
+        let snap = state.promptCacheSnapshot
+        return OBSection(
+            "Prompt Cache & Context Efficiency",
+            footer: "Freezes the static system prefix (identity, tool schemas, USER.md, vault index, skills) per session while isolating volatile timestamps and Task Ledger items into a dynamic suffix. Check live stats anytime in chat with /usage."
+        ) {
+            OBRow(
+                title: "Stabilize Prompt Cache (Frozen Prefix)",
+                subtitle: "Keep static prefix byte-identical within TTL (\(state.config.ai.promptCacheTTLSeconds)s) and attach ephemeral cache control on Anthropic/Claude"
+            ) {
+                Toggle("Prompt Cache", isOn: $bindable.config.ai.promptCacheEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+
+            OBRow(
+                title: "Auto-Prune Old Tool Results",
+                subtitle: "Compact heavy older tool outputs (>600 chars) while preserving the last \(state.config.ai.keepRecentToolResults) tool results verbatim"
+            ) {
+                Toggle("Tool Pruning", isOn: $bindable.config.ai.toolResultPruningEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+
+            OBRow(
+                title: "Live Session Efficiency",
+                subtitle: "Hits: \(snap.cacheHits) · Misses: \(snap.cacheMisses) (\(String(format: "%.0f", snap.hitRatePercent))%) · Cached tokens: \(snap.providerCachedTokens) · Pruned tool outputs: \(snap.prunedToolMessagesCount) (~\(snap.estimatedPrunedTokensSaved) tokens saved)"
+            ) {
+                Button("Reset Prefix") {
+                    state.invalidatePromptCache()
+                }
+                .buttonStyle(.obSecondary(compact: true))
+            }
         }
     }
 

@@ -14,6 +14,13 @@ struct ContentView: View {
             List(selection: $bindableState.selectedSection) {
                 Section("Workspace") {
                     sidebarRow(.overview)
+                    sidebarRow(
+                        .cronInbox,
+                        count: {
+                            let activeTasks = state.taskLedgerItems.filter { $0.status.isActive }.count
+                            return activeTasks > 0 ? activeTasks : nil
+                        }()
+                    )
                 }
 
                 Section("Capabilities") {
@@ -190,6 +197,8 @@ struct ContentView: View {
         switch state.selectedSection {
         case .overview:
             OverviewView()
+        case .cronInbox:
+            CronInboxView()
         case .aiAndCalls:
             AIRoutingView()
         case .telegram:
