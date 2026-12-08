@@ -219,6 +219,24 @@ public final class ActionPermissionStore: @unchecked Sendable {
             ]
         ),
         ApprovedActionPresetBundle(
+            id: "document_office_tools",
+            name: "PDF & Word Document Tools",
+            description: "Pre-approves macOS textutil, PDF/Office CLI utilities (pdftotext, pdfinfo, pdfimages, qpdf, pandoc, soffice), and OpenBot's isolated Document & Office Python runtime (single commands without shell chaining).",
+            iconName: "doc.richtext",
+            rules: [
+                PermanentApprovalRule(id: "preset-doc-textutil", pattern: "textutil ", label: "macOS textutil (DOCX/DOC/RTF/HTML/TXT conversion & info)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-doc-pdftotext", pattern: "pdftotext ", label: "Poppler pdftotext (PDF text extraction)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-doc-pdfinfo", pattern: "pdfinfo ", label: "Poppler pdfinfo (PDF metadata inspection)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-doc-pdfimages", pattern: "pdfimages ", label: "Poppler pdfimages (PDF image extraction)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-doc-qpdf", pattern: "qpdf ", label: "qpdf (PDF merge, split & page manipulation)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-doc-pandoc", pattern: "pandoc ", label: "pandoc (Markdown/Word/PDF document conversion)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-doc-soffice", pattern: "soffice ", label: "LibreOffice headless document conversion (soffice)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-doc-libreoffice", pattern: "libreoffice ", label: "LibreOffice headless document conversion", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-doc-venv-python", pattern: "~/Library/Application Support/OpenBot/plugins/document-office/.venv/bin/python3 ", label: "OpenBot isolated Document & Office Python runtime", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-doc-quoted-venv-python", pattern: "\"~/Library/Application Support/OpenBot/plugins/document-office/.venv/bin/python3\" ", label: "OpenBot isolated Document & Office Python runtime (quoted)", matchMode: .prefix, allowsRiskOverride: true)
+            ]
+        ),
+        ApprovedActionPresetBundle(
             id: "readonly_diagnostics",
             name: "Read-Only System & File Inspection",
             description: "Pre-approves safe read-only macOS inspection utilities (which, file, du, df, stat, mdfind, wc).",
@@ -264,11 +282,11 @@ public final class ActionPermissionStore: @unchecked Sendable {
         case .strict:
             return []
         case .balanced:
-            return ["media_tools", "readonly_diagnostics", "git_readonly"]
+            return ["media_tools", "document_office_tools", "readonly_diagnostics", "git_readonly"]
         case .autonomousManager:
-            return ["media_tools", "readonly_diagnostics", "git_readonly", "homebrew_inspect"]
+            return ["media_tools", "document_office_tools", "readonly_diagnostics", "git_readonly", "homebrew_inspect"]
         case .custom:
-            return ["media_tools", "readonly_diagnostics", "git_readonly"]
+            return ["media_tools", "document_office_tools", "readonly_diagnostics", "git_readonly"]
         }
     }
 

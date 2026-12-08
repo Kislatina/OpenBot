@@ -169,7 +169,7 @@ public final class CommandRiskEvaluator: Sendable {
 
         // Strictly safe read-only commands
         if reasons.isEmpty {
-            let safePrefixes = ["ls", "pwd", "whoami", "date", "uname", "sw_vers", "git status", "git log", "cat ", "head ", "tail ", "echo "]
+            let safePrefixes = ["ls", "pwd", "whoami", "date", "uname", "sw_vers", "git status", "git log", "cat ", "head ", "tail ", "echo ", "pdfinfo ", "textutil -info "]
             // Strip harmless stderr suppression (e.g. `2>/dev/null`, `2>&1`) before checking for output redirection
             let withoutHarmlessStderr = lower
                 .replacingOccurrences(of: "2>/dev/null", with: "")
