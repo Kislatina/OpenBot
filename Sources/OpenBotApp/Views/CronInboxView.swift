@@ -8,6 +8,7 @@ struct CronInboxView: View {
     enum InboxTab: String, CaseIterable, Identifiable {
         case cronInbox = "Cron Inbox"
         case taskLedger = "Task Ledger"
+        case webWatch = "Web Watch"
         case companion = "Companion"
         var id: String { rawValue }
     }
@@ -42,6 +43,16 @@ struct CronInboxView: View {
     @State private var newTaskPriority: TaskLedgerPriority = .normal
     @State private var hasDueDate: Bool = false
     @State private var newTaskDueDate: Date = Date().addingTimeInterval(3600 * 24)
+
+    @State private var showNewMonitorSheet: Bool = false
+    @State private var newMonitorName: String = ""
+    @State private var newMonitorURL: String = ""
+    @State private var newMonitorCondition: WebMonitorCondition = .keywordAppears
+    @State private var newMonitorKeywords: String = ""
+    @State private var newMonitorRegex: String = ""
+    @State private var newMonitorIntervalMinutes: Int = 15
+    @State private var newMonitorNotifyOnce: Bool = false
+    @State private var newMonitorAnalyzeWithAgent: Bool = false
 
     private var filteredRuns: [ProactiveRunRecord] {
         state.proactiveRunHistory.filter { run in
@@ -95,6 +106,10 @@ struct CronInboxView: View {
         state.taskLedgerItems.filter { $0.status.isActive }.count
     }
 
+    private var activeMonitorCount: Int {
+        state.webMonitors.filter(\.enabled).count
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
@@ -107,6 +122,8 @@ struct CronInboxView: View {
                 cronInboxContent
             case .taskLedger:
                 taskLedgerContent
+            case .webWatch:
+                webWatchContent
             case .companion:
                 companionContent
             }
@@ -114,9 +131,13 @@ struct CronInboxView: View {
         .background(OBColor.canvas(scheme))
         .onAppear {
             state.reloadCronInboxAndLedger()
+            state.refreshWebMonitors()
         }
         .sheet(isPresented: $showNewTaskSheet) {
             newTaskModal
+        }
+        .sheet(isPresented: $showNewMonitorSheet) {
+            newMonitorModal
         }
     }
 
@@ -137,11 +158,12 @@ struct CronInboxView: View {
             Picker("Mode", selection: $activeTab) {
                 Label("Cron Inbox", systemImage: "tray.and.arrow.down").tag(InboxTab.cronInbox)
                 Label("Ledger (\(activeTaskCount))", systemImage: "checklist").tag(InboxTab.taskLedger)
+                Label("Web Watch (\(activeMonitorCount))", systemImage: "globe").tag(InboxTab.webWatch)
                 Label("Companion", systemImage: "sparkles").tag(InboxTab.companion)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 360)
+            .frame(width: 470)
 
             HStack(spacing: 6) {
                 if activeTab == .taskLedger {
@@ -151,10 +173,18 @@ struct CronInboxView: View {
                         Label("New Task", systemImage: "plus")
                     }
                     .buttonStyle(.obPrimary(compact: true))
+                } else if activeTab == .webWatch {
+                    Button {
+                        showNewMonitorSheet = true
+                    } label: {
+                        Label("New Monitor", systemImage: "plus")
+                    }
+                    .buttonStyle(.obPrimary(compact: true))
                 }
 
                 Button {
                     state.reloadCronInboxAndLedger()
+                    state.refreshWebMonitors()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -1057,6 +1087,244 @@ struct CronInboxView: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+
+    // MARK: - Website Monitors Tab
+
+    private var webWatchContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if state.webMonitors.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "globe.badge.chevron.backward")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.secondary)
+                        Text("No Website Monitors")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text("Watch any public webpage at zero token cost for keyword appearance/disappearance, content changes, regex/price thresholds, or HTTP status shifts. You can also ask OpenBot in Telegram or use `/watch add <url> [keyword]`.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 460)
+                        Button {
+                            showNewMonitorSheet = true
+                        } label: {
+                            Label("Add Website Monitor", systemImage: "plus")
+                        }
+                        .buttonStyle(.obPrimary(compact: true))
+                        .padding(.top, 4)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(36)
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.card)
+                            .stroke(OBColor.border(scheme), lineWidth: 1)
+                    )
+                } else {
+                    ForEach(state.webMonitors) { monitor in
+                        webMonitorCard(monitor)
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func webMonitorCard(_ monitor: WebMonitorRule) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Circle()
+                    .fill(monitor.enabled ? OBColor.positive : .secondary.opacity(0.5))
+                    .frame(width: 8, height: 8)
+                    .padding(.top, 5)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(monitor.name)
+                            .font(.system(size: 13.5, weight: .semibold))
+                        statusPill(monitor.condition.displayName, color: OBColor.info)
+                        statusPill(monitor.intervalSummary, color: .secondary)
+                        if monitor.analyzeWithAgent {
+                            statusPill("AI Analysis", color: OBColor.accent)
+                        } else {
+                            statusPill("0 Tokens", color: OBColor.positive)
+                        }
+                        if monitor.notifyOnce {
+                            statusPill("Once", color: OBColor.warning)
+                        }
+                    }
+
+                    Text(monitor.url)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .textSelection(.enabled)
+
+                    Text(monitor.conditionSummary)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary)
+                }
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Button {
+                        state.checkWebMonitorNow(id: monitor.id)
+                    } label: {
+                        Label("Check Now", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(.obSecondary(compact: true))
+
+                    Button {
+                        state.toggleWebMonitor(id: monitor.id, enabled: !monitor.enabled)
+                    } label: {
+                        Image(systemName: monitor.enabled ? "pause.fill" : "play.fill")
+                    }
+                    .buttonStyle(.obSecondary(compact: true))
+                    .help(monitor.enabled ? "Pause monitor" : "Resume monitor")
+
+                    Button {
+                        state.deleteWebMonitor(id: monitor.id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.obSecondary(compact: true))
+                    .help("Delete monitor")
+                }
+            }
+
+            HStack(spacing: 14) {
+                Text("ID: \(monitor.id)")
+                Text("Checks: \(monitor.checkCount)")
+                Text("Triggers: \(monitor.triggerCount)")
+                if let lastChecked = monitor.lastCheckedAt {
+                    Text("Last checked: \(formatTimestamp(lastChecked))")
+                }
+                if let nextCheck = monitor.nextCheckAt, monitor.enabled {
+                    Text("Next: \(formatTimestamp(nextCheck))")
+                }
+            }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(.secondary)
+
+            if let status = monitor.lastStatusMessage, !status.isEmpty {
+                Text(status)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(monitor.lastError != nil ? OBColor.critical : .secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(14)
+        .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
+        .overlay(
+            RoundedRectangle(cornerRadius: OBRadius.card)
+                .stroke(OBColor.border(scheme), lineWidth: 1)
+        )
+    }
+
+    private var newMonitorModal: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("New Website Monitor")
+                .font(.system(size: 15, weight: .semibold))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("URL")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextField("https://example.com/page", text: $newMonitorURL)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name (optional)")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                TextField("e.g. Concert Tickets or Price Page", text: $newMonitorName)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Condition")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Picker("Condition", selection: $newMonitorCondition) {
+                    ForEach(WebMonitorCondition.allCases) { cond in
+                        Text(cond.displayName).tag(cond)
+                    }
+                }
+                .labelsHidden()
+            }
+
+            if newMonitorCondition == .keywordAppears || newMonitorCondition == .keywordDisappears {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Keywords (comma-separated)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField("e.g. In stock, Available", text: $newMonitorKeywords)
+                        .textFieldStyle(.roundedBorder)
+                }
+            } else if newMonitorCondition == .regexMatch {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Regular Expression")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    TextField(#"e.g. \$([0-9]+(?:\.[0-9]+)?)"#, text: $newMonitorRegex)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }
+
+            HStack {
+                Text("Check interval (minutes):")
+                    .font(.system(size: 12))
+                Spacer()
+                Stepper("\(newMonitorIntervalMinutes) min", value: $newMonitorIntervalMinutes, in: 1...1440, step: 5)
+                    .font(.system(size: 12).monospacedDigit())
+            }
+
+            Toggle("Notify once, then auto-pause", isOn: $newMonitorNotifyOnce)
+                .font(.system(size: 12))
+            Toggle("Analyze changes with AI agent (uses tokens)", isOn: $newMonitorAnalyzeWithAgent)
+                .font(.system(size: 12))
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    showNewMonitorSheet = false
+                }
+                .buttonStyle(.obSecondary(compact: true))
+
+                Button("Create Monitor") {
+                    let parsedKeywords = newMonitorKeywords
+                        .split(separator: ",")
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    let req = WebMonitorCreateRequest(
+                        name: newMonitorName,
+                        url: newMonitorURL,
+                        condition: newMonitorCondition,
+                        keywords: parsedKeywords,
+                        regexPattern: newMonitorRegex.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : newMonitorRegex,
+                        intervalSeconds: max(60, newMonitorIntervalMinutes * 60),
+                        notifyOnce: newMonitorNotifyOnce,
+                        analyzeWithAgent: newMonitorAnalyzeWithAgent
+                    )
+                    state.createWebMonitor(from: req)
+                    newMonitorName = ""
+                    newMonitorURL = ""
+                    newMonitorKeywords = ""
+                    newMonitorRegex = ""
+                    newMonitorIntervalMinutes = 15
+                    newMonitorNotifyOnce = false
+                    newMonitorAnalyzeWithAgent = false
+                    showNewMonitorSheet = false
+                }
+                .buttonStyle(.obPrimary(compact: true))
+                .disabled(newMonitorURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
     }
 
     // MARK: - Helpers
