@@ -254,6 +254,39 @@ public final class OpenRouterClient: Sendable {
         self.session = session
     }
 
+    /// Returns a JSONEncoder configured with `.sortedKeys` so dictionary-backed tool schemas
+    /// and JSON payloads serialize byte-identically across calls (preventing prompt cache busts).
+    public static func deterministicJSONEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    /// Returns true if an OpenRouter model supports explicit `cache_control: { type: "ephemeral" }` breakpoints.
+    public static func supportsOpenRouterExplicitCacheControl(model: String) -> Bool {
+        let lower = model.lowercased()
+        return lower.contains("anthropic/")
+            || lower.contains("claude")
+            || lower.contains("google/gemini")
+            || lower.contains("gemini-")
+    }
+
+    /// Finds the index of the last stable non-system message eligible for a rolling conversation-history
+    /// cache breakpoint (skipping trailing volatile `[LIVE_TURN_CONTEXT]` messages and empty content messages).
+    public static func lastStableHistoryBreakpointIndex(in messages: [ChatMessage]) -> Int? {
+        for idx in messages.indices.reversed() {
+            let msg = messages[idx]
+            if msg.role == "system" { continue }
+            if PromptCacheController.isVolatileDynamicContextMessage(msg) { continue }
+            let hasText = !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasAttachments = (msg.attachments?.isEmpty == false)
+            if hasText || hasAttachments {
+                return idx
+            }
+        }
+        return nil
+    }
+
     /// Resolves the outgoing model identifier, applying OpenRouter `:nitro` or `:floor` shortcuts
     /// when configured and when the model ID does not already specify a `:variant` suffix.
     public static func resolvedModelID(_ model: String, config: AIRoutingConfig) -> String {
@@ -414,7 +447,8 @@ public final class OpenRouterClient: Sendable {
         messages: [ChatMessage],
         temperature: Double? = nil,
         maxTokens: Int? = 512,
-        enablePromptCache: Bool = false
+        enablePromptCache: Bool = false,
+        promptCacheKey: String? = nil
     ) async throws -> String {
         let result = try await completeChatWithUsage(
             config: config,
@@ -423,7 +457,8 @@ public final class OpenRouterClient: Sendable {
             messages: messages,
             temperature: temperature,
             maxTokens: maxTokens,
-            enablePromptCache: enablePromptCache
+            enablePromptCache: enablePromptCache,
+            promptCacheKey: promptCacheKey
         )
         return result.text
     }
@@ -437,7 +472,8 @@ public final class OpenRouterClient: Sendable {
         temperature: Double? = nil,
         maxTokens: Int? = 512,
         enablePromptCache: Bool = false,
-        tools: [NativeToolDefinition]? = nil
+        tools: [NativeToolDefinition]? = nil,
+        promptCacheKey: String? = nil
     ) async throws -> ChatCompletionResult {
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
@@ -551,6 +587,7 @@ public final class OpenRouterClient: Sendable {
             let tools: [OpenAIToolSpec]?
             let parallel_tool_calls: Bool?
             let provider: OpenRouterProviderPayload?
+            let prompt_cache_key: String?
         }
 
         struct ChatResponse: Decodable {
@@ -595,14 +632,27 @@ public final class OpenRouterClient: Sendable {
 
         let attachOpenRouterCacheControl = enablePromptCache
             && config.provider == .openRouter
-            && (resolvedModel.lowercased().contains("anthropic/") || resolvedModel.lowercased().contains("claude"))
+            && Self.supportsOpenRouterExplicitCacheControl(model: resolvedModel)
+        let historyBreakpointIndex = attachOpenRouterCacheControl
+            ? Self.lastStableHistoryBreakpointIndex(in: messages)
+            : nil
 
         var cachedFirstSystem = false
-        let outgoingMessages: [OutgoingMessage] = messages.map { msg in
+        let outgoingMessages: [OutgoingMessage] = messages.enumerated().map { idx, msg in
+            let isHistoryBreakpoint = (historyBreakpointIndex == idx)
             if msg.role == "tool" {
+                let toolContent: OutgoingContent = isHistoryBreakpoint
+                    ? .parts([
+                        ContentPart(
+                            type: "text",
+                            text: msg.content,
+                            cache_control: CacheControl(type: "ephemeral")
+                        )
+                    ])
+                    : .text(msg.content)
                 return OutgoingMessage(
                     role: "tool",
-                    content: .text(msg.content),
+                    content: toolContent,
                     tool_calls: nil,
                     tool_call_id: msg.toolCallID ?? "call_unknown",
                     name: msg.toolName
@@ -616,9 +666,23 @@ public final class OpenRouterClient: Sendable {
                         function: OutgoingFunctionCall(name: tc.name, arguments: tc.argumentsJSON)
                     )
                 }
+                let assistantContent: OutgoingContent
+                if msg.content.isEmpty {
+                    assistantContent = .null
+                } else if isHistoryBreakpoint {
+                    assistantContent = .parts([
+                        ContentPart(
+                            type: "text",
+                            text: msg.content,
+                            cache_control: CacheControl(type: "ephemeral")
+                        )
+                    ])
+                } else {
+                    assistantContent = .text(msg.content)
+                }
                 return OutgoingMessage(
                     role: msg.role,
-                    content: msg.content.isEmpty ? .null : .text(msg.content),
+                    content: assistantContent,
                     tool_calls: mapped,
                     tool_call_id: nil,
                     name: nil
@@ -654,9 +718,32 @@ public final class OpenRouterClient: Sendable {
                         image_url: ImageURLPayload(url: att.dataURI, detail: "auto")
                     ))
                 }
+                if isHistoryBreakpoint, let lastPart = parts.popLast() {
+                    parts.append(ContentPart(
+                        type: lastPart.type,
+                        text: lastPart.text,
+                        image_url: lastPart.image_url,
+                        cache_control: CacheControl(type: "ephemeral")
+                    ))
+                }
                 return OutgoingMessage(
                     role: msg.role,
                     content: .parts(parts),
+                    tool_calls: nil,
+                    tool_call_id: nil,
+                    name: nil
+                )
+            }
+            if isHistoryBreakpoint {
+                return OutgoingMessage(
+                    role: msg.role,
+                    content: .parts([
+                        ContentPart(
+                            type: "text",
+                            text: msg.content,
+                            cache_control: CacheControl(type: "ephemeral")
+                        )
+                    ]),
                     tool_calls: nil,
                     tool_call_id: nil,
                     name: nil
@@ -684,6 +771,13 @@ public final class OpenRouterClient: Sendable {
             }
             : nil
 
+        let normalizedCacheKey = promptCacheKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let openAICacheKey: String? = (enablePromptCache
+            && config.provider == .openAI
+            && normalizedCacheKey?.isEmpty == false)
+            ? normalizedCacheKey
+            : nil
+
         let payload = ChatRequest(
             model: resolvedModel,
             messages: outgoingMessages,
@@ -692,9 +786,10 @@ public final class OpenRouterClient: Sendable {
             usage: config.provider == .openRouter ? UsageOption(include: true) : nil,
             tools: outgoingTools,
             parallel_tool_calls: (outgoingTools != nil && config.provider != .ollama) ? true : nil,
-            provider: providerRouting
+            provider: providerRouting,
+            prompt_cache_key: openAICacheKey
         )
-        request.httpBody = try JSONEncoder().encode(payload)
+        request.httpBody = try Self.deterministicJSONEncoder().encode(payload)
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -816,36 +911,53 @@ public final class OpenRouterClient: Sendable {
         }
 
         enum AnthropicOutgoingBlock: Encodable {
-            case text(String)
-            case image(mediaType: String, base64Data: String)
-            case toolUse(id: String, name: String, input: JSONSchemaValue)
-            case toolResult(toolUseID: String, content: String)
+            case text(String, cacheControl: AnthropicCacheControl? = nil)
+            case image(mediaType: String, base64Data: String, cacheControl: AnthropicCacheControl? = nil)
+            case toolUse(id: String, name: String, input: JSONSchemaValue, cacheControl: AnthropicCacheControl? = nil)
+            case toolResult(toolUseID: String, content: String, cacheControl: AnthropicCacheControl? = nil)
+
+            func withCacheControl(_ control: AnthropicCacheControl) -> AnthropicOutgoingBlock {
+                switch self {
+                case .text(let t, _):
+                    return .text(t, cacheControl: control)
+                case .image(let m, let d, _):
+                    return .image(mediaType: m, base64Data: d, cacheControl: control)
+                case .toolUse(let id, let name, let input, _):
+                    return .toolUse(id: id, name: name, input: input, cacheControl: control)
+                case .toolResult(let toolUseID, let content, _):
+                    return .toolResult(toolUseID: toolUseID, content: content, cacheControl: control)
+                }
+            }
 
             enum CodingKeys: String, CodingKey {
-                case type, text, source, id, name, input, tool_use_id, content
+                case type, text, source, id, name, input, tool_use_id, content, cache_control
             }
 
             func encode(to encoder: Encoder) throws {
                 var c = encoder.container(keyedBy: CodingKeys.self)
                 switch self {
-                case .text(let t):
+                case .text(let t, let cc):
                     try c.encode("text", forKey: .type)
                     try c.encode(t, forKey: .text)
-                case .image(let mediaType, let base64Data):
+                    try c.encodeIfPresent(cc, forKey: .cache_control)
+                case .image(let mediaType, let base64Data, let cc):
                     try c.encode("image", forKey: .type)
                     try c.encode(
                         AnthropicImageSource(type: "base64", media_type: mediaType, data: base64Data),
                         forKey: .source
                     )
-                case .toolUse(let id, let name, let input):
+                    try c.encodeIfPresent(cc, forKey: .cache_control)
+                case .toolUse(let id, let name, let input, let cc):
                     try c.encode("tool_use", forKey: .type)
                     try c.encode(id, forKey: .id)
                     try c.encode(name, forKey: .name)
                     try c.encode(input, forKey: .input)
-                case .toolResult(let toolUseID, let content):
+                    try c.encodeIfPresent(cc, forKey: .cache_control)
+                case .toolResult(let toolUseID, let content, let cc):
                     try c.encode("tool_result", forKey: .type)
                     try c.encode(toolUseID, forKey: .tool_use_id)
                     try c.encode(content, forKey: .content)
+                    try c.encodeIfPresent(cc, forKey: .cache_control)
                 }
             }
         }
@@ -900,18 +1012,34 @@ public final class OpenRouterClient: Sendable {
             }
 
         var anthropicMessages: [AnthropicOutgoingMessage] = []
+        var lastStableBlockCoords: (msgIdx: Int, blockIdx: Int)? = nil
+
+        func appendAnthropicBlocks(role: String, blocks: [AnthropicOutgoingBlock], isStable: Bool) {
+            guard !blocks.isEmpty else { return }
+            if let last = anthropicMessages.last, last.role == role {
+                let merged = last.content + blocks
+                let msgIdx = anthropicMessages.count - 1
+                anthropicMessages[msgIdx] = AnthropicOutgoingMessage(role: role, content: merged)
+                if isStable {
+                    lastStableBlockCoords = (msgIdx, merged.count - 1)
+                }
+            } else {
+                let msgIdx = anthropicMessages.count
+                anthropicMessages.append(AnthropicOutgoingMessage(role: role, content: blocks))
+                if isStable {
+                    lastStableBlockCoords = (msgIdx, blocks.count - 1)
+                }
+            }
+        }
+
         for msg in nonSystemMessages {
+            let isStable = !PromptCacheController.isVolatileDynamicContextMessage(msg)
             if msg.role == "tool" {
                 let block = AnthropicOutgoingBlock.toolResult(
                     toolUseID: msg.toolCallID ?? "call_unknown",
                     content: msg.content
                 )
-                if let last = anthropicMessages.last, last.role == "user" {
-                    let merged = last.content + [block]
-                    anthropicMessages[anthropicMessages.count - 1] = AnthropicOutgoingMessage(role: "user", content: merged)
-                } else {
-                    anthropicMessages.append(AnthropicOutgoingMessage(role: "user", content: [block]))
-                }
+                appendAnthropicBlocks(role: "user", blocks: [block], isStable: isStable)
             } else if let tcs = msg.toolCalls, !tcs.isEmpty {
                 var blocks: [AnthropicOutgoingBlock] = []
                 if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -921,7 +1049,7 @@ public final class OpenRouterClient: Sendable {
                     let parsedInput = (try? JSONDecoder().decode(JSONSchemaValue.self, from: Data(tc.argumentsJSON.utf8))) ?? .object([:])
                     blocks.append(.toolUse(id: tc.id, name: tc.name, input: parsedInput))
                 }
-                anthropicMessages.append(AnthropicOutgoingMessage(role: "assistant", content: blocks))
+                appendAnthropicBlocks(role: "assistant", blocks: blocks, isStable: isStable)
             } else if let attachments = msg.attachments, !attachments.isEmpty {
                 var blocks: [AnthropicOutgoingBlock] = []
                 if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -933,13 +1061,27 @@ public final class OpenRouterClient: Sendable {
                     }
                     blocks.append(.image(mediaType: att.mimeType, base64Data: att.base64Data))
                 }
-                anthropicMessages.append(AnthropicOutgoingMessage(role: msg.role, content: blocks))
+                appendAnthropicBlocks(role: msg.role, blocks: blocks, isStable: isStable)
             } else {
-                anthropicMessages.append(AnthropicOutgoingMessage(role: msg.role, content: [.text(msg.content)]))
+                appendAnthropicBlocks(role: msg.role, blocks: [.text(msg.content)], isStable: isStable)
             }
         }
         if anthropicMessages.isEmpty {
             anthropicMessages = [AnthropicOutgoingMessage(role: "user", content: [.text("Hello")])]
+        }
+
+        // Attach rolling conversation-history cache breakpoint on the last stable block
+        // (right before any trailing volatile [LIVE_TURN_CONTEXT] block).
+        if enablePromptCache, let coords = lastStableBlockCoords,
+           anthropicMessages.indices.contains(coords.msgIdx),
+           anthropicMessages[coords.msgIdx].content.indices.contains(coords.blockIdx)
+        {
+            var blocks = anthropicMessages[coords.msgIdx].content
+            blocks[coords.blockIdx] = blocks[coords.blockIdx].withCacheControl(AnthropicCacheControl(type: "ephemeral"))
+            anthropicMessages[coords.msgIdx] = AnthropicOutgoingMessage(
+                role: anthropicMessages[coords.msgIdx].role,
+                content: blocks
+            )
         }
 
         let anthropicTools: [AnthropicToolSpec]? = (tools?.isEmpty == false)
@@ -954,7 +1096,7 @@ public final class OpenRouterClient: Sendable {
             messages: anthropicMessages,
             tools: anthropicTools
         )
-        request.httpBody = try JSONEncoder().encode(payload)
+        request.httpBody = try Self.deterministicJSONEncoder().encode(payload)
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -979,7 +1121,7 @@ public final class OpenRouterClient: Sendable {
                 let callID = block.id ?? "toolu_\(UUID().uuidString.prefix(8))"
                 let argsJSON: String
                 if let input = block.input,
-                   let encoded = try? JSONEncoder().encode(input),
+                   let encoded = try? Self.deterministicJSONEncoder().encode(input),
                    let str = String(data: encoded, encoding: .utf8) {
                     argsJSON = str
                 } else {
