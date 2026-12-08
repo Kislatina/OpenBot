@@ -1238,7 +1238,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             \(formatted)
             - DEDUPLICATION BY MESSAGE ID: Never re-alert on a message whose `message_id <= already_alerted_watermarks[chat_id]`. Conversely, a genuinely NEW message (`message_id > watermark`) CAN alert immediately even inside cooldown!
             - RECENCY GUARD: If a directive specifies `recency_limit=Nm`, NEVER alert on a post older than N minutes even if it is still `[UNREAD]`.
-            - Whenever a directive genuinely matches and you notify the owner, ALSO call `companion_directive` with `{"action": "record_trigger", "id": "<directive-id>", "outcome": "<short summary>", "chat_id": "<chat_id>", "message_id": <highest_message_id>}`!
+            - Whenever a directive genuinely matches and you notify the owner, ALSO call `companion_directive` (or `[[COMPANION_DIRECTIVE]]`) with `{"action": "record_trigger", "id": "<directive-id>", "outcome": "<short summary>", "chat_id": "<chat_id>", "message_id": <highest_message_id>}`!
             """
         }()
 
@@ -1325,7 +1325,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         \(directivesBlock)
         \(existingTasksBlock)
 
-        READ-STATE & IMPORTANCE NUANCE RULE (CRITICAL — ZERO FALSE ALARMS):
+        READ-STATE AWARENESS RULE (CRITICAL — ZERO FALSE ALARMS & IMPORTANCE NUANCE):
         - `primary_tg` dialogs show `[all read]` vs `[unread: N]`, and messages show `[READ]` vs `[UNREAD]`.
         - **News & Channels (`only_if_unread=true`)**: If the owner already read a channel (`[all read]` / `[READ]`), they already know — stay silent!
         - **DM Commitments & Deadlines**: Reading a DM does NOT always mean the owner replied (people often glance at a chat or clear badges in the morning). For important DMs or open Task Ledger promises, check whether the last message is incoming (`is_outgoing=false`) AND unanswered for hours — a missed deadline or direct question can still merit a gentle nudge even if `[READ]`.

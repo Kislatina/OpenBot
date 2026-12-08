@@ -1016,7 +1016,11 @@ public actor TelegramPrimaryContextClient {
         import sys
         import time
         from datetime import timezone
-        from telethon import TelegramClient, events, utils
+        from telethon import TelegramClient, utils
+        try:
+            from telethon import events
+        except ImportError:
+            events = None
         from telethon.errors import FloodWaitError, RPCError
         from telethon.tl.functions.messages import GetDialogFiltersRequest
         from telethon.tl.types import (
@@ -1668,33 +1672,34 @@ public actor TelegramPrimaryContextClient {
             await client.connect()
             cache: dict = {}
 
-            @client.on(events.NewMessage(incoming=True))
-            async def on_new_message(event):
-                try:
-                    msg = event.message
-                    if msg is None or getattr(msg, "out", False):
-                        return
-                    chat = await event.get_chat()
-                    if chat is None:
-                        return
-                    chat_id = str(getattr(event, "chat_id", getattr(chat, "id", "")))
-                    title = (getattr(chat, "title", None) or getattr(chat, "first_name", None) or chat_id).strip()
-                    username = (getattr(chat, "username", None) or "").strip()
-                    is_self = bool(getattr(chat, "is_self", False))
-                    for excl in excluded_filters:
-                        if matches_filter_entry(str(excl), chat_id, title, username, [], is_self):
+            if events is not None:
+                @client.on(events.NewMessage(incoming=True))
+                async def on_new_message(event):
+                    try:
+                        msg = event.message
+                        if msg is None or getattr(msg, "out", False):
                             return
-                    emit_event({
-                        "chat_id": chat_id,
-                        "chat_title": title,
-                        "chat_type": entity_type_name(chat),
-                        "sender": sender_display_name(msg, fallback_title=title),
-                        "message_id": int(msg.id),
-                        "text": message_text_or_media(msg),
-                        "date": format_date(getattr(msg, "date", None)),
-                    })
-                except Exception:
-                    pass
+                        chat = await event.get_chat()
+                        if chat is None:
+                            return
+                        chat_id = str(getattr(event, "chat_id", getattr(chat, "id", "")))
+                        title = (getattr(chat, "title", None) or getattr(chat, "first_name", None) or chat_id).strip()
+                        username = (getattr(chat, "username", None) or "").strip()
+                        is_self = bool(getattr(chat, "is_self", False))
+                        for excl in excluded_filters:
+                            if matches_filter_entry(str(excl), chat_id, title, username, [], is_self):
+                                return
+                        emit_event({
+                            "chat_id": chat_id,
+                            "chat_title": title,
+                            "chat_type": entity_type_name(chat),
+                            "sender": sender_display_name(msg, fallback_title=title),
+                            "message_id": int(msg.id),
+                            "text": message_text_or_media(msg),
+                            "date": format_date(getattr(msg, "date", None)),
+                        })
+                    except Exception:
+                        pass
 
             loop = asyncio.get_running_loop()
             reader = asyncio.StreamReader()
