@@ -1326,9 +1326,11 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         \(existingTasksBlock)
 
         READ-STATE AWARENESS RULE (CRITICAL — ZERO FALSE ALARMS & IMPORTANCE NUANCE):
-        - `primary_tg` dialogs show `[all read]` vs `[unread: N]`, and messages show `[READ]` vs `[UNREAD]`.
+        - `primary_tg` dialogs show `[all read]` vs `[unread: N]`, and messages show `[READ]` vs `[UNREAD]`, inline phone calls (`[outgoing voice call · completed · 5m 12s]`, `[incoming voice call · missed]`), and message reactions (`[reactions: 👍 (you)]`).
+        - Before nudging about a promised phone call, ALWAYS check inline call entries or `primary_tg(action: "calls", chat: "...")` to confirm whether the owner already called and spoke!
+        - When an important DM contains a `[voice ...]` or `[video_note ...]` message whose content matters for context or commitments, call `primary_tg(action: "transcribe_voice", chat: "...", message_id: ...)` (or pass `"transcribe_voice": true` on `read`) to transcribe it locally via Parakeet/MLX STT.
         - **News & Channels (`only_if_unread=true`)**: If the owner already read a channel (`[all read]` / `[READ]`), they already know — stay silent!
-        - **DM Commitments & Deadlines**: Reading a DM does NOT always mean the owner replied (people often glance at a chat or clear badges in the morning). For important DMs or open Task Ledger promises, check whether the last message is incoming (`is_outgoing=false`) AND unanswered for hours — a missed deadline or direct question can still merit a gentle nudge even if `[READ]`.
+        - **DM Commitments & Deadlines**: Reading a DM does NOT always mean the owner replied (people often glance at a chat or clear badges in the morning). For important DMs or open Task Ledger promises, check whether the last message is incoming (`is_outgoing=false`) AND unanswered (and has no acknowledging `(you)` reaction or completed call) — a missed deadline or direct question can still merit a gentle nudge even if `[READ]`.
 
         WHAT TO DO:
         1. Evaluate every Custom Owner Watch Directive listed above (if any), using the allowed sources, target chats, and read-state rules.

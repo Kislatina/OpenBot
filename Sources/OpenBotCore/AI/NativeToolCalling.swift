@@ -153,16 +153,23 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "primary_tg",
-                description: "Strictly read-only access to the owner's personal Telegram account. Supports dialogs, read, read_batch (multiple chats in one call), search, and status. Returns [READ]/[UNREAD] badges and read_inbox_max_id.",
+                description: "Strictly read-only access to the owner's personal Telegram account. Supports dialogs, read, read_batch (multiple chats in one call), search, calls (call history with direction/status/duration), and transcribe_voice (transcribe voice messages or video notes locally via Parakeet/MLX STT). Messages include [READ]/[UNREAD] badges, inline phone call entries, and [reactions: ...] summaries.",
                 parameters: .objectSchema(
                     properties: [
-                        "action": .prop("string", description: "Action to perform.", enumValues: ["status", "dialogs", "read", "read_batch", "search"]),
-                        "chat": .prop("string", description: "Chat ID, @username, or title (for 'read' or scoped 'search')."),
+                        "action": .prop("string", description: "Action to perform.", enumValues: ["status", "dialogs", "read", "read_batch", "search", "calls", "transcribe_voice"]),
+                        "chat": .prop("string", description: "Chat ID, @username, or title (for 'read', 'transcribe_voice', or scoped 'search'/'calls')."),
                         "chats": .stringArrayProp(description: "List of chat IDs, @usernames, or titles for 'read_batch'."),
                         "query": .prop("string", description: "Search query or dialog title filter."),
-                        "limit": .prop("integer", description: "Max dialogs or messages to return."),
+                        "limit": .prop("integer", description: "Max dialogs, messages, calls, or voice notes to return."),
                         "unread_only": .prop("boolean", description: "When true, return only unread chats/messages."),
-                        "chat_types": .stringArrayProp(description: "Filter by chat types: private, group, channel, bot.")
+                        "chat_types": .stringArrayProp(description: "Filter by chat types: private, group, channel, bot."),
+                        "message_id": .prop("integer", description: "Specific message_id to transcribe with action='transcribe_voice'."),
+                        "message_ids": .object([
+                            "type": .string("array"),
+                            "description": .string("Up to 5 message_ids to transcribe with action='transcribe_voice'."),
+                            "items": .object(["type": .string("integer")])
+                        ]),
+                        "transcribe_voice": .prop("boolean", description: "When true on 'read' or 'read_batch', automatically transcribes up to 3 recent voice/video_note messages via local Parakeet/MLX STT.")
                     ],
                     required: ["action"]
                 )

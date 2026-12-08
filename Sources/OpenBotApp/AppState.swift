@@ -1677,7 +1677,9 @@ public final class AppState {
                         let result = await primaryTelegramClient.execute(
                             query: parsedQuery,
                             config: config.primaryTelegramPlugin,
-                            apiHash: primaryHash
+                            apiHash: primaryHash,
+                            sttConfig: config.localVoiceSTTPlugin,
+                            sttPlugin: localSTTPlugin
                         )
                         primaryFeedback = result.formatForAgent()
                     } else {
@@ -2327,10 +2329,14 @@ public final class AppState {
             2) List recent or unread chats: {"action": "dialogs", "limit": 25, "unread_only": false, "query": "", "chat_types": ["private"]}
                - Optional `"chat_types"` filters by chat kind: `"private"` (1-on-1 DMs), `"group"` (groups/supergroups), `"channel"`, `"bot"`.
                - Dialogs are tagged `[DM]`, `[GROUP]`, `[CHANNEL]`, `[BOT]` AND `[all read]` vs `[unread: N]`. For personal context, promises, and briefings, default to `"chat_types": ["private"]` unless the user explicitly asks about a group or channel or an active Companion Directive targets them!
-            3) Read recent messages from a chat (by chat_id, @username, or chat title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20, "unread_only": false}
+            3) Read recent messages from a chat (by chat_id, @username, or chat title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20, "unread_only": false, "transcribe_voice": false}
                - Every incoming message is tagged `[READ]` (the owner already read it) or `[UNREAD]` (the owner has NOT read it yet), and the header shows `unread_in_chat=N (owner_caught_up=true|false)`.
+               - Phone calls appear inline with direction, status, and duration (e.g. `[outgoing voice call · completed · 12m 34s]`, `[incoming voice call · missed]`), and reactions appear as `[reactions: 👍 (you), ❤️]`.
                - Use `"unread_only": true` when checking what the owner missed! If a news channel or chat is `[all read]` / `[READ]`, assume the owner has already seen it and avoid redundant alarms.
+               - Pass `"transcribe_voice": true` when you want recent `[voice ...]` / `[video_note ...]` messages in that chat transcribed automatically via local Parakeet/MLX STT.
             4) Search messages across allowed personal chats (optionally scoped to "chat", optional `"unread_only": true`): {"action": "search", "query": "<text>", "limit": 20}
+            5) Inspect Telegram call history (outgoing/incoming, completed/missed/busy, exact duration): {"action": "calls", "limit": 20} (optionally pass `"chat": "<chat_id_or_title>"` to inspect calls with a specific person).
+            6) Transcribe voice messages or video notes from any allowed personal chat locally via Parakeet/MLX STT: {"action": "transcribe_voice", "chat": "<chat_id_or_title>", "message_id": 12345} (or `"message_ids": [123, 124]`, or omit `message_id` to transcribe the latest voice/video notes in that chat).
             - When the user asks to verify whether you have access to their personal account, immediately call {"action": "status"} to verify the live session before answering.
             - NEVER claim you lack access to the user's personal Telegram account or that you are only a Bot API bot without MTProto/userbot access.
             - After receiving [PRIMARY_TG_*], give the user a concise, accurate answer in their language.
@@ -4532,7 +4538,13 @@ public final class AppState {
                 return ("[PRIMARY_TG_ERROR] Invalid PRIMARY_TG payload.", false, false)
             }
             let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
-            let result = await primaryTelegramClient.execute(query: query, config: config.primaryTelegramPlugin, apiHash: primaryHash)
+            let result = await primaryTelegramClient.execute(
+                query: query,
+                config: config.primaryTelegramPlugin,
+                apiHash: primaryHash,
+                sttConfig: config.localVoiceSTTPlugin,
+                sttPlugin: localSTTPlugin
+            )
             return (result.formatForAgent(), result.ok, false)
 
         case "CONNECTOR_QUERY":
@@ -5451,6 +5463,7 @@ public final class AppState {
 
             let client = openRouterClient
             let primaryTGClient = primaryTelegramClient
+            let sttPlugin = localSTTPlugin
             let connectors = connectorsPlugin
             let mediaPlugin = socialMediaPlugin
             let vmPlugin = agentVMPlugin
@@ -5496,7 +5509,9 @@ public final class AppState {
                                         let result = await primaryTGClient.execute(
                                             query: parsedQuery,
                                             config: primaryTGConfig,
-                                            apiHash: primaryHash
+                                            apiHash: primaryHash,
+                                            sttConfig: sttConfig,
+                                            sttPlugin: sttPlugin
                                         )
                                         return result.formatForAgent()
                                     } else {
