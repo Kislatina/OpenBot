@@ -128,6 +128,40 @@ struct HermesP1P2Tests {
         #expect(ChatCommandRouter.parse("/user") == .profile(.show))
     }
 
+    @Test("UserProfileStore parses native user_profile_update payloads with fact, entry, and alias keys")
+    func testUserProfileStoreNativeToolPayloads() throws {
+        // Native tool schema uses `fact` + valid UserProfileSection enum values
+        let tools = OpenBotToolRegistry.buildTools(vmAvailable: false, allowOutgoingCall: false, skillsEnabled: false)
+        let profileTool = try #require(tools.first(where: { $0.name == "user_profile_update" }))
+        if case .object(let schema) = profileTool.parameters,
+           case .array(let required) = schema["required"] {
+            #expect(required == [.string("fact")])
+        } else {
+            Issue.record("Expected object schema with required=[fact] for user_profile_update")
+        }
+
+        // Legacy/model-hallucinated `entry` key (previously caused USER_PROFILE_UPDATE to fail)
+        let entryPayload = #"{"section": "proactive_preferences", "entry": "Do not ping during family dinner."}"#
+        let parsedEntry = UserProfileStore.parseObservations(from: entryPayload)
+        #expect(parsedEntry.count == 1)
+        #expect(parsedEntry.first?.section == .proactivePreferences)
+        #expect(parsedEntry.first?.fact == "Do not ping during family dinner.")
+
+        // Canonical `fact` key with brackets inside text
+        let factPayload = #"{"section": "communication_style", "fact": "Prefers [short] status updates in Russian.", "confidence": 0.95}"#
+        let parsedFact = UserProfileStore.parseObservations(from: factPayload)
+        #expect(parsedFact.count == 1)
+        #expect(parsedFact.first?.section == .communicationStyle)
+        #expect(parsedFact.first?.fact == "Prefers [short] status updates in Russian.")
+        #expect(parsedFact.first?.confidence == 0.95)
+
+        // Batch `entries` array under a single section
+        let batchPayload = #"{"section": "working_rhythms", "entries": ["Starts work around 10:00", "Prefers calls after 14:00"]}"#
+        let parsedBatch = UserProfileStore.parseObservations(from: batchPayload)
+        #expect(parsedBatch.count == 2)
+        #expect(parsedBatch.allSatisfy { $0.section == .workingRhythms })
+    }
+
     // MARK: - 3. Closed Learning Loop (SkillReflectionEngine)
 
     @Test("SkillReflectionEngine gates trivial turns, creates new skills, and refines existing skills with version bumps")
