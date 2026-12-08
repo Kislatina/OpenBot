@@ -67,16 +67,73 @@ public struct PermanentApprovalRule: Codable, Equatable, Sendable, Identifiable 
     }
 
     public func matches(actionKind: String, payload: String) -> Bool {
-        let normPattern = pattern.lowercased()
+        let normPattern = Self.normalizePathPrefix(pattern).lowercased()
         guard !normPattern.isEmpty else { return false }
+        let normPayload = Self.normalizePathPrefix(payload).lowercased()
         switch matchMode {
         case .actionKind:
             return actionKind.lowercased() == normPattern
         case .exact:
-            return payload.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normPattern
+            return normPayload == normPattern
         case .prefix:
-            return payload.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix(normPattern)
+            return normPayload.hasPrefix(normPattern)
         }
+    }
+
+    /// Expands a leading `~` (or quoted `"~/..."`) so patterns and commands using `~` or `$HOME` match consistently.
+    private static func normalizePathPrefix(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if trimmed.hasPrefix("~/") {
+            return home + String(trimmed.dropFirst(1))
+        }
+        if trimmed.hasPrefix("\"~/") {
+            return "\"" + home + String(trimmed.dropFirst(2))
+        }
+        if trimmed.hasPrefix("'~/") {
+            return "'" + home + String(trimmed.dropFirst(2))
+        }
+        return trimmed
+    }
+
+    /// Detects shell chaining, command substitution, or dangerous shell pipes that must NEVER
+    /// bypass security checks via a prefix approval rule.
+    public static func containsUnsafeShellChaining(_ command: String) -> Bool {
+        let lower = command
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "2>/dev/null", with: "")
+            .replacingOccurrences(of: "2> /dev/null", with: "")
+            .replacingOccurrences(of: "2>&1", with: "")
+
+        let forbiddenTokens = [
+            ";", "&&", "||", "`", "$(", "\n", "\r",
+            "| sh", "| bash", "| zsh", "| /bin/sh", "| /bin/bash", "| /bin/zsh"
+        ]
+        return forbiddenTokens.contains { lower.contains($0) }
+    }
+}
+
+/// A curated, security-approved bundle of concrete command/action rules that can be toggled as a unit.
+public struct ApprovedActionPresetBundle: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let description: String
+    public let iconName: String
+    public let rules: [PermanentApprovalRule]
+
+    public init(
+        id: String,
+        name: String,
+        description: String,
+        iconName: String,
+        rules: [PermanentApprovalRule]
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.iconName = iconName
+        self.rules = rules
     }
 }
 
@@ -87,6 +144,7 @@ public struct ActionPermissionState: Codable, Equatable, Sendable {
     public var allowCompanionConfigChanges: Bool
     public var allowAIRoutingChangesWithoutApproval: Bool
     public var allowMediumRiskHostCommandsIfMatched: Bool
+    public var enabledPresetBundleIDs: [String]
     public var permanentRules: [PermanentApprovalRule]
 
     public init(
@@ -96,6 +154,7 @@ public struct ActionPermissionState: Codable, Equatable, Sendable {
         allowCompanionConfigChanges: Bool = true,
         allowAIRoutingChangesWithoutApproval: Bool = false,
         allowMediumRiskHostCommandsIfMatched: Bool = true,
+        enabledPresetBundleIDs: [String]? = nil,
         permanentRules: [PermanentApprovalRule] = []
     ) {
         self.preset = preset
@@ -104,7 +163,33 @@ public struct ActionPermissionState: Codable, Equatable, Sendable {
         self.allowCompanionConfigChanges = allowCompanionConfigChanges
         self.allowAIRoutingChangesWithoutApproval = allowAIRoutingChangesWithoutApproval
         self.allowMediumRiskHostCommandsIfMatched = allowMediumRiskHostCommandsIfMatched
+        self.enabledPresetBundleIDs = enabledPresetBundleIDs ?? ActionPermissionStore.defaultPresetBundleIDs(for: preset)
         self.permanentRules = permanentRules
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case preset
+        case allowCronLoopCreation
+        case allowSkillCreation
+        case allowCompanionConfigChanges
+        case allowAIRoutingChangesWithoutApproval
+        case allowMediumRiskHostCommandsIfMatched
+        case enabledPresetBundleIDs
+        case permanentRules
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedPreset = try c.decodeIfPresent(ActionPermissionPreset.self, forKey: .preset) ?? .balanced
+        self.preset = decodedPreset
+        self.allowCronLoopCreation = try c.decodeIfPresent(Bool.self, forKey: .allowCronLoopCreation) ?? true
+        self.allowSkillCreation = try c.decodeIfPresent(Bool.self, forKey: .allowSkillCreation) ?? true
+        self.allowCompanionConfigChanges = try c.decodeIfPresent(Bool.self, forKey: .allowCompanionConfigChanges) ?? true
+        self.allowAIRoutingChangesWithoutApproval = try c.decodeIfPresent(Bool.self, forKey: .allowAIRoutingChangesWithoutApproval) ?? false
+        self.allowMediumRiskHostCommandsIfMatched = try c.decodeIfPresent(Bool.self, forKey: .allowMediumRiskHostCommandsIfMatched) ?? true
+        self.enabledPresetBundleIDs = try c.decodeIfPresent([String].self, forKey: .enabledPresetBundleIDs)
+            ?? ActionPermissionStore.defaultPresetBundleIDs(for: decodedPreset)
+        self.permanentRules = try c.decodeIfPresent([PermanentApprovalRule].self, forKey: .permanentRules) ?? []
     }
 }
 
@@ -114,6 +199,78 @@ public final class ActionPermissionStore: @unchecked Sendable {
     public let storageURL: URL
     private let lock = NSLock()
     private var state: ActionPermissionState
+
+    /// Built-in, security-approved concrete action preset bundles.
+    /// Prefix rules are strictly guarded against shell chaining (`;`, `&&`, `||`, `$(`, `` ` ``, `| sh`) and high/critical risk commands.
+    public static let builtInPresetBundles: [ApprovedActionPresetBundle] = [
+        ApprovedActionPresetBundle(
+            id: "media_tools",
+            name: "Video Download & Local Transcription",
+            description: "Pre-approves yt-dlp, ffmpeg, ffprobe, and OpenBot's offline Parakeet/Whisper MLX transcription runner (single commands without shell chaining).",
+            iconName: "play.rectangle.on.rectangle",
+            rules: [
+                PermanentApprovalRule(id: "preset-media-ytdlp", pattern: "yt-dlp ", label: "yt-dlp media download & metadata", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-venv-ytdlp", pattern: "~/Library/Application Support/OpenBot/plugins/social-media/.venv/bin/yt-dlp ", label: "OpenBot isolated yt-dlp runtime", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-quoted-venv-ytdlp", pattern: "\"~/Library/Application Support/OpenBot/plugins/social-media/.venv/bin/yt-dlp\" ", label: "OpenBot isolated yt-dlp runtime (quoted)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-ffmpeg", pattern: "ffmpeg ", label: "ffmpeg audio extraction & media conversion", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-ffprobe", pattern: "ffprobe ", label: "ffprobe media stream inspection", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-local-stt", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3 ", label: "OpenBot offline Local STT runner", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-quoted-local-stt", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3\" ", label: "OpenBot offline Local STT runner (quoted)", matchMode: .prefix, allowsRiskOverride: true)
+            ]
+        ),
+        ApprovedActionPresetBundle(
+            id: "readonly_diagnostics",
+            name: "Read-Only System & File Inspection",
+            description: "Pre-approves safe read-only macOS inspection utilities (which, file, du, df, stat, mdfind, wc).",
+            iconName: "magnifyingglass.circle",
+            rules: [
+                PermanentApprovalRule(id: "preset-ro-which", pattern: "which ", label: "Locate CLI binary (which)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-file", pattern: "file ", label: "Inspect file type (file)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-du", pattern: "du ", label: "Check folder size (du)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-df", pattern: "df ", label: "Check disk space (df)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-stat", pattern: "stat ", label: "Inspect file metadata (stat)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-mdfind", pattern: "mdfind ", label: "Spotlight search (mdfind)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-wc", pattern: "wc ", label: "Count lines/words (wc)", matchMode: .prefix, allowsRiskOverride: false)
+            ]
+        ),
+        ApprovedActionPresetBundle(
+            id: "git_readonly",
+            name: "Git Read-Only Inspection",
+            description: "Pre-approves read-only git commands (status, log, diff, branch, show) without allowing push/reset.",
+            iconName: "arrow.triangle.branch",
+            rules: [
+                PermanentApprovalRule(id: "preset-git-status", pattern: "git status", label: "Git status", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-git-log", pattern: "git log", label: "Git log", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-git-diff", pattern: "git diff", label: "Git diff", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-git-branch", pattern: "git branch", label: "Git branch", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-git-show", pattern: "git show", label: "Git show", matchMode: .prefix, allowsRiskOverride: false)
+            ]
+        ),
+        ApprovedActionPresetBundle(
+            id: "homebrew_inspect",
+            name: "Homebrew Read-Only Inspection",
+            description: "Pre-approves read-only Homebrew queries (brew list, brew info, brew --version).",
+            iconName: "shippingbox",
+            rules: [
+                PermanentApprovalRule(id: "preset-brew-list", pattern: "brew list", label: "Homebrew installed packages", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-brew-info", pattern: "brew info ", label: "Homebrew package info", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-brew-version", pattern: "brew --version", label: "Homebrew version", matchMode: .exact, allowsRiskOverride: false)
+            ]
+        )
+    ]
+
+    public static func defaultPresetBundleIDs(for preset: ActionPermissionPreset) -> [String] {
+        switch preset {
+        case .strict:
+            return []
+        case .balanced:
+            return ["media_tools", "readonly_diagnostics", "git_readonly"]
+        case .autonomousManager:
+            return ["media_tools", "readonly_diagnostics", "git_readonly", "homebrew_inspect"]
+        case .custom:
+            return ["media_tools", "readonly_diagnostics", "git_readonly"]
+        }
+    }
 
     public init(storageURL: URL? = nil) {
         if let storageURL {
@@ -145,22 +302,68 @@ public final class ActionPermissionStore: @unchecked Sendable {
             state.allowCompanionConfigChanges = false
             state.allowAIRoutingChangesWithoutApproval = false
             state.allowMediumRiskHostCommandsIfMatched = false
+            state.enabledPresetBundleIDs = Self.defaultPresetBundleIDs(for: .strict)
         case .balanced:
             state.allowCronLoopCreation = true
             state.allowSkillCreation = true
             state.allowCompanionConfigChanges = true
             state.allowAIRoutingChangesWithoutApproval = false
             state.allowMediumRiskHostCommandsIfMatched = true
+            state.enabledPresetBundleIDs = Self.defaultPresetBundleIDs(for: .balanced)
         case .autonomousManager:
             state.allowCronLoopCreation = true
             state.allowSkillCreation = true
             state.allowCompanionConfigChanges = true
             state.allowAIRoutingChangesWithoutApproval = true
             state.allowMediumRiskHostCommandsIfMatched = true
+            state.enabledPresetBundleIDs = Self.defaultPresetBundleIDs(for: .autonomousManager)
         case .custom:
             break
         }
         persistLocked()
+    }
+
+    public func setPresetBundle(_ bundleID: String, enabled: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        var ids = state.enabledPresetBundleIDs
+        if enabled {
+            if !ids.contains(bundleID) {
+                ids.append(bundleID)
+            }
+        } else {
+            ids.removeAll { $0 == bundleID }
+        }
+        state.enabledPresetBundleIDs = ids
+        state.preset = .custom
+        persistLocked()
+    }
+
+    public func isPresetBundleEnabled(_ bundleID: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.enabledPresetBundleIDs.contains(bundleID)
+    }
+
+    public func activeApprovedRulesSummary() -> String {
+        lock.lock()
+        let current = state
+        lock.unlock()
+
+        let activeBundles = Self.builtInPresetBundles.filter { current.enabledPresetBundleIDs.contains($0.id) }
+        var lines: [String] = []
+        if !activeBundles.isEmpty {
+            lines.append("Pre-approved security action bundles (no confirmation needed when run as a single command without shell chaining):")
+            for bundle in activeBundles {
+                let samplePrefixes = bundle.rules.prefix(5).map { $0.pattern.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")
+                lines.append("- \(bundle.name) [\(bundle.id)]: \(samplePrefixes)")
+            }
+        }
+        if !current.permanentRules.isEmpty {
+            let customLabels = current.permanentRules.prefix(8).map { "`\($0.pattern)`" }.joined(separator: ", ")
+            lines.append("Custom permanent rules: \(customLabels)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     public func updateState(_ mutate: (inout ActionPermissionState) -> Void) {
@@ -170,8 +373,8 @@ public final class ActionPermissionStore: @unchecked Sendable {
         persistLocked()
     }
 
-    /// Checks whether a given action or host command is permanently approved by preset or an "Approve Always" rule.
-    /// NEVER approves `.critical` risk commands.
+    /// Checks whether a given action or host command is permanently approved by preset, enabled preset bundle, or an "Approve Always" rule.
+    /// NEVER approves `.critical` risk commands, and NEVER auto-approves prefix rules when shell chaining or `.high` risk is detected.
     public func isPermanentlyApproved(
         actionKind: String,
         payload: String,
@@ -196,7 +399,31 @@ public final class ActionPermissionStore: @unchecked Sendable {
             break
         }
 
+        let hasChaining = normKind == "host_exec" && PermanentApprovalRule.containsUnsafeShellChaining(payload)
+
+        // 1. Check built-in security-approved action preset bundles
+        if !state.enabledPresetBundleIDs.isEmpty {
+            let enabledSet = Set(state.enabledPresetBundleIDs)
+            for bundle in Self.builtInPresetBundles where enabledSet.contains(bundle.id) {
+                for rule in bundle.rules {
+                    if rule.matchMode == .prefix && (hasChaining || riskLevel >= .high) {
+                        continue
+                    }
+                    if rule.matches(actionKind: normKind, payload: payload) {
+                        if riskLevel >= .medium && !(rule.allowsRiskOverride && state.allowMediumRiskHostCommandsIfMatched) {
+                            continue
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+
+        // 2. Check owner's custom permanent "Approve Always" rules
         for rule in state.permanentRules {
+            if rule.matchMode == .prefix && (hasChaining || riskLevel >= .high) {
+                continue
+            }
             if rule.matches(actionKind: normKind, payload: payload) {
                 if riskLevel >= .medium && !rule.allowsRiskOverride {
                     continue
