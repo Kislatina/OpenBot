@@ -1,6 +1,7 @@
 # Secrets & Environment
 .env
 .env.*
+*.nn
 .nn
 *.pem
 *.key
