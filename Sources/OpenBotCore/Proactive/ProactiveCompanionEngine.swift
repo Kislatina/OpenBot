@@ -134,6 +134,7 @@ public final class OwnerPresenceMonitor: @unchecked Sendable {
 
 public enum ProactiveCompanionTrigger: String, Codable, Equatable, Sendable {
     case passiveHarvest = "passive_harvest"
+    case morningWakeUp = "morning_wakeup"
     case returnedOnlineCatchUp = "returned_online"
     case dueCommitmentCheck = "due_commitment"
     case manualScan = "manual_scan"
@@ -141,6 +142,7 @@ public enum ProactiveCompanionTrigger: String, Codable, Equatable, Sendable {
     public var displayName: String {
         switch self {
         case .passiveHarvest: "Passive Context Harvest"
+        case .morningWakeUp: "Morning Wake-Up Briefing"
         case .returnedOnlineCatchUp: "Welcome-Back Catch-Up"
         case .dueCommitmentCheck: "Commitment Follow-Up"
         case .manualScan: "Manual Companion Scan"
@@ -157,6 +159,12 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
     public var nudgesToday: Int
     public var totalScansCompleted: Int
     public var lastScanSummary: String?
+    public var telegramOnline: Bool
+    public var telegramLastSeenAt: Date?
+    public var lastMorningBriefingDayKey: String?
+    public var lastWakeUpRecordedDayKey: String?
+    public var wakeUpMinutesHistory: [Int]
+    public var onlineHourHistogram: [Int: Int]
 
     public init(
         lastPassiveScanAt: Date? = nil,
@@ -166,7 +174,13 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         nudgeDayKey: String = GuestDailyUsage.currentUTCDayKey(),
         nudgesToday: Int = 0,
         totalScansCompleted: Int = 0,
-        lastScanSummary: String? = nil
+        lastScanSummary: String? = nil,
+        telegramOnline: Bool = false,
+        telegramLastSeenAt: Date? = nil,
+        lastMorningBriefingDayKey: String? = nil,
+        lastWakeUpRecordedDayKey: String? = nil,
+        wakeUpMinutesHistory: [Int] = [],
+        onlineHourHistogram: [Int: Int] = [:]
     ) {
         self.lastPassiveScanAt = lastPassiveScanAt
         self.lastReturnCatchUpAt = lastReturnCatchUpAt
@@ -176,6 +190,48 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         self.nudgesToday = nudgesToday
         self.totalScansCompleted = totalScansCompleted
         self.lastScanSummary = lastScanSummary
+        self.telegramOnline = telegramOnline
+        self.telegramLastSeenAt = telegramLastSeenAt
+        self.lastMorningBriefingDayKey = lastMorningBriefingDayKey
+        self.lastWakeUpRecordedDayKey = lastWakeUpRecordedDayKey
+        self.wakeUpMinutesHistory = wakeUpMinutesHistory
+        self.onlineHourHistogram = onlineHourHistogram
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.lastPassiveScanAt = try c.decodeIfPresent(Date.self, forKey: .lastPassiveScanAt)
+        self.lastReturnCatchUpAt = try c.decodeIfPresent(Date.self, forKey: .lastReturnCatchUpAt)
+        self.lastDueCheckAt = try c.decodeIfPresent(Date.self, forKey: .lastDueCheckAt)
+        self.lastNudgeAt = try c.decodeIfPresent(Date.self, forKey: .lastNudgeAt)
+        self.nudgeDayKey = try c.decodeIfPresent(String.self, forKey: .nudgeDayKey) ?? GuestDailyUsage.currentUTCDayKey()
+        self.nudgesToday = try c.decodeIfPresent(Int.self, forKey: .nudgesToday) ?? 0
+        self.totalScansCompleted = try c.decodeIfPresent(Int.self, forKey: .totalScansCompleted) ?? 0
+        self.lastScanSummary = try c.decodeIfPresent(String.self, forKey: .lastScanSummary)
+        self.telegramOnline = try c.decodeIfPresent(Bool.self, forKey: .telegramOnline) ?? false
+        self.telegramLastSeenAt = try c.decodeIfPresent(Date.self, forKey: .telegramLastSeenAt)
+        self.lastMorningBriefingDayKey = try c.decodeIfPresent(String.self, forKey: .lastMorningBriefingDayKey)
+        self.lastWakeUpRecordedDayKey = try c.decodeIfPresent(String.self, forKey: .lastWakeUpRecordedDayKey)
+        self.wakeUpMinutesHistory = try c.decodeIfPresent([Int].self, forKey: .wakeUpMinutesHistory) ?? []
+        self.onlineHourHistogram = try c.decodeIfPresent([Int: Int].self, forKey: .onlineHourHistogram) ?? [:]
+    }
+
+    /// Learned typical wake-up time (average of first-online-of-day samples), formatted as HH:mm.
+    public var typicalWakeUpTimeFormatted: String? {
+        guard !wakeUpMinutesHistory.isEmpty else { return nil }
+        let avg = wakeUpMinutesHistory.reduce(0, +) / wakeUpMinutesHistory.count
+        return String(format: "%02d:%02d", avg / 60, avg % 60)
+    }
+
+    /// Top 3 most active hours of the day learned from Telegram/Mac online presence.
+    public var peakActiveHoursFormatted: String? {
+        guard !onlineHourHistogram.isEmpty else { return nil }
+        let top = onlineHourHistogram
+            .sorted { $0.value > $1.value }
+            .prefix(3)
+            .map(\.key)
+            .sorted()
+        return top.map { String(format: "%02d:00", $0) }.joined(separator: ", ")
     }
 }
 
@@ -252,12 +308,72 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         return true
     }
 
+    /// Records a Telegram online/offline presence update for the owner and learns wake-up & active-hour rhythms.
+    /// Returns `true` when the owner transitions from offline to online.
+    @discardableResult
+    public func recordTelegramPresence(
+        isOnline: Bool,
+        lastSeen: Date? = nil,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let wasOnline = state.telegramOnline
+        state.telegramOnline = isOnline
+        if let lastSeen {
+            state.telegramLastSeenAt = lastSeen
+        } else if isOnline {
+            state.telegramLastSeenAt = now
+        }
+
+        if isOnline {
+            let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: now)
+            let hour = comps.hour ?? 0
+            let minute = comps.minute ?? 0
+            state.onlineHourHistogram[hour, default: 0] += 1
+
+            let localDayKey = String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+            if hour >= 5 && hour <= 14 && state.lastWakeUpRecordedDayKey != localDayKey {
+                state.lastWakeUpRecordedDayKey = localDayKey
+                state.wakeUpMinutesHistory.append(hour * 60 + minute)
+                if state.wakeUpMinutesHistory.count > 14 {
+                    state.wakeUpMinutesHistory.removeFirst(state.wakeUpMinutesHistory.count - 14)
+                }
+            }
+            persistLocked()
+        } else if wasOnline {
+            persistLocked()
+        }
+
+        return !wasOnline && isOnline
+    }
+
+    /// Formats the learned owner presence & wake-up rhythm for injection into the agent's system prompt.
+    public func formatPresenceRhythmForPrompt(macPresence: OwnerPresenceState) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        var pieces: [String] = [
+            "Mac presence: \(macPresence.displayName)",
+            "Telegram presence: \(state.telegramOnline ? "Online" : "Offline")"
+        ]
+        if let wake = state.typicalWakeUpTimeFormatted {
+            pieces.append("Learned typical wake-up / first-online time: ~\(wake)")
+        }
+        if let peak = state.peakActiveHoursFormatted {
+            pieces.append("Peak online hours: \(peak)")
+        }
+        return pieces.joined(separator: " · ")
+    }
+
     /// Evaluates whether a built-in companion cycle should run on this tick and atomically claims it.
     public func claimNextTrigger(
         now: Date = Date(),
         config: ProactiveCompanionConfig,
         quietHours: QuietHoursConfig,
         presenceSample: OwnerPresenceSample,
+        telegramJustCameOnline: Bool = false,
         hasUrgentOrOverdueTasks: Bool,
         hasContextSources: Bool,
         calendar: Calendar = .current
@@ -267,9 +383,24 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
 
         guard config.enabled, !isRunning else { return nil }
 
-        // 1. Owner just came back online after being away -> timely catch-up if we can nudge & have context/tasks
+        let comps = calendar.dateComponents([.year, .month, .day, .hour], from: now)
+        let localDayKey = String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+        let currentHour = comps.hour ?? 0
+        let ownerIsActiveNow = presenceSample.state == .active || state.telegramOnline || telegramJustCameOnline
+
+        // 0. Morning Wake-Up Briefing: first time the owner is online after wakeUpEarliestHour today
+        if config.morningWakeUpBriefingEnabled,
+           ownerIsActiveNow,
+           currentHour >= config.wakeUpEarliestHour,
+           state.lastMorningBriefingDayKey != localDayKey,
+           canSendProactiveNudgeLocked(now: now, config: config, quietHours: quietHours, calendar: calendar) {
+            isRunning = true
+            return .morningWakeUp
+        }
+
+        // 1. Owner just came back online (Mac or Telegram) -> timely catch-up if we can nudge & have context/tasks
         if config.presenceDetectionEnabled,
-           presenceSample.transition == .returnedOnline,
+           (presenceSample.transition == .returnedOnline || telegramJustCameOnline),
            canSendProactiveNudgeLocked(now: now, config: config, quietHours: quietHours, calendar: calendar) {
             let minGap: TimeInterval = 30 * 60
             let cooledDown = state.lastReturnCatchUpAt.map { now.timeIntervalSince($0) >= minGap } ?? true
@@ -330,6 +461,10 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         switch trigger {
         case .passiveHarvest, .manualScan:
             state.lastPassiveScanAt = now
+        case .morningWakeUp:
+            let comps = Calendar.current.dateComponents([.year, .month, .day], from: now)
+            state.lastMorningBriefingDayKey = String(format: "%04d-%02d-%02d", comps.year ?? 0, comps.month ?? 0, comps.day ?? 0)
+            state.lastReturnCatchUpAt = now
         case .returnedOnlineCatchUp:
             state.lastReturnCatchUpAt = now
         case .dueCommitmentCheck:
@@ -396,6 +531,12 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
                 - ONLY send a short, helpful Telegram message if:
                   (a) the owner made a promise they appear to have forgotten or a deadline is approaching soon, OR
                   (b) you proactively prepared a ready-to-use answer/draft for a recent commitment that will genuinely save them time right now.
+                """
+            case .morningWakeUp:
+                nudgeRule = """
+                NOTIFICATION POLICY: MORNING WAKE-UP BRIEFING (owner just came online for the day).
+                - Give ONE crisp, warm morning briefing in the owner's language covering: today's key commitments/deadlines from Task Ledger, any important overnight Telegram/connector items, and any prepared drafts/research.
+                - Keep it scannable (bullet points, no filler). If there is genuinely nothing to report, end with `[[NO_ACTION]][[/NO_ACTION]]`.
                 """
             case .returnedOnlineCatchUp:
                 nudgeRule = """

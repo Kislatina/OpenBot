@@ -1208,6 +1208,9 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
     public var autoPrepareCommitments: Bool
     public var scanPrimaryTelegram: Bool
     public var scanPersonalConnectors: Bool
+    public var trackTelegramPresence: Bool
+    public var morningWakeUpBriefingEnabled: Bool
+    public var wakeUpEarliestHour: Int
     public var maxProactiveNudgesPerDay: Int
     public var minMinutesBetweenNudges: Int
 
@@ -1219,6 +1222,9 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
         autoPrepareCommitments: Bool = true,
         scanPrimaryTelegram: Bool = true,
         scanPersonalConnectors: Bool = true,
+        trackTelegramPresence: Bool = true,
+        morningWakeUpBriefingEnabled: Bool = true,
+        wakeUpEarliestHour: Int = 7,
         maxProactiveNudgesPerDay: Int = 6,
         minMinutesBetweenNudges: Int = 60
     ) {
@@ -1229,6 +1235,9 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
         self.autoPrepareCommitments = autoPrepareCommitments
         self.scanPrimaryTelegram = scanPrimaryTelegram
         self.scanPersonalConnectors = scanPersonalConnectors
+        self.trackTelegramPresence = trackTelegramPresence
+        self.morningWakeUpBriefingEnabled = morningWakeUpBriefingEnabled
+        self.wakeUpEarliestHour = min(max(wakeUpEarliestHour, 4), 12)
         self.maxProactiveNudgesPerDay = min(max(maxProactiveNudgesPerDay, 1), 24)
         self.minMinutesBetweenNudges = min(max(minMinutesBetweenNudges, 15), 360)
     }
@@ -1244,6 +1253,10 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
         self.autoPrepareCommitments = try c.decodeIfPresent(Bool.self, forKey: .autoPrepareCommitments) ?? true
         self.scanPrimaryTelegram = try c.decodeIfPresent(Bool.self, forKey: .scanPrimaryTelegram) ?? true
         self.scanPersonalConnectors = try c.decodeIfPresent(Bool.self, forKey: .scanPersonalConnectors) ?? true
+        self.trackTelegramPresence = try c.decodeIfPresent(Bool.self, forKey: .trackTelegramPresence) ?? true
+        self.morningWakeUpBriefingEnabled = try c.decodeIfPresent(Bool.self, forKey: .morningWakeUpBriefingEnabled) ?? true
+        let wakeHour = try c.decodeIfPresent(Int.self, forKey: .wakeUpEarliestHour) ?? 7
+        self.wakeUpEarliestHour = min(max(wakeHour, 4), 12)
         let maxNudges = try c.decodeIfPresent(Int.self, forKey: .maxProactiveNudgesPerDay) ?? 6
         self.maxProactiveNudgesPerDay = min(max(maxNudges, 1), 24)
         let cooldown = try c.decodeIfPresent(Int.self, forKey: .minMinutesBetweenNudges) ?? 60
