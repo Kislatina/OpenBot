@@ -143,6 +143,15 @@ public enum PluginRegistry {
                 serverMirror: .full
             ),
             OpenBotPluginDescriptor(
+                id: "plugin.documents.office",
+                name: "PDF & Word Office Suite",
+                summary: "Read, search, create, edit, merge, split, rotate, render, and convert PDF, Word (.docx/.doc/.rtf), and Office (.xlsx/.pptx) documents natively on macOS with an optional Python Office runtime.",
+                iconName: "doc.richtext",
+                isCoreNonRemovable: false,
+                status: config.documentOfficePlugin.enabled ? .active : .disabled,
+                serverMirror: .full
+            ),
+            OpenBotPluginDescriptor(
                 id: "plugin.server.companion",
                 name: "24/7 Server Companion",
                 summary: "Optional memory sync and handoff to a server-side agent while your Mac is powered off.",

@@ -1741,6 +1741,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var instagramPlugin: InstagramPluginConfig
     public var twitterPlugin: TwitterPluginConfig
     public var threadsPlugin: ThreadsPluginConfig
+    public var documentOfficePlugin: DocumentOfficePluginConfig
     public var guestAccess: GuestAccessConfig
     public var security: CoreSecurityConfig
     public var proactiveCompanion: ProactiveCompanionConfig
@@ -1762,6 +1763,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         instagramPlugin: InstagramPluginConfig = InstagramPluginConfig(),
         twitterPlugin: TwitterPluginConfig = TwitterPluginConfig(),
         threadsPlugin: ThreadsPluginConfig = ThreadsPluginConfig(),
+        documentOfficePlugin: DocumentOfficePluginConfig = DocumentOfficePluginConfig(),
         guestAccess: GuestAccessConfig = GuestAccessConfig(),
         security: CoreSecurityConfig = CoreSecurityConfig(),
         proactiveCompanion: ProactiveCompanionConfig = ProactiveCompanionConfig()
@@ -1782,6 +1784,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.instagramPlugin = instagramPlugin
         self.twitterPlugin = twitterPlugin
         self.threadsPlugin = threadsPlugin
+        self.documentOfficePlugin = documentOfficePlugin
         self.guestAccess = guestAccess
         self.security = security
         self.proactiveCompanion = proactiveCompanion
@@ -1805,6 +1808,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.instagramPlugin = try container.decodeIfPresent(InstagramPluginConfig.self, forKey: .instagramPlugin) ?? InstagramPluginConfig()
         self.twitterPlugin = try container.decodeIfPresent(TwitterPluginConfig.self, forKey: .twitterPlugin) ?? TwitterPluginConfig()
         self.threadsPlugin = try container.decodeIfPresent(ThreadsPluginConfig.self, forKey: .threadsPlugin) ?? ThreadsPluginConfig()
+        self.documentOfficePlugin = try container.decodeIfPresent(DocumentOfficePluginConfig.self, forKey: .documentOfficePlugin) ?? DocumentOfficePluginConfig()
         self.guestAccess = try container.decodeIfPresent(GuestAccessConfig.self, forKey: .guestAccess) ?? GuestAccessConfig()
         self.security = try container.decodeIfPresent(CoreSecurityConfig.self, forKey: .security) ?? CoreSecurityConfig()
         self.proactiveCompanion = try container.decodeIfPresent(ProactiveCompanionConfig.self, forKey: .proactiveCompanion) ?? ProactiveCompanionConfig()
