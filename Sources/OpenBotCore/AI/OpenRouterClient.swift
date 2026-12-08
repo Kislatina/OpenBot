@@ -53,19 +53,25 @@ public struct TokenUsage: Codable, Equatable, Sendable {
     public let totalTokens: Int
     public let costUSD: Double
     public let isEstimated: Bool
+    public let cachedPromptTokens: Int
+    public let cacheCreationTokens: Int
 
     public init(
         promptTokens: Int,
         completionTokens: Int,
         totalTokens: Int? = nil,
         costUSD: Double,
-        isEstimated: Bool = false
+        isEstimated: Bool = false,
+        cachedPromptTokens: Int = 0,
+        cacheCreationTokens: Int = 0
     ) {
         self.promptTokens = max(0, promptTokens)
         self.completionTokens = max(0, completionTokens)
         self.totalTokens = totalTokens ?? (max(0, promptTokens) + max(0, completionTokens))
         self.costUSD = max(0.0, costUSD)
         self.isEstimated = isEstimated
+        self.cachedPromptTokens = max(0, cachedPromptTokens)
+        self.cacheCreationTokens = max(0, cacheCreationTokens)
     }
 
     /// Estimates USD cost from token counts using conservative per-million-token pricing.
@@ -258,7 +264,8 @@ public final class OpenRouterClient: Sendable {
         model: String? = nil,
         messages: [ChatMessage],
         temperature: Double? = nil,
-        maxTokens: Int? = 512
+        maxTokens: Int? = 512,
+        enablePromptCache: Bool = false
     ) async throws -> String {
         let result = try await completeChatWithUsage(
             config: config,
@@ -266,7 +273,8 @@ public final class OpenRouterClient: Sendable {
             model: model,
             messages: messages,
             temperature: temperature,
-            maxTokens: maxTokens
+            maxTokens: maxTokens,
+            enablePromptCache: enablePromptCache
         )
         return result.text
     }
@@ -278,7 +286,8 @@ public final class OpenRouterClient: Sendable {
         model: String? = nil,
         messages: [ChatMessage],
         temperature: Double? = nil,
-        maxTokens: Int? = 512
+        maxTokens: Int? = 512,
+        enablePromptCache: Bool = false
     ) async throws -> ChatCompletionResult {
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
@@ -295,7 +304,8 @@ public final class OpenRouterClient: Sendable {
                 model: resolvedModel,
                 messages: messages,
                 temperature: temperature ?? config.temperature,
-                maxTokens: maxTokens ?? 512
+                maxTokens: maxTokens ?? 512,
+                enablePromptCache: enablePromptCache
             )
         }
 
@@ -308,9 +318,39 @@ public final class OpenRouterClient: Sendable {
             let include: Bool
         }
 
+        struct CacheControl: Encodable {
+            let type: String
+        }
+
+        struct ContentPart: Encodable {
+            let type: String
+            let text: String
+            let cache_control: CacheControl?
+        }
+
+        enum OutgoingContent: Encodable {
+            case text(String)
+            case parts([ContentPart])
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.singleValueContainer()
+                switch self {
+                case .text(let str):
+                    try container.encode(str)
+                case .parts(let parts):
+                    try container.encode(parts)
+                }
+            }
+        }
+
+        struct OutgoingMessage: Encodable {
+            let role: String
+            let content: OutgoingContent
+        }
+
         struct ChatRequest: Encodable {
             let model: String
-            let messages: [ChatMessage]
+            let messages: [OutgoingMessage]
             let temperature: Double
             let max_tokens: Int?
             let usage: UsageOption?
@@ -323,11 +363,17 @@ public final class OpenRouterClient: Sendable {
                 }
                 let message: Message
             }
+            struct PromptTokensDetails: Decodable {
+                let cached_tokens: Int?
+            }
             struct ResponseUsage: Decodable {
                 let prompt_tokens: Int?
                 let completion_tokens: Int?
                 let total_tokens: Int?
                 let cost: Double?
+                let prompt_tokens_details: PromptTokensDetails?
+                let cache_read_input_tokens: Int?
+                let cache_creation_input_tokens: Int?
             }
             let choices: [Choice]
             let usage: ResponseUsage?
@@ -339,9 +385,31 @@ public final class OpenRouterClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuthHeaders(to: &request, provider: config.provider, apiKey: trimmedKey, siteName: config.siteName)
 
+        let attachOpenRouterCacheControl = enablePromptCache
+            && config.provider == .openRouter
+            && (resolvedModel.lowercased().contains("anthropic/") || resolvedModel.lowercased().contains("claude"))
+
+        var cachedFirstSystem = false
+        let outgoingMessages: [OutgoingMessage] = messages.map { msg in
+            if attachOpenRouterCacheControl && !cachedFirstSystem && msg.role == "system" {
+                cachedFirstSystem = true
+                return OutgoingMessage(
+                    role: msg.role,
+                    content: .parts([
+                        ContentPart(
+                            type: "text",
+                            text: msg.content,
+                            cache_control: CacheControl(type: "ephemeral")
+                        )
+                    ])
+                )
+            }
+            return OutgoingMessage(role: msg.role, content: .text(msg.content))
+        }
+
         let payload = ChatRequest(
             model: resolvedModel,
-            messages: messages,
+            messages: outgoingMessages,
             temperature: temperature ?? config.temperature,
             max_tokens: maxTokens,
             usage: config.provider == .openRouter ? UsageOption(include: true) : nil
@@ -363,6 +431,8 @@ public final class OpenRouterClient: Sendable {
         if let u = decoded.usage, (u.prompt_tokens != nil || u.completion_tokens != nil) {
             let pTokens = u.prompt_tokens ?? 0
             let cTokens = u.completion_tokens ?? 0
+            let cachedTokens = u.prompt_tokens_details?.cached_tokens ?? u.cache_read_input_tokens ?? 0
+            let cacheCreationTokens = u.cache_creation_input_tokens ?? 0
             let cost = u.cost ?? TokenUsage.estimateCostUSD(
                 model: resolvedModel,
                 provider: config.provider,
@@ -374,7 +444,9 @@ public final class OpenRouterClient: Sendable {
                 completionTokens: cTokens,
                 totalTokens: u.total_tokens,
                 costUSD: cost,
-                isEstimated: u.cost == nil
+                isEstimated: u.cost == nil,
+                cachedPromptTokens: cachedTokens,
+                cacheCreationTokens: cacheCreationTokens
             )
         } else {
             usage = TokenUsage.fallbackEstimate(
@@ -420,24 +492,32 @@ public final class OpenRouterClient: Sendable {
         model: String,
         messages: [ChatMessage],
         temperature: Double,
-        maxTokens: Int
+        maxTokens: Int,
+        enablePromptCache: Bool = false
     ) async throws -> ChatCompletionResult {
         let normalizedBase = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: "\(normalizedBase)/messages") else {
             throw OpenRouterError.invalidURL(config.baseURL)
         }
 
-        let systemPrompt = messages
-            .filter { $0.role == "system" }
-            .map(\.content)
-            .joined(separator: "\n\n")
+        let systemMessages = messages.filter { $0.role == "system" && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let nonSystemMessages = messages.filter { $0.role != "system" }
+
+        struct AnthropicCacheControl: Encodable {
+            let type: String
+        }
+
+        struct AnthropicSystemBlock: Encodable {
+            let type: String
+            let text: String
+            let cache_control: AnthropicCacheControl?
+        }
 
         struct AnthropicRequest: Encodable {
             let model: String
             let max_tokens: Int
             let temperature: Double
-            let system: String?
+            let system: [AnthropicSystemBlock]?
             let messages: [ChatMessage]
         }
 
@@ -449,6 +529,8 @@ public final class OpenRouterClient: Sendable {
             struct AnthropicUsage: Decodable {
                 let input_tokens: Int?
                 let output_tokens: Int?
+                let cache_read_input_tokens: Int?
+                let cache_creation_input_tokens: Int?
             }
             let content: [Block]
             let usage: AnthropicUsage?
@@ -460,11 +542,21 @@ public final class OpenRouterClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuthHeaders(to: &request, provider: .anthropic, apiKey: apiKey, siteName: config.siteName)
 
+        let systemBlocks: [AnthropicSystemBlock]? = systemMessages.isEmpty
+            ? nil
+            : systemMessages.enumerated().map { idx, msg in
+                AnthropicSystemBlock(
+                    type: "text",
+                    text: msg.content,
+                    cache_control: (enablePromptCache && idx == 0) ? AnthropicCacheControl(type: "ephemeral") : nil
+                )
+            }
+
         let payload = AnthropicRequest(
             model: model,
             max_tokens: maxTokens,
             temperature: temperature,
-            system: systemPrompt.isEmpty ? nil : systemPrompt,
+            system: systemBlocks,
             messages: nonSystemMessages.isEmpty ? [ChatMessage(role: "user", content: "Hello")] : nonSystemMessages
         )
         request.httpBody = try JSONEncoder().encode(payload)
@@ -487,13 +579,22 @@ public final class OpenRouterClient: Sendable {
         if let u = decoded.usage, (u.input_tokens != nil || u.output_tokens != nil) {
             let pTokens = u.input_tokens ?? 0
             let cTokens = u.output_tokens ?? 0
+            let cachedTokens = u.cache_read_input_tokens ?? 0
+            let cacheCreationTokens = u.cache_creation_input_tokens ?? 0
             let cost = TokenUsage.estimateCostUSD(
                 model: model,
                 provider: .anthropic,
                 promptTokens: pTokens,
                 completionTokens: cTokens
             )
-            usage = TokenUsage(promptTokens: pTokens, completionTokens: cTokens, costUSD: cost, isEstimated: true)
+            usage = TokenUsage(
+                promptTokens: pTokens,
+                completionTokens: cTokens,
+                costUSD: cost,
+                isEstimated: true,
+                cachedPromptTokens: cachedTokens,
+                cacheCreationTokens: cacheCreationTokens
+            )
         } else {
             usage = TokenUsage.fallbackEstimate(messages: messages, outputText: text, model: model, provider: .anthropic)
         }

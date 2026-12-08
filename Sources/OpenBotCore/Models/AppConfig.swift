@@ -40,6 +40,14 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
     public var riskEvaluatorModel: String
     public var temperature: Double
     public var siteName: String
+    /// Stabilize static system prefix (USER.md + MEMORY + tools) per session for provider prompt caching
+    public var promptCacheEnabled: Bool
+    /// TTL in seconds for frozen prompt cache prefix (default 300s / 5m)
+    public var promptCacheTTLSeconds: Int
+    /// Automatically compact older heavy tool-result outputs in conversation history
+    public var toolResultPruningEnabled: Bool
+    /// Number of most recent tool-result outputs to preserve verbatim before pruning older ones
+    public var keepRecentToolResults: Int
 
     public init(
         provider: AIProviderKind = .openRouter,
@@ -48,7 +56,11 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         backgroundModel: String = "google/gemini-2.5-flash",
         riskEvaluatorModel: String = "liquid/d1.3-ultra",
         temperature: Double = 0.7,
-        siteName: String = "OpenBot"
+        siteName: String = "OpenBot",
+        promptCacheEnabled: Bool = true,
+        promptCacheTTLSeconds: Int = 300,
+        toolResultPruningEnabled: Bool = true,
+        keepRecentToolResults: Int = 2
     ) {
         self.provider = provider
         self.baseURL = baseURL
@@ -57,6 +69,25 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.riskEvaluatorModel = riskEvaluatorModel
         self.temperature = temperature
         self.siteName = siteName
+        self.promptCacheEnabled = promptCacheEnabled
+        self.promptCacheTTLSeconds = max(30, promptCacheTTLSeconds)
+        self.toolResultPruningEnabled = toolResultPruningEnabled
+        self.keepRecentToolResults = max(1, keepRecentToolResults)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.provider = try c.decodeIfPresent(AIProviderKind.self, forKey: .provider) ?? .openRouter
+        self.baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? self.provider.defaultBaseURL
+        self.primaryModel = try c.decodeIfPresent(String.self, forKey: .primaryModel) ?? "anthropic/claude-sonnet-4"
+        self.backgroundModel = try c.decodeIfPresent(String.self, forKey: .backgroundModel) ?? "google/gemini-2.5-flash"
+        self.riskEvaluatorModel = try c.decodeIfPresent(String.self, forKey: .riskEvaluatorModel) ?? "liquid/d1.3-ultra"
+        self.temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
+        self.siteName = try c.decodeIfPresent(String.self, forKey: .siteName) ?? "OpenBot"
+        self.promptCacheEnabled = try c.decodeIfPresent(Bool.self, forKey: .promptCacheEnabled) ?? true
+        self.promptCacheTTLSeconds = max(30, try c.decodeIfPresent(Int.self, forKey: .promptCacheTTLSeconds) ?? 300)
+        self.toolResultPruningEnabled = try c.decodeIfPresent(Bool.self, forKey: .toolResultPruningEnabled) ?? true
+        self.keepRecentToolResults = max(1, try c.decodeIfPresent(Int.self, forKey: .keepRecentToolResults) ?? 2)
     }
 }
 
@@ -395,19 +426,33 @@ public struct MemoryVaultPluginConfig: Codable, Equatable, Sendable {
     public var autoExtractFacts: Bool
     public var autoLinkEntities: Bool
     public var syncWithFutureServer: Bool
+    /// Automatically refine USER.md (owner profile & rhythms) in the background after conversations
+    public var autoProfileUserEnabled: Bool
 
     public init(
         enabled: Bool = true,
         vaultPath: String = Self.defaultVaultPath(),
         autoExtractFacts: Bool = true,
         autoLinkEntities: Bool = true,
-        syncWithFutureServer: Bool = true
+        syncWithFutureServer: Bool = true,
+        autoProfileUserEnabled: Bool = true
     ) {
         self.enabled = enabled
         self.vaultPath = vaultPath
         self.autoExtractFacts = autoExtractFacts
         self.autoLinkEntities = autoLinkEntities
         self.syncWithFutureServer = syncWithFutureServer
+        self.autoProfileUserEnabled = autoProfileUserEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.vaultPath = try c.decodeIfPresent(String.self, forKey: .vaultPath) ?? Self.defaultVaultPath()
+        self.autoExtractFacts = try c.decodeIfPresent(Bool.self, forKey: .autoExtractFacts) ?? true
+        self.autoLinkEntities = try c.decodeIfPresent(Bool.self, forKey: .autoLinkEntities) ?? true
+        self.syncWithFutureServer = try c.decodeIfPresent(Bool.self, forKey: .syncWithFutureServer) ?? true
+        self.autoProfileUserEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoProfileUserEnabled) ?? true
     }
 
     public static func defaultVaultPath() -> String {
@@ -682,19 +727,23 @@ public struct SkillsPluginConfig: Codable, Equatable, Sendable {
     public var alwaysActiveSkillIDs: [String]
     /// Whether the agent may create new skills on its own when requested by the user in chat
     public var allowAgentSelfCreateSkills: Bool
+    /// Automatically reflect on complex multi-step tasks to create or refine SKILL.md procedures
+    public var autoReflectSkillsEnabled: Bool
 
     public init(
         enabled: Bool = true,
         skillsDirectoryPath: String = Self.defaultSkillsPath(),
         disabledSkillIDs: [String] = [],
         alwaysActiveSkillIDs: [String] = [],
-        allowAgentSelfCreateSkills: Bool = true
+        allowAgentSelfCreateSkills: Bool = true,
+        autoReflectSkillsEnabled: Bool = true
     ) {
         self.enabled = enabled
         self.skillsDirectoryPath = skillsDirectoryPath
         self.disabledSkillIDs = disabledSkillIDs
         self.alwaysActiveSkillIDs = alwaysActiveSkillIDs
         self.allowAgentSelfCreateSkills = allowAgentSelfCreateSkills
+        self.autoReflectSkillsEnabled = autoReflectSkillsEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -704,6 +753,7 @@ public struct SkillsPluginConfig: Codable, Equatable, Sendable {
         self.disabledSkillIDs = try c.decodeIfPresent([String].self, forKey: .disabledSkillIDs) ?? []
         self.alwaysActiveSkillIDs = try c.decodeIfPresent([String].self, forKey: .alwaysActiveSkillIDs) ?? []
         self.allowAgentSelfCreateSkills = try c.decodeIfPresent(Bool.self, forKey: .allowAgentSelfCreateSkills) ?? true
+        self.autoReflectSkillsEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoReflectSkillsEnabled) ?? true
     }
 
     public static func defaultSkillsPath() -> String {
