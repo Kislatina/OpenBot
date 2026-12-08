@@ -149,6 +149,8 @@ public final class ObsidianVaultPlugin: Sendable {
             try content.write(to: projectsURL, atomically: true, encoding: .utf8)
         }
 
+        _ = try UserProfileStore().ensureProfileExists(inVaultAt: path)
+
         return vaultURL
     }
 
