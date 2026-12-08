@@ -149,15 +149,51 @@ extension SidebarSection {
     }
 }
 
-// MARK: - Crisp Icon Badge (Monochrome Rounded Tile)
+// MARK: - Crisp Icon Badge (Monochrome Rounded Tile + ItsHover Vector Icons)
 
 struct OBIconBadge: View {
+    let icon: OBIcon?
     let systemImage: String
     var size: CGFloat = 28
     var iconSize: CGFloat = 13
     var tint: Color? = nil
     var isSelected: Bool = false
+    var isHovered: Bool? = nil
     @Environment(\.colorScheme) private var scheme
+
+    init(
+        icon: OBIcon,
+        size: CGFloat = 28,
+        iconSize: CGFloat = 14,
+        tint: Color? = nil,
+        isSelected: Bool = false,
+        isHovered: Bool? = nil
+    ) {
+        self.icon = icon
+        self.systemImage = ""
+        self.size = size
+        self.iconSize = iconSize
+        self.tint = tint
+        self.isSelected = isSelected
+        self.isHovered = isHovered
+    }
+
+    init(
+        systemImage: String,
+        size: CGFloat = 28,
+        iconSize: CGFloat = 13.5,
+        tint: Color? = nil,
+        isSelected: Bool = false,
+        isHovered: Bool? = nil
+    ) {
+        self.icon = OBIcon.from(systemImage: systemImage)
+        self.systemImage = systemImage
+        self.size = size
+        self.iconSize = iconSize
+        self.tint = tint
+        self.isSelected = isSelected
+        self.isHovered = isHovered
+    }
 
     var body: some View {
         ZStack {
@@ -168,9 +204,14 @@ struct OBIconBadge: View {
                         .strokeBorder(borderColor, lineWidth: 0.75)
                 )
 
-            Image(systemName: systemImage)
-                .font(.system(size: iconSize, weight: .medium))
-                .foregroundStyle(foregroundColor)
+            if let icon {
+                OBIconView(icon: icon, size: iconSize + 1, isHovered: isHovered)
+                    .foregroundStyle(foregroundColor)
+            } else {
+                Image(systemName: systemImage)
+                    .font(.system(size: iconSize, weight: .medium))
+                    .foregroundStyle(foregroundColor)
+            }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -201,6 +242,186 @@ struct OBIconBadge: View {
     }
 }
 
+// MARK: - AAA Segmented Control (Fluid Sliding Pill, Zero Clipping)
+
+struct OBSegmentedOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let title: String
+    var icon: OBIcon? = nil
+    var badge: String? = nil
+
+    var id: Value { value }
+}
+
+struct OBSegmentedControl<Selection: Hashable>: View {
+    let options: [OBSegmentedOption<Selection>]
+    @Binding var selection: Selection
+    var compact: Bool = true
+
+    @Namespace private var pillNamespace
+    @State private var hoveredValue: Selection? = nil
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = selection == option.value
+                let isHovered = hoveredValue == option.value
+
+                Button {
+                    withAnimation(
+                        reduceMotion
+                            ? OBMotion.reduced
+                            : .spring(response: 0.24, dampingFraction: 0.86)
+                    ) {
+                        selection = option.value
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if let icon = option.icon {
+                            OBIconView(icon: icon, size: compact ? 12 : 13, isHovered: isHovered)
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                        }
+
+                        Text(option.title)
+                            .font(.system(size: compact ? 12 : 12.5, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+
+                        if let badge = option.badge, !badge.isEmpty {
+                            Text(badge)
+                                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(isSelected ? Color.primary.opacity(0.85) : Color.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(
+                                    Capsule()
+                                        .fill(
+                                            isSelected
+                                                ? (scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
+                                                : (scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
+                                        )
+                                )
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    .padding(.horizontal, compact ? 10 : 12)
+                    .frame(height: compact ? 26 : 30)
+                    .background {
+                        if isSelected {
+                            RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                                .fill(scheme == .dark ? Color.white.opacity(0.13) : Color.white)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                                        .strokeBorder(
+                                            scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
+                                            lineWidth: 0.75
+                                        )
+                                )
+                                .shadow(
+                                    color: Color.black.opacity(scheme == .dark ? 0.22 : 0.06),
+                                    radius: 2,
+                                    y: 1
+                                )
+                                .matchedGeometryEffect(id: "ob-seg-pill", in: pillNamespace)
+                        } else if isHovered {
+                            RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                                .fill(scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.035))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredValue = hovering ? option.value : (hoveredValue == option.value ? nil : hoveredValue)
+                }
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                .fill(scheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+        )
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+// MARK: - AAA Monochrome Dropdown Picker (Replaces Clunky Blue Native PopUp Buttons)
+
+struct OBDropdownOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let title: String
+    var id: Value { value }
+}
+
+struct OBDropdownPicker<Selection: Hashable>: View {
+    @Binding var selection: Selection
+    let options: [OBDropdownOption<Selection>]
+    var minWidth: CGFloat? = nil
+    var maxWidth: CGFloat? = nil
+    var compact: Bool = true
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var selectedTitle: String {
+        options.first(where: { $0.value == selection })?.title ?? ""
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(options) { option in
+                Button {
+                    selection = option.value
+                } label: {
+                    if option.value == selection {
+                        Label(option.title, systemImage: "checkmark")
+                    } else {
+                        Text(option.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text(selectedTitle)
+                    .font(.system(size: compact ? 12 : 12.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 4)
+
+                OBIconView(icon: .chevronDown, size: 12, isHovered: isHovered)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: compact ? 28 : 32)
+            .background(
+                RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                    .fill(isHovered ? OBColor.surfaceHover(scheme) : OBColor.surfaceSubtle(scheme))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                    .strokeBorder(isHovered ? OBColor.borderStrong(scheme) : OBColor.border(scheme), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
 // MARK: - Clickable Grouped Navigation Row
 
 struct OBNavigationRow: View {
@@ -219,7 +440,7 @@ struct OBNavigationRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                OBIconBadge(systemImage: icon, size: 28, iconSize: 13)
+                OBIconBadge(systemImage: icon, size: 28, iconSize: 13.5, isHovered: isHovered)
 
                 Text(title)
                     .font(.system(size: 13.5, weight: .medium))
@@ -239,8 +460,7 @@ struct OBNavigationRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
 
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                    OBIconView(icon: .chevronRight, size: 12, isHovered: isHovered)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -402,9 +622,11 @@ struct OBWorkspaceHeader<Trailing: View>: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
 
                         if let badge, !badge.isEmpty {
                             OBTag(text: badge, tint: badgeTint, monospaced: true)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
 
@@ -416,17 +638,17 @@ struct OBWorkspaceHeader<Trailing: View>: View {
                             .truncationMode(.middle)
                     }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(0)
-
-                Spacer(minLength: 12)
 
                 HStack(spacing: 8) {
                     trailing()
                 }
+                .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 11)
+            .padding(.vertical, 10)
             .background(OBColor.surface(scheme))
 
             Rectangle()
@@ -445,10 +667,8 @@ struct OBSearchField: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
+            OBIconView(icon: .search, size: 13)
                 .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
 
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
@@ -458,9 +678,10 @@ struct OBSearchField: View {
                 Button {
                     text = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                    OBIconView(icon: .close, size: 12)
                         .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -954,10 +1175,8 @@ struct OBConsoleBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "terminal")
-                    .font(.system(size: 11, weight: .medium))
+                OBIconView(icon: .terminal, size: 12.5)
                     .foregroundStyle(OBColor.consoleMuted)
-                    .accessibilityHidden(true)
 
                 Text(title)
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -975,8 +1194,7 @@ struct OBConsoleBox: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10, weight: .medium))
+                        OBIconView(icon: copied ? .check : .copy, size: 11.5)
                         Text(copied ? "Copied" : "Copy")
                             .font(.system(size: 11, weight: .medium))
                     }
@@ -1025,10 +1243,8 @@ struct OBToastBanner: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 13, weight: .medium))
+            OBIconView(icon: .checked, size: 14)
                 .foregroundStyle(OBColor.positive)
-                .accessibilityHidden(true)
 
             Text(message)
                 .font(.system(size: 12.5, weight: .medium))
@@ -1036,8 +1252,7 @@ struct OBToastBanner: View {
                 .lineLimit(2)
 
             Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
+                OBIconView(icon: .close, size: 11.5)
                     .foregroundStyle(.secondary)
                     .frame(width: 22, height: 22)
                     .contentShape(Circle())
