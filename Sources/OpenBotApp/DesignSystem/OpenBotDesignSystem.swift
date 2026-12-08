@@ -127,7 +127,7 @@ extension SidebarSection {
         case .memory: "Local Obsidian Markdown vault and knowledge graph"
         case .skills: "Modular SKILL.md instructions and chat slash commands"
         case .connectors: "Apple Mail, Calendar, Notes, Gmail, and Google Calendar"
-        case .socialMedia: "YouTube and TikTok analysis, comments, channels, STT transcripts, and media export"
+        case .socialMedia: "YouTube, TikTok, Instagram Reels, X (Twitter), and Threads understanding, STT transcripts, and export"
         case .agentVM: "Isolated Ubuntu ARM64 Linux sandbox and human takeover"
         case .security: "Built-in command risk guard and action policies"
         case .plugins: "Modular capabilities and 24/7 server compatibility"

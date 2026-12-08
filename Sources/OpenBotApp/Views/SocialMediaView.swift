@@ -35,7 +35,7 @@ struct SocialMediaView: View {
 
         OBPageContainer {
             OBPageHeader(
-                title: "YouTube & TikTok",
+                title: "Social Media",
                 subtitle: SidebarSection.socialMedia.subtitle
             ) {
                 HStack(spacing: 10) {
@@ -66,7 +66,7 @@ struct SocialMediaView: View {
 
             OBSection(
                 "Extractor Runtime",
-                footer: "Uses yt-dlp for metadata, comments, captions, channels, and downloads, ffmpeg for audio export, and Local Voice STT (Parakeet v3 / MLX) for offline speech-to-text when captions are unavailable."
+                footer: "Uses yt-dlp for YouTube, TikTok, and Instagram Reels, native HTTP/JSON extractors for X (Twitter) and Threads posts, ffmpeg for audio export, and Local Voice STT (Parakeet v3 / MLX) for offline speech-to-text."
             ) {
                 OBRow(
                     title: "yt-dlp Extractor",
@@ -111,7 +111,7 @@ struct SocialMediaView: View {
                     title: "Local Voice STT (Offline Transcription)",
                     subtitle: state.sttEnvironment.isReadyToTranscribe
                         ? "Ready (\(state.sttEnvironment.activeModelID)) — automatic audio-to-text fallback active"
-                        : "Optional: install Local Voice STT to transcribe TikToks and uncaptioned YouTube videos offline"
+                        : "Optional: install Local Voice STT to transcribe TikToks, Reels, and video posts offline"
                 ) {
                     OBTag(
                         text: state.sttEnvironment.isReadyToTranscribe ? "Ready" : "Not Installed",
@@ -337,15 +337,231 @@ struct SocialMediaView: View {
                 }
             }
 
+            // MARK: - Instagram Reels Plugin
+
+            OBSection(
+                "Instagram Reels Plugin",
+                footer: "Telegram commands: `/ig <url>`, `/reels <url>`, `/ig comments <url>`, `/ig transcript <url>`, `/ig channel @username`, `/ig audio <url>`, `/ig save <url>`."
+            ) {
+                OBRow(
+                    title: "Enable Instagram Reels Integration",
+                    subtitle: "Understand Instagram Reels and posts: captions, creator profiles, comments, and spoken audio context"
+                ) {
+                    Toggle("", isOn: $bindableState.config.instagramPlugin.enabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Auto-Transcribe Spoken Audio (Local STT)",
+                    subtitle: "Extract Reels audio and transcribe speech locally for full spoken understanding"
+                ) {
+                    Toggle("", isOn: $bindableState.config.instagramPlugin.autoTranscribeAudio)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Fetch Comments by Default",
+                    subtitle: "Include up to \(state.config.instagramPlugin.maxComments) comments in Reels analysis"
+                ) {
+                    HStack(spacing: 12) {
+                        Stepper(
+                            "\(state.config.instagramPlugin.maxComments)",
+                            value: $bindableState.config.instagramPlugin.maxComments,
+                            in: 5...100,
+                            step: 5
+                        )
+                        .frame(width: 96)
+
+                        Toggle("", isOn: $bindableState.config.instagramPlugin.fetchCommentsByDefault)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    }
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Allow Video Saving & Audio Export",
+                    subtitle: "Permit saving Reels MP4 clips and exporting audio tracks locally"
+                ) {
+                    HStack(spacing: 12) {
+                        Toggle("Video", isOn: $bindableState.config.instagramPlugin.allowVideoDownloads)
+                            .toggleStyle(.checkbox)
+                        Toggle("Audio", isOn: $bindableState.config.instagramPlugin.allowAudioExport)
+                            .toggleStyle(.checkbox)
+                    }
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Browser Cookies (Recommended)",
+                    subtitle: "Use local browser session for private, age-gated, or rate-limited Instagram Reels"
+                ) {
+                    Picker("Cookies", selection: $bindableState.config.instagramPlugin.browserCookiesSource) {
+                        ForEach(BrowserCookiesSource.allCases) { src in
+                            Text(src.displayName).tag(src)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Save Folder",
+                    subtitle: state.config.instagramPlugin.saveDirectoryPath
+                ) {
+                    Button("Reveal in Finder") {
+                        state.openSocialMediaFolder(platform: .instagram)
+                    }
+                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                }
+            }
+
+            // MARK: - X (Twitter) Plugin
+
+            OBSection(
+                "X (Twitter) Plugin",
+                footer: "Telegram commands: `/x <url>`, `/twitter <url>`, `/x transcript <url>`, `/x audio <url>`, `/x save <url>`. Works natively on text posts, X Articles, quoted tweets, polls, and photo alt text even without yt-dlp."
+            ) {
+                OBRow(
+                    title: "Enable X (Twitter) Integration",
+                    subtitle: "Read X / Twitter posts, articles, quoted tweets, polls, media alt text, and video speech"
+                ) {
+                    Toggle("", isOn: $bindableState.config.twitterPlugin.enabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Auto-Transcribe Video Posts (Local STT)",
+                    subtitle: "When a post includes video, transcribe spoken audio locally via Local Voice STT"
+                ) {
+                    Toggle("", isOn: $bindableState.config.twitterPlugin.autoTranscribeVideoAudio)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Allow Video Saving & Audio Export",
+                    subtitle: "Permit saving X video posts and exporting audio tracks to disk"
+                ) {
+                    HStack(spacing: 12) {
+                        Toggle("Video", isOn: $bindableState.config.twitterPlugin.allowVideoDownloads)
+                            .toggleStyle(.checkbox)
+                        Toggle("Audio", isOn: $bindableState.config.twitterPlugin.allowAudioExport)
+                            .toggleStyle(.checkbox)
+                    }
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Save Folder",
+                    subtitle: state.config.twitterPlugin.saveDirectoryPath
+                ) {
+                    Button("Reveal in Finder") {
+                        state.openSocialMediaFolder(platform: .twitter)
+                    }
+                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                }
+            }
+
+            // MARK: - Threads Plugin
+
+            OBSection(
+                "Threads Plugin",
+                footer: "Telegram commands: `/th <url>`, `/threads <url>`, `/th comments <url>`, `/th transcript <url>`, `/th save <url>`. Extracts post text, thread replies, quoted posts, and attached media natively."
+            ) {
+                OBRow(
+                    title: "Enable Threads Integration",
+                    subtitle: "Understand Meta Threads posts, thread continuations, replies, quoted posts, and video speech"
+                ) {
+                    Toggle("", isOn: $bindableState.config.threadsPlugin.enabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Auto-Transcribe Video Posts (Local STT)",
+                    subtitle: "When a Threads post includes video, transcribe spoken audio locally"
+                ) {
+                    Toggle("", isOn: $bindableState.config.threadsPlugin.autoTranscribeVideoAudio)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Include Thread Replies by Default",
+                    subtitle: "Fetch up to \(state.config.threadsPlugin.maxReplies) replies and thread continuations"
+                ) {
+                    HStack(spacing: 12) {
+                        Stepper(
+                            "\(state.config.threadsPlugin.maxReplies)",
+                            value: $bindableState.config.threadsPlugin.maxReplies,
+                            in: 5...100,
+                            step: 5
+                        )
+                        .frame(width: 96)
+
+                        Toggle("", isOn: $bindableState.config.threadsPlugin.fetchRepliesByDefault)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    }
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Allow Video Saving & Audio Export",
+                    subtitle: "Permit saving Threads video clips and exporting audio tracks locally"
+                ) {
+                    HStack(spacing: 12) {
+                        Toggle("Video", isOn: $bindableState.config.threadsPlugin.allowVideoDownloads)
+                            .toggleStyle(.checkbox)
+                        Toggle("Audio", isOn: $bindableState.config.threadsPlugin.allowAudioExport)
+                            .toggleStyle(.checkbox)
+                    }
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Save Folder",
+                    subtitle: state.config.threadsPlugin.saveDirectoryPath
+                ) {
+                    Button("Reveal in Finder") {
+                        state.openSocialMediaFolder(platform: .threads)
+                    }
+                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                }
+            }
+
             // MARK: - Live Inspector / Quick Test
 
             OBSection(
                 "Quick Media Inspector",
-                footer: "Paste any YouTube or TikTok video URL or channel handle (e.g. `yt:@mkbhd` or `https://www.tiktok.com/@creator`) to test extraction."
+                footer: "Paste any YouTube, TikTok, Instagram Reel, X (Twitter), or Threads URL (or handle like `yt:@mkbhd`, `ig:@user`, `x:@handle`, `th:@user`) to test extraction."
             ) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
-                        TextField("https://www.youtube.com/watch?v=... or https://www.tiktok.com/...", text: $quickURLInput)
+                        TextField("YouTube, TikTok, Instagram Reel, X/Twitter, or Threads URL...", text: $quickURLInput)
                             .textFieldStyle(.roundedBorder)
 
                         Picker("Action", selection: $quickAction) {
@@ -398,18 +614,33 @@ struct SocialMediaView: View {
         }
     }
 
+    private var enabledPlatformNames: [String] {
+        var active: [String] = []
+        if state.config.youtubePlugin.enabled { active.append("YouTube") }
+        if state.config.tiktokPlugin.enabled { active.append("TikTok") }
+        if state.config.instagramPlugin.enabled { active.append("Reels") }
+        if state.config.twitterPlugin.enabled { active.append("X") }
+        if state.config.threadsPlugin.enabled { active.append("Threads") }
+        return active
+    }
+
+    private var needsYtdlp: Bool {
+        state.config.youtubePlugin.enabled
+            || state.config.tiktokPlugin.enabled
+            || state.config.instagramPlugin.enabled
+    }
+
     private var headerStatusText: String {
-        let yt = state.config.youtubePlugin.enabled
-        let tt = state.config.tiktokPlugin.enabled
-        if !yt && !tt { return "Both Disabled" }
-        if !state.socialMediaEnv.isReady { return "yt-dlp Missing" }
-        if yt && tt { return "YouTube + TikTok Active" }
-        return yt ? "YouTube Active" : "TikTok Active"
+        let active = enabledPlatformNames
+        if active.isEmpty { return "All Disabled" }
+        if needsYtdlp && !state.socialMediaEnv.isReady { return "yt-dlp Missing" }
+        if active.count <= 2 { return "\(active.joined(separator: " + ")) Active" }
+        return "\(active.count) of 5 Platforms Active"
     }
 
     private var headerStatusColor: Color {
-        let anyEnabled = state.config.youtubePlugin.enabled || state.config.tiktokPlugin.enabled
-        if !anyEnabled { return .secondary }
-        return state.socialMediaEnv.isReady ? OBColor.positive : OBColor.warning
+        if enabledPlatformNames.isEmpty { return .secondary }
+        if needsYtdlp && !state.socialMediaEnv.isReady { return OBColor.warning }
+        return OBColor.positive
     }
 }

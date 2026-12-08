@@ -163,9 +163,16 @@ struct ContentView: View {
     }
 
     private var socialMediaDotColor: Color? {
-        let anyEnabled = state.config.youtubePlugin.enabled || state.config.tiktokPlugin.enabled
-        guard anyEnabled else { return nil }
-        return state.socialMediaEnv.isReady ? OBColor.positive : OBColor.warning
+        let anyVideoEnabled = state.config.youtubePlugin.enabled
+            || state.config.tiktokPlugin.enabled
+            || state.config.instagramPlugin.enabled
+        let anyPostEnabled = state.config.twitterPlugin.enabled
+            || state.config.threadsPlugin.enabled
+        guard anyVideoEnabled || anyPostEnabled else { return nil }
+        if state.socialMediaEnv.isReady || (!anyVideoEnabled && anyPostEnabled) {
+            return OBColor.positive
+        }
+        return OBColor.warning
     }
 
     @ViewBuilder

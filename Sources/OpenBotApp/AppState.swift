@@ -34,7 +34,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .memory: "Memory"
         case .skills: "Skills"
         case .connectors: "Connectors"
-        case .socialMedia: "YouTube & TikTok"
+        case .socialMedia: "Social Media"
         case .agentVM: "Linux VM"
         case .security: "Security"
         case .plugins: "Plugins"
@@ -231,7 +231,10 @@ public final class AppState {
     public var latestVMCommandResult: AgentVMCommandResult?
     public var vmStatusMessage: String?
     public var isVMTakeoverSheetPresented: Bool = false
+    public var isVMDisplayPoppedOut: Bool = false
     public var isInstallingVMDesktop: Bool = false
+    private let vmDisplayWindowController = VMDisplayWindowController()
+    private var hasSyncedGuestScriptsForCurrentBoot: Bool = false
     private var vmIdleMonitorTask: Task<Void, Never>?
     private var vmReadinessMonitorTask: Task<Void, Never>?
 
@@ -1444,12 +1447,12 @@ public final class AppState {
                     continue
                 }
 
-                // 4c. YouTube & TikTok Media Intelligence
+                // 4c. Social Media Intelligence (YouTube, TikTok, Instagram Reels, X / Twitter, Threads)
                 if let rawMediaQuery = extractBlock(named: "MEDIA_QUERY", from: reply), step < 5 {
                     if let reporter {
                         _ = try? await reporter.updatePhase(
                             .readingMemory,
-                            detail: "Inspecting YouTube / TikTok media context",
+                            detail: "Inspecting social media post / video context",
                             forceEdit: true
                         )
                     }
@@ -1457,6 +1460,9 @@ public final class AppState {
                         rawMediaQuery,
                         youtubeConfig: config.youtubePlugin,
                         tiktokConfig: config.tiktokPlugin,
+                        instagramConfig: config.instagramPlugin,
+                        twitterConfig: config.twitterPlugin,
+                        threadsConfig: config.threadsPlugin,
                         sttConfig: config.localVoiceSTTPlugin
                     )
                     trajectorySteps.append(SkillTrajectoryStep(
@@ -1872,7 +1878,10 @@ public final class AppState {
 
         let mediaPrompt = SocialMediaPlugin.buildPromptSection(
             youtubeConfig: config.youtubePlugin,
-            tiktokConfig: config.tiktokPlugin
+            tiktokConfig: config.tiktokPlugin,
+            instagramConfig: config.instagramPlugin,
+            twitterConfig: config.twitterPlugin,
+            threadsConfig: config.threadsPlugin
         )
         if !mediaPrompt.isEmpty {
             parts.append(mediaPrompt)
@@ -2228,10 +2237,76 @@ public final class AppState {
         }
     }
 
+    /// One-click creation: downloads Ubuntu 24.04 ARM64, builds cloud-init, and boots straight into Ubuntu Desktop + Firefox.
+    public func createAndStartUbuntuVM() async {
+        await downloadAndInstallUbuntuVM()
+        refreshVMReadiness()
+        if vmReadiness.readyToBoot && !vmState.isActive && !vmState.isBusy {
+            await startAgentVM()
+        }
+    }
+
+    /// Reinstalls the Ubuntu VM from scratch and boots it immediately into Ubuntu Desktop + Firefox.
+    public func reinstallAndStartAgentVM() async {
+        await reinstallAgentVM()
+        refreshVMReadiness()
+        if vmReadiness.readyToBoot && !vmState.isActive && !vmState.isBusy {
+            await startAgentVM()
+        }
+    }
+
+    /// Launches Firefox (or fallback browser) inside the running Ubuntu Desktop VM.
+    public func openBrowserInVM(url: String? = nil) async {
+        guard vmState.isActive else { return }
+        do {
+            let result = try await agentVMPlugin.openBrowserInVM(url: url)
+            latestVMCommandResult = result
+            if result.executed && result.exitCode == 0 {
+                vmStatusMessage = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                vmStatusMessage = result.stderr.isEmpty ? "Could not launch browser in VM." : result.stderr
+            }
+        } catch {
+            vmStatusMessage = "Failed to launch browser: \(error.localizedDescription)"
+        }
+    }
+
+    /// Restarts LightDM + XFCE4 inside the running Ubuntu VM without rebooting.
+    public func restartVMDesktop() async {
+        guard vmState.isActive else { return }
+        vmGuestStatus = .startingDesktop(detail: "Restarting Ubuntu Desktop (LightDM + XFCE4)...")
+        vmStatusMessage = "Restarting Ubuntu Desktop..."
+        do {
+            let result = try await agentVMPlugin.restartDesktopInRunningVM()
+            latestVMCommandResult = result
+            startVMReadinessMonitor()
+        } catch {
+            vmStatusMessage = "Failed to restart desktop: \(error.localizedDescription)"
+        }
+    }
+
+    public func openVMDisplayWindow() {
+        isVMDisplayPoppedOut = true
+        if vmState.isPaused {
+            Task { await resumeAgentVM() }
+        }
+        vmDisplayWindowController.open(state: self) { [weak self] in
+            Task { @MainActor in
+                self?.isVMDisplayPoppedOut = false
+            }
+        }
+    }
+
+    public func closeVMDisplayWindow() {
+        vmDisplayWindowController.close()
+        isVMDisplayPoppedOut = false
+    }
+
     /// Fully reinstalls the Linux VM: stops the current one, removes the old disk image and EFI state,
     /// re-downloads Ubuntu 24.04 LTS ARM64, and builds a fresh cloud-init (cidata.iso) with automatic GUI setup.
     public func reinstallAgentVM() async {
         guard !vmState.isBusy else { return }
+        closeVMDisplayWindow()
         if vmState.isActive {
             await stopAgentVM()
         }
@@ -2277,6 +2352,7 @@ public final class AppState {
                 )
             }
             try await agentVMPlugin.startVM(config: config.agentVMPlugin, obsidianVaultPath: vaultPath)
+            hasSyncedGuestScriptsForCurrentBoot = false
             vmState = .running(startedAt: Date())
             vmGuestStatus = .bootingSystem(detail: "Booting Linux kernel, network, and vsock agent...")
             vmSerialLogs = agentVMPlugin.readSerialLogs()
@@ -2395,6 +2471,12 @@ public final class AppState {
 
                 switch status {
                 case .desktopReady(let browser, let toolsInstalling):
+                    if !self.hasSyncedGuestScriptsForCurrentBoot {
+                        self.hasSyncedGuestScriptsForCurrentBoot = true
+                        Task { [weak self] in
+                            await self?.agentVMPlugin.syncGuestScriptsInRunningVM()
+                        }
+                    }
                     let browserLabel = browser.map { " · \($0.capitalized)" } ?? ""
                     if toolsInstalling {
                         self.vmStatusMessage = "XFCE4\(browserLabel) desktop ready (CLI tools finishing installation in background)"
@@ -2440,6 +2522,7 @@ public final class AppState {
                       self.vmState.isRunning,
                       !self.vmControlMode.isHumanInControl,
                       !self.isVMTakeoverSheetPresented,
+                      !self.isVMDisplayPoppedOut,
                       !self.isInstallingVMDesktop,
                       !self.vmGuestStatus.isBootingOrPreparing,
                       !self.vmGuestStatus.isBackgroundToolsInstalling else {
@@ -2469,15 +2552,17 @@ public final class AppState {
         vmSerialLogs = agentVMPlugin.readSerialLogs()
     }
 
-    public func takeOverVMControl(reason: String = "Manual account login / 2FA") {
+    public func takeOverVMControl(reason: String = "Manual account login / 2FA", openWindow: Bool = true) {
         vmControlMode = agentVMPlugin.takeOverControl(reason: reason)
         agentVMPlugin.recordActivity()
         vmSerialLogs = agentVMPlugin.readSerialLogs()
-        isVMTakeoverSheetPresented = true
         statusBanner = "Linux VM control handed over to you — agent is paused"
-        if vmState.isPaused {
+        if openWindow {
+            openVMDisplayWindow()
+        } else if vmState.isPaused {
             Task { await resumeAgentVM() }
-        } else if vmState.isRunning && !vmGuestStatus.isDesktopReady {
+        }
+        if vmState.isRunning && !vmGuestStatus.isDesktopReady {
             startVMReadinessMonitor()
         }
     }
@@ -2990,6 +3075,15 @@ public final class AppState {
 
         case .tiktok(let sub):
             await handleSocialMediaChatCommand(platform: .tiktok, subcommand: sub, chatID: chatID)
+
+        case .instagram(let sub):
+            await handleSocialMediaChatCommand(platform: .instagram, subcommand: sub, chatID: chatID)
+
+        case .twitter(let sub):
+            await handleSocialMediaChatCommand(platform: .twitter, subcommand: sub, chatID: chatID)
+
+        case .threads(let sub):
+            await handleSocialMediaChatCommand(platform: .threads, subcommand: sub, chatID: chatID)
 
         case .vm(let sub):
             switch sub {
@@ -3694,7 +3788,10 @@ public final class AppState {
 
         let mediaPrompt = SocialMediaPlugin.buildPromptSection(
             youtubeConfig: config.youtubePlugin,
-            tiktokConfig: config.tiktokPlugin
+            tiktokConfig: config.tiktokPlugin,
+            instagramConfig: config.instagramPlugin,
+            twitterConfig: config.twitterPlugin,
+            threadsConfig: config.threadsPlugin
         )
         if !mediaPrompt.isEmpty {
             toolParts.append(mediaPrompt)
@@ -3751,6 +3848,9 @@ public final class AppState {
             let connectorsConfig = config.personalConnectorsPlugin
             let youtubeConfig = config.youtubePlugin
             let tiktokConfig = config.tiktokPlugin
+            let instagramConfig = config.instagramPlugin
+            let twitterConfig = config.twitterPlugin
+            let threadsConfig = config.threadsPlugin
             let sttConfig = config.localVoiceSTTPlugin
             let vmConfig = config.agentVMPlugin
             let securityConfig = config.security
@@ -3819,12 +3919,15 @@ public final class AppState {
                                     return "[CONNECTOR_RESULT]\n\(resultText)"
                                 }
 
-                                // 3. YouTube & TikTok Media Intelligence
+                                // 3. Social Media Intelligence (YouTube, TikTok, Instagram Reels, X / Twitter, Threads)
                                 if let rawMediaQuery = SubagentRunner.extractToolBlock(named: "MEDIA_QUERY", from: reply) {
                                     let resultText = await mediaPlugin.executeAgentQuery(
                                         rawMediaQuery,
                                         youtubeConfig: youtubeConfig,
                                         tiktokConfig: tiktokConfig,
+                                        instagramConfig: instagramConfig,
+                                        twitterConfig: twitterConfig,
+                                        threadsConfig: threadsConfig,
                                         sttConfig: sttConfig
                                     )
                                     return "[MEDIA_RESULT]\n\(resultText)"
@@ -5216,6 +5319,9 @@ public final class AppState {
             rawQuery,
             youtubeConfig: config.youtubePlugin,
             tiktokConfig: config.tiktokPlugin,
+            instagramConfig: config.instagramPlugin,
+            twitterConfig: config.twitterPlugin,
+            threadsConfig: config.threadsPlugin,
             sttConfig: config.localVoiceSTTPlugin
         )
         latestSocialMediaOutput = result
@@ -5225,9 +5331,14 @@ public final class AppState {
     }
 
     public func openSocialMediaFolder(platform: SocialMediaPlatform) {
-        let path = platform == .youtube
-            ? config.youtubePlugin.saveDirectoryPath
-            : config.tiktokPlugin.saveDirectoryPath
+        let path: String
+        switch platform {
+        case .youtube: path = config.youtubePlugin.saveDirectoryPath
+        case .tiktok: path = config.tiktokPlugin.saveDirectoryPath
+        case .instagram: path = config.instagramPlugin.saveDirectoryPath
+        case .twitter: path = config.twitterPlugin.saveDirectoryPath
+        case .threads: path = config.threadsPlugin.saveDirectoryPath
+        }
         let url = URL(fileURLWithPath: path, isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         NSWorkspace.shared.open(url)
@@ -5238,27 +5349,45 @@ public final class AppState {
         subcommand: SocialMediaSubcommand,
         chatID: String
     ) async {
-        let isEnabled = platform == .youtube ? config.youtubePlugin.enabled : config.tiktokPlugin.enabled
+        let isEnabled: Bool
+        let cmdPrefix: String
+        switch platform {
+        case .youtube:
+            isEnabled = config.youtubePlugin.enabled
+            cmdPrefix = "/yt"
+        case .tiktok:
+            isEnabled = config.tiktokPlugin.enabled
+            cmdPrefix = "/tt"
+        case .instagram:
+            isEnabled = config.instagramPlugin.enabled
+            cmdPrefix = "/ig"
+        case .twitter:
+            isEnabled = config.twitterPlugin.enabled
+            cmdPrefix = "/x"
+        case .threads:
+            isEnabled = config.threadsPlugin.enabled
+            cmdPrefix = "/th"
+        }
+
         guard isEnabled else {
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "\(platform.displayName) plugin is disabled. Enable it in OpenBot → YouTube & TikTok."
+                text: "\(platform.displayName) plugin is disabled. Enable it in OpenBot → Social Media."
             )
             return
         }
 
-        let cmdPrefix = platform == .youtube ? "/yt" : "/tt"
         let query: String
         switch subcommand {
         case .help:
             let usage = """
-            \(platform.displayName) Media Intelligence commands:
-            • \(cmdPrefix) <url> — full context (metadata, description, channel, transcript/STT, top comments)
-            • \(cmdPrefix) comments <url> — top comments
-            • \(cmdPrefix) transcript <url> — captions or local STT transcription
-            • \(cmdPrefix) channel <@handle or url> — creator profile & recent videos
+            \(platform.displayName) Intelligence commands:
+            • \(cmdPrefix) <url> — full context (post/video details, creator, quoted post, transcript/STT, comments/replies)
+            • \(cmdPrefix) comments <url> — top comments or thread replies
+            • \(cmdPrefix) transcript <url> — captions or local STT speech transcription
+            • \(cmdPrefix) channel <@handle or url> — creator profile & recent posts/videos
             • \(cmdPrefix) audio <url> — export audio track to disk
-            • \(cmdPrefix) save <url> — save video file to disk
+            • \(cmdPrefix) save <url> — save video/reel file to disk
             """
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: usage)
             return
@@ -5281,6 +5410,9 @@ public final class AppState {
             query,
             youtubeConfig: config.youtubePlugin,
             tiktokConfig: config.tiktokPlugin,
+            instagramConfig: config.instagramPlugin,
+            twitterConfig: config.twitterPlugin,
+            threadsConfig: config.threadsPlugin,
             sttConfig: config.localVoiceSTTPlugin
         )
         let clipped = output.count > 3800 ? String(output.prefix(3800)) + "\n…(truncated)" : output
