@@ -70,6 +70,7 @@ public final class AppState {
     private let realtimeService: RealtimeVoiceService
     private let telegramManager: TelegramAccountManager
     private let telegramDaemon: TelegramAgentDaemon
+    private let telegramMessageAutoDeleter: TelegramEphemeralMessageDeleter
     private let primaryTelegramClient: TelegramPrimaryContextClient
     private let memoryPlugin: ObsidianVaultPlugin
     private let skillManager: SkillManager
@@ -97,12 +98,14 @@ public final class AppState {
         let assistantReply: String
         let workingMessages: [ChatMessage]
         let allowOutgoingCall: Bool
+        let promptMessageID: String?
         let createdAt: Date
     }
 
     private struct PendingLoopCreation {
         let request: ProactiveLoopCreateRequest
         let ownerChatID: String
+        let promptMessageID: String?
         let createdAt: Date
     }
 
@@ -274,6 +277,7 @@ public final class AppState {
         self.realtimeService = realtimeService
         self.telegramManager = telegramManager
         self.telegramDaemon = telegramDaemon
+        self.telegramMessageAutoDeleter = TelegramEphemeralMessageDeleter(transport: telegramDaemon)
         self.primaryTelegramClient = primaryTelegramClient
         self.memoryPlugin = memoryPlugin
         self.skillManager = skillManager
@@ -394,6 +398,9 @@ public final class AppState {
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            if let deleter = self?.telegramMessageAutoDeleter {
+                Task { await deleter.cancelAll() }
+            }
             self?.telegramDaemon.stop()
             self?.webhookReceiver.stop()
             _ = self?.subagentRunner.cancelAll()
@@ -680,6 +687,8 @@ public final class AppState {
     }
 
     public func stopTelegramAgent() {
+        let deleter = telegramMessageAutoDeleter
+        Task { await deleter.cancelAll() }
         telegramDaemon.stop()
         telegramCallState = .idle
         telegramAgentState = .stopped
@@ -1002,6 +1011,10 @@ public final class AppState {
                 switch HostCommandApprovalParser.parse(userText) {
                 case .approve:
                     pendingLoopCreations.removeValue(forKey: msg.chatID)
+                    await telegramMessageAutoDeleter.scheduleDeletion(
+                        chatID: msg.chatID,
+                        messageIDs: [pendingLoop.promptMessageID, msg.messageID]
+                    )
                     do {
                         let created = try proactiveLoopScheduler.createLoop(
                             from: pendingLoop.request,
@@ -1024,13 +1037,21 @@ public final class AppState {
                     return
                 case .reject:
                     pendingLoopCreations.removeValue(forKey: msg.chatID)
-                    _ = try? await telegramDaemon.sendMessage(
+                    let cancelMessageID = try? await telegramDaemon.sendMessage(
                         chatID: msg.chatID,
                         text: "Proactive loop creation cancelled."
+                    )
+                    await telegramMessageAutoDeleter.scheduleDeletion(
+                        chatID: msg.chatID,
+                        messageIDs: [pendingLoop.promptMessageID, msg.messageID, cancelMessageID]
                     )
                     return
                 case .unrelated:
                     pendingLoopCreations.removeValue(forKey: msg.chatID)
+                    await telegramMessageAutoDeleter.scheduleDeletion(
+                        chatID: msg.chatID,
+                        messageIDs: [pendingLoop.promptMessageID]
+                    )
                 }
             }
         }
@@ -1045,11 +1066,15 @@ public final class AppState {
                 case .approve:
                     pendingHostCommands.removeValue(forKey: msg.chatID)
                     let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
-                    _ = try? await rep.beginTask(
+                    let progressSnapshot = try? await rep.beginTask(
                         chatID: msg.chatID,
                         ackText: "Confirmed — running on Mac...",
                         initialPhase: .runningCommand,
                         detail: "macOS"
+                    )
+                    await telegramMessageAutoDeleter.scheduleDeletion(
+                        chatID: msg.chatID,
+                        messageIDs: [pending.promptMessageID, msg.messageID, progressSnapshot?.ackMessageID]
                     )
                     let cmdEntryID = try? await rep.recordCommand(pending.command, state: .running, phase: .runningCommand)
                     let result = await hostCommandExecutor.executeApprovedCommand(
@@ -1081,7 +1106,11 @@ public final class AppState {
                 case .reject:
                     pendingHostCommands.removeValue(forKey: msg.chatID)
                     let cancelText = "Mac command cancelled."
-                    _ = try? await telegramDaemon.sendMessage(chatID: msg.chatID, text: cancelText)
+                    let cancelMessageID = try? await telegramDaemon.sendMessage(chatID: msg.chatID, text: cancelText)
+                    await telegramMessageAutoDeleter.scheduleDeletion(
+                        chatID: msg.chatID,
+                        messageIDs: [pending.promptMessageID, msg.messageID, cancelMessageID]
+                    )
                     appendChatHistory(chatID: msg.chatID, role: "user", content: userText)
                     appendChatHistory(chatID: msg.chatID, role: "assistant", content: "Command `\(pending.command)` was cancelled by the user.")
                     syncTelegramCallConfig(chatID: msg.chatID)
@@ -1089,6 +1118,10 @@ public final class AppState {
 
                 case .unrelated:
                     pendingHostCommands.removeValue(forKey: msg.chatID)
+                    await telegramMessageAutoDeleter.scheduleDeletion(
+                        chatID: msg.chatID,
+                        messageIDs: [pending.promptMessageID]
+                    )
                 }
             }
         }
@@ -1247,14 +1280,6 @@ public final class AppState {
                     if assessment.requiresConfirmation
                         || assessment.verdict == .requireConfirmation
                         || assessment.verdict == .handoverToHuman {
-                        pendingHostCommands[chatID] = PendingHostCommand(
-                            command: hostCommand,
-                            assessment: assessment,
-                            assistantReply: reply,
-                            workingMessages: workingMessages,
-                            allowOutgoingCall: allowOutgoingCall,
-                            createdAt: Date()
-                        )
                         let confirmPrompt = """
                         🛡 Security Check (Mac)
                         Command: `\(hostCommand)`
@@ -1263,11 +1288,21 @@ public final class AppState {
 
                         Reply "yes" to run, or "no" to cancel.
                         """
+                        let promptMessageID: String
                         if let reporter {
-                            _ = try await reporter.finishTask(finalReply: confirmPrompt)
+                            promptMessageID = try await reporter.finishTask(finalReply: confirmPrompt)
                         } else {
-                            _ = try await telegramDaemon.sendMessage(chatID: chatID, text: confirmPrompt)
+                            promptMessageID = try await telegramDaemon.sendMessage(chatID: chatID, text: confirmPrompt)
                         }
+                        pendingHostCommands[chatID] = PendingHostCommand(
+                            command: hostCommand,
+                            assessment: assessment,
+                            assistantReply: reply,
+                            workingMessages: workingMessages,
+                            allowOutgoingCall: allowOutgoingCall,
+                            promptMessageID: promptMessageID,
+                            createdAt: Date()
+                        )
                         appendChatHistory(chatID: chatID, role: "assistant", content: confirmPrompt)
                         syncTelegramCallConfig(chatID: chatID)
                         return
@@ -1487,11 +1522,6 @@ public final class AppState {
                     case .success(let req):
                         // Require explicit owner confirmation for loops that invoke full agent tools or outgoing calls
                         if req.actionMode == .agentTurn || req.allowCallEscalation {
-                            pendingLoopCreations[chatID] = PendingLoopCreation(
-                                request: req,
-                                ownerChatID: chatID,
-                                createdAt: Date()
-                            )
                             let callWarning = req.allowCallEscalation ? "\n⚠️ Outgoing call escalation: ENABLED" : ""
                             let confirmText = """
                             🛡 Confirm Proactive Loop
@@ -1502,11 +1532,18 @@ public final class AppState {
 
                             Reply "yes" to activate, or "no" to cancel.
                             """
+                            let promptMessageID: String
                             if let reporter {
-                                _ = try await reporter.finishTask(finalReply: confirmText)
+                                promptMessageID = try await reporter.finishTask(finalReply: confirmText)
                             } else {
-                                _ = try await telegramDaemon.sendMessage(chatID: chatID, text: confirmText)
+                                promptMessageID = try await telegramDaemon.sendMessage(chatID: chatID, text: confirmText)
                             }
+                            pendingLoopCreations[chatID] = PendingLoopCreation(
+                                request: req,
+                                ownerChatID: chatID,
+                                promptMessageID: promptMessageID,
+                                createdAt: Date()
+                            )
                             appendChatHistory(chatID: chatID, role: "assistant", content: confirmText)
                             return
                         }
