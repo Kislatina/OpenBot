@@ -630,17 +630,126 @@ struct TelegramView: View {
 
                 OBDivider()
 
-                OBRow(title: "Context Depth per Chat") {
-                    Stepper(
-                        "\(state.config.primaryTelegramPlugin.maxContextMessagesPerChat) messages",
-                        value: $bindable.config.primaryTelegramPlugin.maxContextMessagesPerChat,
-                        in: 10...300,
-                        step: 10
-                    )
-                    .font(.system(size: 13).monospacedDigit())
-                    .onChange(of: state.config.primaryTelegramPlugin.maxContextMessagesPerChat) { _, _ in
+                OBRow(
+                    title: "Context Time Period",
+                    subtitle: "How far back the agent may read messages from your personal account"
+                ) {
+                    Picker("Context Time Period", selection: $bindable.config.primaryTelegramPlugin.contextPeriod) {
+                        ForEach(PrimaryTelegramContextPeriod.allCases) { period in
+                            Text(period.displayName).tag(period)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 220)
+                    .onChange(of: state.config.primaryTelegramPlugin.contextPeriod) { _, _ in
                         state.saveConfig()
                     }
+                }
+
+                if state.config.primaryTelegramPlugin.contextPeriod == .customDays {
+                    OBDivider()
+
+                    OBRow(
+                        title: "Custom Lookback Window",
+                        subtitle: "Allow reading messages from the last N days"
+                    ) {
+                        let days = state.config.primaryTelegramPlugin.customContextPeriodDays
+                        Stepper(
+                            days == 1 ? "1 day" : "\(days) days",
+                            value: $bindable.config.primaryTelegramPlugin.customContextPeriodDays,
+                            in: PrimaryTelegramPluginConfig.minCustomPeriodDays...PrimaryTelegramPluginConfig.maxCustomPeriodDays,
+                            step: 1
+                        )
+                        .font(.system(size: 13).monospacedDigit())
+                        .onChange(of: state.config.primaryTelegramPlugin.customContextPeriodDays) { _, _ in
+                            state.saveConfig()
+                        }
+                    }
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Unlimited Messages per Chat",
+                    subtitle: "Allow pulling any number of messages within the selected time period"
+                ) {
+                    Toggle("Unlimited Messages per Chat", isOn: $bindable.config.primaryTelegramPlugin.unlimitedContextMessages)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .onChange(of: state.config.primaryTelegramPlugin.unlimitedContextMessages) { _, _ in
+                            state.saveConfig()
+                        }
+                }
+
+                if !state.config.primaryTelegramPlugin.unlimitedContextMessages {
+                    OBDivider()
+
+                    OBFieldGroup(label: "Max Messages per Chat") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 12) {
+                                Stepper(
+                                    "\(state.config.primaryTelegramPlugin.maxContextMessagesPerChat) messages",
+                                    value: $bindable.config.primaryTelegramPlugin.maxContextMessagesPerChat,
+                                    in: 10...PrimaryTelegramPluginConfig.maxConfigurableMessagesPerChat,
+                                    step: 10
+                                )
+                                .font(.system(size: 13).monospacedDigit())
+                                .onChange(of: state.config.primaryTelegramPlugin.maxContextMessagesPerChat) { _, _ in
+                                    state.saveConfig()
+                                }
+
+                                Spacer()
+                            }
+
+                            HStack(spacing: 6) {
+                                Text("Quick presets:")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                ForEach([20, 50, 100, 250, 500, 1000], id: \.self) { preset in
+                                    let isSelected = state.config.primaryTelegramPlugin.maxContextMessagesPerChat == preset
+                                    Button("\(preset)") {
+                                        state.config.primaryTelegramPlugin.maxContextMessagesPerChat = preset
+                                        state.saveConfig()
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium).monospacedDigit())
+                                    .foregroundStyle(isSelected ? OBColor.accent : .secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                                            .fill(isSelected ? OBColor.accent.opacity(0.14) : OBColor.surfaceSubtle(scheme))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                                            .strokeBorder(isSelected ? OBColor.accent.opacity(0.45) : OBColor.border(scheme), lineWidth: 0.75)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                    Text("Active scope: \(state.config.primaryTelegramPlugin.contextScopeSummary)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, state.config.primaryTelegramPlugin.unlimitedContextMessages && state.config.primaryTelegramPlugin.contextPeriod == .allTime ? 8 : 12)
+
+                if state.config.primaryTelegramPlugin.unlimitedContextMessages && state.config.primaryTelegramPlugin.contextPeriod == .allTime {
+                    OBInlineNotice(
+                        message: "Tip: Combine Unlimited Messages with a period like Last 30 Days to keep queries fast and focused. A safety ceiling of 5,000 messages per query still applies.",
+                        tone: .info
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
                 }
 
                 OBDivider()
