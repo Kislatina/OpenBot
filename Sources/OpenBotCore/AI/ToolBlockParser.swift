@@ -26,7 +26,8 @@ public enum ToolBlockParser {
         "VM_EXEC",
         "SKILL_READ",
         "SKILL_CREATE",
-        "CALL_OWNER"
+        "CALL_OWNER",
+        "VOICE_RETRANSCRIBE"
     ]
 
     /// Preferred parameter names to unwrap directly for plain-text tools.
@@ -35,7 +36,8 @@ public enum ToolBlockParser {
         "VM_EXEC": ["command", "cmd", "script", "shell"],
         "SKILL_READ": ["slug", "id", "skill_id", "skill", "name"],
         "SKILL_CREATE": ["spec", "content", "markdown", "skill"],
-        "CALL_OWNER": ["purpose", "reason", "message", "topic"]
+        "CALL_OWNER": ["purpose", "reason", "message", "topic"],
+        "VOICE_RETRANSCRIBE": ["engine", "audio_path", "path"]
     ]
 
     // MARK: - Extraction

@@ -100,6 +100,15 @@ public enum SocialMediaSubcommand: Equatable, Sendable {
     case save(url: String)
 }
 
+public enum VoiceSubcommand: Equatable, Sendable {
+    case status
+    case help
+    case setSTT(LocalSTTEngine)
+    case setCallMode(VoiceCallMode)
+    case setTTS(VoiceTTSProvider, voice: String?)
+    case setFallback(Bool)
+}
+
 // MARK: - Parsed Chat Command
 
 public enum ChatCommand: Equatable, Sendable {
@@ -127,6 +136,7 @@ public enum ChatCommand: Equatable, Sendable {
     case threads(SocialMediaSubcommand)
     case vm(VMSubcommand)
     case call(purpose: String?)
+    case voice(VoiceSubcommand)
     case users(UsersSubcommand)
     case loops(LoopsSubcommand)
     case subagents(SubagentsSubcommand)
@@ -329,7 +339,14 @@ public enum ChatCommandRouter {
             id: "call",
             usage: "/call [call purpose]",
             aliases: [],
-            summary: "Call the owner via Telegram voice (Realtime Voice)",
+            summary: "Call the owner via Telegram voice (Realtime or STT → AI → TTS pipeline)",
+            category: "System"
+        ),
+        ChatCommandDescriptor(
+            id: "voice",
+            usage: "/voice [status|stt <tinyasr|parakeet|whisper>|call <realtime|pipeline>|tts <macos|openai|mlx> [voice]|fallback <on|off>]",
+            aliases: ["/stt", "/callmode"],
+            summary: "Inspect or switch local STT engine, Parakeet fallback, voice call mode, and TTS backend",
             category: "System"
         ),
         ChatCommandDescriptor(
@@ -437,6 +454,21 @@ public enum ChatCommandRouter {
         case "call":
             return .call(purpose: rawArgument.isEmpty ? nil : rawArgument)
 
+        case "voice":
+            return .voice(parseVoiceSubcommand(rawArgument))
+
+        case "stt":
+            if rawArgument.isEmpty {
+                return .voice(.status)
+            }
+            return .voice(parseVoiceSubcommand("stt \(rawArgument)"))
+
+        case "callmode":
+            if rawArgument.isEmpty {
+                return .voice(.status)
+            }
+            return .voice(parseVoiceSubcommand("call \(rawArgument)"))
+
         case "users", "guests":
             return .users(parseUsersSubcommand(rawArgument))
 
@@ -496,6 +528,84 @@ public enum ChatCommandRouter {
                 return .invokeSkill(id: matched.id, prompt: rawArgument.isEmpty ? nil : rawArgument)
             }
             return .unknown(command: "/\(commandName)")
+        }
+    }
+
+    private static func parseVoiceSubcommand(_ rawArgument: String) -> VoiceSubcommand {
+        let trimmed = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .status }
+
+        let (subRaw, rest) = splitFirstToken(trimmed)
+        let sub = subRaw.lowercased()
+        switch sub {
+        case "status", "info", "show":
+            return .status
+        case "help", "?":
+            return .help
+        case "stt", "asr":
+            let target = rest.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch target {
+            case "tinyasr", "tiny", "default":
+                return .setSTT(.tinyASR)
+            case "parakeet", "parakeet_mlx", "parakeet-mlx":
+                return .setSTT(.parakeetMLX)
+            case "whisper", "whisper_mlx", "whisper-mlx":
+                return .setSTT(.whisperMLX)
+            case "", "status":
+                return .status
+            default:
+                return .help
+            }
+        case "call", "mode", "callmode":
+            let target = rest.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch target {
+            case "realtime", "realtime_native", "native", "ws", "live":
+                return .setCallMode(.realtimeNative)
+            case "pipeline", "stt_model_tts", "stt-model-tts", "stt-tts", "stt", "tts":
+                return .setCallMode(.sttModelTTS)
+            case "", "status":
+                return .status
+            default:
+                return .help
+            }
+        case "tts":
+            let (providerRaw, voiceRest) = splitFirstToken(rest)
+            let voiceArg = voiceRest.trimmingCharacters(in: .whitespacesAndNewlines)
+            let voice = voiceArg.isEmpty ? nil : voiceArg
+            switch providerRaw.lowercased() {
+            case "macos", "say", "macos_say", "system":
+                return .setTTS(.macOSSay, voice: voice)
+            case "openai", "openai_tts", "api":
+                return .setTTS(.openAICompatible, voice: voice)
+            case "mlx", "local", "kokoro", "local_mlx_tts":
+                return .setTTS(.localMLXTTS, voice: voice)
+            case "", "status":
+                return .status
+            default:
+                return .help
+            }
+        case "fallback":
+            let flag = rest.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if ["on", "true", "enable", "enabled", "1", "yes"].contains(flag) {
+                return .setFallback(true)
+            }
+            if ["off", "false", "disable", "disabled", "0", "no"].contains(flag) {
+                return .setFallback(false)
+            }
+            return .help
+        // Direct shortcuts: `/voice tinyasr`, `/voice parakeet`, `/voice pipeline`, `/voice realtime`
+        case "tinyasr", "tiny":
+            return .setSTT(.tinyASR)
+        case "parakeet", "parakeet_mlx":
+            return .setSTT(.parakeetMLX)
+        case "whisper", "whisper_mlx":
+            return .setSTT(.whisperMLX)
+        case "realtime", "realtime_native", "native":
+            return .setCallMode(.realtimeNative)
+        case "pipeline", "stt_model_tts", "stt-tts":
+            return .setCallMode(.sttModelTTS)
+        default:
+            return .help
         }
     }
 

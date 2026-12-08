@@ -394,6 +394,56 @@ public enum SystemSkillsCatalog {
             directoryPath: "",
             skillFilePath: "builtin://system-transparency-audit",
             updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-voice-stt-calls",
+            name: "System: TinyASR, Parakeet Fallback & STT→AI→TTS Voice Calls",
+            description: "How OpenBot's TinyASR default STT engine, automatic & agent-triggered Parakeet MLX fallback (VOICE_RETRANSCRIBE), STT→AI→TTS voice call pipeline, TTS backends, and /voice chat commands work.",
+            instructions: """
+            # System Mechanics: TinyASR, Parakeet Fallback & Voice Call Modes
+
+            OpenBot runs a two-tier local speech architecture plus two switchable Telegram voice call modes:
+
+            ## 1. Local STT Engines (TinyASR Default + Parakeet MLX Fallback)
+            - **Default Engine — TinyASR (`dkaraush/tinyasr`)**: Ultra-lightweight native Rust Zipformer/Zapformer (~32 MiB model, ~46 MiB RAM, built-in Silero VAD & end-of-turn detection). Used by default for fast offline transcription of Telegram voice notes and live call streaming. Note: `tinyasr` is STT-only (no TTS models).
+            - **High-Accuracy Fallback — NVIDIA Parakeet TDT 0.6B v3 (`parakeet-mlx`)** (and optional `mlx-whisper`):
+              - **Automatic fallback**: When TinyASR returns empty, overly sparse, or repetitive/garbled output, OpenBot automatically re-transcribes with Parakeet MLX if installed.
+              - **Agent-triggered fallback (`[[VOICE_RETRANSCRIBE]]`)**: If a TinyASR transcript arrives and YOU suspect speech was poorly recognized — e.g., garbled words, nonsensical phrasing, misheard technical terms, proper nouns, code identifiers, or mixed-language audio — immediately call:
+                ```
+                [[VOICE_RETRANSCRIBE]]
+                parakeet
+                [[/VOICE_RETRANSCRIBE]]
+                ```
+                (Or JSON `{"engine": "parakeet", "audio_path": "/path/to/file.ogg"}` for a specific file.)
+                OpenBot will re-run the cached voice message through Parakeet MLX and return the corrected transcript in the same turn so you answer accurately without asking the owner to repeat themselves.
+
+            ## 2. Two Switchable Telegram Voice Call Modes
+            1. **Realtime Audio (`realtime_native`)**: Direct WebSocket audio bridge (xAI Grok Realtime / OpenAI Realtime / Gemini Live) for ultra-low-latency native speech-to-speech.
+            2. **Pipeline (`stt_model_tts`)**: Modular **STT → AI Model → TTS** call loop over Telegram VoIP:
+               - **STT**: TinyASR live streaming + Silero VAD + end-of-turn (`eou`) detection (with automatic Parakeet fallback on long voiced utterances if TinyASR returns empty/poor output).
+               - **AI Model**: Uses OpenBot's configured primary AI model (or a fast voice override model) with voice-friendly concise replies and call tools (`end_call`, `save_to_memory`, `send_telegram_message`).
+               - **TTS**: Supports zero-setup offline **macOS System Speech (`say`)** with automatic Russian/English voice selection, **OpenAI-compatible `/v1/audio/speech`** (OpenAI TTS, local Kokoro-FastAPI, Orpheus, Speaches), or **Local Neural MLX TTS**.
+               - **Barge-in**: Immediately interrupts outbound agent speech when the owner starts talking.
+
+            ## 3. Switching Modes from Chat (`/voice`, `/stt`, `/callmode`)
+            The owner can inspect or switch configured modes anytime in Telegram:
+            - `/voice` — show readiness of TinyASR, Parakeet, Whisper, Realtime calls, Pipeline calls, and TTS
+            - `/voice stt tinyasr` | `/voice stt parakeet` | `/voice stt whisper` (alias: `/stt <engine>`)
+            - `/voice call realtime` | `/voice call pipeline` (alias: `/callmode <mode>`)
+            - `/voice tts macos [voice]` | `/voice tts openai [voice]` | `/voice tts mlx [voice]`
+            - `/voice fallback on` | `/voice fallback off`
+            Switches are safely guarded: OpenBot only switches to a mode that is actually installed/configured and explains what is missing otherwise.
+            """,
+            triggers: ["tinyasr", "parakeet", "stt", "tts", "voice", "call", "pipeline", "retranscribe", "speech", "audio", "whisper"],
+            tags: ["system-skill", "voice", "stt", "tts", "tinyasr", "parakeet", "calls"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-voice-stt-calls"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-voice-stt-calls",
+            updatedAt: Date()
         )
     ]
 
