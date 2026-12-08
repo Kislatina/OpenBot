@@ -2219,6 +2219,11 @@ public final class AppState {
             SystemSkillsCatalog.buildSystemPromptIndex()
         ]
 
+        let approvedSummary = actionPermissionStore.activeApprovedRulesSummary()
+        if !approvedSummary.isEmpty {
+            parts.append(approvedSummary)
+        }
+
         // Dedicated USER.md owner profile (separated from factual vault notes)
         if config.memoryVaultPlugin.enabled {
             let profileText = (userProfileDocument?.promptBody.isEmpty == false)
@@ -5112,6 +5117,11 @@ public final class AppState {
         actionPermissionStore.applyPreset(preset)
         actionPermissionState = actionPermissionStore.currentState()
         statusBanner = "Applied permission preset: \(preset.displayName)."
+    }
+
+    public func setPermissionPresetBundle(_ bundleID: String, enabled: Bool) {
+        actionPermissionStore.setPresetBundle(bundleID, enabled: enabled)
+        actionPermissionState = actionPermissionStore.currentState()
     }
 
     public func revokePermanentApproval(id: String) {

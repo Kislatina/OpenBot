@@ -304,6 +304,45 @@ struct SecurityView: View {
                 .labelsHidden()
             }
 
+            OBDivider()
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Security-Approved Action Presets")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                ForEach(ActionPermissionStore.builtInPresetBundles) { bundle in
+                    let isEnabled = state.actionPermissionState.enabledPresetBundleIDs.contains(bundle.id)
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: bundle.iconName)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(isEnabled ? OBColor.positive : .secondary)
+                            .frame(width: 20, alignment: .center)
+                            .padding(.top, 2)
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(bundle.name)
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text(bundle.description)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        Toggle(bundle.name, isOn: Binding(
+                            get: { state.actionPermissionState.enabledPresetBundleIDs.contains(bundle.id) },
+                            set: { state.setPermissionPresetBundle(bundle.id, enabled: $0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
             if !state.actionPermissionState.permanentRules.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Permanent 'Approve Always' Rules (\(state.actionPermissionState.permanentRules.count))")
