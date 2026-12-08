@@ -59,12 +59,28 @@ public enum TaskLedgerPriority: String, Codable, CaseIterable, Sendable, Identif
     }
 }
 
+public enum TaskLedgerDirection: String, Codable, CaseIterable, Sendable, Identifiable {
+    case ownerCommitment = "owner_commitment"
+    case waitingOnOther = "waiting_on_other"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .ownerCommitment: "My Promise"
+        case .waitingOnOther: "Waiting On"
+        }
+    }
+}
+
 public struct TaskLedgerItem: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public var title: String
     public var details: String
     public var status: TaskLedgerStatus
     public var priority: TaskLedgerPriority
+    public var direction: TaskLedgerDirection
+    public var counterparty: String?
     public var source: String
     public var chatID: String?
     public var loopID: String?
@@ -79,6 +95,8 @@ public struct TaskLedgerItem: Codable, Equatable, Sendable, Identifiable {
         details: String = "",
         status: TaskLedgerStatus = .open,
         priority: TaskLedgerPriority = .normal,
+        direction: TaskLedgerDirection = .ownerCommitment,
+        counterparty: String? = nil,
         source: String = "chat",
         chatID: String? = nil,
         loopID: String? = nil,
@@ -92,6 +110,8 @@ public struct TaskLedgerItem: Codable, Equatable, Sendable, Identifiable {
         self.details = details
         self.status = status
         self.priority = priority
+        self.direction = direction
+        self.counterparty = counterparty
         self.source = source
         self.chatID = chatID
         self.loopID = loopID
@@ -139,7 +159,14 @@ public struct TaskLedgerStats: Equatable, Sendable {
 // MARK: - Agent Tool Payload (`[[TASK_LEDGER]]`)
 
 public enum TaskLedgerToolAction: Equatable, Sendable {
-    case create(title: String, details: String, priority: TaskLedgerPriority, dueAt: Date?)
+    case create(
+        title: String,
+        details: String,
+        priority: TaskLedgerPriority,
+        dueAt: Date?,
+        direction: TaskLedgerDirection = .ownerCommitment,
+        counterparty: String? = nil
+    )
     case updateStatus(id: String, status: TaskLedgerStatus, details: String?)
     case list(includeCompleted: Bool)
     case delete(id: String)
@@ -190,7 +217,23 @@ public enum TaskLedgerToolAction: Equatable, Sendable {
             } else if let hoursInt = json["due_in_hours"] as? Int, hoursInt > 0 {
                 dueAt = now.addingTimeInterval(Double(hoursInt) * 3600)
             }
-            return .success(.create(title: title, details: details, priority: priority, dueAt: dueAt))
+            let directionRaw = ((json["direction"] as? String) ?? (json["kind"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            let direction: TaskLedgerDirection = (directionRaw == "waiting_on_other" || directionRaw == "waiting_on" || directionRaw == "other" || (json["status"] as? String)?.lowercased() == "waiting")
+                ? .waitingOnOther
+                : .ownerCommitment
+            let rawCounterparty = ((json["counterparty"] as? String) ?? (json["person"] as? String) ?? (json["waiting_on"] as? String))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let counterparty = (rawCounterparty?.isEmpty == false) ? rawCounterparty : nil
+            return .success(.create(
+                title: title,
+                details: details,
+                priority: priority,
+                dueAt: dueAt,
+                direction: direction,
+                counterparty: counterparty
+            ))
 
         case "complete", "done":
             let id = ((json["id"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -320,13 +363,18 @@ public final class TaskLedgerStore: @unchecked Sendable {
             due_at REAL,
             created_at REAL NOT NULL,
             updated_at REAL NOT NULL,
-            completed_at REAL
+            completed_at REAL,
+            direction TEXT NOT NULL DEFAULT 'owner_commitment',
+            counterparty TEXT
         );
 
         CREATE INDEX IF NOT EXISTS idx_task_ledger_status_due
             ON task_ledger(status, due_at, updated_at DESC);
         """
         try execSQL(schemaSQL)
+        // Safe migration for pre-existing databases without direction/counterparty columns
+        try? execSQL("ALTER TABLE task_ledger ADD COLUMN direction TEXT NOT NULL DEFAULT 'owner_commitment';")
+        try? execSQL("ALTER TABLE task_ledger ADD COLUMN counterparty TEXT;")
     }
 
     // MARK: - CRUD
@@ -337,6 +385,8 @@ public final class TaskLedgerStore: @unchecked Sendable {
         details: String = "",
         priority: TaskLedgerPriority = .normal,
         status: TaskLedgerStatus = .open,
+        direction: TaskLedgerDirection = .ownerCommitment,
+        counterparty: String? = nil,
         source: String = "chat",
         chatID: String? = nil,
         loopID: String? = nil,
@@ -348,18 +398,22 @@ public final class TaskLedgerStore: @unchecked Sendable {
             throw TaskLedgerStoreError.invalidPayload("Task title cannot be empty.")
         }
 
+        let effectiveStatus: TaskLedgerStatus = (direction == .waitingOnOther && status == .open) ? .waiting : status
+        let cleanedCounterparty = counterparty?.trimmingCharacters(in: .whitespacesAndNewlines)
         let item = TaskLedgerItem(
             title: trimmedTitle,
             details: details.trimmingCharacters(in: .whitespacesAndNewlines),
-            status: status,
+            status: effectiveStatus,
             priority: priority,
+            direction: direction,
+            counterparty: (cleanedCounterparty?.isEmpty == false) ? cleanedCounterparty : nil,
             source: source,
             chatID: chatID,
             loopID: loopID,
             dueAt: dueAt,
             createdAt: now,
             updatedAt: now,
-            completedAt: status == .done ? now : nil
+            completedAt: effectiveStatus == .done ? now : nil
         )
 
         lock.lock()
@@ -368,8 +422,8 @@ public final class TaskLedgerStore: @unchecked Sendable {
 
         let sql = """
         INSERT INTO task_ledger
-            (id, title, details, status, priority, source, chat_id, loop_id, due_at, created_at, updated_at, completed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            (id, title, details, status, priority, source, chat_id, loop_id, due_at, created_at, updated_at, completed_at, direction, counterparty)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
 
         var stmt: OpaquePointer?
@@ -390,6 +444,8 @@ public final class TaskLedgerStore: @unchecked Sendable {
         sqlite3_bind_double(stmt, 10, item.createdAt.timeIntervalSince1970)
         sqlite3_bind_double(stmt, 11, item.updatedAt.timeIntervalSince1970)
         bindOptionalDouble(stmt, index: 12, value: item.completedAt?.timeIntervalSince1970)
+        sqlite3_bind_text(stmt, 13, item.direction.rawValue, -1, sqliteTransient)
+        bindOptionalText(stmt, index: 14, value: item.counterparty)
 
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw TaskLedgerStoreError.executeFailed(String(cString: sqlite3_errmsg(db)))
@@ -480,14 +536,14 @@ public final class TaskLedgerStore: @unchecked Sendable {
         let sql: String
         if includeCompleted {
             sql = """
-            SELECT id, title, details, status, priority, source, chat_id, loop_id, due_at, created_at, updated_at, completed_at
+            SELECT id, title, details, status, priority, source, chat_id, loop_id, due_at, created_at, updated_at, completed_at, direction, counterparty
             FROM task_ledger
             ORDER BY updated_at DESC
             LIMIT ?;
             """
         } else {
             sql = """
-            SELECT id, title, details, status, priority, source, chat_id, loop_id, due_at, created_at, updated_at, completed_at
+            SELECT id, title, details, status, priority, source, chat_id, loop_id, due_at, created_at, updated_at, completed_at, direction, counterparty
             FROM task_ledger
             WHERE status IN ('open', 'in_progress', 'waiting')
             ORDER BY updated_at DESC
@@ -580,9 +636,12 @@ public final class TaskLedgerStore: @unchecked Sendable {
             case .done: badge = "✓"
             case .cancelled: badge = "✕"
             }
+            let dirTag = item.direction == .waitingOnOther
+                ? " [WAITING ON\(item.counterparty.map { ": \($0)" } ?? "")]"
+                : (item.counterparty.map { " [for \($0)]" } ?? "")
             let dueStr = item.dueAt.map { " · due \(df.string(from: $0))\(item.isOverdue ? " [OVERDUE]" : "")" } ?? ""
             let detailStr = item.details.isEmpty ? "" : " — \(item.details.prefix(120))"
-            return "\(badge) `\(item.id)` [\(item.priority.rawValue)] **\(item.title)** (\(item.status.displayName)\(dueStr))\(detailStr)"
+            return "\(badge) `\(item.id)` [\(item.priority.rawValue)]\(dirTag) **\(item.title)** (\(item.status.displayName)\(dueStr))\(detailStr)"
         }
         return lines.joined(separator: "\n")
     }
@@ -594,8 +653,10 @@ public final class TaskLedgerStore: @unchecked Sendable {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH:mm"
         let lines = active.map { item -> String in
+            let dir = item.direction == .waitingOnOther ? "waiting_on_other" : "my_promise"
+            let who = item.counterparty.map { ", counterparty=\($0)" } ?? ""
             let due = item.dueAt.map { ", due \(df.string(from: $0))" } ?? ""
-            return "- [\(item.id)] (\(item.status.rawValue), \(item.priority.rawValue)\(due)) \(item.title)"
+            return "- [\(item.id)] (\(dir)\(who), \(item.status.rawValue), \(item.priority.rawValue)\(due)) \(item.title)"
         }
         return "ACTIVE TASK LEDGER (\(active.count) open commitment(s)):\n" + lines.joined(separator: "\n")
     }
@@ -605,7 +666,7 @@ public final class TaskLedgerStore: @unchecked Sendable {
     private func fetchTaskLocked(id: String) -> TaskLedgerItem? {
         guard let db else { return nil }
         let sql = """
-        SELECT id, title, details, status, priority, source, chat_id, loop_id, due_at, created_at, updated_at, completed_at
+        SELECT id, title, details, status, priority, source, chat_id, loop_id, due_at, created_at, updated_at, completed_at, direction, counterparty
         FROM task_ledger
         WHERE id = ?
         LIMIT 1;
@@ -631,6 +692,8 @@ public final class TaskLedgerStore: @unchecked Sendable {
         let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
         let updatedAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 10))
         let completedAt = columnOptionalDouble(stmt, 11).map { Date(timeIntervalSince1970: $0) }
+        let direction = TaskLedgerDirection(rawValue: columnText(stmt, 12) ?? "owner_commitment") ?? .ownerCommitment
+        let counterparty = columnText(stmt, 13)
 
         return TaskLedgerItem(
             id: id,
@@ -638,6 +701,8 @@ public final class TaskLedgerStore: @unchecked Sendable {
             details: details,
             status: status,
             priority: priority,
+            direction: direction,
+            counterparty: counterparty,
             source: source,
             chatID: chatID,
             loopID: loopID,
