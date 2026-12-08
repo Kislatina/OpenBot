@@ -284,27 +284,38 @@ struct HermesP1P2Tests {
 
         #expect(turn1.wasCacheHit == false)
         #expect(turn1.messages[0] == ChatMessage(role: "system", content: "STATIC PREFIX V1 + USER.MD"))
-        #expect(turn1.messages[1] == ChatMessage(role: "system", content: "Current time: 10:00"))
+        // Conversation history sits directly after the frozen static prefix so volatile timestamps never bust history cache
+        #expect(turn1.messages[1] == ChatMessage(role: "user", content: "Check logs, video, and mail"))
         #expect(turn1.pruningReport.prunedCount == 2)
         #expect(turn1.pruningReport.savedChars > 1000)
-        // Most recent tool result must be preserved verbatim
-        #expect(turn1.messages.last?.content == recentOutput)
+        // Dynamic per-turn context is isolated at the very tail
+        #expect(turn1.messages.last?.role == "user")
+        #expect(turn1.messages.last?.content.hasPrefix(PromptCacheController.dynamicContextMarker) == true)
+        #expect(turn1.messages.last?.content.contains("Current time: 10:00") == true)
+        // Most recent tool result (right before tail live context) must be preserved verbatim
+        #expect(turn1.messages[turn1.messages.count - 2].content == recentOutput)
         // Older heavy tool results must be compacted
         #expect(turn1.messages.contains { $0.content.hasPrefix("[PRUNED_TOOL_RESULT") })
 
         // Turn 2 (60s later, within 300s TTL): even if candidate prefix changed, frozen prefix is reused byte-for-byte
+        // AND mid-loop tool-result pruning is skipped on warm cache hits to avoid mutating the cached prefix.
         let turn2 = controller.prepareMessages(
             chatID: "owner-1",
             stableSystemPrefix: "STATIC PREFIX V2 (MUTATED)",
             dynamicSystemSuffix: "Current time: 10:01",
-            conversationMessages: [ChatMessage(role: "user", content: "Next question")],
+            conversationMessages: conversation,
             cacheEnabled: true,
             ttlSeconds: 300,
+            pruneToolResults: true,
+            keepRecentToolResults: 1,
+            pruneThresholdChars: 400,
             now: t0.addingTimeInterval(60)
         )
         #expect(turn2.wasCacheHit == true)
         #expect(turn2.messages[0].content == "STATIC PREFIX V1 + USER.MD")
-        #expect(turn2.messages[1].content == "Current time: 10:01")
+        #expect(turn2.messages[1].content == "Check logs, video, and mail")
+        #expect(turn2.messages.last?.content.contains("Current time: 10:01") == true)
+        #expect(turn2.pruningReport.prunedCount == 0)
 
         // Turn 3 (after TTL expires at +400s): refreshes to new prefix V2
         let turn3 = controller.prepareMessages(
@@ -326,16 +337,60 @@ struct HermesP1P2Tests {
             cachedPromptTokens: 1500,
             cacheCreationTokens: 500
         ))
+        controller.recordProviderUsage(TokenUsage(
+            promptTokens: 1000,
+            completionTokens: 100,
+            costUSD: 0.005,
+            cachedPromptTokens: 0,
+            cacheCreationTokens: 0
+        ))
 
         let snap = controller.snapshot(for: "owner-1", now: t0.addingTimeInterval(405))
         #expect(snap.cacheHits == 1)
         #expect(snap.cacheMisses == 2)
         #expect(snap.prefixRefreshes == 1)
+        #expect(snap.providerPromptTokens == 3000)
         #expect(snap.providerCachedTokens == 1500)
+        #expect(snap.providerTokenHitRatePercent == 50.0)
         #expect(snap.prunedToolMessagesCount == 2)
 
         // Slash command parsing
         #expect(ChatCommandRouter.parse("/usage") == .usage)
         #expect(ChatCommandRouter.parse("/cache") == .usage)
+    }
+
+    @Test("OpenRouterClient supports multi-breakpoint caching for Claude/Gemini, skips volatile tail, and sorts JSON keys deterministically")
+    func testOpenRouterPromptCacheHelpers() throws {
+        #expect(OpenRouterClient.supportsOpenRouterExplicitCacheControl(model: "anthropic/claude-sonnet-4") == true)
+        #expect(OpenRouterClient.supportsOpenRouterExplicitCacheControl(model: "google/gemini-2.5-pro") == true)
+        #expect(OpenRouterClient.supportsOpenRouterExplicitCacheControl(model: "openai/gpt-4o") == false)
+
+        let msgs: [ChatMessage] = [
+            ChatMessage(role: "system", content: "FROZEN PREFIX"),
+            ChatMessage(role: "user", content: "Hello"),
+            ChatMessage(role: "assistant", content: "Hi there"),
+            ChatMessage(role: "user", content: "Run check"),
+            ChatMessage(role: "user", content: "\(PromptCacheController.dynamicContextMarker)\nCurrent local time: 2026-12-08 23:10")
+        ]
+        // Rolling breakpoint must land on "Run check" (index 3), NOT on volatile [LIVE_TURN_CONTEXT] (index 4)
+        #expect(OpenRouterClient.lastStableHistoryBreakpointIndex(in: msgs) == 3)
+
+        // Deterministic JSON serialization sorts dictionary keys identically
+        let schema = JSONSchemaValue.objectSchema(
+            properties: [
+                "z_param": .prop("string", description: "Last alphabetically"),
+                "a_param": .prop("string", description: "First alphabetically"),
+                "m_param": .prop("integer", description: "Middle alphabetically")
+            ],
+            required: ["a_param"]
+        )
+        let data1 = try OpenRouterClient.deterministicJSONEncoder().encode(schema)
+        let data2 = try OpenRouterClient.deterministicJSONEncoder().encode(schema)
+        #expect(data1 == data2)
+        let jsonString = String(data: data1, encoding: .utf8) ?? ""
+        let aIdx = try #require(jsonString.range(of: "\"a_param\"")?.lowerBound)
+        let mIdx = try #require(jsonString.range(of: "\"m_param\"")?.lowerBound)
+        let zIdx = try #require(jsonString.range(of: "\"z_param\"")?.lowerBound)
+        #expect(aIdx < mIdx && mIdx < zIdx)
     }
 }
