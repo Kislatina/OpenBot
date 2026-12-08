@@ -8,397 +8,517 @@ import SwiftUI
 struct AgentVMView: View {
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
-    @State private var forceShowRawScreen = false
+
+    @State private var showReinstallConfirm = false
+    @State private var showSettingsSection = false
+    @State private var showConsoleSection = false
+    @State private var browserURLInput = ""
 
     var body: some View {
-        @Bindable var bindable = state
-
         OBPageContainer {
             OBPageHeader(
-                title: "Linux VM",
-                subtitle: SidebarSection.agentVM.subtitle
+                title: "Ubuntu Desktop VM",
+                subtitle: "Native Apple Virtualization Ubuntu 24.04 ARM64 desktop with Firefox browser"
             ) {
                 OBStatusBadge(
-                    text: state.vmState.label,
+                    text: headerStatusText,
                     color: statusColor,
                     isLive: state.vmState.isRunning
                 )
             }
 
-            lifecycleSection
-            takeoverSection
-            resourcesSection
-            capabilitiesSection
-            commandRunnerSection
-
-            if !state.vmSerialLogs.isEmpty {
-                OBSection("Serial Console") {
-                    OBConsoleBox(
-                        title: "VM Serial Console",
-                        text: state.vmSerialLogs,
-                        minHeight: 100,
-                        maxHeight: 200
-                    )
-                    .padding(16)
-                }
+            if !state.vmReadiness.entitlementPresent {
+                OBInlineNotice(
+                    message: "Missing com.apple.security.virtualization entitlement. Launch via the signed OpenBot.app (./scripts/build-app.sh) instead of `swift run`.",
+                    tone: .critical
+                )
             }
+
+            // Primary Live Ubuntu Desktop viewport + toolbar
+            liveDesktopSection
+
+            // Quick browser & shell tools when VM is running
+            if state.vmState.isActive {
+                quickActionsSection
+            }
+
+            // Clean collapsible configuration
+            settingsSection
+
+            // Collapsible serial console for debugging
+            serialConsoleSection
         }
         .onAppear {
             state.refreshVMReadiness()
         }
-        .sheet(isPresented: $bindable.isVMTakeoverSheetPresented) {
-            takeoverSheetContent
+        .confirmationDialog(
+            "Reinstall Ubuntu VM?",
+            isPresented: $showReinstallConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Erase Disk & Reinstall Ubuntu", role: .destructive) {
+                Task { await state.reinstallAndStartAgentVM() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes the existing VM disk and downloads a fresh Ubuntu 24.04 ARM64 image with XFCE4 desktop and Firefox. Files in /workspace on your Mac are kept safe.")
         }
     }
 
-    // MARK: - Lifecycle & Readiness
+    // MARK: - Live Desktop Section (Hero Viewport)
 
-    private var lifecycleSection: some View {
-        let footerText: String? = {
-            guard !state.vmReadiness.bootableOSImagePresent && !state.vmReadiness.kernelPresent else { return nil }
-            if state.vmReadiness.qemuImgPath == nil {
-                return "Installing Ubuntu 24.04 ARM64 requires qemu-img. Run `brew install qemu` in Terminal, then click Install Ubuntu ARM64."
-            }
-            return "Click Install Ubuntu ARM64 to download the official Ubuntu 24.04 LTS ARM64 image (~600 MB), convert it to a bootable UEFI disk, and build a cloud-init ISO with the vsock agent."
-        }()
-
-        return OBSection("Isolated Linux VM", footer: footerText) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            OBStatusDot(color: statusColor, isLive: state.vmState.isRunning, size: 7)
-                            Text(state.vmState.label)
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-
-                        Text("Apple Virtualization.framework · Host: \(state.vmReadiness.hostCPUCount) CPU / \(state.vmReadiness.hostMemoryGB) GB RAM")
-                            .font(.system(size: 12).monospacedDigit())
+    private var liveDesktopSection: some View {
+        OBSection("Ubuntu Desktop") {
+            VStack(spacing: 0) {
+                // Top action toolbar
+                HStack(spacing: 8) {
+                    HStack(spacing: 7) {
+                        OBStatusDot(color: statusColor, isLive: state.vmState.isRunning, size: 7)
+                        Text(toolbarSubtitle)
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
 
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 10)
 
-                    lifecycleActionButtons
+                    toolbarButtons
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
 
-                if !state.vmReadiness.entitlementPresent {
-                    OBInlineNotice(
-                        message: "Process is running without the com.apple.security.virtualization entitlement. Build and open OpenBot.app (./scripts/build-app.sh) instead of `swift run`.",
-                        tone: .critical
-                    )
-                }
+                Rectangle()
+                    .fill(OBColor.border(scheme))
+                    .frame(height: 1)
 
-                if let msg = state.vmStatusMessage, !msg.isEmpty {
-                    OBInlineNotice(message: msg, tone: .info)
-                }
+                // 16:10 Live VM Viewport
+                ZStack(alignment: .bottom) {
+                    Color.black
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        OBCheckChip(title: "Virtualization", isReady: state.vmReadiness.virtualizationSupported)
-                        OBCheckChip(title: "Entitlement", isReady: state.vmReadiness.entitlementPresent)
-                        OBCheckChip(title: "Ubuntu OS", isReady: state.vmReadiness.bootableOSImagePresent || state.vmReadiness.kernelPresent)
-                        OBCheckChip(title: "cloud-init ISO", isReady: state.vmReadiness.cloudInitISOPresent)
-                        if state.vmState.isActive {
-                            OBCheckChip(title: "GUI Ready", isReady: state.vmGuestStatus.isDesktopReady)
+                    #if canImport(Virtualization)
+                    if state.vmState.isRunning, let liveVM = state.liveVZVirtualMachine {
+                        if state.isVMDisplayPoppedOut {
+                            poppedOutPlaceholder
                         } else {
-                            OBCheckChip(title: "Rosetta Linux", isReady: state.vmReadiness.rosettaAvailable)
+                            LiveVMDisplayView(virtualMachine: liveVM)
+                        }
+                    } else if state.vmState.isPaused {
+                        pausedPlaceholder
+                    } else if case .downloadingImage(let progress) = state.vmState {
+                        downloadingPlaceholder(progress: progress)
+                    } else if state.vmState == .starting {
+                        startingPlaceholder
+                    } else if !state.vmReadiness.bootableOSImagePresent && !state.vmReadiness.kernelPresent {
+                        notProvisionedPlaceholder
+                    } else {
+                        stoppedPlaceholder
+                    }
+                    #else
+                    Text("Apple Virtualization.framework is unavailable on this system.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                    #endif
+
+                    // Non-blocking translucent status banner while booting or installing GUI
+                    if state.vmState.isRunning && !state.isVMDisplayPoppedOut {
+                        liveStatusOverlayBanner
+                    }
+                }
+                .aspectRatio(16.0 / 10.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipped()
+
+                // Compact control-mode footer strip
+                if state.vmState.isActive {
+                    Rectangle()
+                        .fill(OBColor.border(scheme))
+                        .frame(height: 1)
+
+                    HStack(spacing: 10) {
+                        Image(systemName: state.vmControlMode.isHumanInControl ? "hand.raised.fill" : "cpu")
+                            .font(.system(size: 12))
+                            .foregroundStyle(state.vmControlMode.isHumanInControl ? OBColor.warning : OBColor.positive)
+
+                        Text(state.vmControlMode.label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+
+                        Spacer()
+
+                        if state.vmControlMode.isHumanInControl {
+                            Button("Return to Agent") {
+                                state.releaseVMControlToAgent()
+                            }
+                            .buttonStyle(.obSecondary)
+                            .controlSize(.small)
+                        } else {
+                            Button("Pause Agent (Manual Control)") {
+                                state.takeOverVMControl(reason: "Manual interaction", openWindow: false)
+                            }
+                            .buttonStyle(.obSecondary)
+                            .controlSize(.small)
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
                 }
             }
-            .padding(16)
         }
     }
 
-    private var lifecycleActionButtons: some View {
-        HStack(spacing: 8) {
-            if !state.vmReadiness.bootableOSImagePresent && !state.vmReadiness.kernelPresent {
-                Button {
-                    Task { await state.downloadAndInstallUbuntuVM() }
-                } label: {
-                    if case .downloadingImage = state.vmState {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Downloading")
-                        }
-                    } else {
-                        Text("Install Ubuntu ARM64")
+    @ViewBuilder
+    private var toolbarButtons: some View {
+        if !state.vmReadiness.bootableOSImagePresent && !state.vmReadiness.kernelPresent {
+            Button {
+                Task { await state.createAndStartUbuntuVM() }
+            } label: {
+                if case .downloadingImage = state.vmState {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Installing...")
                     }
+                } else {
+                    Label("Create & Start Ubuntu VM", systemImage: "plus.circle.fill")
                 }
-                .buttonStyle(.obPrimary)
-                .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil)
-            } else {
-                Button("Reinstall VM") {
-                    Task { await state.reinstallAgentVM() }
-                }
-                .buttonStyle(.obSecondary)
-                .disabled(state.vmState.isBusy || state.vmState.isRunning)
-
-                Button("Refresh cloud-init") {
-                    state.prepareAgentVM()
-                }
-                .buttonStyle(.obSecondary)
-                .disabled(state.vmState.isBusy || state.vmState.isRunning)
             }
+            .buttonStyle(.obPrimary)
+            .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil || !state.vmReadiness.entitlementPresent)
+        } else if state.vmState.isRunning {
+            Button {
+                Task { await state.openBrowserInVM() }
+            } label: {
+                Label("Open Browser", systemImage: "safari")
+            }
+            .buttonStyle(.obPrimary)
+            .disabled(!state.vmGuestStatus.isDesktopReady)
 
-            if state.vmState.isRunning {
+            Button {
+                if state.isVMDisplayPoppedOut {
+                    state.closeVMDisplayWindow()
+                } else {
+                    state.openVMDisplayWindow()
+                }
+            } label: {
+                Label(
+                    state.isVMDisplayPoppedOut ? "Dock Screen" : "Pop Out Window",
+                    systemImage: state.isVMDisplayPoppedOut ? "rectangle.inset.filled" : "macwindow.badge.plus"
+                )
+            }
+            .buttonStyle(.obSecondary)
+
+            Button("Pause") {
+                Task { await state.pauseAgentVM() }
+            }
+            .buttonStyle(.obSecondary)
+
+            Button("Stop", role: .destructive) {
+                Task { await state.stopAgentVM() }
+            }
+            .buttonStyle(.obDestructive)
+        } else if state.vmState.isPaused {
+            Button {
+                Task { await state.resumeAgentVM() }
+            } label: {
+                Label("Resume", systemImage: "play.fill")
+            }
+            .buttonStyle(.obPrimary)
+
+            Button("Stop", role: .destructive) {
+                Task { await state.stopAgentVM() }
+            }
+            .buttonStyle(.obDestructive)
+        } else {
+            Button {
+                Task { await state.startAgentVM() }
+            } label: {
+                Label("Start VM", systemImage: "play.fill")
+            }
+            .buttonStyle(.obPrimary)
+            .disabled(!state.vmReadiness.readyToBoot || state.vmState.isBusy)
+
+            Button("Reinstall") {
+                showReinstallConfirm = true
+            }
+            .buttonStyle(.obSecondary)
+            .disabled(state.vmState.isBusy)
+        }
+    }
+
+    @ViewBuilder
+    private var liveStatusOverlayBanner: some View {
+        switch state.vmGuestStatus {
+        case .bootingSystem(let detail), .installingDesktop(let detail), .startingDesktop(let detail):
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(state.vmGuestStatus.headline)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
+                }
+                Spacer()
+                if let startedAt = state.vmBootStartedAt {
+                    Text(startedAt, style: .timer)
+                        .font(.system(size: 11.5).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(.ultraThinMaterial.opacity(0.95))
+            .background(Color.black.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(12)
+
+        case .cliOnly(let detail):
+            HStack(spacing: 10) {
+                Image(systemName: "desktopcomputer")
+                    .foregroundStyle(OBColor.warning)
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Spacer()
                 Button {
                     Task { await state.installVMDesktop() }
                 } label: {
                     if state.isInstallingVMDesktop {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("Installing GUI")
+                            Text("Installing...")
                         }
                     } else {
-                        Text("Install GUI")
+                        Text("Install Ubuntu GUI + Firefox")
                     }
                 }
-                .buttonStyle(.obSecondary)
+                .buttonStyle(.obPrimary)
                 .disabled(state.isInstallingVMDesktop)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.black.opacity(0.82))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(12)
 
-                Button("Pause (0% CPU)") {
-                    Task { await state.pauseAgentVM() }
+        case .error(let detail):
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(OBColor.critical)
+                Text(detail)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Spacer()
+                Button("Retry GUI Setup") {
+                    Task { await state.installVMDesktop() }
+                }
+                .buttonStyle(.obPrimary)
+                .disabled(state.isInstallingVMDesktop)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.black.opacity(0.85))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(12)
+
+        case .desktopReady, .offline:
+            EmptyView()
+        }
+    }
+
+    // MARK: - Viewport Placeholders
+
+    private var notProvisionedPlaceholder: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "desktopcomputer.and.macbook")
+                .font(.system(size: 40, weight: .light))
+                .foregroundStyle(.white.opacity(0.85))
+
+            Text("Ubuntu 24.04 Desktop VM")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.white)
+
+            Text("Downloads official Ubuntu 24.04 LTS ARM64 (~600 MB), boots natively via Apple Virtualization, and installs XFCE4 Desktop + Firefox Browser automatically.")
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.72))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+
+            if state.vmReadiness.qemuImgPath == nil {
+                Text("Missing `qemu-img`. Run `brew install qemu` in Terminal first.")
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(OBColor.warning)
+                    .padding(.top, 2)
+            }
+
+            Button {
+                Task { await state.createAndStartUbuntuVM() }
+            } label: {
+                Label("Create & Start Ubuntu VM", systemImage: "arrow.down.circle.fill")
+            }
+            .buttonStyle(.obPrimary)
+            .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil || !state.vmReadiness.entitlementPresent)
+            .padding(.top, 4)
+        }
+        .padding(32)
+    }
+
+    private func downloadingPlaceholder(progress: String) -> some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .controlSize(.large)
+                .tint(.white)
+
+            Text("Preparing Ubuntu 24.04 ARM64")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+
+            Text(progress)
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.78))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 440)
+        }
+        .padding(32)
+    }
+
+    private var startingPlaceholder: some View {
+        VStack(spacing: 14) {
+            ProgressView()
+                .controlSize(.large)
+                .tint(.white)
+
+            Text("Starting Ubuntu VM...")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+        .padding(32)
+    }
+
+    private var stoppedPlaceholder: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "power.circle")
+                .font(.system(size: 42, weight: .light))
+                .foregroundStyle(.white.opacity(0.75))
+
+            Text("Ubuntu VM is Stopped")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+
+            Text("Start the VM to open your Ubuntu Desktop and Firefox browser.")
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.7))
+
+            Button {
+                Task { await state.startAgentVM() }
+            } label: {
+                Label("Start Ubuntu Desktop", systemImage: "play.fill")
+            }
+            .buttonStyle(.obPrimary)
+            .disabled(!state.vmReadiness.readyToBoot || state.vmState.isBusy)
+            .padding(.top, 4)
+        }
+        .padding(32)
+    }
+
+    private var pausedPlaceholder: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "pause.circle")
+                .font(.system(size: 42, weight: .light))
+                .foregroundStyle(OBColor.info)
+
+            Text("Ubuntu VM Paused (0% CPU)")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+
+            Text("All open browser tabs and windows are preserved in memory.")
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.7))
+
+            Button {
+                Task { await state.resumeAgentVM() }
+            } label: {
+                Label("Resume Instantly", systemImage: "play.fill")
+            }
+            .buttonStyle(.obPrimary)
+            .padding(.top, 4)
+        }
+        .padding(32)
+    }
+
+    private var poppedOutPlaceholder: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "macwindow.on.rectangle")
+                .font(.system(size: 38, weight: .light))
+                .foregroundStyle(.white.opacity(0.8))
+
+            Text("Ubuntu Desktop Open in Separate Window")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+
+            HStack(spacing: 10) {
+                Button("Focus Window") {
+                    state.openVMDisplayWindow()
+                }
+                .buttonStyle(.obPrimary)
+
+                Button("Dock Back Here") {
+                    state.closeVMDisplayWindow()
                 }
                 .buttonStyle(.obSecondary)
-
-                Button("Stop", role: .destructive) {
-                    Task { await state.stopAgentVM() }
-                }
-                .buttonStyle(.obDestructive)
-            } else if state.vmState.isPaused {
-                Button("Resume") {
-                    Task { await state.resumeAgentVM() }
-                }
-                .buttonStyle(.obPrimary)
-
-                Button("Stop", role: .destructive) {
-                    Task { await state.stopAgentVM() }
-                }
-                .buttonStyle(.obDestructive)
-            } else {
-                Button("Start VM") {
-                    Task { await state.startAgentVM() }
-                }
-                .buttonStyle(.obPrimary)
-                .disabled(!state.vmReadiness.readyToBoot || state.vmState.isBusy)
             }
         }
+        .padding(32)
     }
 
-    // MARK: - Human Takeover
+    // MARK: - Quick Browser & Shell Actions
 
-    private var takeoverSection: some View {
-        OBSection("Human Takeover") {
-            OBRow(
-                title: state.vmControlMode.label,
-                subtitle: "Pauses the agent immediately and opens direct keyboard, mouse, and SPICE clipboard access for logins or 2FA."
-            ) {
-                HStack(spacing: 8) {
-                    if state.vmControlMode.isHumanInControl {
-                        Button("Open VM Display") {
-                            forceShowRawScreen = false
-                            if state.vmState.isPaused {
-                                Task { await state.resumeAgentVM() }
-                            } else if state.vmState.isRunning && !state.vmGuestStatus.isDesktopReady {
-                                state.startVMReadinessMonitor()
-                            }
-                            state.isVMTakeoverSheetPresented = true
-                        }
-                        .buttonStyle(.obSecondary)
-
-                        Button("Return to Agent") {
-                            state.releaseVMControlToAgent()
-                        }
-                        .buttonStyle(.obPrimary)
-                    } else {
-                        Button("Take Over Control") {
-                            forceShowRawScreen = false
-                            state.takeOverVMControl(reason: "Account login / manual actions")
-                        }
-                        .buttonStyle(.obPrimary)
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Resources & Network
-
-    private var resourcesSection: some View {
+    private var quickActionsSection: some View {
         @Bindable var bindable = state
-        return OBSection("Resources & Network") {
-            OBRow(title: "Enable Linux VM Plugin") {
-                Toggle("Enable Linux VM Plugin", isOn: $bindable.config.agentVMPlugin.enabled)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: state.config.agentVMPlugin.enabled) { _, _ in
-                        state.saveConfig()
+        return OBSection("Quick Actions & Shell") {
+            VStack(alignment: .leading, spacing: 12) {
+                // Open URL directly in VM Firefox
+                HStack(spacing: 8) {
+                    TextField("https://example.com (optional URL to open in Firefox)", text: $browserURLInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5))
+                        .onSubmit {
+                            let url = browserURLInput
+                            Task { await state.openBrowserInVM(url: url) }
+                        }
+
+                    Button {
+                        let url = browserURLInput
+                        Task { await state.openBrowserInVM(url: url) }
+                    } label: {
+                        Label("Launch Firefox", systemImage: "safari")
                     }
-            }
+                    .buttonStyle(.obSecondary)
 
-            OBDivider()
-
-            OBFieldGroup(label: "VM Name") {
-                TextField("openbot-ubuntu-vm", text: $bindable.config.agentVMPlugin.vmName)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
-            }
-
-            OBDivider()
-
-            OBRow(title: "Virtual CPUs") {
-                Stepper(
-                    "\(state.config.agentVMPlugin.cpuCount) cores",
-                    value: $bindable.config.agentVMPlugin.cpuCount,
-                    in: 1...max(2, state.vmReadiness.hostCPUCount)
-                )
-                .font(.system(size: 13).monospacedDigit())
-            }
-
-            OBDivider()
-
-            OBRow(title: "Memory Allocation") {
-                Stepper(
-                    "\(state.config.agentVMPlugin.memoryGB) GB",
-                    value: $bindable.config.agentVMPlugin.memoryGB,
-                    in: 2...max(4, state.vmReadiness.hostMemoryGB / 2)
-                )
-                .font(.system(size: 13).monospacedDigit())
-            }
-
-            OBDivider()
-
-            OBRow(title: "Root Disk Size (sparse rootfs.img)") {
-                Stepper(
-                    "\(state.config.agentVMPlugin.diskSizeGB) GB",
-                    value: $bindable.config.agentVMPlugin.diskSizeGB,
-                    in: 8...128,
-                    step: 4
-                )
-                .font(.system(size: 13).monospacedDigit())
-            }
-
-            OBDivider()
-
-            OBRow(
-                title: "Smart Auto-Pause When Idle",
-                subtitle: "Suspends VM to 0% CPU when idle with instant wake on demand"
-            ) {
-                Toggle("Smart Auto-Pause", isOn: $bindable.config.agentVMPlugin.smartAutoPauseEnabled)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: state.config.agentVMPlugin.smartAutoPauseEnabled) { _, _ in
-                        state.saveConfig()
+                    Button {
+                        Task { await state.restartVMDesktop() }
+                    } label: {
+                        Label("Restart GUI", systemImage: "arrow.clockwise")
                     }
-            }
+                    .buttonStyle(.obSecondary)
+                }
 
-            if state.config.agentVMPlugin.smartAutoPauseEnabled {
                 OBDivider()
 
-                OBRow(title: "Pause After Idle Time") {
-                    Stepper(
-                        "\(state.config.agentVMPlugin.idlePauseMinutes) min",
-                        value: $bindable.config.agentVMPlugin.idlePauseMinutes,
-                        in: 1...30
-                    )
-                    .font(.system(size: 13).monospacedDigit())
-                }
-            }
-
-            OBDivider()
-
-            OBRow(title: "Network Mode") {
-                Picker("Network Mode", selection: $bindable.config.agentVMPlugin.networkMode) {
-                    ForEach(AgentVMNetworkMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 240)
-            }
-
-            OBDivider()
-
-            OBFieldGroup(label: "Shared /workspace (VirtioFS)") {
+                // Quick vsock shell command runner
                 HStack(spacing: 8) {
-                    TextField("Workspace path", text: $bindable.config.agentVMPlugin.sharedWorkspacePath)
+                    TextField("Run shell command inside Ubuntu VM (vsock)", text: $bindable.vmCommandInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5, design: .monospaced))
-                    Button("Open") {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: state.config.agentVMPlugin.sharedWorkspacePath))
-                    }
-                    .buttonStyle(.obSecondary)
-                }
-            }
+                        .onSubmit {
+                            Task { await state.runCommandInAgentVM() }
+                        }
 
-            OBDivider()
-
-            OBFieldGroup(label: "VM Image Storage") {
-                HStack(spacing: 8) {
-                    TextField("Image storage path", text: $bindable.config.agentVMPlugin.vmStoragePath)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
-                    Button("Open") {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: state.config.agentVMPlugin.vmStoragePath))
-                    }
-                    .buttonStyle(.obSecondary)
-                }
-            }
-        }
-    }
-
-    // MARK: - Capabilities Inside VM
-
-    private var capabilitiesSection: some View {
-        @Bindable var bindable = state
-        return OBSection(
-            "Agent Capabilities Inside VM",
-            footer: "Preparing the VM generates openbot-vm-bootstrap.sh, installing the selected stack, mounting /workspace, and starting the vsock exec daemon."
-        ) {
-            capabilityRow("Execute shell commands via vsock agent (port \(AgentVMPlugin.vsockAgentPort))", isOn: $bindable.config.agentVMPlugin.capabilities.allowShellExecution)
-            OBDivider()
-            capabilityRow("Python 3 + uv (fast script and tool execution)", isOn: $bindable.config.agentVMPlugin.capabilities.installPythonAndUV)
-            OBDivider()
-            capabilityRow("Node.js 22 LTS + npm", isOn: $bindable.config.agentVMPlugin.capabilities.installNodeAndNPM)
-            OBDivider()
-            capabilityRow("Git + ripgrep + fd + tree (code & repositories)", isOn: $bindable.config.agentVMPlugin.capabilities.installGitAndRipgrep)
-            OBDivider()
-            capabilityRow("Playwright + headless Chromium (web automation)", isOn: $bindable.config.agentVMPlugin.capabilities.installBrowserAutomation)
-            OBDivider()
-            capabilityRow("FFmpeg + ImageMagick + Poppler (audio, video, PDF)", isOn: $bindable.config.agentVMPlugin.capabilities.installFFmpegAndMediaTools)
-            OBDivider()
-            capabilityRow("Interactive desktop (1440×900 display, keyboard, mouse, SPICE clipboard)", isOn: $bindable.config.agentVMPlugin.capabilities.enableInteractiveDesktopTakeover)
-            OBDivider()
-            capabilityRow("Mount Obsidian Vault at /vault (strictly Read-Only)", isOn: $bindable.config.agentVMPlugin.capabilities.mountObsidianVaultReadOnly)
-            OBDivider()
-            capabilityRow("Rosetta 2 for running x86_64 binaries in ARM64 Linux", isOn: $bindable.config.agentVMPlugin.capabilities.enableRosettaX86Translation)
-            OBDivider()
-            capabilityRow("Check commands inside VM with Command Risk Guard", isOn: $bindable.config.agentVMPlugin.enforceRiskGuardInsideVM)
-        }
-    }
-
-    private func capabilityRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        OBRow(title: title) {
-            Toggle(title, isOn: isOn)
-                .toggleStyle(.switch)
-                .labelsHidden()
-        }
-    }
-
-    // MARK: - Live Command Runner
-
-    private var commandRunnerSection: some View {
-        @Bindable var bindable = state
-        return OBSection("Execute Command in VM (vsock + Risk Guard)") {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    TextField("Command for Linux VM", text: $bindable.vmCommandInput)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.5, design: .monospaced))
-
-                    Button("Run Command") {
+                    Button("Run") {
                         Task { await state.runCommandInAgentVM() }
                     }
                     .buttonStyle(.obSecondary)
@@ -406,264 +526,210 @@ struct AgentVMView: View {
                 }
 
                 if let result = state.latestVMCommandResult {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
                             OBStatusBadge(
-                                text: result.executed ? "Exit code \(result.exitCode)" : "Not executed",
+                                text: result.executed ? "Exit \(result.exitCode)" : "Blocked",
                                 color: result.executed && result.exitCode == 0 ? OBColor.positive : OBColor.warning
                             )
-
                             Spacer()
-
                             if let risk = result.riskAssessment {
                                 OBTag(text: "Risk: \(risk.level.displayName)")
                             }
                         }
-
                         if !result.stdout.isEmpty {
                             Text(result.stdout)
-                                .font(.system(size: 12, design: .monospaced))
-                                .lineSpacing(3)
+                                .font(.system(size: 11.5, design: .monospaced))
                                 .textSelection(.enabled)
                         }
                         if !result.stderr.isEmpty {
                             Text(result.stderr)
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(.secondary)
-                                .lineSpacing(3)
                                 .textSelection(.enabled)
                         }
                     }
-                    .padding(12)
+                    .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
                             .fill(OBColor.surfaceSubtle(scheme))
                     )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                }
+            }
+            .padding(14)
+        }
+    }
+
+    // MARK: - Settings Section (Compact & Clean)
+
+    private var settingsSection: some View {
+        @Bindable var bindable = state
+        return OBSection("VM Configuration") {
+            DisclosureGroup(isExpanded: $showSettingsSection) {
+                VStack(spacing: 0) {
+                    OBDivider()
+
+                    OBRow(title: "Enable VM Plugin for Agent") {
+                        Toggle("Enable VM Plugin", isOn: $bindable.config.agentVMPlugin.enabled)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .onChange(of: state.config.agentVMPlugin.enabled) { _, _ in
+                                state.saveConfig()
+                            }
+                    }
+
+                    OBDivider()
+
+                    OBRow(title: "Virtual CPUs") {
+                        Stepper(
+                            "\(state.config.agentVMPlugin.cpuCount) cores",
+                            value: $bindable.config.agentVMPlugin.cpuCount,
+                            in: 2...max(2, state.vmReadiness.hostCPUCount)
+                        )
+                        .font(.system(size: 13).monospacedDigit())
+                        .onChange(of: state.config.agentVMPlugin.cpuCount) { _, _ in state.saveConfig() }
+                    }
+
+                    OBDivider()
+
+                    OBRow(title: "Memory (4 GB recommended for Firefox)") {
+                        Stepper(
+                            "\(state.config.agentVMPlugin.memoryGB) GB",
+                            value: $bindable.config.agentVMPlugin.memoryGB,
+                            in: 2...max(4, state.vmReadiness.hostMemoryGB / 2)
+                        )
+                        .font(.system(size: 13).monospacedDigit())
+                        .onChange(of: state.config.agentVMPlugin.memoryGB) { _, _ in state.saveConfig() }
+                    }
+
+                    OBDivider()
+
+                    OBRow(title: "Disk Size (applied on Create / Reinstall)") {
+                        Stepper(
+                            "\(state.config.agentVMPlugin.diskSizeGB) GB",
+                            value: $bindable.config.agentVMPlugin.diskSizeGB,
+                            in: 12...128,
+                            step: 4
+                        )
+                        .font(.system(size: 13).monospacedDigit())
+                        .onChange(of: state.config.agentVMPlugin.diskSizeGB) { _, _ in state.saveConfig() }
+                    }
+
+                    OBDivider()
+
+                    OBRow(title: "Network Mode") {
+                        Picker("Network Mode", selection: $bindable.config.agentVMPlugin.networkMode) {
+                            ForEach(AgentVMNetworkMode.allCases) { mode in
+                                Text(mode.displayName).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 220)
+                        .onChange(of: state.config.agentVMPlugin.networkMode) { _, _ in state.saveConfig() }
+                    }
+
+                    OBDivider()
+
+                    OBRow(
+                        title: "Smart Auto-Pause When Idle",
+                        subtitle: "Pauses VM to 0% CPU after \(state.config.agentVMPlugin.idlePauseMinutes) min idle"
+                    ) {
+                        Toggle("Smart Auto-Pause", isOn: $bindable.config.agentVMPlugin.smartAutoPauseEnabled)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .onChange(of: state.config.agentVMPlugin.smartAutoPauseEnabled) { _, _ in state.saveConfig() }
+                    }
+
+                    OBDivider()
+
+                    OBRow(title: "Shared /workspace Folder") {
+                        Button("Open in Finder") {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: state.config.agentVMPlugin.sharedWorkspacePath))
+                        }
+                        .buttonStyle(.obSecondary)
+                    }
+
+                    OBDivider()
+
+                    OBRow(title: "Danger Zone", subtitle: "Wipe VM disk and recreate a clean Ubuntu 24.04 Desktop image") {
+                        Button("Reinstall Ubuntu VM", role: .destructive) {
+                            showReinstallConfirm = true
+                        }
+                        .buttonStyle(.obDestructive)
+                        .disabled(state.vmState.isBusy)
+                    }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Text("\(state.config.agentVMPlugin.cpuCount) vCPU · \(state.config.agentVMPlugin.memoryGB) GB RAM · \(state.config.agentVMPlugin.diskSizeGB) GB Disk · \(state.config.agentVMPlugin.networkMode.displayName)")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+
+    // MARK: - Serial Console (Collapsible)
+
+    private var serialConsoleSection: some View {
+        OBSection("Diagnostics & Serial Console") {
+            DisclosureGroup(isExpanded: $showConsoleSection) {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let msg = state.vmStatusMessage, !msg.isEmpty {
+                        OBInlineNotice(message: msg, tone: .info)
+                    }
+
+                    OBConsoleBox(
+                        title: "VM Serial Console",
+                        text: state.vmSerialLogs.isEmpty ? "No serial output yet. Start the VM to see Linux boot logs." : state.vmSerialLogs,
+                        minHeight: 120,
+                        maxHeight: 240
                     )
                 }
-            }
-            .padding(16)
-        }
-    }
-
-    // MARK: - Takeover Sheet
-
-    private var takeoverSheetContent: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                OBStatusBadge(text: "Human Control · Agent Paused", color: OBColor.warning)
-
-                Spacer()
-
-                if state.vmState.isActive {
-                    Button {
-                        Task { await state.installVMDesktop() }
-                    } label: {
-                        if state.isInstallingVMDesktop {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.small)
-                                Text("Installing XFCE + Firefox")
-                            }
-                        } else {
-                            Text("Install Desktop (GUI)")
-                        }
+                .padding(14)
+            } label: {
+                HStack(spacing: 8) {
+                    OBCheckChip(title: "Virtualization", isReady: state.vmReadiness.virtualizationSupported)
+                    OBCheckChip(title: "Entitlement", isReady: state.vmReadiness.entitlementPresent)
+                    OBCheckChip(title: "Ubuntu Disk", isReady: state.vmReadiness.bootableOSImagePresent || state.vmReadiness.kernelPresent)
+                    if state.vmState.isActive {
+                        OBCheckChip(title: "GUI Ready", isReady: state.vmGuestStatus.isDesktopReady)
                     }
-                    .buttonStyle(.obSecondary)
-                    .disabled(state.isInstallingVMDesktop)
+                    Spacer()
                 }
-
-                Button("Return Control to Agent") {
-                    state.releaseVMControlToAgent()
-                }
-                .buttonStyle(.obPrimary)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(OBColor.surface(scheme))
-
-            Rectangle()
-                .fill(OBColor.border(scheme))
-                .frame(height: 1)
-
-            #if canImport(Virtualization)
-            if state.vmState == .starting || (state.vmState.isRunning && state.vmGuestStatus.isBootingOrPreparing && !forceShowRawScreen) {
-                vmBootingPlaceholder
-            } else if state.vmState.isRunning, case .cliOnly(let detail) = state.vmGuestStatus, !forceShowRawScreen {
-                vmCLIOnlyPlaceholder(detail: detail)
-            } else if state.vmState.isRunning, case .error(let detail) = state.vmGuestStatus, !forceShowRawScreen {
-                vmGUIErrorPlaceholder(detail: detail)
-            } else if let liveVM = state.liveVZVirtualMachine, state.vmState.isActive {
-                VirtualMachineDisplayRepresentable(virtualMachine: liveVM)
-                    .frame(minWidth: 960, minHeight: 600)
-            } else {
-                vmNotRunningPlaceholder
-            }
-            #else
-            vmNotRunningPlaceholder
-            #endif
-        }
-        .background(OBColor.canvas(scheme))
-        .onChange(of: state.vmGuestStatus.isDesktopReady) { _, ready in
-            if ready {
-                forceShowRawScreen = false
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
             }
         }
     }
 
-    private var vmBootingPlaceholder: some View {
-        VStack(spacing: 14) {
-            ProgressView()
-                .controlSize(.large)
+    // MARK: - Helpers
 
-            Text(state.vmGuestStatus.headline)
-                .font(.system(size: 17, weight: .semibold))
-
-            Text(state.vmGuestStatus.detail)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 500)
-
-            if let startedAt = state.vmBootStartedAt {
-                HStack(spacing: 6) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 11.5))
-                    Text("Elapsed:")
-                        .font(.system(size: 12))
-                    Text(startedAt, style: .timer)
-                        .font(.system(size: 12).monospacedDigit())
-                }
-                .foregroundStyle(.secondary)
-            }
-
-            Text("The display opens automatically once the XFCE4 desktop and browser finish loading.")
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 440)
-
-            Button("Show display before boot finishes") {
-                forceShowRawScreen = true
-            }
-            .buttonStyle(.link)
-            .font(.system(size: 12))
-            .padding(.top, 4)
+    private var headerStatusText: String {
+        if state.vmState.isRunning {
+            return state.vmGuestStatus.isDesktopReady ? "Ubuntu Desktop Ready" : state.vmGuestStatus.headline
         }
-        .frame(minWidth: 760, minHeight: 460)
-        .padding(32)
+        return state.vmState.label
     }
 
-    private func vmCLIOnlyPlaceholder(detail: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "terminal")
-                .font(.system(size: 36, weight: .regular))
-                .foregroundStyle(OBColor.warning)
-
-            Text("VM Is Running in Console Mode (No GUI)")
-                .font(.system(size: 17, weight: .semibold))
-
-            Text(detail)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 500)
-
-            HStack(spacing: 10) {
-                Button {
-                    Task { await state.installVMDesktop() }
-                } label: {
-                    if state.isInstallingVMDesktop {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Installing XFCE4 + Firefox")
-                        }
-                    } else {
-                        Text("Install Desktop (XFCE4 + Firefox)")
-                    }
-                }
-                .buttonStyle(.obPrimary)
-                .disabled(state.isInstallingVMDesktop)
-
-                Button("Open Console Screen") {
-                    forceShowRawScreen = true
-                }
-                .buttonStyle(.obSecondary)
-            }
-            .padding(.top, 4)
+    private var toolbarSubtitle: String {
+        if state.vmState.isRunning {
+            return state.vmGuestStatus.headline
         }
-        .frame(minWidth: 760, minHeight: 460)
-        .padding(32)
-    }
-
-    private func vmGUIErrorPlaceholder(detail: String) -> some View {
-        VStack(spacing: 14) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(OBColor.critical)
-
-            Text("Failed to Start Graphical Display")
-                .font(.system(size: 17, weight: .semibold))
-
-            Text(detail)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 500)
-
-            HStack(spacing: 10) {
-                Button("Retry GUI Installation") {
-                    Task { await state.installVMDesktop() }
-                }
-                .buttonStyle(.obPrimary)
-                .disabled(state.isInstallingVMDesktop)
-
-                Button("Force Open Display") {
-                    forceShowRawScreen = true
-                }
-                .buttonStyle(.obSecondary)
-            }
-            .padding(.top, 4)
+        if let msg = state.vmStatusMessage, !msg.isEmpty {
+            return msg
         }
-        .frame(minWidth: 760, minHeight: 460)
-        .padding(32)
-    }
-
-    private var vmNotRunningPlaceholder: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "desktopcomputer.and.macbook")
-                .font(.system(size: 36, weight: .regular))
-                .foregroundStyle(.secondary)
-
-            Text("Linux VM Is Not Currently Running")
-                .font(.system(size: 17, weight: .semibold))
-
-            Text("Human control is active (agent paused). Start the VM and the display will open automatically once the desktop finishes loading.")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 500)
-
-            if state.vmReadiness.readyToBoot {
-                Button("Start VM and Open Display") {
-                    forceShowRawScreen = false
-                    Task { await state.startAgentVM() }
-                }
-                .buttonStyle(.obPrimary)
-                .disabled(state.vmState.isBusy)
-                .padding(.top, 4)
-            }
-        }
-        .frame(minWidth: 760, minHeight: 460)
-        .padding(32)
+        return "Host: \(state.vmReadiness.hostCPUCount) CPU · \(state.vmReadiness.hostMemoryGB) GB RAM"
     }
 
     private var statusColor: Color {
         switch state.vmState {
-        case .running: OBColor.positive
+        case .running:
+            state.vmGuestStatus.isDesktopReady ? OBColor.positive : OBColor.accent
         case .paused: OBColor.info
         case .downloadingImage, .starting, .stopping: OBColor.accent
         case .error: OBColor.critical
@@ -671,24 +737,3 @@ struct AgentVMView: View {
         }
     }
 }
-
-#if canImport(Virtualization)
-/// Native Linux VM display powered by Apple `VZVirtualMachineView` with keyboard, mouse, and dynamic resize support.
-private struct VirtualMachineDisplayRepresentable: NSViewRepresentable {
-    let virtualMachine: VZVirtualMachine
-
-    func makeNSView(context: Context) -> VZVirtualMachineView {
-        let view = VZVirtualMachineView()
-        view.virtualMachine = virtualMachine
-        view.capturesSystemKeys = true
-        view.automaticallyReconfiguresDisplay = true
-        return view
-    }
-
-    func updateNSView(_ nsView: VZVirtualMachineView, context: Context) {
-        if nsView.virtualMachine !== virtualMachine {
-            nsView.virtualMachine = virtualMachine
-        }
-    }
-}
-#endif
