@@ -498,9 +498,13 @@ struct OpenBotCoreTests {
         #expect(desktopSetup.contains("AccelMethod"))
         #expect(desktopSetup.contains("firefox"))
         #expect(desktopSetup.contains("xdotool"))
+        #expect(desktopSetup.contains("ensure_swap"))
+        #expect(desktopSetup.contains("20-openbot-noblank.conf"))
+        #expect(desktopSetup.contains("is_gui_running"))
 
         let guestAgent = vmPlugin.generateGuestAgentPythonScript()
         #expect(guestAgent.contains("handle_status"))
+        #expect(guestAgent.contains("handle_open_browser"))
         #expect(guestAgent.contains("xorg_running"))
         #expect(guestAgent.contains("desktop_running"))
 
