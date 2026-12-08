@@ -706,7 +706,57 @@ public struct GuestAccessConfig: Codable, Equatable, Sendable {
     }
 }
 
+public enum PrimaryTelegramContextPeriod: String, Codable, CaseIterable, Sendable, Identifiable {
+    case allTime = "all_time"
+    case last24Hours = "24h"
+    case last3Days = "3d"
+    case last7Days = "7d"
+    case last14Days = "14d"
+    case last30Days = "30d"
+    case last90Days = "90d"
+    case last180Days = "180d"
+    case last365Days = "365d"
+    case customDays = "custom_days"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .allTime: "All Time (No Date Limit)"
+        case .last24Hours: "Last 24 Hours"
+        case .last3Days: "Last 3 Days"
+        case .last7Days: "Last 7 Days (1 Week)"
+        case .last14Days: "Last 14 Days (2 Weeks)"
+        case .last30Days: "Last 30 Days (1 Month)"
+        case .last90Days: "Last 90 Days (3 Months)"
+        case .last180Days: "Last 6 Months"
+        case .last365Days: "Last Year (365 Days)"
+        case .customDays: "Custom (Days)"
+        }
+    }
+
+    public var presetDays: Int? {
+        switch self {
+        case .allTime: nil
+        case .last24Hours: 1
+        case .last3Days: 3
+        case .last7Days: 7
+        case .last14Days: 14
+        case .last30Days: 30
+        case .last90Days: 90
+        case .last180Days: 180
+        case .last365Days: 365
+        case .customDays: nil
+        }
+    }
+}
+
 public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
+    public static let minContextMessagesPerChat = 1
+    public static let maxConfigurableMessagesPerChat = 5_000
+    public static let minCustomPeriodDays = 1
+    public static let maxCustomPeriodDays = 3_650
+
     public var enabled: Bool
     public var apiID: String
     public var phoneNumber: String
@@ -714,7 +764,14 @@ public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
     public var readOnlyEnforced: Bool
     public var allowedChatFilters: [String]
     public var excludedChatFilters: [String]
+    /// Maximum messages per chat when `unlimitedContextMessages` is false (1...5000).
     public var maxContextMessagesPerChat: Int
+    /// When true, the agent may fetch any number of messages per chat within `contextPeriod` (bounded only by an internal safety ceiling).
+    public var unlimitedContextMessages: Bool
+    /// Time window controlling how far back the agent may read personal Telegram messages.
+    public var contextPeriod: PrimaryTelegramContextPeriod
+    /// Number of lookback days when `contextPeriod == .customDays` (1...3650).
+    public var customContextPeriodDays: Int
     public var sessionDirectoryName: String
 
     public init(
@@ -725,6 +782,9 @@ public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
         allowedChatFilters: [String] = [],
         excludedChatFilters: [String] = ["Saved Messages", "Banks"],
         maxContextMessagesPerChat: Int = 50,
+        unlimitedContextMessages: Bool = false,
+        contextPeriod: PrimaryTelegramContextPeriod = .allTime,
+        customContextPeriodDays: Int = 30,
         sessionDirectoryName: String = "telegram_primary_context"
     ) {
         self.enabled = enabled
@@ -733,8 +793,79 @@ public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
         self.readOnlyEnforced = readOnlyEnforced
         self.allowedChatFilters = allowedChatFilters
         self.excludedChatFilters = excludedChatFilters
-        self.maxContextMessagesPerChat = maxContextMessagesPerChat
+        self.maxContextMessagesPerChat = min(max(maxContextMessagesPerChat, Self.minContextMessagesPerChat), Self.maxConfigurableMessagesPerChat)
+        self.unlimitedContextMessages = unlimitedContextMessages
+        self.contextPeriod = contextPeriod
+        self.customContextPeriodDays = min(max(customContextPeriodDays, Self.minCustomPeriodDays), Self.maxCustomPeriodDays)
         self.sessionDirectoryName = sessionDirectoryName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.apiID = try c.decodeIfPresent(String.self, forKey: .apiID) ?? ""
+        self.phoneNumber = try c.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
+        self.readOnlyEnforced = try c.decodeIfPresent(Bool.self, forKey: .readOnlyEnforced) ?? true
+        self.allowedChatFilters = try c.decodeIfPresent([String].self, forKey: .allowedChatFilters) ?? []
+        self.excludedChatFilters = try c.decodeIfPresent([String].self, forKey: .excludedChatFilters) ?? ["Saved Messages", "Banks"]
+        let decodedMax = try c.decodeIfPresent(Int.self, forKey: .maxContextMessagesPerChat) ?? 50
+        self.maxContextMessagesPerChat = min(max(decodedMax, Self.minContextMessagesPerChat), Self.maxConfigurableMessagesPerChat)
+        self.unlimitedContextMessages = try c.decodeIfPresent(Bool.self, forKey: .unlimitedContextMessages) ?? false
+        self.contextPeriod = try c.decodeIfPresent(PrimaryTelegramContextPeriod.self, forKey: .contextPeriod) ?? .allTime
+        let decodedCustomDays = try c.decodeIfPresent(Int.self, forKey: .customContextPeriodDays) ?? 30
+        self.customContextPeriodDays = min(max(decodedCustomDays, Self.minCustomPeriodDays), Self.maxCustomPeriodDays)
+        self.sessionDirectoryName = try c.decodeIfPresent(String.self, forKey: .sessionDirectoryName) ?? "telegram_primary_context"
+    }
+
+    /// Resolved lookback window in days, or `nil` when `.allTime` is selected.
+    public var effectiveContextPeriodDays: Int? {
+        switch contextPeriod {
+        case .allTime:
+            return nil
+        case .customDays:
+            return min(max(customContextPeriodDays, Self.minCustomPeriodDays), Self.maxCustomPeriodDays)
+        default:
+            return contextPeriod.presetDays
+        }
+    }
+
+    /// Earliest allowed message timestamp relative to `now`, or `nil` for all time.
+    public func contextCutoffDate(relativeTo now: Date = Date()) -> Date? {
+        guard let days = effectiveContextPeriodDays else { return nil }
+        return now.addingTimeInterval(-Double(days) * 86_400)
+    }
+
+    /// Human-readable description of the configured lookback period.
+    public var contextPeriodSummary: String {
+        guard let days = effectiveContextPeriodDays else {
+            return "all time"
+        }
+        switch days {
+        case 1: return "last 24 hours"
+        case 7: return "last 7 days"
+        case 14: return "last 14 days"
+        case 30: return "last 30 days"
+        case 90: return "last 90 days"
+        case 180: return "last 6 months"
+        case 365: return "last year"
+        default: return "last \(days) days"
+        }
+    }
+
+    /// Human-readable summary of both message count limit and time period.
+    public var contextScopeSummary: String {
+        let countPart = unlimitedContextMessages
+            ? "unlimited msgs/chat"
+            : "max \(maxContextMessagesPerChat) msgs/chat"
+        return "\(countPart) · \(contextPeriodSummary)"
+    }
+
+    /// Scales the formatted tool-result character ceiling so larger / unlimited period reads aren't prematurely truncated.
+    public var effectiveAgentFormatMaxCharacters: Int {
+        if unlimitedContextMessages {
+            return 80_000
+        }
+        return min(80_000, max(5_500, maxContextMessagesPerChat * 250))
     }
 }
 
