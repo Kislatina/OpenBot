@@ -144,15 +144,15 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
             case "unread", "unread_chats", "unread_messages":
                 return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: true, chatTypes: chatTypesVal)
             case "read", "read_chat", "read_messages", "messages", "history", "get_messages":
-                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, chatTypes: chatTypesVal)
+                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
             case "search", "search_messages", "find":
-                return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal, chatTypes: chatTypesVal)
+                return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
             default:
                 if chatVal != nil {
-                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, chatTypes: chatTypesVal)
+                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
                 }
                 if nonEmptyQuery != nil {
-                    return PrimaryTelegramQuery(action: .search, query: nonEmptyQuery, limit: limitVal, chatTypes: chatTypesVal)
+                    return PrimaryTelegramQuery(action: .search, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
                 }
                 return PrimaryTelegramQuery(action: .dialogs, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
             }
@@ -202,9 +202,32 @@ public struct PrimaryTelegramDialogSummary: Codable, Equatable, Sendable {
     public let username: String?
     public let type: String
     public let unreadCount: Int
+    public let readInboxMaxID: Int?
     public let lastMessageDate: String?
     public let lastMessagePreview: String?
     public let folders: [String]
+
+    public init(
+        chatID: String,
+        title: String,
+        username: String? = nil,
+        type: String,
+        unreadCount: Int,
+        readInboxMaxID: Int? = nil,
+        lastMessageDate: String? = nil,
+        lastMessagePreview: String? = nil,
+        folders: [String] = []
+    ) {
+        self.chatID = chatID
+        self.title = title
+        self.username = username
+        self.type = type
+        self.unreadCount = unreadCount
+        self.readInboxMaxID = readInboxMaxID
+        self.lastMessageDate = lastMessageDate
+        self.lastMessagePreview = lastMessagePreview
+        self.folders = folders
+    }
 
     enum CodingKeys: String, CodingKey {
         case chatID = "chat_id"
@@ -212,6 +235,7 @@ public struct PrimaryTelegramDialogSummary: Codable, Equatable, Sendable {
         case username
         case type
         case unreadCount = "unread_count"
+        case readInboxMaxID = "read_inbox_max_id"
         case lastMessageDate = "last_message_date"
         case lastMessagePreview = "last_message_preview"
         case folders
@@ -224,8 +248,29 @@ public struct PrimaryTelegramMessageItem: Codable, Equatable, Sendable {
     public let chatTitle: String?
     public let sender: String
     public let isOutgoing: Bool
+    public let isUnread: Bool?
     public let date: String
     public let text: String
+
+    public init(
+        messageID: Int,
+        chatID: String? = nil,
+        chatTitle: String? = nil,
+        sender: String,
+        isOutgoing: Bool,
+        isUnread: Bool? = nil,
+        date: String,
+        text: String
+    ) {
+        self.messageID = messageID
+        self.chatID = chatID
+        self.chatTitle = chatTitle
+        self.sender = sender
+        self.isOutgoing = isOutgoing
+        self.isUnread = isUnread
+        self.date = date
+        self.text = text
+    }
 
     enum CodingKeys: String, CodingKey {
         case messageID = "message_id"
@@ -233,6 +278,7 @@ public struct PrimaryTelegramMessageItem: Codable, Equatable, Sendable {
         case chatTitle = "chat_title"
         case sender
         case isOutgoing = "is_outgoing"
+        case isUnread = "is_unread"
         case date
         case text
     }
@@ -245,9 +291,37 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
     public let dialogs: [PrimaryTelegramDialogSummary]
     public let chatTitle: String?
     public let chatID: String?
+    public let chatUnreadCount: Int?
+    public let readInboxMaxID: Int?
     public let messages: [PrimaryTelegramMessageItem]
     public let excludedCount: Int
     public let errorMessage: String?
+
+    public init(
+        ok: Bool,
+        action: PrimaryTelegramAction,
+        account: PrimaryTelegramAccountSummary?,
+        dialogs: [PrimaryTelegramDialogSummary],
+        chatTitle: String?,
+        chatID: String?,
+        chatUnreadCount: Int? = nil,
+        readInboxMaxID: Int? = nil,
+        messages: [PrimaryTelegramMessageItem],
+        excludedCount: Int,
+        errorMessage: String?
+    ) {
+        self.ok = ok
+        self.action = action
+        self.account = account
+        self.dialogs = dialogs
+        self.chatTitle = chatTitle
+        self.chatID = chatID
+        self.chatUnreadCount = chatUnreadCount
+        self.readInboxMaxID = readInboxMaxID
+        self.messages = messages
+        self.excludedCount = excludedCount
+        self.errorMessage = errorMessage
+    }
 
     /// Formats the result into a compact, unambiguous text block fed back to the LLM loop.
     public func formatForAgent(maxCharacters: Int = 5500) -> String {
@@ -275,7 +349,7 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
             } else {
                 for d in dialogs {
                     let handle = d.username.map { " (@\($0))" } ?? ""
-                    let unread = d.unreadCount > 0 ? " [unread: \(d.unreadCount)]" : ""
+                    let unread = d.unreadCount > 0 ? " [unread: \(d.unreadCount)]" : " [all read]"
                     let folderTag = d.folders.isEmpty ? "" : " [folders: \(d.folders.joined(separator: ", "))]"
                     let date = d.lastMessageDate.map { " · \($0)" } ?? ""
                     let preview = (d.lastMessagePreview ?? "")
@@ -297,14 +371,23 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
 
         case .read:
             let headerTitle = chatTitle ?? chatID ?? "Chat"
-            lines.append("[PRIMARY_TG_MESSAGES chat=\"\(headerTitle)\" id=\(chatID ?? "") count=\(messages.count) read_only=true]")
+            let unreadMeta: String = {
+                guard let u = chatUnreadCount else { return "" }
+                return u == 0 ? " unread_in_chat=0 (owner_caught_up=true)" : " unread_in_chat=\(u) (owner_caught_up=false)"
+            }()
+            lines.append("[PRIMARY_TG_MESSAGES chat=\"\(headerTitle)\" id=\(chatID ?? "") count=\(messages.count)\(unreadMeta) read_only=true]")
             if messages.isEmpty {
-                lines.append("No messages found in this chat.")
+                lines.append("No matching messages found in this chat.")
             } else {
                 for msg in messages {
                     let dir = msg.isOutgoing ? "Me" : msg.sender
+                    let readBadge: String = {
+                        if msg.isOutgoing { return "" }
+                        guard let isUnread = msg.isUnread else { return "" }
+                        return isUnread ? "[UNREAD] " : "[READ] "
+                    }()
                     let body = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    lines.append("[\(msg.date)] \(dir): \(String(body.prefix(500)))")
+                    lines.append("[\(msg.date)] \(readBadge)\(dir): \(String(body.prefix(500)))")
                 }
             }
 
@@ -316,8 +399,13 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
                 for msg in messages {
                     let chatLabel = msg.chatTitle ?? msg.chatID ?? "Chat"
                     let dir = msg.isOutgoing ? "Me" : msg.sender
+                    let readBadge: String = {
+                        if msg.isOutgoing { return "" }
+                        guard let isUnread = msg.isUnread else { return "" }
+                        return isUnread ? "[UNREAD] " : "[READ] "
+                    }()
                     let body = msg.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-                    lines.append("[\(msg.date)] [\(chatLabel) | id=\(msg.chatID ?? "")] \(dir): \(String(body.prefix(350)))")
+                    lines.append("[\(msg.date)] \(readBadge)[\(chatLabel) | id=\(msg.chatID ?? "")] \(dir): \(String(body.prefix(350)))")
                 }
             }
         }
@@ -337,6 +425,8 @@ private struct PrimaryTelegramBridgePayload: Decodable {
     let dialogs: [PrimaryTelegramDialogSummary]?
     let chatTitle: String?
     let chatID: String?
+    let unreadCount: Int?
+    let readInboxMaxID: Int?
     let messages: [PrimaryTelegramMessageItem]?
     let excludedCount: Int?
 
@@ -347,6 +437,8 @@ private struct PrimaryTelegramBridgePayload: Decodable {
         case dialogs
         case chatTitle = "chat_title"
         case chatID = "chat_id"
+        case unreadCount = "unread_count"
+        case readInboxMaxID = "read_inbox_max_id"
         case messages
         case excludedCount = "excluded_count"
     }
@@ -533,6 +625,8 @@ public actor TelegramPrimaryContextClient {
                         dialogs: decoded.dialogs ?? [],
                         chatTitle: decoded.chatTitle,
                         chatID: decoded.chatID,
+                        chatUnreadCount: decoded.unreadCount,
+                        readInboxMaxID: decoded.readInboxMaxID,
                         messages: decoded.messages ?? [],
                         excludedCount: decoded.excludedCount ?? 0,
                         errorMessage: nil
@@ -848,6 +942,27 @@ public actor TelegramPrimaryContextClient {
             return True
 
 
+        def dialog_read_inbox_max_id(dialog) -> int:
+            raw_dlg = getattr(dialog, "dialog", None)
+            try:
+                return int(getattr(raw_dlg, "read_inbox_max_id", 0) or 0)
+            except Exception:
+                return 0
+
+
+        def is_message_unread(msg, read_inbox_max_id: int, unread_count: int) -> bool:
+            if bool(getattr(msg, "out", False)):
+                return False
+            if unread_count <= 0:
+                return False
+            if read_inbox_max_id > 0:
+                try:
+                    return int(msg.id) > read_inbox_max_id
+                except Exception:
+                    return False
+            return True
+
+
         def serialize_dialog(dialog, folders: list[str]) -> dict:
             entity = dialog.entity
             msg = getattr(dialog, "message", None)
@@ -858,6 +973,7 @@ public actor TelegramPrimaryContextClient {
                 "username": getattr(entity, "username", None),
                 "type": entity_type_name(entity),
                 "unread_count": int(getattr(dialog, "unread_count", 0) or 0),
+                "read_inbox_max_id": dialog_read_inbox_max_id(dialog),
                 "last_message_date": format_date(getattr(dialog, "date", None)),
                 "last_message_preview": preview,
                 "folders": folders,
@@ -1010,24 +1126,33 @@ public actor TelegramPrimaryContextClient {
 
                     target_dialog, _ = target
                     read_limit = min(limit, max_per_chat)
+                    dialog_unread = int(getattr(target_dialog, "unread_count", 0) or 0)
+                    read_max_id = dialog_read_inbox_max_id(target_dialog)
                     raw_msgs = []
-                    async for m in client.iter_messages(
-                        target_dialog.entity,
-                        limit=read_limit,
-                        search=text_query if text_query else None,
-                    ):
-                        raw_msgs.append(m)
+                    if not (unread_only and dialog_unread <= 0):
+                        iter_kwargs = {
+                            "limit": read_limit,
+                            "search": text_query if text_query else None,
+                        }
+                        if unread_only and read_max_id > 0:
+                            iter_kwargs["min_id"] = read_max_id
+                        async for m in client.iter_messages(target_dialog.entity, **iter_kwargs):
+                            raw_msgs.append(m)
 
                     # Chronological order (oldest -> newest) for natural reading
                     raw_msgs.reverse()
                     items = []
                     for m in raw_msgs:
+                        msg_unread = is_message_unread(m, read_max_id, dialog_unread)
+                        if unread_only and not msg_unread:
+                            continue
                         items.append({
                             "message_id": int(m.id),
                             "chat_id": str(target_dialog.id),
                             "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
                             "sender": sender_display_name(m, fallback_title=target_dialog.name or ""),
                             "is_outgoing": bool(getattr(m, "out", False)),
+                            "is_unread": msg_unread,
                             "date": format_date(getattr(m, "date", None)),
                             "text": message_text_or_media(m),
                         })
@@ -1037,6 +1162,8 @@ public actor TelegramPrimaryContextClient {
                         "account": account,
                         "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
                         "chat_id": str(target_dialog.id),
+                        "unread_count": dialog_unread,
+                        "read_inbox_max_id": read_max_id,
                         "messages": items,
                         "excluded_count": len(excluded_dialogs),
                     })
@@ -1067,13 +1194,19 @@ public actor TelegramPrimaryContextClient {
                             })
                             return
                         target_dialog, _ = target
+                        dialog_unread = int(getattr(target_dialog, "unread_count", 0) or 0)
+                        read_max_id = dialog_read_inbox_max_id(target_dialog)
                         async for m in client.iter_messages(target_dialog.entity, limit=search_limit, search=text_query):
+                            msg_unread = is_message_unread(m, read_max_id, dialog_unread)
+                            if unread_only and not msg_unread:
+                                continue
                             items.append({
                                 "message_id": int(m.id),
                                 "chat_id": str(target_dialog.id),
                                 "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
                                 "sender": sender_display_name(m, fallback_title=target_dialog.name or ""),
                                 "is_outgoing": bool(getattr(m, "out", False)),
+                                "is_unread": msg_unread,
                                 "date": format_date(getattr(m, "date", None)),
                                 "text": message_text_or_media(m),
                             })
@@ -1084,12 +1217,18 @@ public actor TelegramPrimaryContextClient {
                             if cid not in allowed_by_id:
                                 continue
                             dlg, _ = allowed_by_id[cid]
+                            dlg_unread = int(getattr(dlg, "unread_count", 0) or 0)
+                            dlg_read_max_id = dialog_read_inbox_max_id(dlg)
+                            msg_unread = is_message_unread(m, dlg_read_max_id, dlg_unread)
+                            if unread_only and not msg_unread:
+                                continue
                             items.append({
                                 "message_id": int(m.id),
                                 "chat_id": str(dlg.id),
                                 "chat_title": (dlg.name or str(dlg.id)).strip(),
                                 "sender": sender_display_name(m, fallback_title=dlg.name or ""),
                                 "is_outgoing": bool(getattr(m, "out", False)),
+                                "is_unread": msg_unread,
                                 "date": format_date(getattr(m, "date", None)),
                                 "text": message_text_or_media(m),
                             })
