@@ -1148,6 +1148,157 @@ struct OpenBotCoreTests {
         #expect(formattedTranscript.contains("\"Thanks for calling, see you on Sunday!\""))
     }
 
+    @Test("PrimaryTelegramPluginConfig context period, unlimited mode, policy resolution, and Python cutoff helpers")
+    func testPrimaryTelegramContextScopeAndPeriodPolicy() throws {
+        // 1. Backward-compatible decoding of legacy config JSON without new fields
+        let legacyJSON = """
+        {
+            "enabled": true,
+            "apiID": "12345",
+            "phoneNumber": "+15551234567",
+            "readOnlyEnforced": true,
+            "allowedChatFilters": [],
+            "excludedChatFilters": ["Saved Messages"],
+            "maxContextMessagesPerChat": 75,
+            "sessionDirectoryName": "telegram_primary_context"
+        }
+        """
+        let decodedLegacy = try JSONDecoder().decode(PrimaryTelegramPluginConfig.self, from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.maxContextMessagesPerChat == 75)
+        #expect(decodedLegacy.unlimitedContextMessages == false)
+        #expect(decodedLegacy.contextPeriod == .allTime)
+        #expect(decodedLegacy.customContextPeriodDays == 30)
+        #expect(decodedLegacy.effectiveContextPeriodDays == nil)
+        #expect(decodedLegacy.contextScopeSummary == "max 75 msgs/chat · all time")
+
+        // 2. Unlimited messages within Last 30 Days (1 Month)
+        let monthlyUnlimited = PrimaryTelegramPluginConfig(
+            enabled: true,
+            maxContextMessagesPerChat: 50,
+            unlimitedContextMessages: true,
+            contextPeriod: .last30Days
+        )
+        #expect(monthlyUnlimited.effectiveContextPeriodDays == 30)
+        #expect(monthlyUnlimited.contextScopeSummary == "unlimited msgs/chat · last 30 days")
+        #expect(monthlyUnlimited.effectiveAgentFormatMaxCharacters == 80_000)
+
+        let fixedNow = Date(timeIntervalSince1970: 1_800_000_000)
+        let expectedCutoff30 = Int(fixedNow.addingTimeInterval(-30 * 86_400).timeIntervalSince1970)
+        let expectedCutoff7 = Int(fixedNow.addingTimeInterval(-7 * 86_400).timeIntervalSince1970)
+
+        // Omitting limit pulls all messages within the 30-day window (up to safety ceiling)
+        let readNoLimit = try #require(PrimaryTelegramQuery.parse(#"{"action": "read", "chat": "Alex"}"#))
+        let resolvedMonthly = PrimaryTelegramResolvedScope.resolve(query: readNoLimit, config: monthlyUnlimited, now: fixedNow)
+        #expect(resolvedMonthly.unlimitedMessages == true)
+        #expect(resolvedMonthly.effectiveLimit == PrimaryTelegramResolvedScope.hardUnlimitedReadCap)
+        #expect(resolvedMonthly.effectivePeriodDays == 30)
+        #expect(resolvedMonthly.cutoffUnixTimestamp == expectedCutoff30)
+
+        // Agent query can narrow period (since_days: 7 <= 30)
+        let readNarrow = try #require(PrimaryTelegramQuery.parse(#"{"action": "read", "chat": "Alex", "since_days": 7}"#))
+        #expect(readNarrow.sinceDays == 7)
+        let resolvedNarrow = PrimaryTelegramResolvedScope.resolve(query: readNarrow, config: monthlyUnlimited, now: fixedNow)
+        #expect(resolvedNarrow.effectivePeriodDays == 7)
+        #expect(resolvedNarrow.cutoffUnixTimestamp == expectedCutoff7)
+
+        // Agent query CANNOT widen past the owner's configured 30-day policy (since_days: 90 clamped to 30)
+        let readWidenAttempt = try #require(PrimaryTelegramQuery.parse(#"{"action": "read", "chat": "Alex", "days": 90}"#))
+        #expect(readWidenAttempt.sinceDays == 90)
+        let resolvedClamped = PrimaryTelegramResolvedScope.resolve(query: readWidenAttempt, config: monthlyUnlimited, now: fixedNow)
+        #expect(resolvedClamped.effectivePeriodDays == 30)
+        #expect(resolvedClamped.cutoffUnixTimestamp == expectedCutoff30)
+
+        // Batch read uses batch safety ceiling in unlimited mode
+        let batchQuery = try #require(PrimaryTelegramQuery.parse(#"{"action": "read_batch", "chats": ["Alex", "Bob"]}"#))
+        let resolvedBatch = PrimaryTelegramResolvedScope.resolve(query: batchQuery, config: monthlyUnlimited, now: fixedNow)
+        #expect(resolvedBatch.effectiveLimit == PrimaryTelegramResolvedScope.hardUnlimitedBatchCap)
+        #expect(resolvedBatch.effectivePeriodDays == 30)
+
+        // 3. Custom period + fixed message cap
+        let customLimited = PrimaryTelegramPluginConfig(
+            enabled: true,
+            maxContextMessagesPerChat: 120,
+            unlimitedContextMessages: false,
+            contextPeriod: .customDays,
+            customContextPeriodDays: 45
+        )
+        #expect(customLimited.effectiveContextPeriodDays == 45)
+        #expect(customLimited.contextScopeSummary == "max 120 msgs/chat · last 45 days")
+
+        let readOverCap = try #require(PrimaryTelegramQuery.parse(#"{"action": "read", "chat": "Alex", "limit": 500}"#))
+        let resolvedLimited = PrimaryTelegramResolvedScope.resolve(query: readOverCap, config: customLimited, now: fixedNow)
+        #expect(resolvedLimited.unlimitedMessages == false)
+        #expect(resolvedLimited.effectiveLimit == 120)
+        #expect(resolvedLimited.effectivePeriodDays == 45)
+
+        // 4. Verify Python cutoff and limit helpers directly
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("OpenBotPrimaryScopeTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let scriptURL = tempDir.appendingPathComponent("telegram_primary_context_reader.py")
+        try TelegramPrimaryContextClient.generateReaderScript().write(to: scriptURL, atomically: true, encoding: .utf8)
+
+        let pyCheck = """
+        import importlib.util, sys, types
+        from datetime import datetime, timezone
+
+        for name in ("telethon", "telethon.errors", "telethon.tl", "telethon.tl.functions", "telethon.tl.functions.messages", "telethon.tl.types"):
+            sys.modules[name] = types.ModuleType(name)
+        sys.modules["telethon"].TelegramClient = object
+        sys.modules["telethon"].utils = object
+        sys.modules["telethon.errors"].FloodWaitError = Exception
+        sys.modules["telethon.errors"].RPCError = Exception
+        sys.modules["telethon.tl.functions.messages"].GetDialogFiltersRequest = object
+        for cls in (
+            "Channel", "Chat", "DialogFilter", "DialogFilterChatlist", "User",
+            "InputMessagesFilterPhoneCalls", "MessageActionPhoneCall",
+            "PhoneCallDiscardReasonBusy", "PhoneCallDiscardReasonDisconnect",
+            "PhoneCallDiscardReasonHangup", "PhoneCallDiscardReasonMissed",
+            "ReactionEmoji", "ReactionCustomEmoji", "ReactionPaid",
+        ):
+            setattr(sys.modules["telethon.tl.types"], cls, type(cls, (), {}))
+
+        spec = importlib.util.spec_from_file_location("reader", sys.argv[1])
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        cutoff = mod.parse_cutoff_dt(1700000000)
+        assert cutoff is not None
+        older_msg = types.SimpleNamespace(date=datetime.fromtimestamp(1699999999, tz=timezone.utc))
+        newer_msg = types.SimpleNamespace(date=datetime.fromtimestamp(1700000001, tz=timezone.utc))
+        naive_old = types.SimpleNamespace(date=datetime.fromtimestamp(1699999000, tz=timezone.utc).replace(tzinfo=None))
+        assert mod.is_message_before_cutoff(older_msg, cutoff) is True
+        assert mod.is_message_before_cutoff(newer_msg, cutoff) is False
+        assert mod.is_message_before_cutoff(naive_old, cutoff) is True
+        assert mod.is_message_before_cutoff(older_msg, None) is False
+
+        lim, max_per, unlim, cdt = mod.resolve_python_limits({
+            "limit": 5000,
+            "max_messages_per_chat": 50,
+            "unlimited_messages": True,
+            "cutoff_timestamp": 1700000000,
+        })
+        assert lim == 5000 and max_per == 5000 and unlim is True and cdt == cutoff
+
+        lim2, max_per2, unlim2, cdt2 = mod.resolve_python_limits({
+            "limit": 120,
+            "max_messages_per_chat": 120,
+            "unlimited_messages": False,
+        })
+        assert lim2 == 120 and max_per2 == 120 and unlim2 is False and cdt2 is None
+        """
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3", "-c", pyCheck, scriptURL.path]
+        let errPipe = Pipe()
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+        let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(proc.terminationStatus == 0, "Python context period/limit helper test failed: \(errText)")
+    }
+
     @Test("PersonalConnectorsPlugin config, registry entry, and chat commands")
     func testPersonalConnectorsConfigRegistryAndCommands() throws {
         var config = AppConfig()
