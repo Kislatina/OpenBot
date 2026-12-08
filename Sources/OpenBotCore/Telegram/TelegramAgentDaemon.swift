@@ -2740,7 +2740,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     if cmd == "delete_message":
                         peer = int(req["chat_id"]) if str(req["chat_id"]).lstrip("-").isdigit() else req["chat_id"]
                         msg_id = int(req["message_id"])
-                        await client.delete_messages(peer, [msg_id])
+                        await client.delete_messages(peer, [msg_id], revoke=True)
                         emit({"event": "cmd_result", "req_id": req_id, "ok": True})
                         return
 
