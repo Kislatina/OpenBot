@@ -40,7 +40,20 @@ public struct IncomingTelegramMessage: Equatable, Sendable {
     public let text: String
     public let isVoice: Bool
     public let mediaPath: String?
+    public let mediaKind: TelegramMediaKind?
+    public let mediaMimeType: String?
+    public let mediaFileName: String?
+    public let mediaSizeBytes: Int64?
+    public let mediaDurationSeconds: Double?
+    public let mediaWidth: Int?
+    public let mediaHeight: Int?
+    public let mediaGroupedID: String?
+    public let mediaDownloadSkippedReason: String?
     public let isOwner: Bool
+
+    public var hasMedia: Bool {
+        mediaKind != nil || isVoice || (mediaPath?.isEmpty == false)
+    }
 
     public init(
         chatID: String,
@@ -51,6 +64,15 @@ public struct IncomingTelegramMessage: Equatable, Sendable {
         text: String,
         isVoice: Bool = false,
         mediaPath: String? = nil,
+        mediaKind: TelegramMediaKind? = nil,
+        mediaMimeType: String? = nil,
+        mediaFileName: String? = nil,
+        mediaSizeBytes: Int64? = nil,
+        mediaDurationSeconds: Double? = nil,
+        mediaWidth: Int? = nil,
+        mediaHeight: Int? = nil,
+        mediaGroupedID: String? = nil,
+        mediaDownloadSkippedReason: String? = nil,
         isOwner: Bool = true
     ) {
         self.chatID = chatID
@@ -61,6 +83,15 @@ public struct IncomingTelegramMessage: Equatable, Sendable {
         self.text = text
         self.isVoice = isVoice
         self.mediaPath = mediaPath
+        self.mediaKind = mediaKind ?? (isVoice ? .voice : nil)
+        self.mediaMimeType = mediaMimeType
+        self.mediaFileName = mediaFileName
+        self.mediaSizeBytes = mediaSizeBytes
+        self.mediaDurationSeconds = mediaDurationSeconds
+        self.mediaWidth = mediaWidth
+        self.mediaHeight = mediaHeight
+        self.mediaGroupedID = mediaGroupedID
+        self.mediaDownloadSkippedReason = mediaDownloadSkippedReason
         self.isOwner = isOwner
     }
 }
@@ -442,7 +473,9 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         ownerUsernameOrID: String,
         keepOnlineIntervalSeconds: Int = 45,
         callConfig: TelegramDaemonCallConfig = TelegramDaemonCallConfig(),
-        allowedAvatarDirectories: [String] = []
+        allowedAvatarDirectories: [String] = [],
+        mediaInboxDirectory: String = MediaExchangeConfig.defaultInboxDirectoryPath,
+        maxIncomingMediaMB: Int = 100
     ) throws {
         guard let numericAPIID = Int(apiID.trimmingCharacters(in: .whitespacesAndNewlines)), numericAPIID > 0 else {
             throw TelegramAgentDaemonError.runtimeMissing("Invalid API ID for the secondary Telegram account.")
@@ -554,7 +587,9 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             "owner_filter": ownerUsernameOrID.trimmingCharacters(in: .whitespacesAndNewlines),
             "keep_online_interval_seconds": max(15, keepOnlineIntervalSeconds),
             "call_config": callConfig.toDictionary(),
-            "allowed_avatar_dirs": allowedAvatarDirectories
+            "allowed_avatar_dirs": allowedAvatarDirectories,
+            "media_inbox_dir": (mediaInboxDirectory as NSString).expandingTildeInPath,
+            "max_incoming_media_mb": max(1, min(maxIncomingMediaMB, 2000))
         ]
         try writeJSONLine(bootConfig)
     }
@@ -612,6 +647,69 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             return String(msgInt)
         }
         return ""
+    }
+
+    /// Sends one or more local media files (photo, video, video note, audio, voice, document, or album) to Telegram.
+    public func sendMedia(
+        chatID: String,
+        filePaths: [String],
+        caption: String? = nil,
+        mode: OutgoingTelegramMediaMode = .auto,
+        forceDocument: Bool = false,
+        spoiler: Bool = false,
+        silent: Bool = false,
+        replyToMessageID: String? = nil,
+        maxUploadMB: Int = 500
+    ) async throws -> TelegramSentMediaResult {
+        guard !filePaths.isEmpty else {
+            throw MediaExchangeError.invalidPayload("No media file paths provided.")
+        }
+        var validatedPaths: [String] = []
+        for rawPath in filePaths {
+            switch MediaProcessingService.validateOutgoingFile(path: rawPath, maxUploadMB: maxUploadMB) {
+            case .success(let url):
+                validatedPaths.append(url.path)
+            case .failure(let err):
+                throw err
+            }
+        }
+
+        var payload: [String: Any] = [
+            "cmd": "send_media",
+            "chat_id": chatID,
+            "paths": validatedPaths,
+            "mode": mode.rawValue,
+            "force_document": forceDocument,
+            "spoiler": spoiler,
+            "silent": silent
+        ]
+        if let caption, !caption.isEmpty {
+            payload["caption"] = caption
+        }
+        if let replyToMessageID, !replyToMessageID.isEmpty {
+            payload["reply_to_message_id"] = replyToMessageID
+        }
+
+        let resp = try await sendCommand(payload)
+        var ids: [String] = []
+        if let arr = resp["message_ids"] as? [Any] {
+            for item in arr {
+                if let s = item as? String, !s.isEmpty {
+                    ids.append(s)
+                } else if let n = item as? NSNumber {
+                    ids.append(n.stringValue)
+                }
+            }
+        } else if let s = resp["message_id"] as? String, !s.isEmpty {
+            ids.append(s)
+        } else if let n = resp["message_id"] as? NSNumber {
+            ids.append(n.stringValue)
+        }
+        return TelegramSentMediaResult(
+            messageIDs: ids,
+            sentCount: validatedPaths.count,
+            resolvedPaths: validatedPaths
+        )
     }
 
     public func editMessage(chatID: String, messageID: String, text: String) async throws {
@@ -883,10 +981,34 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             let msgText = (obj["text"] as? String) ?? ""
             let isVoice = (obj["is_voice"] as? Bool) ?? false
             let mediaPath = obj["media_path"] as? String
+            let mediaKind = (obj["media_kind"] as? String).flatMap { TelegramMediaKind(rawValue: $0.lowercased()) }
+                ?? (isVoice ? .voice : nil)
+            let mediaMimeType = obj["media_mime_type"] as? String
+            let mediaFileName = obj["media_file_name"] as? String
+            let mediaSizeBytes = (obj["media_size_bytes"] as? NSNumber)?.int64Value
+            let mediaDurationSeconds = (obj["media_duration_seconds"] as? NSNumber)?.doubleValue
+            let mediaWidth = (obj["media_width"] as? NSNumber)?.intValue
+            let mediaHeight = (obj["media_height"] as? NSNumber)?.intValue
+            let mediaGroupedID: String?
+            if let gidStr = obj["media_grouped_id"] as? String, !gidStr.isEmpty {
+                mediaGroupedID = gidStr
+            } else if let gidNum = obj["media_grouped_id"] as? NSNumber {
+                mediaGroupedID = gidNum.stringValue
+            } else {
+                mediaGroupedID = nil
+            }
+            let mediaDownloadSkippedReason = obj["media_download_skipped_reason"] as? String
             let isOwner = (obj["is_owner"] as? Bool) ?? false
             let who = senderUsername.map { "@\($0)" } ?? senderName ?? "ID \(senderID)"
             let roleTag = isOwner ? "owner" : "external"
-            appendLog("Incoming (\(roleTag)) from \(who): \(isVoice ? "[voice]" : String(msgText.prefix(80)))")
+            let logPreview: String
+            if let mediaKind {
+                let cap = msgText.isEmpty ? "" : " \(String(msgText.prefix(60)))"
+                logPreview = "[\(mediaKind.rawValue)]\(cap)"
+            } else {
+                logPreview = String(msgText.prefix(80))
+            }
+            appendLog("Incoming (\(roleTag)) from \(who): \(logPreview)")
             let incoming = IncomingTelegramMessage(
                 chatID: chatID,
                 senderID: senderID,
@@ -896,6 +1018,15 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 text: msgText,
                 isVoice: isVoice,
                 mediaPath: mediaPath,
+                mediaKind: mediaKind,
+                mediaMimeType: mediaMimeType,
+                mediaFileName: mediaFileName,
+                mediaSizeBytes: mediaSizeBytes,
+                mediaDurationSeconds: mediaDurationSeconds,
+                mediaWidth: mediaWidth,
+                mediaHeight: mediaHeight,
+                mediaGroupedID: mediaGroupedID,
+                mediaDownloadSkippedReason: mediaDownloadSkippedReason,
                 isOwner: isOwner
             )
             onIncomingMessage?(incoming)
@@ -1091,6 +1222,17 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             HAS_REACTIONS_API = True
         except Exception:
             HAS_REACTIONS_API = False
+
+        try:
+            from telethon.tl.types import (
+                SendMessageUploadAudioAction,
+                SendMessageUploadDocumentAction,
+                SendMessageUploadPhotoAction,
+                SendMessageUploadVideoAction,
+            )
+            HAS_UPLOAD_ACTIONS = True
+        except Exception:
+            HAS_UPLOAD_ACTIONS = False
 
         try:
             from telethon.tl.functions.account import UpdateBirthdayRequest
@@ -2849,6 +2991,11 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 emit({"event": "log", "message": "WARNING: Owner Telegram User ID is not a numeric ID — all senders will be treated as untrusted external guests until a numeric User ID is configured."})
             online_interval = max(15, int(cfg.get("keep_online_interval_seconds", 45)))
             call_cfg = dict(cfg.get("call_config") or {})
+            media_inbox_dir = os.path.expanduser(
+                str(cfg.get("media_inbox_dir") or os.path.join(tempfile.gettempdir(), "openbot_tg_media"))
+            )
+            max_incoming_media_mb = max(1, min(int(cfg.get("max_incoming_media_mb", 100) or 100), 2000))
+            max_incoming_media_bytes = max_incoming_media_mb * 1024 * 1024
 
             client = TelegramClient(
                 session_path,
@@ -3175,6 +3322,27 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     text = getattr(msg, "raw_text", None) or getattr(msg, "message", None) or ""
                     is_voice = bool(getattr(msg, "voice", False))
 
+                    def detect_media_kind(m):
+                        if getattr(m, "voice", False):
+                            return "voice"
+                        if getattr(m, "video_note", False):
+                            return "video_note"
+                        if getattr(m, "photo", None) is not None:
+                            return "photo"
+                        if getattr(m, "gif", False):
+                            return "animation"
+                        if getattr(m, "video", False):
+                            return "video"
+                        if getattr(m, "sticker", False):
+                            return "sticker"
+                        if getattr(m, "audio", False):
+                            return "audio"
+                        if getattr(m, "document", None) is not None:
+                            return "document"
+                        return None
+
+                    media_kind = detect_media_kind(msg)
+
                     if not is_owner:
                         if not text.strip() and not is_voice:
                             return
@@ -3189,6 +3357,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             "text": text[:4000],
                             "is_voice": is_voice,
                             "media_path": None,
+                            "media_kind": None,
                             "is_owner": False,
                         })
                         return
@@ -3198,18 +3367,81 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         asyncio.create_task(sync_call_privacy(force=False))
 
                     media_path = None
-                    if is_voice:
-                        try:
-                            tmp_dir = os.path.join(tempfile.gettempdir(), "openbot_tg_voice")
-                            os.makedirs(tmp_dir, exist_ok=True)
-                            media_path = await client.download_media(
-                                msg,
-                                file=os.path.join(tmp_dir, f"voice_{chat_id}_{msg_id}.ogg"),
-                            )
-                        except Exception as dl_exc:
-                            emit({"event": "log", "message": f"Failed to download voice message: {dl_exc}"})
+                    media_mime_type = None
+                    media_file_name = None
+                    media_size_bytes = None
+                    media_duration_seconds = None
+                    media_width = None
+                    media_height = None
+                    media_grouped_id = str(getattr(msg, "grouped_id", "") or "") or None
+                    media_download_skipped_reason = None
 
-                    if not text.strip() and not is_voice:
+                    if media_kind is not None:
+                        file_info = getattr(msg, "file", None)
+                        if file_info is not None:
+                            media_mime_type = getattr(file_info, "mime_type", None)
+                            media_file_name = getattr(file_info, "name", None)
+                            raw_size = getattr(file_info, "size", None)
+                            if raw_size is not None:
+                                try:
+                                    media_size_bytes = int(raw_size)
+                                except Exception:
+                                    media_size_bytes = None
+                            raw_dur = getattr(file_info, "duration", None)
+                            if raw_dur is not None:
+                                try:
+                                    media_duration_seconds = float(raw_dur)
+                                except Exception:
+                                    media_duration_seconds = None
+                            raw_w = getattr(file_info, "width", None)
+                            raw_h = getattr(file_info, "height", None)
+                            if raw_w is not None:
+                                try:
+                                    media_width = int(raw_w)
+                                except Exception:
+                                    media_width = None
+                            if raw_h is not None:
+                                try:
+                                    media_height = int(raw_h)
+                                except Exception:
+                                    media_height = None
+
+                        if media_size_bytes is not None and media_size_bytes > max_incoming_media_bytes:
+                            size_mb = media_size_bytes / (1024 * 1024)
+                            media_download_skipped_reason = (
+                                f"Skipped auto-download: file is {size_mb:.1f} MB (limit {max_incoming_media_mb} MB)."
+                            )
+                            emit({"event": "log", "message": media_download_skipped_reason})
+                        else:
+                            try:
+                                os.makedirs(media_inbox_dir, exist_ok=True)
+                                ext = ""
+                                if file_info is not None and getattr(file_info, "ext", None):
+                                    ext = str(file_info.ext)
+                                if not ext:
+                                    default_exts = {
+                                        "voice": ".ogg",
+                                        "photo": ".jpg",
+                                        "video": ".mp4",
+                                        "video_note": ".mp4",
+                                        "animation": ".mp4",
+                                        "audio": ".mp3",
+                                        "sticker": ".webp",
+                                        "document": ".bin",
+                                    }
+                                    ext = default_exts.get(media_kind, ".bin")
+                                target_file = os.path.join(
+                                    media_inbox_dir,
+                                    f"tg_{media_kind}_{chat_id}_{msg_id}{ext}",
+                                )
+                                media_path = await client.download_media(msg, file=target_file)
+                                if media_path and media_size_bytes is None and os.path.exists(media_path):
+                                    media_size_bytes = os.path.getsize(media_path)
+                            except Exception as dl_exc:
+                                media_download_skipped_reason = f"Failed to download {media_kind}: {dl_exc}"
+                                emit({"event": "log", "message": media_download_skipped_reason})
+
+                    if not text.strip() and not is_voice and media_kind is None:
                         return
 
                     # Mark message as read and show typing indicator for owner
@@ -3230,6 +3462,15 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         "text": text,
                         "is_voice": is_voice,
                         "media_path": media_path,
+                        "media_kind": media_kind,
+                        "media_mime_type": media_mime_type,
+                        "media_file_name": media_file_name,
+                        "media_size_bytes": media_size_bytes,
+                        "media_duration_seconds": media_duration_seconds,
+                        "media_width": media_width,
+                        "media_height": media_height,
+                        "media_grouped_id": media_grouped_id,
+                        "media_download_skipped_reason": media_download_skipped_reason,
                         "is_owner": True,
                     })
                 except Exception as exc:
@@ -3583,6 +3824,82 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         except Exception:
                             pass
                         emit({"event": "cmd_result", "req_id": req_id, "ok": True, "message_id": str(msg.id)})
+                        return
+
+                    if cmd == "send_media":
+                        peer = int(req["chat_id"]) if str(req["chat_id"]).lstrip("-").isdigit() else req["chat_id"]
+                        raw_paths = req.get("paths") or []
+                        if isinstance(raw_paths, str):
+                            raw_paths = [raw_paths]
+                        paths = [os.path.expanduser(str(p)) for p in raw_paths if str(p).strip()]
+                        if not paths:
+                            raise RuntimeError("No media file paths provided.")
+                        for p in paths:
+                            if not os.path.isfile(p):
+                                raise RuntimeError(f"Media file not found: {p}")
+
+                        mode = str(req.get("mode") or "auto").strip().lower()
+                        caption = req.get("caption")
+                        if caption is not None:
+                            caption = str(caption)
+                        force_document = bool(req.get("force_document", False)) or (mode == "document")
+                        spoiler = bool(req.get("spoiler", False))
+                        silent = bool(req.get("silent", False))
+                        reply_to_raw = req.get("reply_to_message_id")
+                        reply_to = int(reply_to_raw) if reply_to_raw is not None and str(reply_to_raw).strip().isdigit() else None
+
+                        if HAS_UPLOAD_ACTIONS:
+                            try:
+                                first_ext = os.path.splitext(paths[0])[1].lower()
+                                if force_document:
+                                    action = SendMessageUploadDocumentAction(progress=0)
+                                elif mode in ("video", "video_note", "animation") or first_ext in (".mp4", ".mov", ".m4v", ".mkv", ".webm"):
+                                    action = SendMessageUploadVideoAction(progress=0)
+                                elif mode in ("audio", "voice") or first_ext in (".mp3", ".m4a", ".wav", ".ogg", ".opus"):
+                                    action = SendMessageUploadAudioAction(progress=0)
+                                elif mode in ("photo", "album") or first_ext in (".jpg", ".jpeg", ".png", ".webp", ".heic", ".gif"):
+                                    action = SendMessageUploadPhotoAction(progress=0)
+                                else:
+                                    action = SendMessageUploadDocumentAction(progress=0)
+                                await client(SetTypingRequest(peer=peer, action=action))
+                            except Exception:
+                                pass
+
+                        send_target = paths if len(paths) > 1 else paths[0]
+                        send_kwargs = {
+                            "caption": caption,
+                            "force_document": force_document,
+                            "voice_note": (mode == "voice" and len(paths) == 1),
+                            "video_note": (mode == "video_note" and len(paths) == 1),
+                            "supports_streaming": (not force_document),
+                            "silent": silent,
+                            "reply_to": reply_to,
+                        }
+                        if spoiler:
+                            send_kwargs["spoiler"] = True
+
+                        try:
+                            sent = await client.send_file(peer, send_target, **send_kwargs)
+                        except TypeError:
+                            # Older Telethon builds may not accept `spoiler` kwarg
+                            send_kwargs.pop("spoiler", None)
+                            sent = await client.send_file(peer, send_target, **send_kwargs)
+
+                        if isinstance(sent, list):
+                            sent_ids = [str(m.id) for m in sent if getattr(m, "id", None) is not None]
+                        else:
+                            sent_ids = [str(sent.id)] if getattr(sent, "id", None) is not None else []
+                        try:
+                            await client(UpdateStatusRequest(offline=False))
+                        except Exception:
+                            pass
+                        emit({
+                            "event": "cmd_result",
+                            "req_id": req_id,
+                            "ok": True,
+                            "message_ids": sent_ids,
+                            "message_id": sent_ids[0] if sent_ids else "",
+                        })
                         return
 
                     if cmd == "edit_message":
