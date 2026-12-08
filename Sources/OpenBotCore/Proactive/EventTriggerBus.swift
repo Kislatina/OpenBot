@@ -10,6 +10,7 @@ public enum TriggerEventSource: Codable, Equatable, Hashable, Sendable {
     case mailNewMessage
     case calendarUpcoming
     case webhook
+    case webMonitor
     case customConnector(String)
 
     public var identifier: String {
@@ -18,6 +19,7 @@ public enum TriggerEventSource: Codable, Equatable, Hashable, Sendable {
         case .mailNewMessage: "mail_new_message"
         case .calendarUpcoming: "calendar_upcoming"
         case .webhook: "webhook"
+        case .webMonitor: "web_monitor"
         case .customConnector(let name): "connector:\(name.lowercased())"
         }
     }
@@ -33,6 +35,8 @@ public enum TriggerEventSource: Codable, Equatable, Hashable, Sendable {
             return norm == "calendar" || norm == "apple_calendar" || norm == "google_calendar"
         case .webhook:
             return norm == "webhook" || norm == "webhooks"
+        case .webMonitor:
+            return norm == "web" || norm == "website" || norm == "web_monitor" || norm == "web_watch"
         case .customConnector(let name):
             return norm == name.lowercased() || norm == "connector:\(name.lowercased())"
         }
