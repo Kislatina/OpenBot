@@ -113,9 +113,6 @@ struct CronInboxView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Rectangle()
-                .fill(OBColor.border(scheme))
-                .frame(height: 1)
 
             switch activeTab {
             case .cronInbox:
@@ -144,57 +141,48 @@ struct CronInboxView: View {
     // MARK: - Top Header
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Cron Inbox & Task Ledger")
-                    .font(.system(size: 13.5, weight: .semibold))
-                Text("\(state.proactiveRunHistory.count) background runs · \(activeTaskCount) active commitments · \(state.subagentRuns.filter { $0.status == .running }.count) running subagents")
-                    .font(.system(size: 11.5).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 12)
-
+        OBWorkspaceHeader(
+            icon: "tray.and.arrow.down.fill",
+            title: "Activity",
+            badge: activeTaskCount > 0 ? "\(activeTaskCount) active" : nil,
+            subtitle: "\(state.proactiveRunHistory.count) runs · \(state.subagentRuns.filter { $0.status == .running }.count) running subagents"
+        ) {
             Picker("Mode", selection: $activeTab) {
-                Label("Cron Inbox", systemImage: "tray.and.arrow.down").tag(InboxTab.cronInbox)
-                Label("Ledger (\(activeTaskCount))", systemImage: "checklist").tag(InboxTab.taskLedger)
-                Label("Web Watch (\(activeMonitorCount))", systemImage: "globe").tag(InboxTab.webWatch)
-                Label("Companion", systemImage: "sparkles").tag(InboxTab.companion)
+                Text("Inbox").tag(InboxTab.cronInbox)
+                Text(activeTaskCount > 0 ? "Tasks (\(activeTaskCount))" : "Tasks").tag(InboxTab.taskLedger)
+                Text(activeMonitorCount > 0 ? "Watch (\(activeMonitorCount))" : "Watch").tag(InboxTab.webWatch)
+                Text("Companion").tag(InboxTab.companion)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 470)
+            .frame(width: 310)
 
-            HStack(spacing: 6) {
-                if activeTab == .taskLedger {
-                    Button {
-                        showNewTaskSheet = true
-                    } label: {
-                        Label("New Task", systemImage: "plus")
-                    }
-                    .buttonStyle(.obPrimary(compact: true))
-                } else if activeTab == .webWatch {
-                    Button {
-                        showNewMonitorSheet = true
-                    } label: {
-                        Label("New Monitor", systemImage: "plus")
-                    }
-                    .buttonStyle(.obPrimary(compact: true))
-                }
-
+            if activeTab == .taskLedger {
                 Button {
-                    state.reloadCronInboxAndLedger()
-                    state.refreshWebMonitors()
+                    showNewTaskSheet = true
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label("New Task", systemImage: "plus")
                 }
-                .buttonStyle(.obSecondary(compact: true))
-                .help("Reload Cron Inbox and Task Ledger from SQLite")
+                .buttonStyle(.obPrimary(compact: true))
+            } else if activeTab == .webWatch {
+                Button {
+                    showNewMonitorSheet = true
+                } label: {
+                    Label("New Monitor", systemImage: "plus")
+                }
+                .buttonStyle(.obPrimary(compact: true))
             }
+
+            Button {
+                state.reloadCronInboxAndLedger()
+                state.refreshWebMonitors()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.obSecondary(compact: true))
+            .help("Reload Activity from SQLite")
+            .accessibilityLabel("Reload Activity")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
-        .background(OBColor.surface(scheme))
     }
 
     // MARK: - Built-in Proactive Companion Panel
@@ -672,17 +660,7 @@ struct CronInboxView: View {
     private var cronRunsSidebar: some View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    TextField("Filter runs or output", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+                OBSearchField(placeholder: "Filter runs…", text: $searchText)
 
                 Picker("Status", selection: $runFilter) {
                     ForEach(RunStatusFilter.allCases) { filter in
@@ -693,64 +671,59 @@ struct CronInboxView: View {
                 .labelsHidden()
             }
             .padding(10)
-            .background(OBColor.surface(scheme))
 
             Rectangle()
                 .fill(OBColor.divider(scheme))
                 .frame(height: 1)
 
             List(filteredRuns, selection: $selectedRunID) { run in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        OBStatusDot(color: runStatusColor(run), isLive: false, size: 6)
-                        Text(run.loopName)
-                            .font(.system(size: 13, weight: .medium))
-                            .lineLimit(1)
-                        Spacer()
-                        Text(run.triggerType.uppercased())
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                HStack(alignment: .top, spacing: 9) {
+                    OBStatusDot(color: runStatusColor(run), isLive: false, size: 6)
+                        .padding(.top, 5)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(run.loopName)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 4)
+
+                            Text(formatRelativeTime(run.startedAt))
+                                .font(.system(size: 10.5).monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+
+                        Text(run.status)
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: 4))
+                            .lineLimit(1)
                     }
-
-                    Text(run.status)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    Text(run.startedAt, style: .relative)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 4)
                 .tag(run.id)
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
         }
+        .background(OBColor.canvas(scheme))
     }
 
     private var cronRunInspector: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: OBSpace.lg) {
+            VStack(alignment: .leading, spacing: OBSpace.xl) {
                 if let run = selectedRun {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(run.loopName)
-                                    .font(.system(size: 18, weight: .semibold))
-                                HStack(spacing: 8) {
-                                    statusPill(run.status, color: runStatusColor(run))
-                                    Text("Loop ID: \(run.loopID)")
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                    Text("· Trigger: \(run.triggerType)")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 12) {
+                            Text(run.loopName)
+                                .font(.system(size: 20, weight: .semibold))
+                                .tracking(-0.3)
+                                .lineLimit(2)
+
+                            Spacer(minLength: 12)
+
                             if let loop = state.proactiveLoops.first(where: { $0.id == run.loopID }) {
                                 Button {
                                     Task { await state.runProactiveLoopNow(id: loop.id) }
@@ -761,88 +734,95 @@ struct CronInboxView: View {
                             }
                         }
 
-                        HStack(spacing: 16) {
-                            Label("Started: \(formatTimestamp(run.startedAt))", systemImage: "clock")
-                            Label(
-                                String(format: "Duration: %.1fs", max(0, run.finishedAt.timeIntervalSince(run.startedAt))),
-                                systemImage: "timer"
-                            )
-                        }
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-
-                        if let preCheck = run.preCheckOutput, !preCheck.isEmpty {
-                            inspectorSection(title: "No-Agent Pre-Check Output", text: preCheck, isMonospaced: true)
-                        }
-
-                        if let preview = run.resultPreview, !preview.isEmpty {
-                            inspectorSection(title: "Background Run Output", text: preview, isMonospaced: false)
-                        }
-
-                        if let err = run.error, !err.isEmpty {
-                            inspectorSection(title: "Error Details", text: err, isMonospaced: true, accentColor: OBColor.critical)
+                        HStack(spacing: 8) {
+                            statusPill(run.status, color: runStatusColor(run))
+                            OBTag(text: run.triggerType, monospaced: true)
+                            Text(formatTimestamp(run.startedAt))
+                                .font(.system(size: 12).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text("·")
+                                .foregroundStyle(.tertiary)
+                            Text(String(format: "%.1fs", max(0, run.finishedAt.timeIntervalSince(run.startedAt))))
+                                .font(.system(size: 12).monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .padding(16)
-                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OBRadius.card)
-                            .stroke(OBColor.border(scheme), lineWidth: 1)
-                    )
 
-                    // Interactive Continue-in-Chat Card
-                    VStack(alignment: .leading, spacing: 10) {
-                        Label("Continue Interactively in Telegram Chat", systemImage: "bubble.left.and.text.bubble.right")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        Text("Inject this background run's full context into your Telegram session and continue the workflow right from where it stopped.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                    OBSection("Run Output") {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if let preCheck = run.preCheckOutput, !preCheck.isEmpty {
+                                inspectorSection(title: "Pre-Check Output", text: preCheck, isMonospaced: true)
+                            }
 
-                        TextField("Optional follow-up instruction (leave blank to summarize & propose next step)...", text: $followUpText, axis: .vertical)
-                            .lineLimit(2...4)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12.5))
-                            .padding(10)
-                            .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+                            if let preview = run.resultPreview, !preview.isEmpty {
+                                inspectorSection(title: "Background Run Output", text: preview, isMonospaced: false)
+                            }
 
-                        HStack {
-                            Button {
-                                isContinuingRun = true
-                                let instruction = followUpText
-                                followUpText = ""
-                                Task {
-                                    await state.continueProactiveRunInChat(run: run, followUpPrompt: instruction)
-                                    isContinuingRun = false
+                            if let err = run.error, !err.isEmpty {
+                                inspectorSection(title: "Error Details", text: err, isMonospaced: true, accentColor: OBColor.critical)
+                            }
+
+                            if (run.preCheckOutput?.isEmpty ?? true)
+                                && (run.resultPreview?.isEmpty ?? true)
+                                && (run.error?.isEmpty ?? true) {
+                                Text("No output recorded for this run.")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(16)
+                    }
+
+                    OBSection(
+                        "Continue in Telegram",
+                        footer: "Injects this run's full context into your Telegram session so you can continue right where it stopped."
+                    ) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            TextField("Optional follow-up instruction (leave blank to summarize & propose next step)…", text: $followUpText, axis: .vertical)
+                                .lineLimit(2...4)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.5))
+                                .padding(10)
+                                .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                        .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+                                )
+
+                            HStack {
+                                Button {
+                                    isContinuingRun = true
+                                    let instruction = followUpText
+                                    followUpText = ""
+                                    Task {
+                                        await state.continueProactiveRunInChat(run: run, followUpPrompt: instruction)
+                                        isContinuingRun = false
+                                    }
+                                } label: {
+                                    Label(isContinuingRun ? "Sending…" : "Continue in Telegram", systemImage: "paperplane.fill")
                                 }
-                            } label: {
-                                Label(isContinuingRun ? "Sending..." : "Continue in Telegram", systemImage: "paperplane.fill")
-                            }
-                            .buttonStyle(.obPrimary(compact: true))
-                            .disabled(isContinuingRun)
+                                .buttonStyle(.obPrimary(compact: true))
+                                .disabled(isContinuingRun)
 
-                            Spacer()
+                                Spacer()
 
-                            if !state.telegramAgentState.isRunning {
-                                Text("Telegram Agent is offline")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(OBColor.warning)
+                                if !state.telegramAgentState.isRunning {
+                                    Text("Telegram Agent is offline")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(OBColor.warning)
+                                }
                             }
                         }
+                        .padding(16)
                     }
-                    .padding(16)
-                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OBRadius.card)
-                            .stroke(OBColor.border(scheme), lineWidth: 1)
-                    )
                 }
 
                 // Background Subagent Runs Summary
                 if !state.subagentRuns.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Background Subagents (\(state.subagentRuns.count))")
-                            .font(.system(size: 13.5, weight: .semibold))
-                        ForEach(state.subagentRuns.prefix(8)) { sub in
+                    OBSection("Background Subagents (\(state.subagentRuns.count))") {
+                        ForEach(Array(state.subagentRuns.prefix(8).enumerated()), id: \.element.id) { index, sub in
+                            if index > 0 { OBDivider() }
+
                             HStack(spacing: 10) {
                                 OBStatusDot(color: subagentStatusColor(sub.status), isLive: sub.status == .running, size: 6)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -856,20 +836,15 @@ struct CronInboxView: View {
                                 Spacer()
                                 statusPill(sub.status.rawValue, color: subagentStatusColor(sub.status))
                             }
-                            .padding(10)
-                            .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
                         }
                     }
-                    .padding(16)
-                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OBRadius.card)
-                            .stroke(OBColor.border(scheme), lineWidth: 1)
-                    )
                 }
             }
-            .padding(20)
+            .padding(24)
         }
+        .background(OBColor.canvas(scheme))
     }
 
     // MARK: - Task Ledger View
