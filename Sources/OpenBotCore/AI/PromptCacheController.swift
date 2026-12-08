@@ -46,6 +46,7 @@ public struct PromptCacheSnapshot: Equatable, Sendable {
     public let cacheHits: Int
     public let cacheMisses: Int
     public let prefixRefreshes: Int
+    public let providerPromptTokens: Int
     public let providerCachedTokens: Int
     public let providerCacheCreationTokens: Int
     public let estimatedTokensSavedByCache: Int
@@ -59,6 +60,11 @@ public struct PromptCacheSnapshot: Equatable, Sendable {
         return (Double(cacheHits) / Double(total)) * 100.0
     }
 
+    public var providerTokenHitRatePercent: Double {
+        guard providerPromptTokens > 0 else { return 0 }
+        return min(100.0, (Double(providerCachedTokens) / Double(providerPromptTokens)) * 100.0)
+    }
+
     public var estimatedPrunedTokensSaved: Int {
         prunedToolCharsSaved / 4
     }
@@ -70,6 +76,7 @@ public struct PromptCacheSnapshot: Equatable, Sendable {
         cacheHits: Int,
         cacheMisses: Int,
         prefixRefreshes: Int,
+        providerPromptTokens: Int = 0,
         providerCachedTokens: Int,
         providerCacheCreationTokens: Int,
         estimatedTokensSavedByCache: Int,
@@ -83,6 +90,7 @@ public struct PromptCacheSnapshot: Equatable, Sendable {
         self.cacheHits = cacheHits
         self.cacheMisses = cacheMisses
         self.prefixRefreshes = prefixRefreshes
+        self.providerPromptTokens = providerPromptTokens
         self.providerCachedTokens = providerCachedTokens
         self.providerCacheCreationTokens = providerCacheCreationTokens
         self.estimatedTokensSavedByCache = estimatedTokensSavedByCache
@@ -228,12 +236,17 @@ public enum ToolResultPruner {
 /// while moving volatile per-turn context (timestamp, live loop counts, task ledger) into a
 /// separate dynamic suffix. Also tracks TTL, hit rate, provider cached tokens, and tool pruning.
 public final class PromptCacheController: @unchecked Sendable {
+    /// Leading marker for volatile per-turn context appended at the tail of the message array
+    /// so it never sits between the frozen system prefix and conversation history.
+    public static let dynamicContextMarker = "[LIVE_TURN_CONTEXT]"
+
     private let lock = NSLock()
     private var entries: [String: FrozenPrefixEntry] = [:]
 
     private var cacheHits: Int = 0
     private var cacheMisses: Int = 0
     private var prefixRefreshes: Int = 0
+    private var providerPromptTokens: Int = 0
     private var providerCachedTokens: Int = 0
     private var providerCacheCreationTokens: Int = 0
     private var estimatedTokensSavedByCache: Int = 0
@@ -241,6 +254,12 @@ public final class PromptCacheController: @unchecked Sendable {
     private var prunedToolCharsSaved: Int = 0
 
     public init() {}
+
+    /// Returns true if a message is a volatile trailing live-context block that should NOT
+    /// receive a provider cache breakpoint.
+    public static func isVolatileDynamicContextMessage(_ message: ChatMessage) -> Bool {
+        message.role == "user" && message.content.hasPrefix(dynamicContextMarker)
+    }
 
     /// Freezes or reuses the stable prefix for `chatID`.
     /// When `enabled` is true and a non-expired frozen prefix exists for `chatID`,
@@ -290,8 +309,10 @@ public final class PromptCacheController: @unchecked Sendable {
 
     /// Assembles the final message array with:
     /// 1. Frozen static system prefix (cacheable)
-    /// 2. Dynamic per-turn context (non-cached suffix, so volatile timestamps/counts never bust cache)
-    /// 3. Conversation history with automatic pruning of old heavy tool-result outputs
+    /// 2. Conversation history (append-only for maximal prefix cache hits; old tool results are pruned
+    ///    on cold turns or when exceeding `emergencyPruneToolCharsBudget` so hot mid-loop prefixes are never mutated)
+    /// 3. Dynamic per-turn context placed at the tail (never between static prefix and history, so
+    ///    minute-by-minute timestamp changes never invalidate cached conversation history)
     public func prepareMessages(
         chatID: String,
         stableSystemPrefix: String,
@@ -302,6 +323,8 @@ public final class PromptCacheController: @unchecked Sendable {
         pruneToolResults: Bool = true,
         keepRecentToolResults: Int = 2,
         pruneThresholdChars: Int = 600,
+        preservePrefixOnCacheHit: Bool = true,
+        emergencyPruneToolCharsBudget: Int = 40_000,
         now: Date = Date()
     ) -> PreparedPromptMessages {
         let (resolvedPrefix, wasHit) = resolveStablePrefix(
@@ -316,13 +339,20 @@ public final class PromptCacheController: @unchecked Sendable {
             ChatMessage(role: "system", content: resolvedPrefix)
         ]
 
-        let trimmedDynamic = dynamicSystemSuffix.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedDynamic.isEmpty {
-            assembled.append(ChatMessage(role: "system", content: trimmedDynamic))
+        let shouldPrune: Bool
+        if !pruneToolResults {
+            shouldPrune = false
+        } else if cacheEnabled && wasHit && preservePrefixOnCacheHit {
+            let totalToolChars = conversationMessages.reduce(0) { sum, msg in
+                ToolResultPruner.isToolResultMessage(msg) ? sum + msg.content.count : sum
+            }
+            shouldPrune = totalToolChars > emergencyPruneToolCharsBudget
+        } else {
+            shouldPrune = true
         }
 
         let pruningReport: ToolPruningReport
-        if pruneToolResults {
+        if shouldPrune {
             let (pruned, report) = ToolResultPruner.prune(
                 messages: conversationMessages,
                 keepRecentCount: keepRecentToolResults,
@@ -341,6 +371,18 @@ public final class PromptCacheController: @unchecked Sendable {
             pruningReport = .none
         }
 
+        let trimmedDynamic = dynamicSystemSuffix.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedDynamic.isEmpty {
+            if conversationMessages.isEmpty {
+                assembled.append(ChatMessage(role: "system", content: trimmedDynamic))
+            } else {
+                let tailContent = trimmedDynamic.hasPrefix(Self.dynamicContextMarker)
+                    ? trimmedDynamic
+                    : "\(Self.dynamicContextMarker)\n\(trimmedDynamic)"
+                assembled.append(ChatMessage(role: "user", content: tailContent))
+            }
+        }
+
         return PreparedPromptMessages(
             messages: assembled,
             frozenPrefixText: cacheEnabled ? resolvedPrefix : nil,
@@ -349,10 +391,11 @@ public final class PromptCacheController: @unchecked Sendable {
         )
     }
 
-    /// Records provider-reported cached token counts from an API completion response.
+    /// Records provider-reported prompt and cached token counts from an API completion response.
     public func recordProviderUsage(_ usage: TokenUsage) {
-        guard usage.cachedPromptTokens > 0 || usage.cacheCreationTokens > 0 else { return }
+        guard usage.promptTokens > 0 || usage.cachedPromptTokens > 0 || usage.cacheCreationTokens > 0 else { return }
         lock.lock()
+        providerPromptTokens += usage.promptTokens
         providerCachedTokens += usage.cachedPromptTokens
         providerCacheCreationTokens += usage.cacheCreationTokens
         lock.unlock()
@@ -387,6 +430,7 @@ public final class PromptCacheController: @unchecked Sendable {
             cacheHits: cacheHits,
             cacheMisses: cacheMisses,
             prefixRefreshes: prefixRefreshes,
+            providerPromptTokens: providerPromptTokens,
             providerCachedTokens: providerCachedTokens,
             providerCacheCreationTokens: providerCacheCreationTokens,
             estimatedTokensSavedByCache: estimatedTokensSavedByCache,
@@ -403,12 +447,15 @@ public final class PromptCacheController: @unchecked Sendable {
         now: Date = Date()
     ) -> String {
         let snap = snapshot(for: chatID, enabled: enabled, ttlSeconds: ttlSeconds, now: now)
+        let providerRateText = snap.providerPromptTokens > 0
+            ? "\(String(format: "%.1f", snap.providerTokenHitRatePercent))% (\(snap.providerCachedTokens) / \(snap.providerPromptTokens) prompt tokens read · \(snap.providerCacheCreationTokens) created)"
+            : "\(snap.providerCachedTokens) read · \(snap.providerCacheCreationTokens) created"
         var lines: [String] = [
             "⚡ Prompt Cache & Context Efficiency",
             "• Prompt Cache: \(snap.enabled ? "Enabled (TTL \(Int(snap.ttlSeconds))s)" : "Disabled")",
-            "• Cache Hits / Misses: \(snap.cacheHits) / \(snap.cacheMisses) (\(String(format: "%.1f", snap.hitRatePercent))% hit rate)",
+            "• Prefix Reuse Hits / Misses: \(snap.cacheHits) / \(snap.cacheMisses) (\(String(format: "%.1f", snap.hitRatePercent))%)",
+            "• Provider Token Cache Hit: \(providerRateText)",
             "• Active Frozen Sessions: \(snap.activeSessions) (refreshes: \(snap.prefixRefreshes))",
-            "• Cached Prompt Tokens (provider): \(snap.providerCachedTokens) read · \(snap.providerCacheCreationTokens) created",
             "• Estimated Cached Prefix Tokens Reused: ~\(snap.estimatedTokensSavedByCache)",
             "• Auto Tool-Result Pruning: \(snap.prunedToolMessagesCount) old outputs compacted (~\(snap.estimatedPrunedTokensSaved) tokens saved)"
         ]
