@@ -237,6 +237,38 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         return paused
     }
 
+    /// Sleep/Wake recovery: coalesces overdue interval loops after a macOS sleep gap so waking up
+    /// does not trigger a storm of duplicate runs. Staggers overdue interval loops smoothly instead.
+    @discardableResult
+    public func coalesceOverdueAfterWake(
+        now: Date = Date(),
+        staggerSeconds: TimeInterval = 45,
+        calendar: Calendar = .current
+    ) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+
+        var coalesced = 0
+        var offset: TimeInterval = staggerSeconds
+        for idx in loops.indices where loops[idx].enabled {
+            guard let nextRun = loops[idx].nextRunAt, nextRun < now else { continue }
+            switch loops[idx].schedule {
+            case .interval:
+                // Reschedule smoothly after wake instead of firing all missed intervals at once
+                loops[idx].nextRunAt = now.addingTimeInterval(offset)
+                loops[idx].lastStatus = "Coalesced after macOS wake"
+                offset += staggerSeconds
+                coalesced += 1
+            case .daily, .oneShot, .webhook, .onFirstOnline:
+                break
+            }
+        }
+        if coalesced > 0 {
+            persistLocked()
+        }
+        return coalesced
+    }
+
     // MARK: - Due Evaluation & Execution Tracking
 
     /// Returns loops that are currently due to fire, atomically marking them in-flight to prevent overlap.

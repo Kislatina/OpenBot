@@ -1,5 +1,20 @@
 import Foundation
 
+public enum MemoryNoteKind: String, Codable, Equatable, Sendable {
+    case durable
+    case temporary
+}
+
+public struct MemoryCompactionReport: Equatable, Sendable {
+    public let scannedNotes: Int
+    public let archivedNotes: [String]
+
+    public init(scannedNotes: Int, archivedNotes: [String]) {
+        self.scannedNotes = scannedNotes
+        self.archivedNotes = archivedNotes
+    }
+}
+
 public struct MemoryNote: Equatable, Sendable, Identifiable {
     public let id: String // relative path without .md or filename
     public let title: String
@@ -212,12 +227,15 @@ public final class ObsidianVaultPlugin: Sendable {
     }
 
     /// Creates or overwrites a Markdown note in the Vault.
+    /// Supports optional `kind` (`durable` or `temporary`) and `expiresAt` TTL for automatic memory hygiene.
     public func saveNote(
         title: String,
         folder: String? = nil,
         body: String,
         tags: [String] = [],
         links: [String] = [],
+        kind: MemoryNoteKind = .durable,
+        expiresAt: Date? = nil,
         inVaultAt path: String
     ) throws -> URL {
         let vaultURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
@@ -233,9 +251,16 @@ public final class ObsidianVaultPlugin: Sendable {
         try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
         var fullText = body
-        if !body.hasPrefix("---") && (!tags.isEmpty || !links.isEmpty) {
+        let needsFrontmatter = !body.hasPrefix("---") && (!tags.isEmpty || !links.isEmpty || kind == .temporary || expiresAt != nil)
+        if needsFrontmatter {
             let tagList = tags.map { $0.replacingOccurrences(of: "#", with: "") }.joined(separator: ", ")
             var header = "---\n"
+            header += "kind: \(kind.rawValue)\n"
+            if let expiresAt {
+                let df = ISO8601DateFormatter()
+                df.formatOptions = [.withFullDate]
+                header += "expires_at: \(df.string(from: expiresAt))\n"
+            }
             if !tagList.isEmpty {
                 header += "tags: [\(tagList)]\n"
             }
@@ -292,17 +317,26 @@ public final class ObsidianVaultPlugin: Sendable {
     }
 
     /// Searches across all Markdown notes in the Vault by title, tags, and body content.
-    public func searchNotes(query: String, limit: Int = 8, inVaultAt path: String) throws -> [MemoryNote] {
+    /// Excludes archived/expired temporary notes by default so stale facts never pollute active context.
+    public func searchNotes(
+        query: String,
+        limit: Int = 8,
+        includeArchive: Bool = false,
+        inVaultAt path: String
+    ) throws -> [MemoryNote] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let graph = try loadGraph(at: path)
         let cappedLimit = max(1, min(limit, 30))
+        let candidates = includeArchive
+            ? graph.notes
+            : graph.notes.filter { !$0.fileURL.path.contains("/Archive/") }
 
         guard !trimmed.isEmpty else {
-            return Array(graph.notes.sorted { $0.updatedAt > $1.updatedAt }.prefix(cappedLimit))
+            return Array(candidates.sorted { $0.updatedAt > $1.updatedAt }.prefix(cappedLimit))
         }
 
         var scored: [(note: MemoryNote, score: Double)] = []
-        for note in graph.notes {
+        for note in candidates {
             let score = SemanticMemoryScorer.score(
                 query: trimmed,
                 title: note.title,
@@ -321,6 +355,56 @@ public final class ObsidianVaultPlugin: Sendable {
         return Array(scored.prefix(cappedLimit).map(\.note))
     }
 
+    /// Memory Gardener: archives expired temporary notes (`expires_at <= now`) into `Archive/Expired/`
+    /// so outdated short-term facts never clutter future prompts.
+    public func compactExpiredTemporaryNotes(
+        inVaultAt path: String,
+        now: Date = Date()
+    ) throws -> MemoryCompactionReport {
+        let vaultURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+        let graph = try loadGraph(at: path)
+        let fm = FileManager.default
+        let archiveDir = vaultURL
+            .appendingPathComponent("Archive", isDirectory: true)
+            .appendingPathComponent("Expired", isDirectory: true)
+
+        var archived: [String] = []
+        for note in graph.notes {
+            if note.fileURL.path.contains("/Archive/") { continue }
+            guard let expiresAt = Self.extractExpiresAt(from: note.content), expiresAt <= now else {
+                continue
+            }
+            try fm.createDirectory(at: archiveDir, withIntermediateDirectories: true)
+            let destURL = archiveDir.appendingPathComponent(note.fileURL.lastPathComponent)
+            if fm.fileExists(atPath: destURL.path) {
+                try? fm.removeItem(at: destURL)
+            }
+            try fm.moveItem(at: note.fileURL, to: destURL)
+            archived.append(note.title)
+        }
+        return MemoryCompactionReport(scannedNotes: graph.notes.count, archivedNotes: archived)
+    }
+
+    /// Parses `expires_at: YYYY-MM-DD` (or full ISO-8601) from YAML frontmatter.
+    public static func extractExpiresAt(from markdown: String) -> Date? {
+        guard markdown.hasPrefix("---"),
+              let regex = try? NSRegularExpression(pattern: #"(?m)^expires_at:\s*([0-9T:\-+Z]+)\s*$"#) else {
+            return nil
+        }
+        let range = NSRange(markdown.startIndex..., in: markdown)
+        guard let match = regex.firstMatch(in: markdown, range: range),
+              let r = Range(match.range(at: 1), in: markdown) else {
+            return nil
+        }
+        let raw = String(markdown[r]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let fullISO = ISO8601DateFormatter()
+        if let d = fullISO.date(from: raw) { return d }
+        let dateOnly = ISO8601DateFormatter()
+        dateOnly.formatOptions = [.withFullDate]
+        if let d = dateOnly.date(from: raw) { return d }
+        return nil
+    }
+
     /// Appends new content to an existing note in the Vault, or creates the note if it does not exist yet.
     /// Avoids duplicate lines when appending identical facts.
     public func appendToNote(
@@ -329,6 +413,8 @@ public final class ObsidianVaultPlugin: Sendable {
         addition: String,
         tags: [String] = [],
         links: [String] = [],
+        kind: MemoryNoteKind = .durable,
+        expiresAt: Date? = nil,
         inVaultAt path: String
     ) throws -> URL {
         let cleanedAddition = addition.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -364,6 +450,8 @@ public final class ObsidianVaultPlugin: Sendable {
             body: cleanedAddition,
             tags: tags,
             links: links,
+            kind: kind,
+            expiresAt: expiresAt,
             inVaultAt: path
         )
     }
