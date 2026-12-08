@@ -154,4 +154,86 @@ struct ToolBlockParserTests {
 
         #expect(result.text == "Recovered clean answer.")
     }
+
+    @Test("Explicit silent reply markers are recognized and stripped")
+    func explicitSilentReplyMarkers() {
+        #expect(ToolBlockParser.isExplicitSilentReply("[[NO_ACTION]][[/NO_ACTION]]"))
+        #expect(ToolBlockParser.isExplicitSilentReply("  [[NO_ACTION]]  \n"))
+        #expect(ToolBlockParser.isExplicitSilentReply("[[NO_REPLY]][[/NO_REPLY]]"))
+        #expect(ToolBlockParser.isExplicitSilentReply("[[no_reply]]"))
+        #expect(!ToolBlockParser.isExplicitSilentReply("Done!"))
+        #expect(!ToolBlockParser.isExplicitSilentReply("All set [[NO_ACTION]][[/NO_ACTION]]"))
+        #expect(!ToolBlockParser.isExplicitSilentReply("..."))
+
+        #expect(ToolBlockParser.stripToolBlocks(named: SubagentRunner.defaultToolTags, from: "[[NO_ACTION]]").isEmpty)
+        #expect(ToolBlockParser.stripToolBlocks(named: SubagentRunner.defaultToolTags, from: "[[NO_REPLY]][[/NO_REPLY]]").isEmpty)
+        #expect(ToolBlockParser.stripToolBlocks(named: SubagentRunner.defaultToolTags, from: "Done [[NO_REPLY]]") == "Done")
+    }
+
+    @Test("TelegramReactRequest parses emoji, message_id, and silent flag")
+    func telegramReactRequestParsing() {
+        let silentReq = TelegramReactRequest.parse(from: #"{"emoji": "🔥", "silent": true, "message_id": 42}"#)
+        #expect(silentReq == TelegramReactRequest(emoji: "🔥", messageID: "42", silent: true))
+
+        let stringSilent = TelegramReactRequest.parse(from: #"{"reaction": "👍", "silent": "true", "message_id": "99"}"#)
+        #expect(stringSilent == TelegramReactRequest(emoji: "👍", messageID: "99", silent: true))
+
+        let noReplyAlias = TelegramReactRequest.parse(from: #"{"emoji": "👀", "no_reply": true}"#)
+        #expect(noReplyAlias == TelegramReactRequest(emoji: "👀", messageID: nil, silent: true))
+
+        let plainEmoji = TelegramReactRequest.parse(from: "👌")
+        #expect(plainEmoji == TelegramReactRequest(emoji: "👌", messageID: nil, silent: false))
+    }
+
+    @Test("Native tg_react tool schema exposes silent and message_id parameters")
+    func tgReactToolSchema() {
+        let tools = OpenBotToolRegistry.buildTools(
+            vmAvailable: false,
+            allowOutgoingCall: false,
+            skillsEnabled: false,
+            allowSelfCreateSkills: false
+        )
+        let tgReact = tools.first(where: { $0.name == "tg_react" })
+        #expect(tgReact != nil)
+        guard case .object(let schema)? = tgReact?.parameters,
+              case .object(let props)? = schema["properties"] else {
+            Issue.record("Expected object schema with properties for tg_react")
+            return
+        }
+        #expect(props["emoji"] != nil)
+        #expect(props["message_id"] != nil)
+        if case .object(let silentProp)? = props["silent"] {
+            #expect(silentProp["type"] == .string("boolean"))
+        } else {
+            Issue.record("Expected silent property in tg_react schema")
+        }
+    }
+
+    @Test("TelegramLiveProgressReporter finishSilently deletes status message without sending reply")
+    func progressReporterFinishSilently() async throws {
+        actor MockTransport: TelegramMessagingTransport {
+            var sent: [String] = []
+            var deleted: [String] = []
+            func sendMessage(chatID: String, text: String) async throws -> String {
+                sent.append(text)
+                return "msg-\(sent.count)"
+            }
+            func editMessage(chatID: String, messageID: String, text: String) async throws {}
+            func deleteMessage(chatID: String, messageID: String) async throws {
+                deleted.append(messageID)
+            }
+        }
+
+        let transport = MockTransport()
+        let reporter = TelegramLiveProgressReporter(transport: transport)
+        _ = try await reporter.beginTask(chatID: "chat-1", initialPhase: .thinking)
+        await reporter.finishSilently()
+
+        let sent = await transport.sent
+        let deleted = await transport.deleted
+        let snapshot = await reporter.currentSnapshot()
+        #expect(sent.count == 2) // Only ack + initial status message, no final text reply
+        #expect(deleted == ["msg-2"])
+        #expect(snapshot.isFinished)
+    }
 }
