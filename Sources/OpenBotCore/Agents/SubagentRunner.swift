@@ -209,6 +209,10 @@ public final class SubagentRunner: @unchecked Sendable {
         "LOOP_DELETE",
         "SKILL_CREATE",
         "USER_PROFILE_UPDATE",
+        "MEMORY_READ",
+        "MEMORY_SEARCH",
+        "MEMORY_SAVE",
+        "NO_ACTION",
         "RELAY_TO_OWNER"
     ]
 

@@ -252,6 +252,135 @@ public final class ObsidianVaultPlugin: Sendable {
         return fileURL
     }
 
+    /// Reads a note from the Vault by title, filename, or relative path (strictly confined inside the Vault root).
+    public func readNote(titleOrPath: String, inVaultAt path: String) throws -> MemoryNote? {
+        let query = titleOrPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return nil }
+
+        let graph = try loadGraph(at: path)
+        let vaultRoot = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL.path
+        let normalizedQuery = query
+            .replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let strippedMD = normalizedQuery.lowercased().hasSuffix(".md")
+            ? String(normalizedQuery.dropLast(3))
+            : normalizedQuery
+        let lowerQuery = strippedMD.lowercased()
+
+        // 1. Exact relative path match (e.g. "Preferences/User Profile")
+        if let exactPath = graph.notes.first(where: { note in
+            let notePath = note.fileURL.standardizedFileURL.path
+            guard notePath.hasPrefix(vaultRoot) else { return false }
+            let rel = String(notePath.dropFirst(vaultRoot.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let relNoExt = rel.lowercased().hasSuffix(".md") ? String(rel.dropLast(3)) : rel
+            return relNoExt.lowercased() == lowerQuery
+        }) {
+            return exactPath
+        }
+
+        // 2. Exact title match (case-insensitive)
+        if let exactTitle = graph.notes.first(where: { $0.title.lowercased() == lowerQuery }) {
+            return exactTitle
+        }
+
+        // 3. Partial title match
+        if let partial = graph.notes.first(where: { $0.title.lowercased().contains(lowerQuery) }) {
+            return partial
+        }
+
+        return nil
+    }
+
+    /// Searches across all Markdown notes in the Vault by title, tags, and body content.
+    public func searchNotes(query: String, limit: Int = 8, inVaultAt path: String) throws -> [MemoryNote] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let graph = try loadGraph(at: path)
+        let cappedLimit = max(1, min(limit, 30))
+
+        guard !trimmed.isEmpty else {
+            return Array(graph.notes.sorted { $0.updatedAt > $1.updatedAt }.prefix(cappedLimit))
+        }
+
+        let tokens = trimmed
+            .lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count >= 2 }
+        let searchTerms = tokens.isEmpty ? [trimmed.lowercased()] : tokens
+
+        var scored: [(note: MemoryNote, score: Int)] = []
+        for note in graph.notes {
+            let lowerTitle = note.title.lowercased()
+            let lowerTags = note.tags.map { $0.lowercased() }
+            let lowerBody = note.content.lowercased()
+            var score = 0
+
+            if lowerTitle.contains(trimmed.lowercased()) {
+                score += 12
+            }
+            for term in searchTerms {
+                if lowerTitle.contains(term) { score += 5 }
+                if lowerTags.contains(where: { $0.contains(term) }) { score += 4 }
+                if lowerBody.contains(term) { score += 2 }
+            }
+            if score > 0 {
+                scored.append((note, score))
+            }
+        }
+
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.note.updatedAt > rhs.note.updatedAt
+        }
+        return Array(scored.prefix(cappedLimit).map(\.note))
+    }
+
+    /// Appends new content to an existing note in the Vault, or creates the note if it does not exist yet.
+    /// Avoids duplicate lines when appending identical facts.
+    public func appendToNote(
+        title: String,
+        folder: String? = nil,
+        addition: String,
+        tags: [String] = [],
+        links: [String] = [],
+        inVaultAt path: String
+    ) throws -> URL {
+        let cleanedAddition = addition.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = try readNote(titleOrPath: title, inVaultAt: path) {
+            var updated = existing.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanedAddition.isEmpty && !updated.lowercased().contains(cleanedAddition.lowercased()) {
+                updated += "\n\n" + cleanedAddition
+            }
+            for link in links {
+                let token = "[[\(link)]]"
+                if !updated.contains(token) {
+                    updated += "\n- \(token)"
+                }
+            }
+            updated += "\n"
+            try updated.write(to: existing.fileURL, atomically: true, encoding: .utf8)
+            return existing.fileURL
+        }
+
+        // Prevent folder path traversal outside the Vault root
+        let safeFolder: String? = folder.flatMap { raw in
+            let cleaned = raw
+                .replacingOccurrences(of: "\\", with: "/")
+                .split(separator: "/")
+                .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+                .joined(separator: "/")
+            return cleaned.isEmpty ? nil : cleaned
+        }
+
+        return try saveNote(
+            title: title,
+            folder: safeFolder,
+            body: cleanedAddition,
+            tags: tags,
+            links: links,
+            inVaultAt: path
+        )
+    }
+
     // MARK: - Parsers
 
     /// Extracts all `[[Target]]` and `[[Target|Alias]]` links from Markdown.
