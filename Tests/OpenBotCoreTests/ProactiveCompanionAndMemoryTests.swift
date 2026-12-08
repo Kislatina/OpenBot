@@ -201,7 +201,10 @@ struct ProactiveCompanionAndMemoryTests {
         #expect(decoded.proactiveCompanion.passiveScanIntervalMinutes == 45)
         #expect(decoded.proactiveCompanion.autoPrepareCommitments == true)
         #expect(decoded.proactiveCompanion.trackTelegramPresence == true)
-        #expect(decoded.proactiveCompanion.morningWakeUpBriefingEnabled == true)
+        #expect(decoded.proactiveCompanion.morningWakeUpBriefingEnabled == false)
+        #expect(decoded.proactiveCompanion.includeGroupsInPassiveScan == false)
+        #expect(decoded.proactiveCompanion.includeChannelsInPassiveScan == false)
+        #expect(decoded.proactiveCompanion.realtimePrimaryTelegramWatcher == true)
         #expect(decoded.proactiveCompanion.wakeUpEarliestHour == 7)
     }
 
@@ -260,5 +263,106 @@ struct ProactiveCompanionAndMemoryTests {
             calendar: cal
         )
         #expect(second != .morningWakeUp)
+    }
+
+    @Test("PrimaryTelegramQuery parses and normalizes chat_types filters")
+    func primaryTelegramChatTypesFilter() {
+        let parsed = PrimaryTelegramQuery.parse(#"{"action": "dialogs", "limit": 20, "chat_types": ["dm", "supergroup"]}"#)
+        #expect(parsed?.action == .dialogs)
+        #expect(parsed?.chatTypes == ["private", "group"])
+    }
+
+    @Test("ProactiveLoop supports generic user-defined on_first_online trigger once per local day")
+    func genericFirstOnlineLoopTrigger() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("loops-first-online-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let reqResult = ProactiveLoopCreateRequest.parse(from: #"{"name": "Custom Morning Digest", "prompt": "Summarize my day", "schedule_type": "on_first_online", "after_hour": 8}"#)
+        guard case .success(let req) = reqResult else {
+            Issue.record("Expected valid on_first_online request")
+            return
+        }
+        #expect(req.schedule == .onFirstOnline(afterHour: 8))
+
+        let scheduler = ProactiveLoopScheduler(storageURL: tmp)
+        _ = try scheduler.createLoop(from: req, ownerChatID: "12345")
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let at0730 = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 7, minute: 30))!
+        let at0815 = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 8, minute: 15))!
+
+        #expect(scheduler.claimFirstOnlineLoops(now: at0730, quietHours: QuietHoursConfig(enabled: false), verifiedOwnerID: 12345, calendar: cal).isEmpty)
+
+        let claimed = scheduler.claimFirstOnlineLoops(now: at0815, quietHours: QuietHoursConfig(enabled: false), verifiedOwnerID: 12345, calendar: cal)
+        #expect(claimed.count == 1)
+        scheduler.completeRun(id: claimed[0].id, succeeded: true, status: "Done", finishedAt: at0815, calendar: cal)
+
+        // Same day -> should not fire again
+        #expect(scheduler.claimFirstOnlineLoops(now: at0815.addingTimeInterval(3600), quietHours: QuietHoursConfig(enabled: false), verifiedOwnerID: 12345, calendar: cal).isEmpty)
+    }
+
+    @Test("WebResearchService parses DuckDuckGo HTML, unwraps redirects, and blocks private hosts")
+    func webResearchParsingAndGuards() {
+        let sampleHTML = """
+        <div class="result">
+            <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fnovaposhta.ua%2Fshipping">Nova Poshta Shipping</a>
+            <a class="result__snippet">Send parcels from <b>Slovakia</b> to Ukraine easily.</a>
+        </div>
+        """
+        let hits = WebResearchService.parseDuckDuckGoHTML(sampleHTML, limit: 5)
+        #expect(hits.count == 1)
+        #expect(hits[0].title == "Nova Poshta Shipping")
+        #expect(hits[0].url == "https://novaposhta.ua/shipping")
+        #expect(hits[0].snippet.contains("Slovakia"))
+
+        #expect(WebResearchService.isBlockedPrivateHost("localhost") == true)
+        #expect(WebResearchService.isBlockedPrivateHost("127.0.0.1") == true)
+        #expect(WebResearchService.isBlockedPrivateHost("192.168.1.10") == true)
+        #expect(WebResearchService.isBlockedPrivateHost("example.com") == false)
+    }
+
+    @Test("TaskLedgerStore persists waiting_on_other direction and counterparty")
+    func taskLedgerWaitingOnTracking() throws {
+        let tmpDB = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ledger-waiting-\(UUID().uuidString).db")
+        defer { try? FileManager.default.removeItem(at: tmpDB) }
+
+        let store = try TaskLedgerStore(databaseURL: tmpDB)
+        let parsed = TaskLedgerToolAction.parse(from: #"{"action": "create", "title": "Updated invoice", "direction": "waiting_on_other", "counterparty": "Timur (@f_ns_s)", "due_in_hours": 48}"#)
+        guard case .success(.create(let title, let details, let priority, let dueAt, let direction, let counterparty)) = parsed else {
+            Issue.record("Expected waiting_on_other create action")
+            return
+        }
+        #expect(direction == .waitingOnOther)
+        #expect(counterparty == "Timur (@f_ns_s)")
+
+        let item = try store.createTask(title: title, details: details, priority: priority, direction: direction, counterparty: counterparty, dueAt: dueAt)
+        #expect(item.status == .waiting)
+        #expect(item.direction == .waitingOnOther)
+        #expect(item.counterparty == "Timur (@f_ns_s)")
+
+        let promptSummary = store.formatPromptSummary(limit: 10)
+        #expect(promptSummary.contains("waiting_on_other"))
+        #expect(promptSummary.contains("Timur (@f_ns_s)"))
+    }
+
+    @Test("PrimaryTelegramDMChangeDetector ignores groups and catches DM commitment and resolution cues")
+    func primaryTelegramDMChangeDetectorBehavior() {
+        let detector = PrimaryTelegramDMChangeDetector()
+        let groupDialog = PrimaryTelegramDialogSummary(chatID: "-1001", title: "UNIZA", username: nil, type: "group", unreadCount: 1, lastMessageDate: "2026-12-08 16:00", lastMessagePreview: "гляну завтра", folders: [])
+        let dmDialog1 = PrimaryTelegramDialogSummary(chatID: "42", title: "Timur", username: "f_ns_s", type: "private", unreadCount: 0, lastMessageDate: "2026-12-08 15:00", lastMessagePreview: "привет", folders: [])
+
+        // Baseline seed returns empty
+        #expect(detector.detectChanges(dialogs: [groupDialog, dmDialog1]).isEmpty)
+
+        // New message in group is ignored; new resolution message in DM is detected
+        let groupUpdated = PrimaryTelegramDialogSummary(chatID: "-1001", title: "UNIZA", username: nil, type: "group", unreadCount: 2, lastMessageDate: "2026-12-08 16:05", lastMessagePreview: "скину завтра", folders: [])
+        let dmUpdated = PrimaryTelegramDialogSummary(chatID: "42", title: "Timur", username: "f_ns_s", type: "private", unreadCount: 1, lastMessageDate: "2026-12-08 16:06", lastMessagePreview: "сенкую дуже, получил!", folders: [])
+
+        let changes = detector.detectChanges(dialogs: [groupUpdated, dmUpdated], activeCounterparties: ["Timur"])
+        #expect(changes.count == 1)
+        #expect(changes[0].chatID == "42")
     }
 }

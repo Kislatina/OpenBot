@@ -67,7 +67,7 @@ struct HermesP1P2Tests {
         let createResult = TaskLedgerToolAction.parse(from: """
         {"action": "create", "title": "Check server disk", "priority": "high", "due_in_hours": 6}
         """, now: now)
-        if case .success(.create(let title, _, let prio, let due)) = createResult {
+        if case .success(.create(let title, _, let prio, let due, _, _)) = createResult {
             #expect(title == "Check server disk")
             #expect(prio == .high)
             #expect(due != nil)
