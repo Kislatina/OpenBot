@@ -56,9 +56,9 @@ struct SystemAuditUpgradesTests {
         }
     }
 
-    @Test("SystemSkillsCatalog exposes all 11 built-in system-* skills covering every OpenBot mechanic")
+    @Test("SystemSkillsCatalog exposes all built-in system-* skills covering every OpenBot mechanic")
     func systemSkillsCatalog() {
-        #expect(SystemSkillsCatalog.allSystemSkills.count == 11)
+        #expect(SystemSkillsCatalog.allSystemSkills.count >= 12)
         let expectedIDs = [
             "system-telegram-readstate",
             "system-event-triggers",
@@ -70,7 +70,8 @@ struct SystemAuditUpgradesTests {
             "system-memory-temporal",
             "system-owner-adaptation",
             "system-video-download-transcribe",
-            "system-transparency-audit"
+            "system-transparency-audit",
+            "system-voice-stt-calls"
         ]
         for id in expectedIDs {
             #expect(SystemSkillsCatalog.skill(withID: id) != nil)

@@ -435,18 +435,27 @@ struct OpenBotCoreTests {
         #expect(blocked.riskAssessment?.level == .critical)
     }
 
-    @Test("LocalVoiceSTTPlugin defaults to Parakeet v3 MLX and generates valid runner script")
+    @Test("LocalVoiceSTTPlugin defaults to TinyASR with Parakeet v3 MLX fallback and generates valid runner scripts")
     func testLocalVoiceSTTPluginDefaults() {
         let sttConfig = LocalVoiceSTTPluginConfig()
+        #expect(sttConfig.primaryEngine == .tinyASR)
+        #expect(sttConfig.tinyASRModel == .enRuUk)
+        #expect(sttConfig.activeModelID == "tinyasr/en-ru-uk")
+        #expect(sttConfig.enableParakeetFallback == true)
         #expect(sttConfig.modelPreset == .parakeetTDTv3)
-        #expect(sttConfig.activeModelID == "mlx-community/parakeet-tdt-0.6b-v3")
+        #expect(sttConfig.mlxModelID == "mlx-community/parakeet-tdt-0.6b-v3")
         #expect(sttConfig.modelPreset.backendPackage == "parakeet-mlx")
 
         let plugin = LocalVoiceSTTPlugin()
-        let script = plugin.generateRunnerScript()
-        #expect(script.contains("parakeet_mlx"))
-        #expect(script.contains("OPENBOT_STT_JSON:"))
-        #expect(script.contains("mlx_whisper"))
+        let mlxScript = plugin.generateRunnerScript()
+        #expect(mlxScript.contains("parakeet_mlx"))
+        #expect(mlxScript.contains("OPENBOT_STT_JSON:"))
+        #expect(mlxScript.contains("mlx_whisper"))
+
+        let tinyScript = plugin.generateTinyASRRunnerScript()
+        #expect(tinyScript.contains("tinyasr_load"))
+        #expect(tinyScript.contains("tinyasr_file_new"))
+        #expect(tinyScript.contains("OPENBOT_STT_JSON:"))
     }
 
     @Test("Decision Action Guard detects liquid/d1.3-ultra, host file risks, and login handover")
