@@ -1,0 +1,124 @@
+---
+nn: 2
+title: Отчёт: Гибкий Proactive Companion, снятие лимитов и режим Персонального Менеджера
+font: sans
+width: wide
+---
+
+OpenBot переведён с жёстких зашитых сценариев на **полностью программируемую и самонастраиваемую архитектуру персонального менеджера**: сняты узкие лимиты шагов инструментов, добавлено понимание статуса прочтения Telegram (`[READ]` / `[UNREAD]`), внедрены динамические директивы `CompanionDirective`, инструменты самоконфигурации агента и авто-подключаемые скиллы управления воркфлоу.
+
+::: success
+Сборка `swift build` зелёная, все **90 тестов в 10 тест-сьютах** пройдены без ошибок (`0.269s`). Изменения оформлены в виде 7 атомарных коммитов в ветке `main`.
+:::
+
+```stats
+Лимит шагов / ход | 50 | +400% | было 10 (настраивается 10–150)
+Лимит шагов сабагента | 50 | +317% | было 12 (настраивается 10–150)
+Новые нативные тулы | 3 | +3 | COMPANION_DIRECTIVE, COMPANION_CONFIG, LOOP_UPDATE
+Авто-скиллы менеджера | 3 | +3 | Chief of Staff, Orchestrator, TG Triage
+Тесты (Swift Testing) | 90 / 90 | +5 | 10 сьютов, 0 падений
+```
+
+## 1. Снятие узких лимитов исполнения
+
+Ранее агент упирался в потолок в **10 шагов** (и **12** у сабагентов) — сложная многошаговая настройка (проверить диалоги → прочитать каналы → проверить память → сохранить заметку → обновить правило) обрывалась на полпути.
+
+```table
+Параметр | Было | Стало | Где настроено
+maxToolStepsPerTurn (основной цикл и Companion) | 10 | 50 (диапазон 10–150) | AIRoutingConfig / AppState.runAgentLoop
+maxSubagentToolSteps (фоновые сабагенты) | 12 | 50 (диапазон 10–150) | AIRoutingConfig / SubagentRunner
+maxTokens на один ответ цикла | 1200 | 2400 | AppState.runAgentLoop
+keepRecentToolResults (контекст тулов) | 2 | 4 | AIRoutingConfig
+ProactiveLoopScheduler.maxActiveLoops | 25 | 50 | ProactiveLoopScheduler
+ProactiveLoopScheduler.maxDailyRuns | 50 | 200 | ProactiveLoopScheduler
+ProactiveLoopScheduler.maxConcurrentRuns | 2 | 4 | ProactiveLoopScheduler
+SubagentRunner.maxConcurrentRuns | 3 | 5 | SubagentRunner
+```
+
+## 2. Понимание статуса прочтения Telegram (`[READ]` / `[UNREAD]`)
+
+В `TelegramPrimaryContextClient` (и в его read-only Telethon-скрипте) добавлен полный учёт позиции прочтения (`read_inbox_max_id` и `unread_count`) без какого-либо вмешательства в статус сообщений:
+
+- **Список диалогов (`dialogs`)**: каждый чат/канал теперь явно помечается `[all read]` либо `[unread: N]`, а также возвращает `read_inbox_max_id`.
+- **Чтение и поиск (`read`, `search`)**:
+  - Поддерживается параметр `"unread_only": true` — агент может запрашивать **только непрочитанные** сообщения.
+  - В заголовке чата передаётся `unread_in_chat=N (owner_caught_up=true|false)`.
+  - Каждое входящее сообщение маркируется тегом `[READ]` (вы уже прочитали) или `[UNREAD]` (вы ещё не видели).
+
+::: tip Как это работает на вашем примере с новостями и прилётами
+Если новостной канал помечен `[all read]` или конкретный пост имеет статус `[READ]`, агент понимает, что **вы уже сами прочитали новость и в курсе ситуации** — поэтому не паникует и не дублирует тревогу. Но если пришло свежее `[UNREAD]` сообщение по вашей зоне (Шулявка / НАУ / Орлятко / Отрадный / Жуляны / Индустриальный мост), директива с `only_if_unread: true` и `bypass_quiet_hours: true` мгновенно пришлёт срочное уведомление и зафиксирует `record_trigger`, чтобы не повторять его.
+:::
+
+## 3. Программируемый Proactive Companion (`CompanionDirective`)
+
+Агент теперь может сам «вшивать» произвольные правила наблюдения и условные воркфлоу прямо внутрь существующих сканов Proactive Companion — без создания лишних отдельных крон-циклов.
+
+```flow Как работает воркфлоу с директивой
+Просьба в Telegram | «Следи за X во время сканов» | message
+Агент создаёт директиву | [[COMPANION_DIRECTIVE]] | wand | active
+Скан Companion | Проверка [READ]/[UNREAD] + cooldown | eye
+Умное действие | Тишина если прочитано / алерт если пропущено | shield
+```
+
+### Новые нативные инструменты агента (с полным паритетом у сабагентов)
+
+```cards
+sliders | [[COMPANION_DIRECTIVE]] | Создаёт, обновляет, ставит на паузу, удаляет и отмечает срабатывания (`record_trigger`) правил внутри сканов. Поддерживает `scope`, `sources`, `target_chats`, `only_if_unread`, `priority`, `bypass_quiet_hours`, `allow_call_escalation`, `cooldown_minutes`.
+settings | [[COMPANION_CONFIG]] | Позволяет агенту самому читать (`get`) и менять (`update`) настройки Proactive Companion: интервал сканов, включение каналов/групп, утренний брифинг, лимит nudges и cooldown — без просьб «зайдите в настройки и поставьте галочку».
+git | [[LOOP_UPDATE]] | Редактирует существующие крон-циклы на месте (промпт, расписание, `respect_quiet_hours`, `pre_check_command`, `allow_call_escalation`) без удаления и пересоздания.
+```
+
+::: details Пример JSON, который агент сам сгенерирует для вашей задачи
+```json
+[[COMPANION_DIRECTIVE]]
+{
+  "action": "create",
+  "title": "Kyiv Safety Watch (Shuliavka / NAU / Zhuliany)",
+  "instructions": "During scans, check unread news channels for alerts near Shuliavka, NAU, Orliatko, Otradny, Zhuliany, or Industrial Bridge. If the channel is [all read] or the post is [READ], stay silent (owner already knows). If fresh (<60m) and [UNREAD], send an urgent structured alert: district, event, time, source.",
+  "scope": "all_scans",
+  "sources": ["telegram_channels", "web"],
+  "only_if_unread": true,
+  "priority": "urgent",
+  "bypass_quiet_hours": true,
+  "cooldown_minutes": 30
+}
+[[/COMPANION_DIRECTIVE]]
+```
+:::
+
+Дополнительные механизмы гибкости:
+- **Авто-расширение `chat_types`**: если активная директива указывает `sources: ["telegram_channels"]` или `["telegram_groups"]`, Companion автоматически разрешает сканирование этих типов чатов для выполнения директивы — даже если глобальная галочка в настройках выключена.
+- **Пробитие тихого режима для срочных правил**: если активна директива с `bypass_quiet_hours: true`, она может пробить тихие часы / cooldown при реальном срочном совпадении, пока обычные фоновые обновления остаются бесшумными.
+- **Отображение в macOS UI**: во вкладке **Cron Inbox → Companion** добавлен счётчик **Watch Rules** и панель **AGENT WATCH DIRECTIVES (PROACTIVE SCAN RULES)** с бейджами приоритета, `Unread Only`, `Bypass Quiet`, счётчиком срабатываний, переключателем вкл/выкл и кнопкой удаления.
+
+## 4. Авто-подключаемые скиллы Персонального Менеджера
+
+В `SkillManager` добавлены 3 системных скилла, которые автоматически устанавливаются при запуске OpenBot (`ensureCoreManagerSkillsInstalled`, не перезаписывая ваши ручные правки):
+
+```table
+Скилл | Режим | Назначение
+personal-chief-of-staff | Always Active | Доктрина персонального менеджера: выбор правильного инструмента (Directive vs Loop vs Ledger vs Vault vs Subagent), правило нулевого спама по `[READ]`/`[UNREAD]`, самостоятельная настройка через `[[COMPANION_CONFIG]]`.
+workflow-orchestrator | По триггеру | Справочник проектирования гибких воркфлоу: комбинирование директив, крон-циклов, zero-token `pre_check_command`, `on_first_online`, вебхуков и сабагентов.
+telegram-intelligence-triage | По триггеру | Протокол умного сканирования Telegram: разделение DM / групп / каналов, `unread_only`, автозакрытие выполненных обещаний в `TaskLedger`.
+```
+
+## 5. Коммиты и проверка
+
+```table
+Коммит | Описание
+542f56b | feat(limits): raise tool-call step limits and add loop update support
+145be54 | feat(telegram): expose read/unread state and unread_only filtering in primary reader
+2fa70a5 | feat(companion): add programmable CompanionDirective rules and read-state scan prompt
+bb6d49a | feat(agent): wire COMPANION_DIRECTIVE, COMPANION_CONFIG, and LOOP_UPDATE tools with subagent parity
+b350816 | feat(skills): add auto-seeded Personal Chief of Staff, Workflow Orchestrator, and Telegram Triage skills
+bc0c8cc | feat(ui): display and manage Agent Watch Directives in Proactive Companion tab
+cdf3c0b | test(companion): add tests for raised limits, read-state awareness, directives, loop updates, and manager skills
+```
+
+```tests Прогон Swift Testing
+OpenBotCoreTests (10 suites) | 90 | 0 | 0 | 269 ms
+```
+
+@[Запустить все тесты](swift test) {cwd=/Users/kisliy/OpenBot icon=check}
+@[Собрать OpenBot](swift build) {cwd=/Users/kisliy/OpenBot icon=rocket}
+@[Посмотреть историю коммитов](git log -n 8 --oneline) {cwd=/Users/kisliy/OpenBot icon=git noconfirm ghost}
