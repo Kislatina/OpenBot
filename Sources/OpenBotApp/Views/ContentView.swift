@@ -3,77 +3,16 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var sidebarQuery: String = ""
     @State private var toastDismissTask: Task<Void, Never>?
 
     var body: some View {
-        @Bindable var bindableState = state
-
         NavigationSplitView {
-            List(selection: $bindableState.selectedSection) {
-                Section("Workspace") {
-                    sidebarRow(.overview)
-                    sidebarRow(
-                        .cronInbox,
-                        count: {
-                            let activeTasks = state.taskLedgerItems.filter { $0.status.isActive }.count
-                            return activeTasks > 0 ? activeTasks : nil
-                        }()
-                    )
-                }
-
-                Section("Capabilities") {
-                    sidebarRow(
-                        .aiAndCalls,
-                        dotColor: (state.hasAIKey || state.config.ai.provider == .ollama) ? OBColor.positive : nil
-                    )
-                    sidebarRow(
-                        .telegram,
-                        dotColor: telegramDotColor,
-                        isLive: state.telegramAgentState.isRunning
-                    )
-                    sidebarRow(
-                        .localVoice,
-                        dotColor: state.sttEnvironment.isReadyToTranscribe ? OBColor.positive : nil
-                    )
-                    sidebarRow(
-                        .memory,
-                        count: state.memoryGraph.notes.isEmpty ? nil : state.memoryGraph.notes.count
-                    )
-                    sidebarRow(
-                        .skills,
-                        count: state.skills.isEmpty ? nil : state.skills.filter(\.isEnabled).count
-                    )
-                    sidebarRow(
-                        .connectors,
-                        dotColor: connectorsDotColor
-                    )
-                    sidebarRow(
-                        .socialMedia,
-                        dotColor: socialMediaDotColor
-                    )
-                    sidebarRow(
-                        .documents,
-                        dotColor: documentsDotColor
-                    )
-                }
-
-                Section("Runtime") {
-                    sidebarRow(
-                        .agentVM,
-                        dotColor: vmDotColor,
-                        isLive: state.vmState.isRunning
-                    )
-                    sidebarRow(
-                        .security,
-                        dotColor: state.config.security.commandRiskCheckEnabled ? OBColor.positive : OBColor.critical
-                    )
-                    sidebarRow(.plugins)
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 268)
+            sidebarContent
+                .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 272)
         } detail: {
             ZStack(alignment: .bottomTrailing) {
                 detailContent
@@ -115,29 +54,12 @@ struct ContentView: View {
             }
             .navigationTitle(state.selectedSection.title)
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        state.selectedSection = .telegram
-                    } label: {
-                        HStack(spacing: 6) {
-                            OBStatusDot(
-                                color: telegramDotColor ?? .secondary,
-                                isLive: state.telegramAgentState.isRunning,
-                                size: 6
-                            )
-                            Text(state.telegramAgentState.isRunning ? "Agent Online" : "Agent Standby")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                    }
-                    .buttonStyle(.glass)
-                    .help("Open Telegram Agent status")
-
+                ToolbarItem(placement: .primaryAction) {
                     Button {
                         state.saveConfig()
                     } label: {
                         Label("Save", systemImage: "checkmark")
                     }
-                    .buttonStyle(.glassProminent)
                     .help("Save configuration (⌘S)")
                 }
             }
@@ -145,68 +67,225 @@ struct ContentView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
-    private var telegramDotColor: Color? {
-        if state.telegramAgentState.isRunning { return OBColor.positive }
-        if state.secondaryTGState.isConnected { return OBColor.warning }
-        return nil
-    }
+    // MARK: - Sidebar
 
-    private var vmDotColor: Color? {
-        if state.vmState.isRunning { return OBColor.positive }
-        if state.vmState.isPaused { return OBColor.info }
-        if state.vmReadiness.readyToBoot { return .secondary }
-        return nil
-    }
+    private var sidebarContent: some View {
+        VStack(spacing: 0) {
+            sidebarSearchField
+                .padding(.horizontal, 12)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
 
-    private var connectorsDotColor: Color? {
-        guard state.config.personalConnectorsPlugin.enabled else { return nil }
-        if state.config.personalConnectorsPlugin.hasAnySourceEnabled {
-            return OBColor.positive
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    let topItems = filtered([.overview, .cronInbox])
+                    if !topItems.isEmpty {
+                        VStack(spacing: 2) {
+                            ForEach(topItems) { section in
+                                sidebarItem(section)
+                            }
+                        }
+                    }
+
+                    let agentItems = filtered([.aiAndCalls, .localVoice, .memory, .skills, .extensions])
+                    if !agentItems.isEmpty {
+                        sidebarGroup("Agent", sections: agentItems)
+                    }
+
+                    let systemItems = filtered([.telegram, .agentVM, .security])
+                    if !systemItems.isEmpty {
+                        sidebarGroup("System", sections: systemItems)
+                    }
+
+                    if topItems.isEmpty && agentItems.isEmpty && systemItems.isEmpty {
+                        Text("No matching sections")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, 24)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+            }
+            .scrollIndicators(.automatic)
+
+            sidebarFooter
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
         }
-        return OBColor.warning
     }
 
-    private var socialMediaDotColor: Color? {
-        let anyVideoEnabled = state.config.youtubePlugin.enabled
-            || state.config.tiktokPlugin.enabled
-            || state.config.instagramPlugin.enabled
-        let anyPostEnabled = state.config.twitterPlugin.enabled
-            || state.config.threadsPlugin.enabled
-        guard anyVideoEnabled || anyPostEnabled else { return nil }
-        if state.socialMediaEnv.isReady || (!anyVideoEnabled && anyPostEnabled) {
-            return OBColor.positive
-        }
-        return OBColor.warning
-    }
+    private var sidebarSearchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
 
-    private var documentsDotColor: Color? {
-        guard state.config.documentOfficePlugin.enabled else { return nil }
-        return state.documentOfficeEnv.isNativeReady ? OBColor.positive : OBColor.warning
-    }
+            TextField("Search", text: $sidebarQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
 
-    @ViewBuilder
-    private func sidebarRow(
-        _ section: SidebarSection,
-        dotColor: Color? = nil,
-        isLive: Bool = false,
-        count: Int? = nil
-    ) -> some View {
-        HStack(spacing: 8) {
-            Label(section.title, systemImage: section.systemImage)
-                .font(.system(size: 13, weight: .medium))
-
-            Spacer(minLength: 4)
-
-            if let count {
-                Text("\(count)")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-            } else if let dotColor {
-                OBStatusDot(color: dotColor, isLive: isLive, size: 6)
+            if !sidebarQuery.isEmpty {
+                Button {
+                    sidebarQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
         }
-        .tag(section)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                .fill(OBColor.surfaceSubtle(scheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+        )
     }
+
+    private func sidebarGroup(_ title: String, sections: [SidebarSection]) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+
+            VStack(spacing: 2) {
+                ForEach(sections) { section in
+                    sidebarItem(section)
+                }
+            }
+        }
+    }
+
+    private func sidebarItem(_ section: SidebarSection) -> some View {
+        let isSelected = state.selectedSection == section
+        let badge = badgeCount(for: section)
+
+        return SidebarRowButton(
+            section: section,
+            isSelected: isSelected,
+            badgeCount: badge
+        ) {
+            state.selectedSection = section
+        }
+    }
+
+    private func badgeCount(for section: SidebarSection) -> Int? {
+        switch section {
+        case .cronInbox:
+            let activeTasks = state.taskLedgerItems.filter { $0.status.isActive }.count
+            return activeTasks > 0 ? activeTasks : nil
+        case .memory:
+            return state.memoryGraph.notes.isEmpty ? nil : state.memoryGraph.notes.count
+        case .skills:
+            let enabled = state.skills.filter(\.isEnabled).count
+            return enabled > 0 ? enabled : nil
+        default:
+            return nil
+        }
+    }
+
+    private func filtered(_ sections: [SidebarSection]) -> [SidebarSection] {
+        let q = sidebarQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return sections }
+        return sections.filter {
+            $0.title.lowercased().contains(q)
+            || $0.searchKeywords.contains(q)
+        }
+    }
+
+    // MARK: - Persistent Live Agent Footer
+
+    private var sidebarFooter: some View {
+        let isOnline = state.telegramAgentState.isRunning
+        let isLinked = state.secondaryTGState.isConnected
+        let dotColor: Color = isOnline ? OBColor.positive : (isLinked ? OBColor.warning : .secondary)
+
+        return HStack(spacing: 10) {
+            Button {
+                state.selectedSection = .telegram
+            } label: {
+                HStack(spacing: 9) {
+                    OBStatusDot(color: dotColor, isLive: isOnline, size: 7)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(isOnline ? "Agent Online" : (isLinked ? "Agent Standby" : "Not Connected"))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+
+                        Text(footerSubtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isLinked {
+                Button {
+                    if isOnline {
+                        state.stopTelegramAgent()
+                    } else {
+                        state.startTelegramAgent()
+                    }
+                } label: {
+                    Image(systemName: isOnline ? "stop.fill" : "play.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            Circle()
+                                .fill(OBColor.surfaceSubtle(scheme))
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(isOnline ? "Stop Telegram Agent" : "Start Telegram Agent")
+                .accessibilityLabel(isOnline ? "Stop Telegram Agent" : "Start Telegram Agent")
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+                .fill(OBColor.surface(scheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+        )
+    }
+
+    private var footerSubtitle: String {
+        if state.telegramAgentState.isRunning {
+            return state.telegramAgentState.label
+        }
+        if state.secondaryTGState.isConnected {
+            return "Ready to start"
+        }
+        return "Configure Telegram"
+    }
+
+    // MARK: - Detail Router
 
     @ViewBuilder
     private var detailContent: some View {
@@ -217,26 +296,86 @@ struct ContentView: View {
             CronInboxView()
         case .aiAndCalls:
             AIRoutingView()
-        case .telegram:
-            TelegramView()
         case .localVoice:
             LocalVoiceSTTView()
         case .memory:
             MemoryVaultView()
         case .skills:
             SkillsView()
-        case .connectors:
-            PersonalConnectorsView()
-        case .socialMedia:
-            SocialMediaView()
-        case .documents:
-            DocumentOfficeView()
+        case .extensions:
+            ExtensionsHubView()
+        case .telegram:
+            TelegramView()
         case .agentVM:
             AgentVMView()
         case .security:
             SecurityView()
-        case .plugins:
-            PluginsView()
         }
+    }
+}
+
+private struct SidebarRowButton: View {
+    let section: SidebarSection
+    let isSelected: Bool
+    let badgeCount: Int?
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                OBIconBadge(
+                    systemImage: section.systemImage,
+                    size: 24,
+                    iconSize: 11.5,
+                    isSelected: isSelected
+                )
+
+                Text(section.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.86))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if let badgeCount {
+                    Text("\(badgeCount)")
+                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule()
+                                .fill(OBColor.surfaceSubtle(scheme))
+                        )
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                    .fill(rowBackground)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(OBMotion.resolve(OBMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+
+    private var rowBackground: Color {
+        if isSelected {
+            return scheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
+        }
+        if isHovered {
+            return scheme == .dark ? Color.white.opacity(0.055) : Color.black.opacity(0.04)
+        }
+        return Color.clear
     }
 }

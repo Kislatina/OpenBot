@@ -22,7 +22,7 @@ struct PersonalConnectorsView: View {
         OBPageContainer {
             OBPageHeader(
                 title: "Mail, Calendar & Notes",
-                subtitle: SidebarSection.connectors.subtitle
+                subtitle: "Apple Mail, Calendar, Notes, Gmail, and Google Calendar"
             ) {
                 HStack(spacing: 10) {
                     OBStatusBadge(

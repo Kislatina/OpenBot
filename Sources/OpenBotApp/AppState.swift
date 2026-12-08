@@ -12,52 +12,85 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case overview
     case cronInbox
     case aiAndCalls
-    case telegram
     case localVoice
     case memory
     case skills
-    case connectors
-    case socialMedia
-    case documents
+    case extensions
+    case telegram
     case agentVM
     case security
-    case plugins
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
         case .overview: "Overview"
-        case .cronInbox: "Cron Inbox"
-        case .aiAndCalls: "AI & Calls"
-        case .telegram: "Telegram"
-        case .localVoice: "Voice (STT)"
+        case .cronInbox: "Activity"
+        case .aiAndCalls: "Models & Calls"
+        case .localVoice: "Voice"
         case .memory: "Memory"
         case .skills: "Skills"
-        case .connectors: "Connectors"
-        case .socialMedia: "Social Media"
-        case .documents: "PDF & Word"
+        case .extensions: "Extensions"
+        case .telegram: "Telegram"
         case .agentVM: "Linux VM"
         case .security: "Security"
-        case .plugins: "Plugins"
         }
     }
 
     public var systemImage: String {
         switch self {
-        case .overview: "sparkles"
-        case .cronInbox: "tray.and.arrow.down"
-        case .aiAndCalls: "waveform.and.mic"
-        case .telegram: "paperplane"
-        case .localVoice: "waveform.badge.mic"
+        case .overview: "house.fill"
+        case .cronInbox: "tray.and.arrow.down.fill"
+        case .aiAndCalls: "cpu"
+        case .localVoice: "waveform"
         case .memory: "brain.head.profile"
         case .skills: "wand.and.stars"
+        case .extensions: "puzzlepiece.extension.fill"
+        case .telegram: "paperplane.fill"
+        case .agentVM: "desktopcomputer"
+        case .security: "shield.lefthalf.filled"
+        }
+    }
+
+    public var searchKeywords: String {
+        switch self {
+        case .overview: "home status dashboard start stop"
+        case .cronInbox: "cron inbox tasks schedule proactive background"
+        case .aiAndCalls: "ai model llm openrouter decision realtime voice calls"
+        case .localVoice: "stt speech transcription parakeet mlx dictation"
+        case .memory: "obsidian vault notes graph user.md"
+        case .skills: "skills commands slash prompts"
+        case .extensions: "plugins connectors mail calendar notes social media youtube tiktok instagram twitter threads pdf word office"
+        case .telegram: "telegram account bot mtproto daemon"
+        case .agentVM: "linux vm ubuntu sandbox desktop virtualization"
+        case .security: "security guard permissions audit risk"
+        }
+    }
+}
+
+public enum ExtensionTab: String, CaseIterable, Identifiable, Hashable {
+    case catalog
+    case connectors
+    case socialMedia
+    case documents
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .catalog: "Plugins"
+        case .connectors: "Connectors"
+        case .socialMedia: "Social Media"
+        case .documents: "PDF & Word"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .catalog: "puzzlepiece.extension"
         case .connectors: "tray.full"
         case .socialMedia: "play.rectangle.on.rectangle"
         case .documents: "doc.richtext"
-        case .agentVM: "desktopcomputer.and.macbook"
-        case .security: "shield.lefthalf.filled"
-        case .plugins: "puzzlepiece.extension"
         }
     }
 }
@@ -134,6 +167,7 @@ public final class AppState {
 
     // Navigation
     public var selectedSection: SidebarSection = .overview
+    public var selectedExtensionTab: ExtensionTab = .catalog
 
     // Persisted Config
     public var config: AppConfig

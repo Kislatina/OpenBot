@@ -9,7 +9,7 @@ struct PluginsView: View {
         OBPageContainer {
             OBPageHeader(
                 title: "Plugins",
-                subtitle: SidebarSection.plugins.subtitle
+                subtitle: "Modular capabilities and 24/7 server compatibility"
             ) {
                 let activeCount = state.pluginsCatalog.filter { $0.status == .active }.count
                 OBStatusBadge(

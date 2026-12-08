@@ -11,7 +11,7 @@ struct DocumentOfficeView: View {
         OBPageContainer {
             OBPageHeader(
                 title: "PDF & Word Office Suite",
-                subtitle: SidebarSection.documents.subtitle
+                subtitle: "Read, search, create, edit, merge, split, and convert PDF, Word (.docx/.doc/.rtf), and Office files"
             ) {
                 HStack(spacing: 10) {
                     OBStatusBadge(

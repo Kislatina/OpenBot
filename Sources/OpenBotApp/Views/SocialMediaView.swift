@@ -36,7 +36,7 @@ struct SocialMediaView: View {
         OBPageContainer {
             OBPageHeader(
                 title: "Social Media",
-                subtitle: SidebarSection.socialMedia.subtitle
+                subtitle: "YouTube, TikTok, Instagram Reels, X (Twitter), and Threads understanding, STT transcripts, and export"
             ) {
                 HStack(spacing: 10) {
                     OBStatusBadge(
