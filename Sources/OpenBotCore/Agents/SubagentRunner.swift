@@ -192,13 +192,137 @@ public final class SubagentRunner: @unchecked Sendable {
 
     // MARK: - Spawning & Prompt Isolation
 
-    /// Builds an isolated system prompt for a subagent with only the explicitly bound skills.
+    /// Default tool block tags stripped from a subagent's final output.
+    public static let defaultToolTags: [String] = [
+        "PRIMARY_TG",
+        "CONNECTOR_QUERY",
+        "MEDIA_QUERY",
+        "SESSION_SEARCH",
+        "SKILL_READ",
+        "VM_EXEC",
+        "HOST_EXEC",
+        "CALL_OWNER",
+        "DELEGATE_TASK",
+        "TASK_LEDGER",
+        "LOOP_CREATE",
+        "LOOP_LIST",
+        "LOOP_DELETE",
+        "SKILL_CREATE",
+        "USER_PROFILE_UPDATE",
+        "RELAY_TO_OWNER"
+    ]
+
+    /// Extracts the inner body of the first `[[TAG]]...[[/TAG]]` block in `text`.
+    public static func extractToolBlock(named tag: String, from text: String) -> String? {
+        guard let startRange = text.range(of: "[[\(tag)]]"),
+              let endRange = text.range(of: "[[/\(tag)]]", range: startRange.upperBound..<text.endIndex) else {
+            return nil
+        }
+        let body = String(text[startRange.upperBound..<endRange.lowerBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? nil : body
+    }
+
+    /// Strips all occurrences of the specified `[[TAG]]...[[/TAG]]` blocks from `text`.
+    public static func stripToolBlocks(named tags: [String], from text: String) -> String {
+        var copy = text
+        for tag in tags {
+            while let startRange = copy.range(of: "[[\(tag)]]"),
+                  let endRange = copy.range(of: "[[/\(tag)]]", range: startRange.upperBound..<copy.endIndex) {
+                copy.removeSubrange(startRange.lowerBound..<endRange.upperBound)
+            }
+        }
+        return copy.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Runs a multi-step LLM + tool execution loop for a background subagent, accumulating token usage across turns.
+    public static func runToolLoop(
+        systemPrompt: String,
+        userPrompt: String,
+        maxSteps: Int = 12,
+        stripTags: [String] = defaultToolTags,
+        complete: @Sendable ([ChatMessage]) async throws -> ChatCompletionResult,
+        handleToolCall: @Sendable (_ reply: String) async -> String?
+    ) async throws -> ChatCompletionResult {
+        let totalSteps = max(1, maxSteps)
+        var workingMessages: [ChatMessage] = [
+            ChatMessage(role: "system", content: systemPrompt),
+            ChatMessage(role: "user", content: userPrompt)
+        ]
+
+        var totalPromptTokens = 0
+        var totalCompletionTokens = 0
+        var totalTokens = 0
+        var totalCostUSD = 0.0
+        var totalCachedPromptTokens = 0
+        var totalCacheCreationTokens = 0
+        var anyEstimated = false
+
+        var lastReply = ""
+
+        for step in 0..<totalSteps {
+            try Task.checkCancellation()
+            let completion = try await complete(workingMessages)
+            totalPromptTokens += completion.usage.promptTokens
+            totalCompletionTokens += completion.usage.completionTokens
+            totalTokens += completion.usage.totalTokens
+            totalCostUSD += completion.usage.costUSD
+            totalCachedPromptTokens += completion.usage.cachedPromptTokens
+            totalCacheCreationTokens += completion.usage.cacheCreationTokens
+            anyEstimated = anyEstimated || completion.usage.isEstimated
+
+            let reply = completion.text
+            lastReply = reply
+
+            if step < totalSteps - 1, let toolFeedback = await handleToolCall(reply) {
+                workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                let nextMessage: String
+                if step == totalSteps - 2 {
+                    nextMessage = toolFeedback + "\n\n[TOOL_BUDGET_FINAL] You have reached the tool call limit. Synthesize your final report now using all data gathered above without emitting any more tool blocks."
+                } else {
+                    nextMessage = toolFeedback
+                }
+                workingMessages.append(ChatMessage(role: "user", content: nextMessage))
+                continue
+            }
+
+            let cleaned = stripToolBlocks(named: stripTags, from: reply)
+            let finalText = cleaned.isEmpty ? reply.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+            let aggregatedUsage = TokenUsage(
+                promptTokens: totalPromptTokens,
+                completionTokens: totalCompletionTokens,
+                totalTokens: totalTokens,
+                costUSD: totalCostUSD,
+                isEstimated: anyEstimated,
+                cachedPromptTokens: totalCachedPromptTokens,
+                cacheCreationTokens: totalCacheCreationTokens
+            )
+            return ChatCompletionResult(text: finalText, usage: aggregatedUsage)
+        }
+
+        let cleaned = stripToolBlocks(named: stripTags, from: lastReply)
+        let finalText = cleaned.isEmpty ? lastReply.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+        let aggregatedUsage = TokenUsage(
+            promptTokens: totalPromptTokens,
+            completionTokens: totalCompletionTokens,
+            totalTokens: totalTokens,
+            costUSD: totalCostUSD,
+            isEstimated: anyEstimated,
+            cachedPromptTokens: totalCachedPromptTokens,
+            cacheCreationTokens: totalCacheCreationTokens
+        )
+        return ChatCompletionResult(text: finalText, usage: aggregatedUsage)
+    }
+
+    /// Builds an isolated system prompt for a subagent with only the explicitly bound skills and enabled tools.
     public static func buildIsolatedSystemPrompt(
         role: String,
         depth: Int,
         maxDepth: Int,
-        boundSkills: [AgentSkill]
+        boundSkills: [AgentSkill],
+        toolInstructions: String? = nil
     ) -> String {
+        let trimmedTools = toolInstructions?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var sections: [String] = [
             "You are an isolated OpenBot background subagent.",
             "Role: \(role)",
@@ -209,6 +333,11 @@ public final class SubagentRunner: @unchecked Sendable {
             "- Stay within your isolated context; do not assume access to unshared parent conversation turns."
         ]
 
+        if !trimmedTools.isEmpty {
+            sections.append("- You HAVE live access to the tools listed under AVAILABLE TOOLS below. Call them directly to gather real data instead of guessing or claiming you lack tool access.")
+            sections.append("- Emit one tool block per turn and wait for its result before making the next tool call or writing your final report.")
+        }
+
         if !boundSkills.isEmpty {
             sections.append("")
             sections.append("=== BOUND SKILLS (\(boundSkills.count)) ===")
@@ -216,6 +345,12 @@ public final class SubagentRunner: @unchecked Sendable {
                 sections.append("--- Skill: \(skill.name) (/\(skill.id)) ---")
                 sections.append(skill.instructions)
             }
+        }
+
+        if !trimmedTools.isEmpty {
+            sections.append("")
+            sections.append("=== AVAILABLE TOOLS ===")
+            sections.append(trimmedTools)
         }
 
         return sections.joined(separator: "\n")
@@ -228,6 +363,7 @@ public final class SubagentRunner: @unchecked Sendable {
         parentChatID: String,
         depth: Int = 1,
         availableSkills: [AgentSkill] = [],
+        toolInstructions: String? = nil,
         executor: @escaping LLMExecutor,
         onComplete: CompletionCallback? = nil
     ) throws -> SubagentRunRecord {
@@ -265,7 +401,8 @@ public final class SubagentRunner: @unchecked Sendable {
             role: request.role,
             depth: depth,
             maxDepth: maxSpawnDepth,
-            boundSkills: boundSkills
+            boundSkills: boundSkills,
+            toolInstructions: toolInstructions
         )
         let userPrompt: String
         if let context = request.context, !context.isEmpty {
