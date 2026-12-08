@@ -16,7 +16,8 @@ public final class SkillManager: Sendable {
     public static let coreManagerSkillIDs: [String] = [
         "personal-chief-of-staff",
         "workflow-orchestrator",
-        "telegram-intelligence-triage"
+        "telegram-intelligence-triage",
+        "video-download-transcribe"
     ]
 
     public static let starterPresets: [SkillPreset] = [
@@ -123,6 +124,45 @@ public final class SkillManager: Sendable {
             - When scanning DMs, check open `[[TASK_LEDGER]]` items: if the owner already replied or the counterparty confirmed ("thanks", "got it"), immediately close the task with `[[TASK_LEDGER]] {"action": "complete", ...}`.
             - When you find a brand-new promise or waiting-on item, record it once in `[[TASK_LEDGER]]` without duplicating.
             - When an urgent `[UNREAD]` alert matches a `[[COMPANION_DIRECTIVE]]`, send ONE crisp structured message (what happened, where, when, source) and call `[[COMPANION_DIRECTIVE]] {"action": "record_trigger", ...}` to prevent repeat alerts.
+            """
+        ),
+        SkillPreset(
+            id: "video-download-transcribe",
+            name: "Video Download, Audio Export & Transcription",
+            description: "Download videos/audio from YouTube, TikTok, Reels, X, Threads, or any yt-dlp site and transcribe them offline via Parakeet/Whisper MLX using pre-approved media tools.",
+            category: "Media",
+            iconName: "play.rectangle.on.rectangle",
+            triggers: ["video", "download", "transcribe", "transcript", "youtube", "tiktok", "reels", "audio", "subtitles", "mp4", "mp3", "yt-dlp", "ffmpeg"],
+            tags: ["media", "video", "transcription", "stt", "yt-dlp"],
+            instructions: """
+            # Video Download, Audio Export & Offline Transcription
+
+            Use this workflow whenever the owner asks you to download a video, extract audio, get subtitles/transcript, summarize a video link, or transcribe a local video/audio file.
+
+            ## 1. Use `media_query` First (Fastest & Zero-Friction)
+            - **Analyze & Summarize a Video Link** (metadata + captions/local STT + top comments):
+              Call `media_query` with `{"action": "analyze", "url": "<url>"}`.
+            - **Transcribe a Video Link** (uses captions when available, otherwise falls back to offline Apple Silicon Parakeet/Whisper MLX):
+              Call `media_query` with `{"action": "transcript", "url": "<url>"}` (add `"force_stt": true` to force local speech-to-text).
+            - **Download Video (MP4)**:
+              Call `media_query` with `{"action": "download_video", "url": "<url>", "quality": "1080p"}` (`best` | `1080p` | `720p` | `480p`).
+            - **Export Audio Only**:
+              Call `media_query` with `{"action": "download_audio", "url": "<url>", "audio_format": "m4a"}` (`m4a` | `mp3` | `wav`).
+            - **Transcribe Any Local Audio/Video File on Mac**:
+              Call `media_query` with `{"action": "transcribe_file", "file_path": "/path/to/file.mp4"}`.
+            - **Download AND Transcribe Together**:
+              Call `media_query(action="download_video", url=...)` and `media_query(action="transcript", url=...)` in parallel!
+
+            ## 2. Other Video Sites via Pre-Approved `media_tools` Preset
+            For sites outside YouTube/TikTok/Instagram/X/Threads (e.g., Vimeo, Twitch, Reddit, Loom, direct links), OpenBot's **`media_tools`** security preset pre-approves single `host_exec` commands starting with `yt-dlp `, `ffmpeg `, or `ffprobe `:
+            - Run ONE clean command per call (never chain with `;`, `&&`, `||`, or `|`, otherwise the security guard will ask for confirmation).
+            - Example download:
+              `yt-dlp -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" --merge-output-format mp4 --no-playlist -P ~/Documents/OpenBotMedia/Downloads -o "%(title).80B [%(id)s].%(ext)s" "<url>"`
+            - Then transcribe the saved file offline with `media_query(action="transcribe_file", file_path="<saved_path>")`.
+
+            ## 3. Response Format
+            - Always include the exact saved file path and file size when downloading.
+            - For transcripts, give a concise summary + key points first, and offer the full verbatim text or saving a note to Obsidian Vault (`memory_save`).
             """
         ),
         SkillPreset(

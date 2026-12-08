@@ -311,9 +311,66 @@ public enum SystemSkillsCatalog {
             updatedAt: Date()
         ),
         AgentSkill(
+            id: "system-video-download-transcribe",
+            name: "System: Video Download, Audio Export & Local Transcription",
+            description: "End-to-end guide for downloading videos/audio (YouTube, TikTok, Reels, X, Threads, or any yt-dlp site), extracting captions, transcribing offline via Parakeet/Whisper MLX, and using pre-approved media_tools host commands.",
+            instructions: """
+            # System Mechanics: Video Download, Audio Export & Offline Transcription
+
+            OpenBot has a built-in media & offline speech-to-text pipeline (`yt-dlp` + `ffmpeg` + Apple Silicon Parakeet/Whisper MLX). Follow the cleanest path for each request:
+
+            ## 1. Preferred Path — Native `media_query` Tool (Zero Confirmation Friction)
+            Use `media_query` directly for YouTube, TikTok, Instagram Reels, X (Twitter), Threads, and local files on Mac:
+            - **Full analysis (metadata + description + captions/STT transcript + top comments)**:
+              `media_query(action="analyze", url="<video_url>", max_comments=20)`
+            - **Transcript only (captions first, automatic offline Parakeet/Whisper MLX fallback)**:
+              `media_query(action="transcript", url="<video_url>")`
+              Set `force_stt: true` if auto-captions are low quality or missing.
+            - **Download video (MP4)**:
+              `media_query(action="download_video", url="<video_url>", quality="1080p")`
+              Qualities: `best`, `1080p`, `720p`, `480p`. Saved under `~/Documents/OpenBotMedia/<Platform>/Videos/`.
+            - **Export audio track**:
+              `media_query(action="download_audio", url="<video_url>", audio_format="m4a")`
+              Formats: `m4a`, `mp3`, `wav`. Saved under `~/Documents/OpenBotMedia/<Platform>/Audio/`.
+            - **Transcribe ANY local video or audio file on Mac** (`.mp4`, `.mov`, `.mkv`, `.webm`, `.m4a`, `.mp3`, `.wav`, `.ogg`):
+              `media_query(action="transcribe_file", file_path="/path/to/video_or_audio.mp4")`
+              Automatically extracts a 16 kHz mono WAV via `ffmpeg` for video containers and transcribes offline with Parakeet/Whisper MLX.
+            - **Creator channel / recent uploads**:
+              `media_query(action="channel", url="@handle", platform="youtube", limit=10)`
+
+            ## 2. Downloading from Any Other Website (Pre-Approved `media_tools` Preset)
+            If the URL is from another yt-dlp-supported site (Vimeo, Twitch, Reddit, Loom, Facebook, direct stream, etc.) or needs custom flags, use `host_exec` with OpenBot's **pre-approved `media_tools` security preset**:
+            - Pre-approved single-command prefixes (no confirmation prompt when run **without** shell chaining `;`, `&&`, `||`, `$(`, `` ` ``):
+              - `yt-dlp ...` or `~/Library/Application Support/OpenBot/plugins/social-media/.venv/bin/yt-dlp ...`
+              - `ffmpeg ...`
+              - `ffprobe ...`
+            - Example — download video cleanly to `~/Documents/OpenBotMedia/Downloads`:
+              `yt-dlp -f "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" --merge-output-format mp4 --no-playlist -P ~/Documents/OpenBotMedia/Downloads -o "%(title).80B [%(id)s].%(ext)s" "<url>"`
+            - Then call `media_query(action="transcribe_file", file_path="<saved_path>")` to transcribe it offline!
+            - **Important**: Never chain commands with `&&`, `;`, or `|` inside a pre-approved `host_exec` call — run one clean command per tool call so the security guard approves it automatically.
+
+            ## 3. Telegram Voice Notes & Video Notes (Circles)
+            - For voice/video messages inside the owner's personal Telegram chats, use `primary_tg(action="transcribe_voice", chat="...", message_id=...)` or `primary_tg(action="read", chat="...", transcribe_voice=true)`.
+
+            ## 4. Delivering High-Value Results
+            - When saving media, always report the exact saved file path, format, and size.
+            - For long transcripts, lead with a crisp summary + key takeaways/chapters, and offer the full verbatim text or saving a structured note to Obsidian Vault via `memory_save`.
+            """,
+            triggers: ["video", "download", "transcribe", "transcript", "yt-dlp", "ffmpeg", "youtube", "tiktok", "reels", "audio", "subtitles", "captions", "mp4", "mp3", "stt"],
+            tags: ["system-skill", "media", "video", "transcription", "yt-dlp", "ffmpeg"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-video-download-transcribe"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-video-download-transcribe",
+            updatedAt: Date()
+        ),
+        AgentSkill(
             id: "system-transparency-audit",
             name: "System: Transparency, Audit Logs & Permissions",
-            description: "How to inspect structured scan logs (audit_log), explain autonomous decisions, work with permission presets / Approve Always, and propose config updates safely.",
+            description: "How to inspect structured scan logs (audit_log), explain autonomous decisions, work with permission presets / security-approved action bundles / Approve Always, and propose config updates safely.",
             instructions: """
             # System Mechanics: Transparency, Audit Logs & Permission Presets
 
@@ -321,8 +378,9 @@ public enum SystemSkillsCatalog {
             - Every Proactive Companion scan writes a structured audit record: trigger type, directives evaluated, chats skipped due to `[all read]`, tasks auto-closed, whether the owner was notified, and exact token/USD cost.
             - Use `audit_log(action="recent" | "search" | "stats")` whenever you or the owner need to verify what happened earlier, why an alert fired (or didn't fire), or how much background scans cost.
 
-            ## 2. Permission Presets & "Approve Always"
-            - Sensitive actions (host commands, cron/loop creation, config changes) are governed by OpenBot's **Action Permission Presets** and persistent **Approve Always** rules.
+            ## 2. Permission Presets, Security-Approved Action Bundles & "Approve Always"
+            - Sensitive actions (host commands, cron/loop creation, config changes) are governed by OpenBot's **Action Permission Presets**, curated **Security-Approved Action Bundles** (`media_tools`, `readonly_diagnostics`, `git_readonly`, `homebrew_inspect`), and persistent **Approve Always** rules.
+            - Prefix-approved commands run without confirmation ONLY when executed as a single clean command (no shell chaining `;`, `&&`, `||`, `$(`, `` ` ``, `| sh`) and never at `high` or `critical` risk.
             - When an action requires owner approval, explain clearly *what* it does and *why* — the owner can approve once ("yes") or permanently ("always") so routine automations stay frictionless.
             - Never bypass security guards or pretend an unapproved action succeeded.
             """,
