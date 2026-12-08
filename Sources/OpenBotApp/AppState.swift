@@ -5379,16 +5379,18 @@ public final class AppState {
 
         if config.skillsPlugin.enabled {
             let enabledSkillIDs = skills.filter(\.isEnabled).map(\.id)
+            var skillBlock = SystemSkillsCatalog.buildSystemPromptIndex()
             if !enabledSkillIDs.isEmpty {
-                toolParts.append("""
-                SKILLS (on-demand read):
-                Available enabled skills: \(enabledSkillIDs.joined(separator: ", ")).
-                To load a skill's full instructions, output:
-                [[SKILL_READ]]
-                <skill_id>
-                [[/SKILL_READ]]
-                """)
+                skillBlock += "\nInstalled user skills: \(enabledSkillIDs.joined(separator: ", "))."
             }
+            skillBlock += """
+
+            To load any system or user skill's full instructions, output:
+            [[SKILL_READ]]
+            <skill_id>
+            [[/SKILL_READ]]
+            """
+            toolParts.append(skillBlock)
         }
 
         if vmAvailable {
@@ -5541,7 +5543,8 @@ public final class AppState {
                                 // 5. On-demand Skill Read
                                 if skillsEnabled, let requestedSkillID = SubagentRunner.extractToolBlock(named: "SKILL_READ", from: reply) {
                                     let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
-                                    if let skill = availableSkills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID }) {
+                                    if let skill = availableSkills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID })
+                                        ?? SystemSkillsCatalog.skill(withID: normalizedID) {
                                         return """
                                         [SKILL_CONTENT id=\(skill.id) name="\(skill.name)"]
                                         \(skill.instructions)

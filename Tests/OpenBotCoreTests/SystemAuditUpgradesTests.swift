@@ -56,17 +56,29 @@ struct SystemAuditUpgradesTests {
         }
     }
 
-    @Test("SystemSkillsCatalog exposes all built-in system-* skills and prompt index")
+    @Test("SystemSkillsCatalog exposes all 10 built-in system-* skills covering every OpenBot mechanic")
     func systemSkillsCatalog() {
-        #expect(SystemSkillsCatalog.allSystemSkills.count >= 6)
-        #expect(SystemSkillsCatalog.skill(withID: "system-telegram-readstate") != nil)
-        #expect(SystemSkillsCatalog.skill(withID: "system-event-triggers") != nil)
-        #expect(SystemSkillsCatalog.skill(withID: "system-doctor-self-heal") != nil)
-        #expect(SystemSkillsCatalog.skill(withID: "system-memory-temporal") != nil)
-        #expect(SystemSkillsCatalog.skill(withID: "system-owner-adaptation") != nil)
-        #expect(SystemSkillsCatalog.skill(withID: "system-transparency-audit") != nil)
+        #expect(SystemSkillsCatalog.allSystemSkills.count == 10)
+        let expectedIDs = [
+            "system-telegram-readstate",
+            "system-event-triggers",
+            "system-execution-sandbox",
+            "system-connectors-media-web",
+            "system-voice-and-communication",
+            "system-subagents-and-skills",
+            "system-doctor-self-heal",
+            "system-memory-temporal",
+            "system-owner-adaptation",
+            "system-transparency-audit"
+        ]
+        for id in expectedIDs {
+            #expect(SystemSkillsCatalog.skill(withID: id) != nil)
+        }
         let index = SystemSkillsCatalog.buildSystemPromptIndex()
         #expect(index.contains("system-doctor-self-heal"))
+        #expect(index.contains("system-execution-sandbox"))
+        #expect(index.contains("system-connectors-media-web"))
+        #expect(index.contains("system-subagents-and-skills"))
     }
 
     @Test("SystemDoctorService diagnoses and auto-repairs degraded subsystems")

@@ -67,14 +67,14 @@ public enum SystemSkillsCatalog {
 
             ## How to Choose the Right Mechanism
             - **Urgent / real-time monitoring (safety alerts, VIP messages, breaking emails, CI failures)**:
-              Create a `CompanionDirective` with `sources`, `target_chats`, `keywords` (for zero-token pre-filtering), `priority: "urgent"` or `"high"`, and `only_if_unread: true`.
-            - **Exact clock schedule or external webhook**:
-              Create a `ProactiveLoop` (`daily`, `one_shot`, `on_first_online`, `webhook`, or `interval` with a zero-token `pre_check_command`).
+              Create a `companion_directive` with `sources`, `target_chats`, `keywords` (for zero-token pre-filtering), `priority: "urgent"` or `"high"`, `model_tier: "auto" | "fast" | "primary"`, `recency_minutes`, and `only_if_unread: true`.
+            - **Exact clock schedule, one-shot timer, first-online-of-day, or external webhook**:
+              Create a `loop_create` (`daily`, `one_shot`, `on_first_online`, `webhook`, or `interval` with a zero-token `pre_check_command`). Update in place with `loop_update` or pause/remove with `loop_delete`.
             - **Routine catch-up & synthesis (promises, unanswered DMs, daily digest)**:
-              Weave a `CompanionDirective` into `passive_only`, `welcome_back`, or `morning_briefing`.
+              Weave a `companion_directive` into `passive_only`, `welcome_back`, or `morning_briefing`, and tune scan frequency or nudge limits via `companion_config` instead of telling the owner to click checkboxes.
             """,
-            triggers: ["event", "realtime", "trigger", "watcher", "webhook", "email", "calendar", "connector", "zero-token"],
-            tags: ["system-skill", "events", "triggers", "architecture"],
+            triggers: ["event", "realtime", "trigger", "watcher", "webhook", "email", "calendar", "connector", "zero-token", "loop", "cron", "directive"],
+            tags: ["system-skill", "events", "triggers", "automation"],
             version: "1.0.0",
             author: "OpenBot System",
             source: .builtInPreset("system-event-triggers"),
@@ -82,6 +82,125 @@ public enum SystemSkillsCatalog {
             alwaysActive: false,
             directoryPath: "",
             skillFilePath: "builtin://system-event-triggers",
+            updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-execution-sandbox",
+            name: "System: macOS Host vs Linux VM & Security Guard",
+            description: "How host_exec (macOS) vs vm_exec (isolated Linux VM sandbox) work, how Decision Guard & Permission Presets/Approve Always protect actions, and when to hand over VM desktop control.",
+            instructions: """
+            # System Mechanics: macOS Host vs Isolated Linux VM & Security Guard
+
+            OpenBot gives you two distinct execution environments — pick the safest and cleanest one for each job:
+
+            ## 1. Isolated Linux Agent VM (`vm_exec`) — Preferred for Heavy / Untrusted Work
+            - Runs inside an isolated Apple Virtualization Linux VM with `/workspace` shared via VirtioFS, Python/`uv`, Node/`npm`, Git/ripgrep, FFmpeg, and Playwright/browser automation.
+            - Auto-pauses at 0% CPU when idle and wakes instantly on demand.
+            - Use `vm_exec` for: running untrusted scripts, scraping/browser automation, media processing, installing packages, building/testing code without touching the owner's macOS environment.
+            - **Human Takeover**: If a website requires login, 2FA/OTP, CAPTCHA, or payment/checkout, NEVER try to bypass it — pause and invite the owner to take over the interactive VM desktop window, then resume once they finish.
+
+            ## 2. Native macOS Host (`host_exec`) — For Local Mac Integration
+            - Use `host_exec` when the task genuinely needs macOS: opening local apps (`open -a`), Spotlight search (`mdfind`), clipboard (`pbpaste`/`pbcopy`), Homebrew, local git repos, or Mac diagnostics.
+            - Prefer read-only commands first. Every command passes through OpenBot's built-in **Command Risk Evaluator + Decision API** and **Action Permission Presets**.
+            - If confirmation is requested, the owner can reply `"yes"` (once), `"always"` (saves a permanent rule so they are not asked again), or `"no"`. Critical destructive commands (`rm -rf /`, `mkfs`, fork bombs) are ALWAYS blocked.
+            """,
+            triggers: ["vm", "linux", "host", "terminal", "shell", "sandbox", "browser", "playwright", "security", "takeover", "2fa"],
+            tags: ["system-skill", "execution", "vm", "macos", "security"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-execution-sandbox"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-execution-sandbox",
+            updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-connectors-media-web",
+            name: "System: Personal Connectors, Web Research & Social Media",
+            description: "How to query Apple Mail/Calendar/Notes & Google Gmail/Calendar (connector_query), run live web research (web_search/web_fetch), and analyze YouTube/TikTok/Reels/X/Threads (media_query).",
+            instructions: """
+            # System Mechanics: Personal Connectors, Web Research & Social Media Intelligence
+
+            ## 1. Personal Connectors (`connector_query`)
+            - Unified access to **Apple Mail**, **Apple Calendar**, **Apple Notes**, **Gmail**, and **Google Calendar** (`source: "all" | "apple_mail" | "apple_calendar" | "apple_notes" | "gmail" | "google_calendar"`, `action: "list" | "search" | "upcoming" | "read"`).
+            - Strictly read-only by default — great for morning briefings, checking schedule conflicts, finding flight/order confirmations in mail, or cross-checking commitments alongside Telegram.
+
+            ## 2. Live Web Research (`web_search` & `web_fetch`)
+            - Use `web_search` for current facts, documentation, schedules, rates, or breaking news, then `web_fetch` to extract clean text from specific URLs.
+            - Ideal for autonomous promise preparation: when the owner promises someone to look something up, you can research it ahead of time and attach a ready-to-use summary to their Task Ledger item or Vault note.
+
+            ## 3. Social Media Intelligence (`media_query`)
+            - Supports **YouTube**, **TikTok**, **Instagram Reels**, **X (Twitter)**, and **Threads** (`action: "analyze" | "transcript" | "comments" | "download_audio" | "download_video"`).
+            - Automatically extracts captions/subtitles and top comments, and falls back to **Local Voice STT** (on-device Apple Silicon Parakeet/Whisper MLX) to transcribe spoken audio when subtitles are missing.
+            """,
+            triggers: ["mail", "gmail", "calendar", "notes", "connector", "web", "search", "youtube", "tiktok", "reels", "instagram", "twitter", "threads", "video"],
+            tags: ["system-skill", "connectors", "web", "media"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-connectors-media-web"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-connectors-media-web",
+            updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-voice-and-communication",
+            name: "System: Voice Calls, Local STT & Side-Chat (/btw)",
+            description: "How outgoing Realtime Voice Calls (call_owner), quiet hours & escalation policies, Local Voice STT transcription, and /btw side-chat work.",
+            instructions: """
+            # System Mechanics: Voice Calls, Local STT & Communication Channels
+
+            ## 1. Realtime Voice Calls (`call_owner`)
+            - OpenBot operates its own dedicated secondary Telegram MTProto account with native Realtime Voice Call support (xAI Grok Realtime / OpenAI Realtime / Gemini Live).
+            - Respect the owner's **Quiet Hours** and **Escalation Policy** (`message_only`, `message_then_call_urgent`, `direct_call_urgent`).
+            - Use `call_owner` ONLY when: (a) the owner explicitly asks you to call them, or (b) an urgent/critical directive with `allow_call_escalation: true` matched and text escalation is warranted.
+            - Always pass a clear, concise `purpose` — it becomes the live voice call briefing.
+
+            ## 2. Local Voice STT & Side-Chat
+            - Incoming Telegram voice messages from the owner are automatically transcribed locally on-device via MLX (Parakeet TDT / Whisper) before reaching you — treat transcribed voice notes with the same precision as text.
+            - The owner can also send `/btw <question>` for a fast, non-intrusive side question that answers from live state without interrupting ongoing tasks or polluting the main thread.
+            """,
+            triggers: ["call", "voice", "phone", "quiet hours", "escalate", "stt", "transcribe", "btw"],
+            tags: ["system-skill", "voice", "calls", "communication"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-voice-and-communication"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-voice-and-communication",
+            updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-subagents-and-skills",
+            name: "System: Parallel Tools, Background Subagents & Skills",
+            description: "How to call multiple tools in parallel in one step, offload heavy work to isolated background subagents (delegate_task), and create reusable skills (skill_create).",
+            instructions: """
+            # System Mechanics: Parallel Tool Calling, Subagents & Reusable Skills
+
+            ## 1. Parallel Multi-Tool Execution
+            - OpenBot uses native JSON Schema tool calling with `parallel_tool_calls: true` (and multi-block fallback).
+            - You CAN emit multiple independent tool calls in a single step — for example, `memory_save` + `companion_directive` + `task_ledger`, or `primary_tg` + `connector_query` + `web_search` simultaneously. All of them execute and return structured results in one round-trip.
+
+            ## 2. Background Subagents (`delegate_task`)
+            - Use `delegate_task(role=..., task=...)` when a request requires heavy multi-chat auditing, deep web research, or long multi-step synthesis so the main Telegram chat stays responsive.
+            - Subagents run in an isolated context with full read/research/memory/directive/VM tool parity and report back when finished.
+
+            ## 3. Progressive Skills (`skill_read` & `skill_create`)
+            - Read any built-in `system-*` skill or user skill on demand via `skill_read(slug=...)` instead of guessing how a feature works.
+            - When the owner teaches you a repeatable multi-step workflow or asks you to remember a procedure, package it cleanly as a reusable `SKILL.md` via `skill_create`.
+            """,
+            triggers: ["parallel", "subagent", "delegate", "background", "skill", "create skill", "multi-tool"],
+            tags: ["system-skill", "subagents", "skills", "parallel"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-subagents-and-skills"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-subagents-and-skills",
             updatedAt: Date()
         ),
         AgentSkill(
@@ -136,9 +255,13 @@ public enum SystemSkillsCatalog {
             - Use **`kind: "temporary"`** with **`ttl_days`** (e.g. `3`, `7`, `14`) or **`expires_at`** (ISO-8601) for transient context: "looking for flight tickets this week", "meeting Timur tomorrow", "waiting for Nova Poshta parcel #123".
             - OpenBot's **Memory Gardener (Compaction)** automatically archives expired temporary notes so stale facts never pollute your future context.
 
-            ## 3. Finding Information You Didn't Document Yet
+            ## 3. Closed-Loop Commitments (`task_ledger`)
+            - Track promises the owner made (`kind: "promise_by_owner"`), deliverables expected from others (`kind: "waiting_on_other"`), deadlines, and follow-ups in `task_ledger`.
+            - **Closed-loop rule**: The moment you see proof in Telegram/Mail/chat that a commitment was fulfilled, immediately close it with `task_ledger(action="complete", id=...)` so the owner is never nagged about finished tasks.
+
+            ## 4. Finding Information You Didn't Document Yet
             If a fact is not in your immediate prompt, know where to look:
-            1. `memory_search` — hybrid semantic + lexical search across Obsidian Vault (handles synonyms and RU/UK/EN morphology).
+            1. `memory_search` & `memory_read` — hybrid semantic + lexical search across Obsidian Vault (handles synonyms and RU/UK/EN morphology; excludes archived expired notes by default).
             2. `session_search` — SQLite FTS5 full-text search across past conversations.
             3. `audit_log` — structured history of past Companion scans, triggered directives, and autonomous actions.
             4. `primary_tg` / `connector_query` — live source of truth in Telegram, Mail, Calendar, or Notes.
