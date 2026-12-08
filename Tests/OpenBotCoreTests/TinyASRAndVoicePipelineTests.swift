@@ -127,6 +127,31 @@ struct TinyASRAndVoicePipelineTests {
             aiProvider: .ollama
         )
         #expect(ollamaPipe.isReady)
+
+        // Fish Audio TTS requires dedicated TTS API key for remote api.fish.audio
+        cfg.pipeline.ttsProvider = .fishAudio
+        cfg.pipeline.ttsEndpointURL = VoiceTTSProvider.fishAudio.defaultEndpoint
+        cfg.pipeline.ttsModel = VoiceTTSProvider.fishAudio.defaultModel
+        let fishNoKey = service.validate(
+            config: cfg,
+            hasAPIKey: false,
+            hasAIKey: true,
+            hasTTSKey: false,
+            sttEnvironment: readySTTEnv,
+            aiProvider: .openRouter
+        )
+        #expect(!fishNoKey.isReady)
+        #expect(fishNoKey.summary.contains("Fish Audio"))
+
+        let fishWithKey = service.validate(
+            config: cfg,
+            hasAPIKey: false,
+            hasAIKey: true,
+            hasTTSKey: true,
+            sttEnvironment: readySTTEnv,
+            aiProvider: .openRouter
+        )
+        #expect(fishWithKey.isReady)
     }
 
     @Test("ChatCommandRouter parses /voice, /stt, and /callmode switching commands")
@@ -139,6 +164,8 @@ struct TinyASRAndVoicePipelineTests {
         #expect(ChatCommandRouter.parse("/voice call pipeline") == .voice(.setCallMode(.sttModelTTS)))
         #expect(ChatCommandRouter.parse("/callmode realtime") == .voice(.setCallMode(.realtimeNative)))
         #expect(ChatCommandRouter.parse("/voice tts macos Milena") == .voice(.setTTS(.macOSSay, voice: "Milena")))
+        #expect(ChatCommandRouter.parse("/voice tts fish 7f92f8afb8ec43bf81429cc1c9199cb1") == .voice(.setTTS(.fishAudio, voice: "7f92f8afb8ec43bf81429cc1c9199cb1")))
+        #expect(ChatCommandRouter.parse("/voice tts fish.audio") == .voice(.setTTS(.fishAudio, voice: nil)))
         #expect(ChatCommandRouter.parse("/voice tts openai nova") == .voice(.setTTS(.openAICompatible, voice: "nova")))
         #expect(ChatCommandRouter.parse("/voice fallback off") == .voice(.setFallback(false)))
         #expect(ChatCommandRouter.parse("/voice fallback on") == .voice(.setFallback(true)))
@@ -168,6 +195,8 @@ struct TinyASRAndVoicePipelineTests {
         let script = daemon.generateDaemonScript()
         #expect(script.contains("class TinyASRStreamingBridge:"))
         #expect(script.contains("def synthesize_tts_pcm("))
+        #expect(script.contains("api.fish.audio/v1/tts"))
+        #expect(script.contains("reference_id"))
         #expect(script.contains("def run_pipeline_ai_completion("))
         #expect(script.contains("async def _pipeline_call_loop(self)"))
 
