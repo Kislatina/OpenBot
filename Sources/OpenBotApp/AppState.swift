@@ -1638,8 +1638,48 @@ public final class AppState {
                     continue
                 }
 
+                if let rawLoopUpdate = extractBlock(named: "LOOP_UPDATE", from: reply), step < effectiveMaxToolSteps {
+                    let feedback = handleLoopUpdateToolPayload(rawLoopUpdate)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "LOOP_UPDATE",
+                        inputSummary: rawLoopUpdate,
+                        outputSummary: feedback,
+                        succeeded: !feedback.hasPrefix("[LOOP_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: feedback))
+                    continue
+                }
+
                 if let rawLoopDelete = extractBlock(named: "LOOP_DELETE", from: reply), step < effectiveMaxToolSteps {
                     let feedback = handleLoopModifyToolPayload(rawLoopDelete)
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: feedback))
+                    continue
+                }
+
+                // 7b. Programmable Proactive Companion Directives & Self-Config (`[[COMPANION_DIRECTIVE]]`, `[[COMPANION_CONFIG]]`)
+                if let rawDirective = extractBlock(named: "COMPANION_DIRECTIVE", from: reply), step < effectiveMaxToolSteps {
+                    let feedback = handleCompanionDirectiveToolPayload(rawDirective)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "COMPANION_DIRECTIVE",
+                        inputSummary: rawDirective,
+                        outputSummary: feedback,
+                        succeeded: !feedback.hasPrefix("[COMPANION_DIRECTIVE_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: feedback))
+                    continue
+                }
+
+                if let rawCompanionCfg = extractBlock(named: "COMPANION_CONFIG", from: reply), step < effectiveMaxToolSteps {
+                    let feedback = handleCompanionConfigToolPayload(rawCompanionCfg)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "COMPANION_CONFIG",
+                        inputSummary: rawCompanionCfg,
+                        outputSummary: feedback,
+                        succeeded: !feedback.hasPrefix("[COMPANION_CONFIG_ERROR]")
+                    ))
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: feedback))
                     continue
@@ -1926,11 +1966,33 @@ public final class AppState {
         [[LOOP_LIST]]
         {"include_disabled": true}
         [[/LOOP_LIST]]
+        - To update an existing loop in-place (edit prompt, name, schedule, quiet hours, call escalation, pre-check, or enable/disable):
+        [[LOOP_UPDATE]]
+        {"id": "loop-xxxxxxxx", "prompt": "Updated instructions", "respect_quiet_hours": false, "enabled": true}
+        [[/LOOP_UPDATE]]
         - To pause, resume, or delete a loop:
         [[LOOP_DELETE]]
         {"id": "loop-xxxxxxxx", "action": "delete"}
         [[/LOOP_DELETE]]
         (action can be "delete", "pause", or "resume"). The user can also manage loops anytime with `/loops`.
+
+        PROGRAMMABLE PROACTIVE COMPANION DIRECTIVES (`[[COMPANION_DIRECTIVE]]` & `[[COMPANION_CONFIG]]`):
+        OpenBot has a built-in always-on Proactive Companion that runs periodic scans, welcome-back catch-ups, morning briefings, and realtime DM checks. You can dynamically WIRE custom watch rules, conditional checks, channel/chat monitors, and workflows directly into Proactive Companion scans — so you do NOT need to create a separate cron loop when the owner asks to check something "during scans" or "catch what I missed"!
+        - Create or update a Companion Directive:
+        [[COMPANION_DIRECTIVE]]
+        {"action": "create", "title": "Kyiv Safety Watch", "instructions": "Check unread news channels for alerts near Shuliavka/NAU/Zhuliany. Only alert if fresh and unread; include district, event, time, source.", "scope": "all_scans", "sources": ["telegram_channels", "web"], "target_chats": ["Kyiv News"], "only_if_unread": true, "priority": "urgent", "bypass_quiet_hours": true, "cooldown_minutes": 30}
+        [[/COMPANION_DIRECTIVE]]
+        Supported actions: `"create"` (or `"upsert"`), `"update"` (requires `"id"`), `"list"` (`include_disabled`: bool), `"pause"` (`id`), `"resume"` (`id`), `"delete"` (`id`), `"record_trigger"` (`id`, `outcome`).
+        Supported `scope`: `"all_scans"` (default), `"passive_only"`, `"morning_briefing"`, `"welcome_back"`, `"dm_event"`.
+        Supported `priority`: `"normal"`, `"high"`, `"urgent"`. Set `"only_if_unread": true` whenever the owner only wants alerts on things they haven't already read themselves! Set `"bypass_quiet_hours": true` only for truly urgent/safety directives.
+        - Inspect or tune Proactive Companion settings yourself (never tell the owner to hunt through UI toggles when they ask you to adjust scan behavior):
+        [[COMPANION_CONFIG]]
+        {"action": "get"}
+        [[/COMPANION_CONFIG]]
+        or:
+        [[COMPANION_CONFIG]]
+        {"action": "update", "passive_scan_interval_minutes": 30, "include_channels_in_passive_scan": true, "include_groups_in_passive_scan": false, "morning_wakeup_briefing_enabled": true, "max_proactive_nudges_per_day": 10}
+        [[/COMPANION_CONFIG]]
 
         TASK LEDGER (SQLite registry of active tasks, promises, and follow-ups):
         Track open commitments, promises, and things you are waiting on from others in the persistent Task Ledger:
@@ -2044,9 +2106,11 @@ public final class AppState {
             1) Check live connection & account details: {"action": "status"}
             2) List recent or unread chats: {"action": "dialogs", "limit": 25, "unread_only": false, "query": "", "chat_types": ["private"]}
                - Optional `"chat_types"` filters by chat kind: `"private"` (1-on-1 DMs), `"group"` (groups/supergroups), `"channel"`, `"bot"`.
-               - Dialogs are tagged `[DM]`, `[GROUP]`, `[CHANNEL]`, `[BOT]`. For personal context, promises, and briefings, default to `"chat_types": ["private"]` unless the user explicitly asks about a group or channel!
-            3) Read recent messages from a chat (by chat_id, @username, or chat title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20}
-            4) Search messages across allowed personal chats (optionally scoped to "chat"): {"action": "search", "query": "<text>", "limit": 20}
+               - Dialogs are tagged `[DM]`, `[GROUP]`, `[CHANNEL]`, `[BOT]` AND `[all read]` vs `[unread: N]`. For personal context, promises, and briefings, default to `"chat_types": ["private"]` unless the user explicitly asks about a group or channel or an active Companion Directive targets them!
+            3) Read recent messages from a chat (by chat_id, @username, or chat title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20, "unread_only": false}
+               - Every incoming message is tagged `[READ]` (the owner already read it) or `[UNREAD]` (the owner has NOT read it yet), and the header shows `unread_in_chat=N (owner_caught_up=true|false)`.
+               - Use `"unread_only": true` when checking what the owner missed! If a news channel or chat is `[all read]` / `[READ]`, assume the owner has already seen it and avoid redundant alarms.
+            4) Search messages across allowed personal chats (optionally scoped to "chat", optional `"unread_only": true`): {"action": "search", "query": "<text>", "limit": 20}
             - When the user asks to verify whether you have access to their personal account, immediately call {"action": "status"} to verify the live session before answering.
             - NEVER claim you lack access to the user's personal Telegram account or that you are only a Bot API bot without MTProto/userbot access.
             - After receiving [PRIMARY_TG_*], give the user a concise, accurate answer in their language.
@@ -2133,6 +2197,10 @@ public final class AppState {
         ]
         if let ledgerSummary = taskLedgerStore?.formatPromptSummary(limit: 10), !ledgerSummary.isEmpty {
             dynamicParts.append(ledgerSummary)
+        }
+        let directivesSummary = proactiveCompanionEngine.formatDirectivesForSystemPrompt(limit: 15)
+        if !directivesSummary.isEmpty {
+            dynamicParts.append("ACTIVE PROACTIVE COMPANION DIRECTIVES (wired into automatic scans):\n\(directivesSummary)")
         }
 
         return (
@@ -3746,7 +3814,7 @@ public final class AppState {
             && config.proactiveCompanion.scanPrimaryTelegram
         let hasConnectors = config.proactiveCompanion.scanPersonalConnectors
             && !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
-        let hasContextSources = hasPrimaryTG || hasConnectors
+        let hasContextSources = hasPrimaryTG || hasConnectors || proactiveCompanionEngine.hasAnyEnabledDirectives()
 
         // Fire any user-composed `on_first_online` proactive loops when the owner is online
         if sample.state == .active || proactiveCompanionState.telegramOnline || telegramJustCameOnline {
@@ -4034,6 +4102,7 @@ public final class AppState {
         let hasPrimaryTG = config.primaryTelegramPlugin.enabled && primaryTGState.isConnected
         let hasConnectors = !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
         let openTasksSummary = taskLedgerStore?.formatPromptSummary(limit: 15)
+        let activeDirectives = proactiveCompanionEngine.activeDirectives(for: trigger)
 
         let companionPrompt = ProactiveCompanionEngine.buildCompanionPrompt(
             trigger: trigger,
@@ -4043,7 +4112,8 @@ public final class AppState {
             config: config.proactiveCompanion,
             hasPrimaryTelegram: hasPrimaryTG,
             hasPersonalConnectors: hasConnectors,
-            dmEventContext: dmEventContext
+            dmEventContext: dmEventContext,
+            directives: activeDirectives
         )
 
         let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
@@ -4053,10 +4123,13 @@ public final class AppState {
             ChatMessage(role: "user", content: companionPrompt)
         ]
 
+        let allowCallForDirectives = config.secondaryTelegram.allowOutgoingCalls
+            && activeDirectives.contains(where: \.allowCallEscalation)
+
         let sentMessage = await runAgentLoop(
             chatID: targetChatID,
             workingMessages: workingMessages,
-            allowOutgoingCall: false,
+            allowOutgoingCall: allowCallForDirectives,
             vmAvailable: vmAvailable,
             initialReporter: nil,
             emptyFallbackReply: "",
@@ -4625,10 +4698,25 @@ public final class AppState {
                                     }
                                 }
 
-                                // 8. Task Ledger (commitments, promises, follow-ups)
+                                // 8. Task Ledger & Companion Directives (commitments, watch rules, self-config)
                                 if let rawLedger = SubagentRunner.extractToolBlock(named: "TASK_LEDGER", from: reply) {
                                     return await MainActor.run { [weak self] in
                                         self?.handleTaskLedgerToolPayload(rawLedger, chatID: chatID) ?? "[TASK_LEDGER_ERROR] App state unavailable."
+                                    }
+                                }
+                                if let rawDirective = SubagentRunner.extractToolBlock(named: "COMPANION_DIRECTIVE", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleCompanionDirectiveToolPayload(rawDirective) ?? "[COMPANION_DIRECTIVE_ERROR] App state unavailable."
+                                    }
+                                }
+                                if let rawCompanionCfg = SubagentRunner.extractToolBlock(named: "COMPANION_CONFIG", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleCompanionConfigToolPayload(rawCompanionCfg) ?? "[COMPANION_CONFIG_ERROR] App state unavailable."
+                                    }
+                                }
+                                if let rawLoopUpdate = SubagentRunner.extractToolBlock(named: "LOOP_UPDATE", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleLoopUpdateToolPayload(rawLoopUpdate) ?? "[LOOP_ERROR] App state unavailable."
                                     }
                                 }
 
@@ -5319,18 +5407,7 @@ public final class AppState {
     }
 
     private func handleLoopModifyToolPayload(_ raw: String) -> String {
-        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasPrefix("```") {
-            if let nl = cleaned.firstIndex(of: "\n") {
-                cleaned = String(cleaned[cleaned.index(after: nl)...])
-            }
-            if cleaned.hasSuffix("```") {
-                cleaned = String(cleaned.dropLast(3))
-            }
-            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard let data = cleaned.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let json = parseJSONToolObject(raw),
               let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !id.isEmpty else {
             return "[LOOP_ERROR] Invalid JSON payload. Expected {\"id\": \"loop-...\", \"action\": \"delete\"|\"pause\"|\"resume\"}."
@@ -5354,6 +5431,277 @@ public final class AppState {
         } catch {
             return "[LOOP_ERROR] \(error.localizedDescription)"
         }
+    }
+
+    private func handleLoopUpdateToolPayload(_ raw: String) -> String {
+        guard let json = parseJSONToolObject(raw),
+              let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.isEmpty else {
+            return "[LOOP_ERROR] Invalid [[LOOP_UPDATE]] JSON. Expected {\"id\": \"loop-...\", ...fields to update}."
+        }
+        let name = json["name"] as? String
+        let prompt = json["prompt"] as? String
+        let enabled = json["enabled"] as? Bool
+        let respectQuietHours = json["respect_quiet_hours"] as? Bool
+        let allowCallEscalation = json["allow_call_escalation"] as? Bool
+        let preCheck: String?? = json.keys.contains("pre_check_command")
+            ? .some(json["pre_check_command"] as? String)
+            : .none
+
+        var newSchedule: ProactiveLoopSchedule?
+        if let scheduleType = (json["schedule_type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !scheduleType.isEmpty {
+            let synthetic: [String: Any] = json.merging(["name": name ?? "temp", "prompt": prompt ?? "temp"]) { current, _ in current }
+            if let data = try? JSONSerialization.data(withJSONObject: synthetic),
+               let rawJSON = String(data: data, encoding: .utf8),
+               case .success(let parsed) = ProactiveLoopCreateRequest.parse(from: rawJSON) {
+                newSchedule = parsed.schedule
+            }
+        }
+
+        do {
+            let updated = try proactiveLoopScheduler.updateLoop(
+                id: id,
+                name: name,
+                prompt: prompt,
+                schedule: newSchedule,
+                enabled: enabled,
+                respectQuietHours: respectQuietHours,
+                allowCallEscalation: allowCallEscalation,
+                preCheckCommand: preCheck
+            )
+            proactiveLoops = proactiveLoopScheduler.allLoops()
+            return "[LOOP_UPDATED id=\(updated.id)] Updated loop '\(updated.name)' (enabled=\(updated.enabled), schedule=\(updated.schedule.summary), quiet_hours=\(updated.respectQuietHours))."
+        } catch {
+            return "[LOOP_ERROR] \(error.localizedDescription)"
+        }
+    }
+
+    private func handleCompanionDirectiveToolPayload(_ raw: String) -> String {
+        guard let json = parseJSONToolObject(raw) else {
+            return "[COMPANION_DIRECTIVE_ERROR] Invalid JSON payload. Use {\"action\": \"create|update|list|pause|resume|delete|record_trigger\", ...}."
+        }
+        let action = ((json["action"] as? String) ?? "list").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        func stringArray(forKey key: String) -> [String]? {
+            if let arr = json[key] as? [String] {
+                return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            }
+            if let single = json[key] as? String {
+                let parts = single.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                return parts.isEmpty ? nil : parts
+            }
+            return nil
+        }
+
+        func intValue(forKey key: String) -> Int? {
+            if let i = json[key] as? Int { return i }
+            if let n = json[key] as? NSNumber { return n.intValue }
+            if let s = json[key] as? String, let i = Int(s) { return i }
+            return nil
+        }
+
+        switch action {
+        case "list":
+            let includeDisabled = (json["include_disabled"] as? Bool) ?? true
+            let items = proactiveCompanionEngine.listDirectives(includeDisabled: includeDisabled)
+            if items.isEmpty {
+                return "[COMPANION_DIRECTIVE_LIST count=0] No custom Proactive Companion directives configured yet."
+            }
+            let lines = items.map { d -> String in
+                let status = d.enabled ? "ACTIVE" : "PAUSED"
+                let chats = d.targetChats.isEmpty ? "any" : d.targetChats.joined(separator: ", ")
+                let srcs = d.sources.isEmpty ? "default" : d.sources.joined(separator: ", ")
+                return "• [\(d.id)] [\(status)] [\(d.priority.rawValue)] \(d.title) | scope=\(d.scope.rawValue) | unread_only=\(d.onlyIfUnread) | bypass_quiet=\(d.bypassQuietHoursAndCooldown) | sources=\(srcs) | chats=\(chats) | triggers=\(d.triggerCount)\n  \(d.instructions)"
+            }
+            return "[COMPANION_DIRECTIVE_LIST count=\(items.count)]\n" + lines.joined(separator: "\n")
+
+        case "create", "upsert", "add":
+            let title = ((json["title"] as? String) ?? (json["name"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let instructions = ((json["instructions"] as? String) ?? (json["prompt"] as? String) ?? (json["rule"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty, !instructions.isEmpty else {
+                return "[COMPANION_DIRECTIVE_ERROR] Both 'title' and 'instructions' are required to create a Companion Directive."
+            }
+            let created = proactiveCompanionEngine.upsertDirective(
+                id: json["id"] as? String,
+                title: title,
+                instructions: instructions,
+                scope: CompanionDirectiveScope.parse(json["scope"] as? String),
+                sources: stringArray(forKey: "sources") ?? [],
+                targetChats: stringArray(forKey: "target_chats") ?? stringArray(forKey: "chats") ?? [],
+                onlyIfUnread: (json["only_if_unread"] as? Bool) ?? true,
+                priority: CompanionDirectivePriority.parse(json["priority"] as? String),
+                bypassQuietHoursAndCooldown: (json["bypass_quiet_hours"] as? Bool) ?? (json["bypass_silent_mode"] as? Bool) ?? false,
+                allowCallEscalation: (json["allow_call_escalation"] as? Bool) ?? false,
+                cooldownMinutes: intValue(forKey: "cooldown_minutes") ?? 30,
+                enabled: (json["enabled"] as? Bool) ?? true
+            )
+            proactiveCompanionState = proactiveCompanionEngine.currentState()
+            return "[COMPANION_DIRECTIVE_SAVED id=\(created.id)] Wired '\(created.title)' into Proactive Companion (scope=\(created.scope.rawValue), priority=\(created.priority.rawValue), only_if_unread=\(created.onlyIfUnread), bypass_quiet=\(created.bypassQuietHoursAndCooldown))."
+
+        case "update", "edit":
+            guard let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+                return "[COMPANION_DIRECTIVE_ERROR] Specify 'id' to update a directive."
+            }
+            guard let updated = proactiveCompanionEngine.updateDirective(
+                id: id,
+                title: (json["title"] as? String) ?? (json["name"] as? String),
+                instructions: (json["instructions"] as? String) ?? (json["prompt"] as? String) ?? (json["rule"] as? String),
+                scope: (json["scope"] as? String).map { CompanionDirectiveScope.parse($0) },
+                sources: stringArray(forKey: "sources"),
+                targetChats: stringArray(forKey: "target_chats") ?? stringArray(forKey: "chats"),
+                onlyIfUnread: json["only_if_unread"] as? Bool,
+                priority: (json["priority"] as? String).map { CompanionDirectivePriority.parse($0) },
+                bypassQuietHoursAndCooldown: (json["bypass_quiet_hours"] as? Bool) ?? (json["bypass_silent_mode"] as? Bool),
+                allowCallEscalation: json["allow_call_escalation"] as? Bool,
+                cooldownMinutes: intValue(forKey: "cooldown_minutes"),
+                enabled: json["enabled"] as? Bool
+            ) else {
+                return "[COMPANION_DIRECTIVE_ERROR] Directive '\(id)' not found."
+            }
+            proactiveCompanionState = proactiveCompanionEngine.currentState()
+            return "[COMPANION_DIRECTIVE_UPDATED id=\(updated.id)] Updated '\(updated.title)' (enabled=\(updated.enabled), priority=\(updated.priority.rawValue), only_if_unread=\(updated.onlyIfUnread))."
+
+        case "pause", "disable":
+            guard let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+                  let updated = proactiveCompanionEngine.updateDirective(id: id, enabled: false) else {
+                return "[COMPANION_DIRECTIVE_ERROR] Directive not found."
+            }
+            proactiveCompanionState = proactiveCompanionEngine.currentState()
+            return "[COMPANION_DIRECTIVE_PAUSED id=\(updated.id)] Paused directive '\(updated.title)'."
+
+        case "resume", "enable":
+            guard let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+                  let updated = proactiveCompanionEngine.updateDirective(id: id, enabled: true) else {
+                return "[COMPANION_DIRECTIVE_ERROR] Directive not found."
+            }
+            proactiveCompanionState = proactiveCompanionEngine.currentState()
+            return "[COMPANION_DIRECTIVE_RESUMED id=\(updated.id)] Resumed directive '\(updated.title)'."
+
+        case "delete", "remove":
+            guard let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
+                  let removed = proactiveCompanionEngine.deleteDirective(id: id) else {
+                return "[COMPANION_DIRECTIVE_ERROR] Directive not found."
+            }
+            proactiveCompanionState = proactiveCompanionEngine.currentState()
+            return "[COMPANION_DIRECTIVE_DELETED id=\(removed.id)] Deleted directive '\(removed.title)'."
+
+        case "record_trigger", "triggered":
+            guard let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
+                return "[COMPANION_DIRECTIVE_ERROR] Specify 'id' to record a trigger."
+            }
+            let outcome = (json["outcome"] as? String) ?? "Matched and notified owner"
+            guard let updated = proactiveCompanionEngine.recordDirectiveTrigger(id: id, outcome: outcome) else {
+                return "[COMPANION_DIRECTIVE_ERROR] Directive '\(id)' not found."
+            }
+            proactiveCompanionState = proactiveCompanionEngine.currentState()
+            return "[COMPANION_DIRECTIVE_TRIGGERED id=\(updated.id)] Recorded trigger #\(updated.triggerCount) for '\(updated.title)'."
+
+        default:
+            return "[COMPANION_DIRECTIVE_ERROR] Unsupported action '\(action)'. Use create, update, list, pause, resume, delete, or record_trigger."
+        }
+    }
+
+    private func handleCompanionConfigToolPayload(_ raw: String) -> String {
+        guard let json = parseJSONToolObject(raw) else {
+            return "[COMPANION_CONFIG_ERROR] Invalid JSON payload. Use {\"action\": \"get\"} or {\"action\": \"update\", ...settings}."
+        }
+        let action = ((json["action"] as? String) ?? "get").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        func intVal(_ key: String) -> Int? {
+            if let i = json[key] as? Int { return i }
+            if let n = json[key] as? NSNumber { return n.intValue }
+            if let s = json[key] as? String, let i = Int(s) { return i }
+            return nil
+        }
+
+        if action == "update" || action == "set" {
+            var updated = config.proactiveCompanion
+            var changes: [String] = []
+            if let v = json["enabled"] as? Bool { updated.enabled = v; changes.append("enabled=\(v)") }
+            if let v = intVal("passive_scan_interval_minutes") {
+                updated.passiveScanIntervalMinutes = min(max(v, 15), 360)
+                changes.append("passive_scan_interval_minutes=\(updated.passiveScanIntervalMinutes)")
+            }
+            if let v = json["presence_detection_enabled"] as? Bool { updated.presenceDetectionEnabled = v; changes.append("presence_detection_enabled=\(v)") }
+            if let v = intVal("away_threshold_minutes") {
+                updated.awayThresholdMinutes = min(max(v, 10), 240)
+                changes.append("away_threshold_minutes=\(updated.awayThresholdMinutes)")
+            }
+            if let v = json["auto_prepare_commitments"] as? Bool { updated.autoPrepareCommitments = v; changes.append("auto_prepare_commitments=\(v)") }
+            if let v = json["scan_primary_telegram"] as? Bool { updated.scanPrimaryTelegram = v; changes.append("scan_primary_telegram=\(v)") }
+            if let v = json["include_groups_in_passive_scan"] as? Bool { updated.includeGroupsInPassiveScan = v; changes.append("include_groups_in_passive_scan=\(v)") }
+            if let v = json["include_channels_in_passive_scan"] as? Bool { updated.includeChannelsInPassiveScan = v; changes.append("include_channels_in_passive_scan=\(v)") }
+            if let v = json["realtime_dm_watcher"] as? Bool { updated.realtimePrimaryTelegramWatcher = v; changes.append("realtime_dm_watcher=\(v)") }
+            if let v = json["scan_personal_connectors"] as? Bool { updated.scanPersonalConnectors = v; changes.append("scan_personal_connectors=\(v)") }
+            if let v = json["morning_wakeup_briefing_enabled"] as? Bool { updated.morningWakeUpBriefingEnabled = v; changes.append("morning_wakeup_briefing_enabled=\(v)") }
+            if let v = intVal("wake_up_earliest_hour") {
+                updated.wakeUpEarliestHour = min(max(v, 4), 12)
+                changes.append("wake_up_earliest_hour=\(updated.wakeUpEarliestHour)")
+            }
+            if let v = intVal("max_proactive_nudges_per_day") {
+                updated.maxProactiveNudgesPerDay = min(max(v, 1), 24)
+                changes.append("max_proactive_nudges_per_day=\(updated.maxProactiveNudgesPerDay)")
+            }
+            if let v = intVal("min_minutes_between_nudges") {
+                updated.minMinutesBetweenNudges = min(max(v, 15), 360)
+                changes.append("min_minutes_between_nudges=\(updated.minMinutesBetweenNudges)")
+            }
+            config.proactiveCompanion = updated
+            saveConfig()
+            return "[COMPANION_CONFIG_UPDATED] Updated Proactive Companion settings: \(changes.isEmpty ? "no changes" : changes.joined(separator: ", "))."
+        }
+
+        let c = config.proactiveCompanion
+        let activeDirectivesCount = proactiveCompanionEngine.listDirectives(includeDisabled: false).count
+        return """
+        [COMPANION_CONFIG]
+        enabled=\(c.enabled)
+        passive_scan_interval_minutes=\(c.passiveScanIntervalMinutes)
+        presence_detection_enabled=\(c.presenceDetectionEnabled)
+        away_threshold_minutes=\(c.awayThresholdMinutes)
+        auto_prepare_commitments=\(c.autoPrepareCommitments)
+        scan_primary_telegram=\(c.scanPrimaryTelegram)
+        realtime_dm_watcher=\(c.realtimePrimaryTelegramWatcher)
+        include_groups_in_passive_scan=\(c.includeGroupsInPassiveScan)
+        include_channels_in_passive_scan=\(c.includeChannelsInPassiveScan)
+        scan_personal_connectors=\(c.scanPersonalConnectors)
+        morning_wakeup_briefing_enabled=\(c.morningWakeUpBriefingEnabled) (earliest=\(c.wakeUpEarliestHour):00)
+        max_proactive_nudges_per_day=\(c.maxProactiveNudgesPerDay)
+        min_minutes_between_nudges=\(c.minMinutesBetweenNudges)
+        active_directives=\(activeDirectivesCount)
+        max_tool_steps_per_turn=\(config.ai.maxToolStepsPerTurn)
+        """
+    }
+
+    private func parseJSONToolObject(_ raw: String) -> [String: Any]? {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("```") {
+            if let nl = cleaned.firstIndex(of: "\n") {
+                cleaned = String(cleaned[cleaned.index(after: nl)...])
+            }
+            if cleaned.hasSuffix("```") {
+                cleaned = String(cleaned.dropLast(3))
+            }
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let data = cleaned.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return json
+    }
+
+    public func toggleCompanionDirective(id: String, enabled: Bool) {
+        _ = proactiveCompanionEngine.updateDirective(id: id, enabled: enabled)
+        proactiveCompanionState = proactiveCompanionEngine.currentState()
+    }
+
+    public func deleteCompanionDirective(id: String) {
+        _ = proactiveCompanionEngine.deleteDirective(id: id)
+        proactiveCompanionState = proactiveCompanionEngine.currentState()
     }
 
     private func handleTelegramLoopsSubcommand(_ sub: LoopsSubcommand, chatID: String) async {
