@@ -15,19 +15,47 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
     public let query: String?
     public let limit: Int?
     public let unreadOnly: Bool
+    /// Optional chat type filter: `["private"]`, `["group"]`, `["channel"]`, `["bot"]`.
+    public let chatTypes: [String]?
 
     public init(
         action: PrimaryTelegramAction,
         chat: String? = nil,
         query: String? = nil,
         limit: Int? = nil,
-        unreadOnly: Bool = false
+        unreadOnly: Bool = false,
+        chatTypes: [String]? = nil
     ) {
         self.action = action
         self.chat = chat
         self.query = query
         self.limit = limit
         self.unreadOnly = unreadOnly
+        self.chatTypes = chatTypes
+    }
+
+    public static func normalizeChatTypes(_ rawList: [String]) -> [String] {
+        var result: [String] = []
+        for raw in rawList {
+            let norm = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let mapped: String
+            switch norm {
+            case "dm", "dms", "direct", "user", "users", "private":
+                mapped = "private"
+            case "group", "groups", "supergroup", "megagroup":
+                mapped = "group"
+            case "channel", "channels":
+                mapped = "channel"
+            case "bot", "bots":
+                mapped = "bot"
+            default:
+                continue
+            }
+            if !result.contains(mapped) {
+                result.append(mapped)
+            }
+        }
+        return result
     }
 
     /// Parses an agent `[[PRIMARY_TG]] ... [[/PRIMARY_TG]]` payload (JSON or shorthand text).
@@ -95,25 +123,38 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
                 return false
             }()
 
+            let chatTypesVal: [String]? = {
+                if let arr = obj["chat_types"] as? [String] {
+                    let norm = normalizeChatTypes(arr)
+                    return norm.isEmpty ? nil : norm
+                }
+                if let single = (obj["chat_type"] as? String) ?? (obj["chat_types"] as? String) {
+                    let parts = single.split(separator: ",").map(String.init)
+                    let norm = normalizeChatTypes(parts)
+                    return norm.isEmpty ? nil : norm
+                }
+                return nil
+            }()
+
             switch rawAction {
             case "status", "check", "whoami", "info", "me":
                 return PrimaryTelegramQuery(action: .status)
             case "dialogs", "chats", "list", "list_chats", "list_dialogs", "recent":
-                return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly)
+                return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
             case "unread", "unread_chats", "unread_messages":
-                return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: true)
+                return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: true, chatTypes: chatTypesVal)
             case "read", "read_chat", "read_messages", "messages", "history", "get_messages":
-                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal)
+                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, chatTypes: chatTypesVal)
             case "search", "search_messages", "find":
-                return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal)
+                return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal, chatTypes: chatTypesVal)
             default:
                 if chatVal != nil {
-                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal)
+                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, chatTypes: chatTypesVal)
                 }
                 if nonEmptyQuery != nil {
-                    return PrimaryTelegramQuery(action: .search, query: nonEmptyQuery, limit: limitVal)
+                    return PrimaryTelegramQuery(action: .search, query: nonEmptyQuery, limit: limitVal, chatTypes: chatTypesVal)
                 }
-                return PrimaryTelegramQuery(action: .dialogs, limit: limitVal, unreadOnly: unreadOnly)
+                return PrimaryTelegramQuery(action: .dialogs, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
             }
         }
 
@@ -241,7 +282,16 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
                         .replacingOccurrences(of: "\n", with: " ")
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                     let clippedPreview = preview.isEmpty ? "" : " — \(String(preview.prefix(120)))"
-                    lines.append("• [id=\(d.chatID)] \(d.title)\(handle) (\(d.type))\(unread)\(folderTag)\(date)\(clippedPreview)")
+                    let typeLabel: String = {
+                        switch d.type.lowercased() {
+                        case "private": return "DM"
+                        case "group": return "GROUP"
+                        case "channel": return "CHANNEL"
+                        case "bot": return "BOT"
+                        default: return d.type.uppercased()
+                        }
+                    }()
+                    lines.append("• [\(typeLabel)] [id=\(d.chatID)] \(d.title)\(handle) (\(d.type))\(unread)\(folderTag)\(date)\(clippedPreview)")
                 }
             }
 
@@ -453,6 +503,9 @@ public actor TelegramPrimaryContextClient {
             "excluded_filters": config.excludedChatFilters,
             "read_only_enforced": true
         ]
+        if let chatTypes = query.chatTypes, !chatTypes.isEmpty {
+            payload["chat_types"] = chatTypes
+        }
         if let chat = query.chat, !chat.isEmpty {
             payload["chat"] = chat
         }
@@ -876,9 +929,12 @@ public actor TelegramPrimaryContextClient {
                     return
 
                 if action == "dialogs":
+                    chat_types_filter = set(str(t).strip().lower() for t in (req.get("chat_types") or []) if str(t).strip())
                     filtered = []
                     q_cf = text_query.casefold()
                     for d, d_folders in allowed_dialogs:
+                        if chat_types_filter and entity_type_name(d.entity) not in chat_types_filter:
+                            continue
                         if unread_only and int(getattr(d, "unread_count", 0) or 0) <= 0:
                             continue
                         if q_cf:
