@@ -10,6 +10,7 @@ import SwiftUI
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case overview
+    case cronInbox
     case aiAndCalls
     case telegram
     case localVoice
@@ -26,6 +27,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var title: String {
         switch self {
         case .overview: "Overview"
+        case .cronInbox: "Cron Inbox"
         case .aiAndCalls: "AI & Calls"
         case .telegram: "Telegram"
         case .localVoice: "Voice (STT)"
@@ -42,6 +44,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var systemImage: String {
         switch self {
         case .overview: "sparkles"
+        case .cronInbox: "tray.and.arrow.down"
         case .aiAndCalls: "waveform.and.mic"
         case .telegram: "paperplane"
         case .localVoice: "waveform.badge.mic"
@@ -80,6 +83,10 @@ public final class AppState {
     private let preCheckEvaluator: ProactivePreCheckEvaluator
     private let webhookReceiver: WebhookReceiver
     private let sessionMemoryStore: SessionMemoryStore?
+    private let taskLedgerStore: TaskLedgerStore?
+    private let userProfileStore: UserProfileStore
+    private let skillReflectionEngine: SkillReflectionEngine
+    private let promptCacheController: PromptCacheController
     private let subagentRunner: SubagentRunner
     private let guestAccessStore: GuestAccessStore
     private let guestSecurityGuard: GuestSecurityGuard
@@ -151,24 +158,45 @@ public final class AppState {
     private var proactiveLoopTask: Task<Void, Never>?
     private var appWillTerminateObserver: NSObjectProtocol?
 
-    // Proactive Loops, External Guest Access & Profile Identity state
+    // Proactive Loops, Cron Inbox, Task Ledger, External Guest Access & Profile Identity state
     public var proactiveLoops: [ProactiveLoop] = []
+    public var proactiveRunHistory: [ProactiveRunRecord] = []
+    public var taskLedgerItems: [TaskLedgerItem] = []
     public var webhookReceiverPort: UInt16? = nil
     public var subagentRuns: [SubagentRunRecord] = []
     public var externalUsers: [ExternalUserRecord] = []
     public var isSyncingProfileIdentity: Bool = false
 
-    // Memory Vault state
+    // Memory Vault & USER.md Dialectical Profile state
     public var memoryGraph: MemoryKnowledgeGraph = .empty
     public var selectedNoteID: String?
     public var memoryStatusMessage: String?
+    public var userProfileDocument: UserProfileDocument?
+    public var isRefreshingUserProfile: Bool = false
+    private var turnsSinceLastProfileUpdate: [String: Int] = [:]
 
-    // Agent Skills state
+    // Agent Skills & Closed Learning Loop state
     public var skills: [AgentSkill] = []
     public var selectedSkillID: String?
     public var skillsStatusMessage: String?
     public var isInstallingSkill: Bool = false
+    public var recentSkillReflections: [SkillReflectionRecord] = []
     private var activeChatSkills: [String: [String]] = [:]
+
+    // Prompt Cache & Tool-Result Pruning live metrics
+    public var promptCacheSnapshot: PromptCacheSnapshot = PromptCacheSnapshot(
+        enabled: true,
+        ttlSeconds: 300,
+        activeSessions: 0,
+        cacheHits: 0,
+        cacheMisses: 0,
+        prefixRefreshes: 0,
+        providerCachedTokens: 0,
+        providerCacheCreationTokens: 0,
+        estimatedTokensSavedByCache: 0,
+        prunedToolMessagesCount: 0,
+        prunedToolCharsSaved: 0
+    )
 
     // Personal Connectors state (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
     public var appleCalendarPermission: AppleCalendarPermissionState = .notDetermined
@@ -262,6 +290,10 @@ public final class AppState {
         self.preCheckEvaluator = ProactivePreCheckEvaluator(riskEvaluator: evaluator)
         self.webhookReceiver = WebhookReceiver()
         self.sessionMemoryStore = try? SessionMemoryStore()
+        self.taskLedgerStore = try? TaskLedgerStore()
+        self.userProfileStore = UserProfileStore()
+        self.skillReflectionEngine = SkillReflectionEngine(minimumStepsForReflection: 2)
+        self.promptCacheController = PromptCacheController()
         self.subagentRunner = SubagentRunner(maxSpawnDepth: 2, maxConcurrentRuns: 3)
 
         let loadedConfig = configStore.load()
@@ -281,7 +313,10 @@ public final class AppState {
         refreshRealtimeValidation()
         refreshVMReadiness()
         reloadMemoryVault()
+        reloadUserProfile()
+        reloadCronInboxAndLedger()
         reloadSkills()
+        refreshPromptCacheSnapshot()
         evaluateTestCommandLocally()
 
         // Subscribe to live serial console logs and asynchronous Linux VM shutdown
@@ -1126,16 +1161,39 @@ public final class AppState {
         let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
         var workingMessages = initialMessages
         var reporter = initialReporter
+        let turnStartedAt = Date()
+        let userGoal = initialMessages.last(where: { $0.role == "user" })?.content ?? ""
+        var trajectorySteps: [SkillTrajectoryStep] = []
+        var usedSkillIDs = Set(activeChatSkills[chatID] ?? [])
 
         do {
             for step in 0..<6 {
                 await telegramDaemon.sendTyping(chatID: chatID)
-                let reply = try await openRouterClient.completeChat(
+
+                // Separate static/dynamic system prompts and apply Prompt Cache stabilization + old tool-result pruning
+                let promptParts = buildAgentSystemPromptParts(vmAvailable: vmAvailable, chatID: chatID)
+                let nonSystemMessages = workingMessages.filter { $0.role != "system" }
+                let prepared = promptCacheController.prepareMessages(
+                    chatID: chatID,
+                    stableSystemPrefix: promptParts.stablePrefix,
+                    dynamicSystemSuffix: promptParts.dynamicSuffix,
+                    conversationMessages: nonSystemMessages,
+                    cacheEnabled: config.ai.promptCacheEnabled,
+                    ttlSeconds: TimeInterval(config.ai.promptCacheTTLSeconds),
+                    pruneToolResults: config.ai.toolResultPruningEnabled,
+                    keepRecentToolResults: config.ai.keepRecentToolResults
+                )
+
+                let completion = try await openRouterClient.completeChatWithUsage(
                     config: config.ai,
                     apiKey: aiKey,
-                    messages: workingMessages,
-                    maxTokens: 1200
+                    messages: prepared.messages,
+                    maxTokens: 1200,
+                    enablePromptCache: config.ai.promptCacheEnabled
                 )
+                promptCacheController.recordProviderUsage(completion.usage)
+                refreshPromptCacheSnapshot(for: chatID)
+                let reply = completion.text
 
                 // 1. Outgoing Telegram voice call
                 if allowOutgoingCall, let callPurpose = extractCallOwnerPurpose(from: reply) {
@@ -1238,8 +1296,15 @@ public final class AppState {
                         )
                     }
 
+                    let formattedHost = formatHostCommandResult(result)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "HOST_EXEC",
+                        inputSummary: hostCommand,
+                        outputSummary: formattedHost,
+                        succeeded: result.executed && result.exitCode == 0
+                    ))
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
-                    workingMessages.append(ChatMessage(role: "user", content: formatHostCommandResult(result)))
+                    workingMessages.append(ChatMessage(role: "user", content: formattedHost))
                     continue
                 }
 
@@ -1278,6 +1343,12 @@ public final class AppState {
                     STDERR:
                     \(String(result.stderr.prefix(1500)))
                     """
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "VM_EXEC",
+                        inputSummary: vmCommand,
+                        outputSummary: combinedOutput,
+                        succeeded: result.executed && result.exitCode == 0
+                    ))
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: combinedOutput))
                     continue
@@ -1327,6 +1398,12 @@ public final class AppState {
                         config: config.personalConnectorsPlugin,
                         secretStore: secretStore
                     )
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "CONNECTOR_QUERY",
+                        inputSummary: rawConnectorQuery,
+                        outputSummary: resultText,
+                        succeeded: !resultText.lowercased().contains("error")
+                    ))
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: "[CONNECTOR_RESULT]\n\(resultText)"))
                     continue
@@ -1347,6 +1424,12 @@ public final class AppState {
                         tiktokConfig: config.tiktokPlugin,
                         sttConfig: config.localVoiceSTTPlugin
                     )
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "MEDIA_QUERY",
+                        inputSummary: rawMediaQuery,
+                        outputSummary: resultText,
+                        succeeded: !resultText.lowercased().contains("error")
+                    ))
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: "[MEDIA_RESULT]\n\(resultText)"))
                     continue
@@ -1356,6 +1439,7 @@ public final class AppState {
                 if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < 5 {
                     let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
                     if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID }) {
+                        usedSkillIDs.insert(skill.id)
                         let skillPayload = """
                         [SKILL_CONTENT id=\(skill.id) name="\(skill.name)"]
                         \(skill.instructions)
@@ -1481,8 +1565,36 @@ public final class AppState {
                 // 9. Background Subagent Delegation (`[[DELEGATE_TASK]]`)
                 if let rawDelegate = extractBlock(named: "DELEGATE_TASK", from: reply), step < 5 {
                     let delegateFeedback = handleSubagentDelegationPayload(rawDelegate, chatID: chatID)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "DELEGATE_TASK",
+                        inputSummary: rawDelegate,
+                        outputSummary: delegateFeedback,
+                        succeeded: !delegateFeedback.hasPrefix("[SUBAGENT_ERROR]")
+                    ))
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: delegateFeedback))
+                    continue
+                }
+
+                // 10. SQLite Task Ledger (`[[TASK_LEDGER]]`)
+                if let rawLedger = extractBlock(named: "TASK_LEDGER", from: reply), step < 5 {
+                    let ledgerFeedback = handleTaskLedgerToolPayload(rawLedger, chatID: chatID)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "TASK_LEDGER",
+                        inputSummary: rawLedger,
+                        outputSummary: ledgerFeedback,
+                        succeeded: !ledgerFeedback.hasPrefix("[TASK_LEDGER_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: ledgerFeedback))
+                    continue
+                }
+
+                // 11. Dialectical Owner Profile Update (`[[USER_PROFILE_UPDATE]]`)
+                if let rawProfileUpdate = extractBlock(named: "USER_PROFILE_UPDATE", from: reply), step < 5 {
+                    let profileFeedback = handleUserProfileUpdatePayload(rawProfileUpdate)
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: profileFeedback))
                     continue
                 }
 
@@ -1499,6 +1611,8 @@ public final class AppState {
                 cleaned = stripBlock(named: "LOOP_DELETE", from: cleaned)
                 cleaned = stripBlock(named: "SESSION_SEARCH", from: cleaned)
                 cleaned = stripBlock(named: "DELEGATE_TASK", from: cleaned)
+                cleaned = stripBlock(named: "TASK_LEDGER", from: cleaned)
+                cleaned = stripBlock(named: "USER_PROFILE_UPDATE", from: cleaned)
                 cleaned = stripBlock(named: "RELAY_TO_OWNER", from: cleaned)
                 let finalText = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
                 let safeReply = finalText.isEmpty ? emptyFallbackReply : finalText
@@ -1511,6 +1625,17 @@ public final class AppState {
 
                 appendChatHistory(chatID: chatID, role: "assistant", content: safeReply)
                 syncTelegramCallConfig(chatID: chatID)
+
+                // Asynchronous post-task learning hooks (never block the user's reply)
+                let trajectory = TaskExecutionTrajectory(
+                    chatID: chatID,
+                    userGoal: userGoal,
+                    steps: trajectorySteps,
+                    finalReply: safeReply,
+                    usedSkillIDs: Array(usedSkillIDs),
+                    durationSeconds: Date().timeIntervalSince(turnStartedAt)
+                )
+                schedulePostTaskLearningHooks(chatID: chatID, trajectory: trajectory)
                 return
             }
         } catch {
@@ -1530,24 +1655,43 @@ public final class AppState {
         chatID: String? = nil,
         extraSkillIDs: [String] = []
     ) -> String {
+        let parts = buildAgentSystemPromptParts(vmAvailable: vmAvailable, chatID: chatID, extraSkillIDs: extraSkillIDs)
+        return [parts.stablePrefix, parts.dynamicSuffix]
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
+
+    /// Splits the system prompt into a cacheable `stablePrefix` (frozen per session by `PromptCacheController`)
+    /// and a volatile `dynamicSuffix` (current timestamp, live loop counts, open Task Ledger commitments).
+    private func buildAgentSystemPromptParts(
+        vmAvailable: Bool,
+        chatID: String? = nil,
+        extraSkillIDs: [String] = []
+    ) -> (stablePrefix: String, dynamicSuffix: String) {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         let now = formatter.string(from: Date())
 
         var parts: [String] = [
             "You are OpenBot, the user's proactive personal AI agent on macOS, communicating via your own dedicated secondary Telegram MTProto user account (NOT a Telegram Bot API bot).",
-            "Current local time: \(now).",
             "Reply naturally, concisely, and to the point in the user's language. Avoid unnecessary filler."
         ]
 
-        // Native proactive loops, timers, and background tasks
-        let activeLoopCount = proactiveLoops.filter(\.enabled).count
-        let proactiveFlagNote = config.secondaryTelegram.allowProactiveMessages
-            ? "Proactive outreach is ENABLED: you can wake yourself up on schedule, run background checks (Mail/Calendar/Notes/Telegram/Mac/VM), and initiate Telegram messages to the user."
-            : "Proactive outreach is currently toggled OFF in OpenBot → Telegram ('Proactive messages'), though you can still create loops and remind the user to enable that toggle."
+        // Dedicated USER.md owner profile (separated from factual vault notes)
+        if config.memoryVaultPlugin.enabled, let profile = userProfileDocument, !profile.promptBody.isEmpty {
+            parts.append("""
+            OWNER PROFILE (USER.md — communication style, working rhythms, priorities, and proactive boundaries):
+            \(profile.promptBody)
+            - When the owner states a durable personal preference, working rhythm, or communication boundary, update USER.md with:
+            [[USER_PROFILE_UPDATE]]
+            {"section": "communication_style|working_rhythms|priorities_and_focus|proactive_preferences|behavioral_patterns", "fact": "Concise durable preference"}
+            [[/USER_PROFILE_UPDATE]]
+            """)
+        }
+
+        // Native proactive loops, timers, webhooks, Task Ledger, session search, and subagent delegation
         parts.append("""
-        You HAVE native, built-in support for proactive loops, timers, reminders, and recurring background tasks inside OpenBot (currently \(activeLoopCount) active loop(s)).
-        \(proactiveFlagNote)
+        You HAVE native, built-in support for proactive loops, timers, reminders, webhooks, and recurring background tasks inside OpenBot.
         - NEVER say you lack native timers/loops or that you can only reply to messages, and NEVER suggest launchd/cron workarounds when the user asks for a loop, timer, reminder, or scheduled background check.
         - To create a one-shot timer/reminder, interval loop, or daily/weekday schedule, output ONLY the block:
         [[LOOP_CREATE]]
@@ -1568,6 +1712,13 @@ public final class AppState {
         {"id": "loop-xxxxxxxx", "action": "delete"}
         [[/LOOP_DELETE]]
         (action can be "delete", "pause", or "resume"). The user can also manage loops anytime with `/loops`.
+
+        TASK LEDGER (SQLite registry of active tasks, promises, and follow-ups):
+        Track open commitments, promises, and multi-session tasks in the persistent Task Ledger so nothing falls through the cracks:
+        [[TASK_LEDGER]]
+        {"action": "create", "title": "Follow up on Q2 budget", "details": "Waiting for Alice's numbers", "priority": "high", "due_in_hours": 24}
+        [[/TASK_LEDGER]]
+        Supported actions: `"create"`, `"update"` (`status`: `open|in_progress|waiting|done|cancelled`), `"complete"`, `"cancel"`, `"list"` (`include_completed`: bool), `"delete"`. The user can also inspect tasks in the macOS Cron Inbox screen or via `/tasks`.
 
         CROSS-SESSION MEMORY SEARCH (SQLite FTS5):
         All owner conversations, proactive runs, and subagent reports are persisted locally in SQLite with FTS5 full-text indexing (even across restarts and `/clear`).
@@ -1703,7 +1854,24 @@ public final class AppState {
             }
         }
 
-        return parts.joined(separator: "\n")
+        // Dynamic per-turn context (placed after frozen prefix so prompt cache stays warm)
+        let activeLoopCount = proactiveLoops.filter(\.enabled).count
+        let proactiveFlagNote = config.secondaryTelegram.allowProactiveMessages
+            ? "Proactive outreach: ENABLED (\(activeLoopCount) active loop(s))."
+            : "Proactive outreach: OFF in OpenBot → Telegram (\(activeLoopCount) active loop(s) configured)."
+        var dynamicParts: [String] = [
+            "LIVE TURN CONTEXT (do not assume stale timestamps):",
+            "Current local time: \(now).",
+            proactiveFlagNote
+        ]
+        if let ledgerSummary = taskLedgerStore?.formatPromptSummary(limit: 10), !ledgerSummary.isEmpty {
+            dynamicParts.append(ledgerSummary)
+        }
+
+        return (
+            stablePrefix: parts.joined(separator: "\n"),
+            dynamicSuffix: dynamicParts.joined(separator: "\n")
+        )
     }
 
     private func extractBlock(named tag: String, from text: String) -> String? {
@@ -2584,17 +2752,21 @@ public final class AppState {
         case .newSession:
             telegramChatHistories[chatID] = []
             sessionMemoryStore?.archiveActiveMessages(chatID: chatID)
+            promptCacheController.invalidate(chatID: chatID)
+            refreshPromptCacheSnapshot(for: chatID)
             pendingHostCommands.removeValue(forKey: chatID)
             activeChatSkills.removeValue(forKey: chatID)
             syncTelegramCallConfig(chatID: chatID)
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
-                text: "Started a new conversation: active history archived (still searchable via `/history`), active skills and pending approvals reset."
+                text: "Started a new conversation: active history archived (still searchable via `/history`), prompt cache prefix reset, active skills and pending approvals cleared."
             )
 
         case .clearHistory:
             telegramChatHistories[chatID] = []
             sessionMemoryStore?.archiveActiveMessages(chatID: chatID)
+            promptCacheController.invalidate(chatID: chatID)
+            refreshPromptCacheSnapshot(for: chatID)
             pendingHostCommands.removeValue(forKey: chatID)
             syncTelegramCallConfig(chatID: chatID)
             let pinnedCount = activeChatSkills[chatID]?.count ?? 0
@@ -2842,6 +3014,20 @@ public final class AppState {
 
         case .subagents(let sub):
             await handleTelegramSubagentsSubcommand(sub, chatID: chatID)
+
+        case .tasks(let sub):
+            await handleTelegramTasksSubcommand(sub, chatID: chatID)
+
+        case .profile(let sub):
+            await handleTelegramProfileSubcommand(sub, chatID: chatID)
+
+        case .usage:
+            let report = promptCacheController.formatUsageReport(
+                chatID: chatID,
+                enabled: config.ai.promptCacheEnabled,
+                ttlSeconds: TimeInterval(config.ai.promptCacheTTLSeconds)
+            )
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: report)
 
         case .skills(let sub):
             await handleTelegramSkillsSubcommand(sub, chatID: chatID)
@@ -3432,6 +3618,7 @@ public final class AppState {
         }
 
         proactiveLoops = proactiveLoopScheduler.allLoops()
+        proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
     }
 
     // MARK: - Background Subagent Delegation (`[[DELEGATE_TASK]]`)
@@ -3530,6 +3717,446 @@ public final class AppState {
                 text: count > 0 ? "⏹ Cancelled \(count) running subagent(s)." : "No running subagents to cancel."
             )
         }
+    }
+
+    // MARK: - Task Ledger & Cron Inbox
+
+    public func reloadCronInboxAndLedger() {
+        proactiveLoops = proactiveLoopScheduler.allLoops()
+        proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
+        taskLedgerItems = taskLedgerStore?.listTasks(includeCompleted: true, limit: 150) ?? []
+        subagentRuns = subagentRunner.allRecords()
+    }
+
+    public func createLedgerTask(
+        title: String,
+        details: String = "",
+        priority: TaskLedgerPriority = .normal,
+        dueAt: Date? = nil,
+        source: String = "manual",
+        chatID: String? = nil
+    ) {
+        guard let store = taskLedgerStore else {
+            statusBanner = "Task Ledger database is unavailable."
+            return
+        }
+        do {
+            let item = try store.createTask(
+                title: title,
+                details: details,
+                priority: priority,
+                source: source,
+                chatID: chatID,
+                dueAt: dueAt
+            )
+            taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+            statusBanner = "Added task \"\(item.title)\" (\(item.id))."
+        } catch {
+            statusBanner = "Failed to create task: \(error.localizedDescription)"
+        }
+    }
+
+    public func setLedgerTaskStatus(id: String, status: TaskLedgerStatus) {
+        guard let store = taskLedgerStore else { return }
+        do {
+            let updated = try store.updateStatus(id: id, status: status)
+            taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+            statusBanner = "Task \"\(updated.title)\" marked \(updated.status.displayName)."
+        } catch {
+            statusBanner = "Failed to update task: \(error.localizedDescription)"
+        }
+    }
+
+    public func deleteLedgerTask(id: String) {
+        guard let store = taskLedgerStore else { return }
+        do {
+            try store.deleteTask(id: id)
+            taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+            statusBanner = "Deleted task \(id)."
+        } catch {
+            statusBanner = "Failed to delete task: \(error.localizedDescription)"
+        }
+    }
+
+    /// Continues a background Cron / Proactive run interactively in the owner's Telegram chat
+    /// with full context from the run's output, pre-check, or error.
+    public func continueProactiveRunInChat(run: ProactiveRunRecord, followUpPrompt: String = "") async {
+        guard let ownerChatID = resolveOwnerChatID(), !ownerChatID.isEmpty else {
+            statusBanner = "Configure Owner @username or numeric ID in Telegram settings first."
+            return
+        }
+        guard telegramAgentState.isRunning else {
+            statusBanner = "Start the Telegram Agent daemon first to continue this run in chat."
+            return
+        }
+
+        let trimmedFollowUp = followUpPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        var sections: [String] = [
+            "[CRON_INBOX_CONTINUATION loop=\"\(run.loopName)\" loop_id=\"\(run.loopID)\" trigger=\"\(run.triggerType)\" status=\"\(run.status)\"]"
+        ]
+        if let pre = run.preCheckOutput, !pre.isEmpty {
+            sections.append("Pre-check output:\n\(String(pre.prefix(1200)))")
+        }
+        if let preview = run.resultPreview, !preview.isEmpty {
+            sections.append("Previous background result:\n\(preview)")
+        }
+        if let err = run.error, !err.isEmpty {
+            sections.append("Error encountered:\n\(err)")
+        }
+        if trimmedFollowUp.isEmpty {
+            sections.append("The owner opened this Cron Inbox item to continue interactively. Summarize what happened, suggest the concrete next step, and ask how they want to proceed.")
+        } else {
+            sections.append("Owner follow-up instruction:\n\(trimmedFollowUp)")
+        }
+
+        statusBanner = "Continuing \"\(run.loopName)\" in Telegram chat..."
+        await executeMainAgentTurn(
+            chatID: ownerChatID,
+            userMessage: sections.joined(separator: "\n\n"),
+            allowOutgoingCall: false
+        )
+    }
+
+    /// Triggers an interactive Telegram follow-up turn for a specific Task Ledger commitment.
+    public func followUpLedgerTaskInChat(_ item: TaskLedgerItem) async {
+        let targetChatID = (item.chatID?.isEmpty == false ? item.chatID : nil) ?? resolveOwnerChatID()
+        guard let chatID = targetChatID, !chatID.isEmpty else {
+            statusBanner = "Configure Owner @username or numeric ID in Telegram settings first."
+            return
+        }
+        guard telegramAgentState.isRunning else {
+            statusBanner = "Start the Telegram Agent daemon first to follow up in chat."
+            return
+        }
+
+        let prompt = """
+        [TASK_LEDGER_FOLLOWUP id="\(item.id)" status="\(item.status.rawValue)" priority="\(item.priority.rawValue)"]
+        Task: \(item.title)
+        Details: \(item.details.isEmpty ? "(none)" : item.details)
+
+        The owner requested an interactive follow-up on this Task Ledger item from OpenBot. Review its status, execute any safe read-only checks if helpful, and send a concise action update in Telegram.
+        """
+        statusBanner = "Following up on \"\(item.title)\" in Telegram..."
+        await executeMainAgentTurn(
+            chatID: chatID,
+            userMessage: prompt,
+            allowOutgoingCall: false
+        )
+    }
+
+    private func handleTaskLedgerToolPayload(_ raw: String, chatID: String) -> String {
+        guard let store = taskLedgerStore else {
+            return "[TASK_LEDGER_ERROR] SQLite Task Ledger is unavailable."
+        }
+        switch TaskLedgerToolAction.parse(from: raw) {
+        case .failure(let error):
+            return "[TASK_LEDGER_ERROR] \(error.localizedDescription)"
+        case .success(let action):
+            do {
+                switch action {
+                case .create(let title, let details, let priority, let dueAt):
+                    let item = try store.createTask(
+                        title: title,
+                        details: details,
+                        priority: priority,
+                        source: "chat",
+                        chatID: chatID,
+                        dueAt: dueAt
+                    )
+                    taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+                    return "[TASK_LEDGER_RESULT] Created task `\(item.id)`: \"\(item.title)\" (priority: \(item.priority.rawValue))."
+
+                case .updateStatus(let id, let status, let details):
+                    let updated = try store.updateStatus(id: id, status: status, appendedDetails: details)
+                    taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+                    return "[TASK_LEDGER_RESULT] Updated task `\(updated.id)` (\"\(updated.title)\") -> \(updated.status.displayName)."
+
+                case .delete(let id):
+                    try store.deleteTask(id: id)
+                    taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+                    return "[TASK_LEDGER_RESULT] Deleted task `\(id)` from ledger."
+
+                case .list(let includeCompleted):
+                    return "[TASK_LEDGER_RESULT]\n\(store.formatLedgerList(includeCompleted: includeCompleted))"
+                }
+            } catch {
+                return "[TASK_LEDGER_ERROR] \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func handleTelegramTasksSubcommand(_ sub: TasksSubcommand, chatID: String) async {
+        guard let store = taskLedgerStore else {
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "SQLite Task Ledger is unavailable.")
+            return
+        }
+        switch sub {
+        case .list(let includeCompleted):
+            taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+            let body = store.formatLedgerList(includeCompleted: includeCompleted)
+            let footer = "\n\nCommands: `/tasks add <title>`, `/tasks done <id>`, `/tasks cancel <id>`, `/tasks all`"
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "📋 Task Ledger\n\n\(body)\(footer)")
+
+        case .add(let title):
+            do {
+                let created = try store.createTask(title: title, source: "chat", chatID: chatID)
+                taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "✅ Added to Task Ledger: `\(created.id)` — **\(created.title)**"
+                )
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+
+        case .done(let id):
+            do {
+                let updated = try store.updateStatus(id: id, status: .done)
+                taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "✓ Completed task `\(updated.id)` (**\(updated.title)**)."
+                )
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+
+        case .cancel(let id):
+            do {
+                let updated = try store.updateStatus(id: id, status: .cancelled)
+                taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "✕ Cancelled task `\(updated.id)` (**\(updated.title)**)."
+                )
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+
+        case .delete(let id):
+            do {
+                try store.deleteTask(id: id)
+                taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "🗑 Deleted task `\(id)`.")
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - USER.md Dialectical Profile & Closed Learning Loop
+
+    public func reloadUserProfile() {
+        guard config.memoryVaultPlugin.enabled else {
+            userProfileDocument = nil
+            return
+        }
+        userProfileDocument = try? userProfileStore.loadProfile(inVaultAt: config.memoryVaultPlugin.vaultPath)
+    }
+
+    public func saveUserProfile(_ markdown: String) {
+        do {
+            userProfileDocument = try userProfileStore.saveProfile(markdown, inVaultAt: config.memoryVaultPlugin.vaultPath)
+            promptCacheController.invalidate()
+            refreshPromptCacheSnapshot()
+            reloadMemoryVault()
+            statusBanner = "Saved USER.md owner profile."
+        } catch {
+            statusBanner = "Failed to save USER.md: \(error.localizedDescription)"
+        }
+    }
+
+    private func handleUserProfileUpdatePayload(_ raw: String) -> String {
+        guard config.memoryVaultPlugin.enabled else {
+            return "[USER_PROFILE_ERROR] Memory Vault is disabled in settings."
+        }
+        let observations = UserProfileStore.parseObservations(from: raw)
+        guard !observations.isEmpty else {
+            return "[USER_PROFILE_ERROR] No valid observation found in [[USER_PROFILE_UPDATE]]."
+        }
+        do {
+            let result = try userProfileStore.applyObservations(
+                observations,
+                minConfidence: 0.5,
+                inVaultAt: config.memoryVaultPlugin.vaultPath
+            )
+            userProfileDocument = result.document
+            if result.addedCount > 0 {
+                promptCacheController.invalidate()
+                refreshPromptCacheSnapshot()
+                reloadMemoryVault()
+                return "[USER_PROFILE_UPDATED] Added \(result.addedCount) observation(s) to USER.md."
+            }
+            return "[USER_PROFILE_UNCHANGED] Observation already present in USER.md."
+        } catch {
+            return "[USER_PROFILE_ERROR] \(error.localizedDescription)"
+        }
+    }
+
+    private func handleTelegramProfileSubcommand(_ sub: ProfileSubcommand, chatID: String) async {
+        switch sub {
+        case .show:
+            reloadUserProfile()
+            guard let doc = userProfileDocument else {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "USER.md is unavailable (Memory Vault disabled).")
+                return
+            }
+            let preview = String(doc.promptBody.prefix(2800))
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: "👤 Owner Profile (`USER.md` · \(doc.observationCount) traits)\n\n\(preview)\n\nRun `/profile refresh` to dialectically update from recent chats."
+            )
+
+        case .refresh:
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Refreshing `USER.md` from recent conversation patterns...")
+            let added = await refreshDialecticalUserProfile(chatID: chatID)
+            let msg = added > 0
+                ? "✅ Updated `USER.md` with \(added) new observation(s) about your preferences/rhythms."
+                : "ℹ️ `USER.md` is already up to date — no new durable preferences detected."
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: msg)
+        }
+    }
+
+    @discardableResult
+    public func refreshDialecticalUserProfile(chatID: String? = nil) async -> Int {
+        guard config.memoryVaultPlugin.enabled else { return 0 }
+        let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+        if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            return 0
+        }
+
+        isRefreshingUserProfile = true
+        defer { isRefreshingUserProfile = false }
+
+        let messages: [ChatMessage]
+        if let chatID, let cached = telegramChatHistories[chatID], !cached.isEmpty {
+            messages = cached
+        } else if let chatID, let persisted = sessionMemoryStore?.recentMessages(chatID: chatID, limit: 12), !persisted.isEmpty {
+            messages = persisted.map(\.asChatMessage)
+        } else if let ownerChatID = resolveOwnerChatID(),
+                  let persisted = sessionMemoryStore?.recentMessages(chatID: ownerChatID, limit: 12),
+                  !persisted.isEmpty {
+            messages = persisted.map(\.asChatMessage)
+        } else {
+            return 0
+        }
+
+        let currentDoc = (try? userProfileStore.loadProfile(inVaultAt: config.memoryVaultPlugin.vaultPath))
+        let prompt = UserProfileStore.buildDialecticalPrompt(
+            recentMessages: messages,
+            currentProfile: currentDoc?.markdown ?? ""
+        )
+
+        do {
+            let response = try await openRouterClient.completeChat(
+                config: config.ai,
+                apiKey: aiKey,
+                model: config.ai.backgroundModel,
+                messages: prompt,
+                temperature: 0.2,
+                maxTokens: 450
+            )
+            let observations = UserProfileStore.parseObservations(from: response)
+            let result = try userProfileStore.applyObservations(
+                observations,
+                minConfidence: 0.65,
+                inVaultAt: config.memoryVaultPlugin.vaultPath
+            )
+            userProfileDocument = result.document
+            if result.addedCount > 0 {
+                promptCacheController.invalidate()
+                refreshPromptCacheSnapshot()
+                reloadMemoryVault()
+            }
+            return result.addedCount
+        } catch {
+            return 0
+        }
+    }
+
+    /// Fires background Closed Learning Loop (auto skill reflection) and periodic
+    /// dialectical `USER.md` updates without blocking the interactive Telegram reply.
+    private func schedulePostTaskLearningHooks(chatID: String, trajectory: TaskExecutionTrajectory) {
+        // 1. Auto Skill Reflection after complex multi-step trajectories
+        if config.skillsPlugin.enabled,
+           config.skillsPlugin.autoReflectSkillsEnabled,
+           skillReflectionEngine.shouldReflect(on: trajectory) {
+            let aiConfig = config.ai
+            let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+            let existingSkills = skills
+            let skillsDir = config.skillsPlugin.skillsDirectoryPath
+            let engine = skillReflectionEngine
+            let manager = skillManager
+            let client = openRouterClient
+
+            if aiConfig.provider == .ollama || !(aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+                Task.detached(priority: .utility) { [weak self] in
+                    let reflectionMessages = engine.buildReflectionPrompt(
+                        trajectory: trajectory,
+                        existingSkills: existingSkills
+                    )
+                    guard let raw = try? await client.completeChat(
+                        config: aiConfig,
+                        apiKey: aiKey,
+                        model: aiConfig.backgroundModel,
+                        messages: reflectionMessages,
+                        temperature: 0.2,
+                        maxTokens: 900
+                    ) else { return }
+
+                    let decision = engine.parseDecision(from: raw)
+                    guard let record = try? engine.applyDecision(
+                        decision,
+                        existingSkills: existingSkills,
+                        skillManager: manager,
+                        inDirectory: skillsDir
+                    ) else { return }
+
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.reloadSkills()
+                        self.recentSkillReflections.insert(record, at: 0)
+                        if self.recentSkillReflections.count > 20 {
+                            self.recentSkillReflections = Array(self.recentSkillReflections.prefix(20))
+                        }
+                        self.promptCacheController.invalidate()
+                        self.refreshPromptCacheSnapshot()
+                        self.skillsStatusMessage = record.action == .create
+                            ? "Auto-reflection created skill \"\(record.skillName)\" (v\(record.newVersion))"
+                            : "Auto-reflection refined skill \"\(record.skillName)\" -> v\(record.newVersion)"
+                    }
+                }
+            }
+        }
+
+        // 2. Periodic Dialectical USER.md Profiling (every 3 owner turns per chat)
+        if config.memoryVaultPlugin.enabled && config.memoryVaultPlugin.autoProfileUserEnabled {
+            let count = (turnsSinceLastProfileUpdate[chatID] ?? 0) + 1
+            if count >= 3 {
+                turnsSinceLastProfileUpdate[chatID] = 0
+                Task { [weak self] in
+                    _ = await self?.refreshDialecticalUserProfile(chatID: chatID)
+                }
+            } else {
+                turnsSinceLastProfileUpdate[chatID] = count
+            }
+        }
+    }
+
+    // MARK: - Prompt Cache Metrics
+
+    public func refreshPromptCacheSnapshot(for chatID: String? = nil) {
+        promptCacheSnapshot = promptCacheController.snapshot(
+            for: chatID,
+            enabled: config.ai.promptCacheEnabled,
+            ttlSeconds: TimeInterval(config.ai.promptCacheTTLSeconds)
+        )
+    }
+
+    public func invalidatePromptCache() {
+        promptCacheController.invalidate()
+        refreshPromptCacheSnapshot()
+        statusBanner = "Prompt Cache prefix cleared — next turn will freeze a fresh prefix."
     }
 
     private func handleLoopModifyToolPayload(_ raw: String) -> String {
@@ -3635,11 +4262,13 @@ public final class AppState {
     public func toggleProactiveLoop(id: String, enabled: Bool) {
         _ = try? proactiveLoopScheduler.setEnabled(id: id, enabled: enabled)
         proactiveLoops = proactiveLoopScheduler.allLoops()
+        proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
     }
 
     public func deleteProactiveLoop(id: String) {
         _ = try? proactiveLoopScheduler.deleteLoop(id: id)
         proactiveLoops = proactiveLoopScheduler.allLoops()
+        proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
     }
 
     public func runProactiveLoopNow(id: String) async {
