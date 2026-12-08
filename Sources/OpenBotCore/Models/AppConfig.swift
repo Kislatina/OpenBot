@@ -48,6 +48,10 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
     public var toolResultPruningEnabled: Bool
     /// Number of most recent tool-result outputs to preserve verbatim before pruning older ones
     public var keepRecentToolResults: Int
+    /// Maximum tool-execution steps allowed in a single interactive or companion agent turn
+    public var maxToolStepsPerTurn: Int
+    /// Maximum tool-execution steps allowed for an isolated background subagent
+    public var maxSubagentToolSteps: Int
 
     public init(
         provider: AIProviderKind = .openRouter,
@@ -60,7 +64,9 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         promptCacheEnabled: Bool = true,
         promptCacheTTLSeconds: Int = 300,
         toolResultPruningEnabled: Bool = true,
-        keepRecentToolResults: Int = 2
+        keepRecentToolResults: Int = 4,
+        maxToolStepsPerTurn: Int = 50,
+        maxSubagentToolSteps: Int = 50
     ) {
         self.provider = provider
         self.baseURL = baseURL
@@ -73,6 +79,8 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.promptCacheTTLSeconds = max(30, promptCacheTTLSeconds)
         self.toolResultPruningEnabled = toolResultPruningEnabled
         self.keepRecentToolResults = max(1, keepRecentToolResults)
+        self.maxToolStepsPerTurn = min(max(maxToolStepsPerTurn, 10), 150)
+        self.maxSubagentToolSteps = min(max(maxSubagentToolSteps, 10), 150)
     }
 
     public init(from decoder: Decoder) throws {
@@ -87,7 +95,11 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.promptCacheEnabled = try c.decodeIfPresent(Bool.self, forKey: .promptCacheEnabled) ?? true
         self.promptCacheTTLSeconds = max(30, try c.decodeIfPresent(Int.self, forKey: .promptCacheTTLSeconds) ?? 300)
         self.toolResultPruningEnabled = try c.decodeIfPresent(Bool.self, forKey: .toolResultPruningEnabled) ?? true
-        self.keepRecentToolResults = max(1, try c.decodeIfPresent(Int.self, forKey: .keepRecentToolResults) ?? 2)
+        self.keepRecentToolResults = max(1, try c.decodeIfPresent(Int.self, forKey: .keepRecentToolResults) ?? 4)
+        let decodedTurnSteps = try c.decodeIfPresent(Int.self, forKey: .maxToolStepsPerTurn) ?? 50
+        self.maxToolStepsPerTurn = min(max(decodedTurnSteps, 10), 150)
+        let decodedSubagentSteps = try c.decodeIfPresent(Int.self, forKey: .maxSubagentToolSteps) ?? 50
+        self.maxSubagentToolSteps = min(max(decodedSubagentSteps, 10), 150)
     }
 }
 

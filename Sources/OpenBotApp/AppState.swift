@@ -1233,9 +1233,10 @@ public final class AppState {
         initialReporter: TelegramLiveProgressReporter?,
         emptyFallbackReply: String,
         errorPrefix: String,
-        maxToolSteps: Int = 10,
+        maxToolSteps: Int? = nil,
         silentWhenNoAction: Bool = false
     ) async -> String? {
+        let effectiveMaxToolSteps = max(10, maxToolSteps ?? config.ai.maxToolStepsPerTurn)
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
         let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
         var workingMessages = initialMessages
@@ -1246,13 +1247,13 @@ public final class AppState {
         var usedSkillIDs = Set(activeChatSkills[chatID] ?? [])
 
         do {
-            for step in 0...maxToolSteps {
+            for step in 0...effectiveMaxToolSteps {
                 if !silentWhenNoAction {
                     await telegramDaemon.sendTyping(chatID: chatID)
                 }
 
                 // On the final step after tool calls, instruct the model to stop calling tools and summarize clearly
-                if step == maxToolSteps && !trajectorySteps.isEmpty {
+                if step == effectiveMaxToolSteps && !trajectorySteps.isEmpty {
                     workingMessages.append(ChatMessage(
                         role: "user",
                         content: silentWhenNoAction
@@ -1279,7 +1280,7 @@ public final class AppState {
                     config: config.ai,
                     apiKey: aiKey,
                     messages: prepared.messages,
-                    maxTokens: 1200,
+                    maxTokens: 2400,
                     enablePromptCache: config.ai.promptCacheEnabled
                 )
                 promptCacheController.recordProviderUsage(completion.usage)
@@ -1315,7 +1316,7 @@ public final class AppState {
                 }
 
                 // 2. Execute command on the user's Mac with mandatory security check
-                if let hostCommand = extractHostExecCommand(from: reply), step < maxToolSteps {
+                if let hostCommand = extractHostExecCommand(from: reply), step < effectiveMaxToolSteps {
                     let assessment = await hostCommandExecutor.evaluate(
                         command: hostCommand,
                         securityConfig: config.security,
@@ -1402,7 +1403,7 @@ public final class AppState {
                 }
 
                 // 3. Execute command in the isolated Linux VM
-                if vmAvailable, let vmCommand = extractVMExecCommand(from: reply), step < maxToolSteps {
+                if vmAvailable, let vmCommand = extractVMExecCommand(from: reply), step < effectiveMaxToolSteps {
                     if reporter == nil {
                         let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
                         _ = try? await rep.beginTask(
@@ -1448,7 +1449,7 @@ public final class AppState {
                 }
 
                 // 4. Read-only access to the user's primary Telegram account (Context Plugin)
-                if let rawPrimaryQuery = extractBlock(named: "PRIMARY_TG", from: reply), step < maxToolSteps {
+                if let rawPrimaryQuery = extractBlock(named: "PRIMARY_TG", from: reply), step < effectiveMaxToolSteps {
                     let primaryFeedback: String
                     if !config.primaryTelegramPlugin.enabled {
                         primaryFeedback = "[PRIMARY_TG_ERROR] Primary Telegram Context plugin is disabled in OpenBot settings."
@@ -1478,7 +1479,7 @@ public final class AppState {
                 }
 
                 // 4b. Personal Connectors (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
-                if let rawConnectorQuery = extractBlock(named: "CONNECTOR_QUERY", from: reply), step < maxToolSteps {
+                if let rawConnectorQuery = extractBlock(named: "CONNECTOR_QUERY", from: reply), step < effectiveMaxToolSteps {
                     if let reporter {
                         _ = try? await reporter.updatePhase(
                             .readingMemory,
@@ -1503,7 +1504,7 @@ public final class AppState {
                 }
 
                 // 4c. Social Media Intelligence (YouTube, TikTok, Instagram Reels, X / Twitter, Threads)
-                if let rawMediaQuery = extractBlock(named: "MEDIA_QUERY", from: reply), step < maxToolSteps {
+                if let rawMediaQuery = extractBlock(named: "MEDIA_QUERY", from: reply), step < effectiveMaxToolSteps {
                     if let reporter {
                         _ = try? await reporter.updatePhase(
                             .readingMemory,
@@ -1532,7 +1533,7 @@ public final class AppState {
                 }
 
                 // 5. Load full skill instructions on agent request (progressive disclosure)
-                if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < maxToolSteps {
+                if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < effectiveMaxToolSteps {
                     let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
                     if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID }) {
                         usedSkillIDs.insert(skill.id)
@@ -1553,7 +1554,7 @@ public final class AppState {
                 if config.skillsPlugin.enabled,
                    config.skillsPlugin.allowAgentSelfCreateSkills,
                    let rawSkillSpec = extractBlock(named: "SKILL_CREATE", from: reply),
-                   step < maxToolSteps {
+                   step < effectiveMaxToolSteps {
                     let resultFeedback: String
                     do {
                         let preferredSlug = extractSlugHint(fromSkillSpec: rawSkillSpec)
@@ -1577,7 +1578,7 @@ public final class AppState {
                 }
 
                 // 7. Native Proactive Loops & Scheduled Background Tasks (Owner-only)
-                if let rawLoopCreate = extractBlock(named: "LOOP_CREATE", from: reply), step < maxToolSteps {
+                if let rawLoopCreate = extractBlock(named: "LOOP_CREATE", from: reply), step < effectiveMaxToolSteps {
                     let loopFeedback: String
                     switch ProactiveLoopCreateRequest.parse(from: rawLoopCreate) {
                     case .success(let req):
@@ -1629,7 +1630,7 @@ public final class AppState {
                     continue
                 }
 
-                if let rawLoopList = extractBlock(named: "LOOP_LIST", from: reply), step < maxToolSteps {
+                if let rawLoopList = extractBlock(named: "LOOP_LIST", from: reply), step < effectiveMaxToolSteps {
                     let includeDisabled = rawLoopList.lowercased().contains("true")
                     let listText = proactiveLoopScheduler.formatLoopList(includeDisabled: includeDisabled)
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
@@ -1637,7 +1638,7 @@ public final class AppState {
                     continue
                 }
 
-                if let rawLoopDelete = extractBlock(named: "LOOP_DELETE", from: reply), step < maxToolSteps {
+                if let rawLoopDelete = extractBlock(named: "LOOP_DELETE", from: reply), step < effectiveMaxToolSteps {
                     let feedback = handleLoopModifyToolPayload(rawLoopDelete)
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: feedback))
@@ -1645,7 +1646,7 @@ public final class AppState {
                 }
 
                 // 8. Cross-session SQLite FTS5 Search (`[[SESSION_SEARCH]]`)
-                if let rawSessionSearch = extractBlock(named: "SESSION_SEARCH", from: reply), step < maxToolSteps {
+                if let rawSessionSearch = extractBlock(named: "SESSION_SEARCH", from: reply), step < effectiveMaxToolSteps {
                     let searchFeedback: String
                     if let store = sessionMemoryStore, let parsed = SessionSearchQuery.parse(from: rawSessionSearch) {
                         let hits = store.search(parsed)
@@ -1661,7 +1662,7 @@ public final class AppState {
                 }
 
                 // 9. Background Subagent Delegation (`[[DELEGATE_TASK]]`)
-                if let rawDelegate = extractBlock(named: "DELEGATE_TASK", from: reply), step < maxToolSteps {
+                if let rawDelegate = extractBlock(named: "DELEGATE_TASK", from: reply), step < effectiveMaxToolSteps {
                     let delegateFeedback = handleSubagentDelegationPayload(rawDelegate, chatID: chatID)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "DELEGATE_TASK",
@@ -1675,7 +1676,7 @@ public final class AppState {
                 }
 
                 // 10. SQLite Task Ledger (`[[TASK_LEDGER]]`)
-                if let rawLedger = extractBlock(named: "TASK_LEDGER", from: reply), step < maxToolSteps {
+                if let rawLedger = extractBlock(named: "TASK_LEDGER", from: reply), step < effectiveMaxToolSteps {
                     let ledgerFeedback = handleTaskLedgerToolPayload(rawLedger, chatID: chatID)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "TASK_LEDGER",
@@ -1689,7 +1690,7 @@ public final class AppState {
                 }
 
                 // 11. Dialectical Owner Profile Update (`[[USER_PROFILE_UPDATE]]`)
-                if let rawProfileUpdate = extractBlock(named: "USER_PROFILE_UPDATE", from: reply), step < maxToolSteps {
+                if let rawProfileUpdate = extractBlock(named: "USER_PROFILE_UPDATE", from: reply), step < effectiveMaxToolSteps {
                     let profileFeedback = handleUserProfileUpdatePayload(rawProfileUpdate)
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: profileFeedback))
@@ -1697,7 +1698,7 @@ public final class AppState {
                 }
 
                 // 12. Native Obsidian Vault Memory Read (`[[MEMORY_READ]]`)
-                if let rawMemoryRead = extractBlock(named: "MEMORY_READ", from: reply), step < maxToolSteps {
+                if let rawMemoryRead = extractBlock(named: "MEMORY_READ", from: reply), step < effectiveMaxToolSteps {
                     let readFeedback = handleMemoryReadPayload(rawMemoryRead)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "MEMORY_READ",
@@ -1711,7 +1712,7 @@ public final class AppState {
                 }
 
                 // 13. Native Obsidian Vault Memory Search (`[[MEMORY_SEARCH]]`)
-                if let rawMemorySearch = extractBlock(named: "MEMORY_SEARCH", from: reply), step < maxToolSteps {
+                if let rawMemorySearch = extractBlock(named: "MEMORY_SEARCH", from: reply), step < effectiveMaxToolSteps {
                     let searchFeedback = handleMemorySearchPayload(rawMemorySearch)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "MEMORY_SEARCH",
@@ -1725,7 +1726,7 @@ public final class AppState {
                 }
 
                 // 14. Native Obsidian Vault Memory Save/Append (`[[MEMORY_SAVE]]`)
-                if let rawMemorySave = extractBlock(named: "MEMORY_SAVE", from: reply), step < maxToolSteps {
+                if let rawMemorySave = extractBlock(named: "MEMORY_SAVE", from: reply), step < effectiveMaxToolSteps {
                     let saveFeedback = handleMemorySavePayload(rawMemorySave)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "MEMORY_SAVE",
@@ -1739,7 +1740,7 @@ public final class AppState {
                 }
 
                 // 15. Telegram Emoji Reaction (`[[TG_REACT]]`)
-                if let rawReact = extractBlock(named: "TG_REACT", from: reply), step < maxToolSteps {
+                if let rawReact = extractBlock(named: "TG_REACT", from: reply), step < effectiveMaxToolSteps {
                     let reactFeedback = await handleTelegramReactPayload(rawReact, chatID: chatID)
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: reactFeedback))
@@ -1747,7 +1748,7 @@ public final class AppState {
                 }
 
                 // 16. Native Web Search (`[[WEB_SEARCH]]`)
-                if let rawWebSearch = extractBlock(named: "WEB_SEARCH", from: reply), step < maxToolSteps {
+                if let rawWebSearch = extractBlock(named: "WEB_SEARCH", from: reply), step < effectiveMaxToolSteps {
                     let searchFeedback = await handleWebSearchPayload(rawWebSearch)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "WEB_SEARCH",
@@ -1761,7 +1762,7 @@ public final class AppState {
                 }
 
                 // 17. Native Web Page Fetch (`[[WEB_FETCH]]`)
-                if let rawWebFetch = extractBlock(named: "WEB_FETCH", from: reply), step < maxToolSteps {
+                if let rawWebFetch = extractBlock(named: "WEB_FETCH", from: reply), step < effectiveMaxToolSteps {
                     let fetchFeedback = await handleWebFetchPayload(rawWebFetch)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "WEB_FETCH",
@@ -1791,7 +1792,7 @@ public final class AppState {
 
                 // If the model emitted only raw DSML/XML/<tool_call> markup for an unrecognized or disabled tool,
                 // ask it to retry using documented [[TOOL_NAME]] syntax or reply directly in plain text.
-                if finalText.isEmpty && ToolBlockParser.containsLeakedToolMarkup(reply) && step < maxToolSteps {
+                if finalText.isEmpty && ToolBlockParser.containsLeakedToolMarkup(reply) && step < effectiveMaxToolSteps {
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(
                         role: "user",
@@ -4060,7 +4061,7 @@ public final class AppState {
             initialReporter: nil,
             emptyFallbackReply: "",
             errorPrefix: "Proactive Companion error",
-            maxToolSteps: 10,
+            maxToolSteps: config.ai.maxToolStepsPerTurn,
             silentWhenNoAction: trigger != .manualScan
         )
 
@@ -4508,7 +4509,7 @@ public final class AppState {
                         return try await SubagentRunner.runToolLoop(
                             systemPrompt: systemPrompt,
                             userPrompt: userPrompt,
-                            maxSteps: 12,
+                            maxSteps: aiConfig.maxSubagentToolSteps,
                             complete: { messages in
                                 try await client.completeChatWithUsage(
                                     config: aiConfig,

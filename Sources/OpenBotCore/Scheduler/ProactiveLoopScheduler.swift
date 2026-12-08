@@ -18,9 +18,9 @@ public enum ProactiveLoopSchedulerError: Error, LocalizedError, Sendable {
 /// Stored in `~/Library/Application Support/OpenBot/proactive_loops.json`.
 public final class ProactiveLoopScheduler: @unchecked Sendable {
     public static let minIntervalSeconds = 60
-    public static let maxActiveLoops = 25
-    public static let maxDailyRuns = 50
-    public static let maxConcurrentRuns = 2
+    public static let maxActiveLoops = 50
+    public static let maxDailyRuns = 200
+    public static let maxConcurrentRuns = 4
 
     public let storageURL: URL
     private let lock = NSLock()
@@ -120,6 +120,72 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         if enabled {
             loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
         }
+        let updated = loops[idx]
+        persistLocked()
+        return updated
+    }
+
+    @discardableResult
+    public func updateLoop(
+        id: String,
+        name: String? = nil,
+        prompt: String? = nil,
+        schedule: ProactiveLoopSchedule? = nil,
+        actionMode: ProactiveLoopActionMode? = nil,
+        enabled: Bool? = nil,
+        respectQuietHours: Bool? = nil,
+        allowCallEscalation: Bool? = nil,
+        preCheckCommand: String?? = nil,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) throws -> ProactiveLoop {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let needle = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let idx = loops.firstIndex(where: { $0.id.lowercased() == needle }) else {
+            throw ProactiveLoopSchedulerError.loopNotFound(id)
+        }
+
+        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            loops[idx].name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        }
+        if let prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            loops[idx].prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if var newSchedule = schedule {
+            if case .interval(let secs) = newSchedule, secs < Self.minIntervalSeconds {
+                newSchedule = .interval(seconds: Self.minIntervalSeconds)
+            }
+            loops[idx].schedule = newSchedule
+            loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
+        }
+        if let actionMode {
+            loops[idx].actionMode = actionMode
+        }
+        if let enabled {
+            if enabled && !loops[idx].enabled {
+                let activeCount = loops.filter(\.enabled).count
+                guard activeCount < Self.maxActiveLoops else {
+                    throw ProactiveLoopSchedulerError.maxActiveLoopsReached(Self.maxActiveLoops)
+                }
+            }
+            loops[idx].enabled = enabled
+            if enabled {
+                loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
+            }
+        }
+        if let respectQuietHours {
+            loops[idx].respectQuietHours = respectQuietHours
+        }
+        if let allowCallEscalation {
+            loops[idx].allowCallEscalation = allowCallEscalation
+        }
+        if let preCheckCommand {
+            let trimmed = preCheckCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
+            loops[idx].preCheckCommand = (trimmed?.isEmpty == false) ? trimmed : nil
+        }
+
         let updated = loops[idx]
         persistLocked()
         return updated

@@ -182,8 +182,8 @@ public final class SubagentRunner: @unchecked Sendable {
 
     public init(
         maxSpawnDepth: Int = 2,
-        maxConcurrentRuns: Int = 3,
-        maxRetainedRecords: Int = 50
+        maxConcurrentRuns: Int = 5,
+        maxRetainedRecords: Int = 80
     ) {
         self.maxSpawnDepth = max(1, maxSpawnDepth)
         self.maxConcurrentRuns = max(1, maxConcurrentRuns)
@@ -233,7 +233,7 @@ public final class SubagentRunner: @unchecked Sendable {
     public static func runToolLoop(
         systemPrompt: String,
         userPrompt: String,
-        maxSteps: Int = 12,
+        maxSteps: Int = 50,
         stripTags: [String] = defaultToolTags,
         complete: @Sendable ([ChatMessage]) async throws -> ChatCompletionResult,
         handleToolCall: @Sendable (_ reply: String) async -> String?
