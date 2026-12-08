@@ -657,9 +657,9 @@ public final class AgentVMPlugin: @unchecked Sendable {
         return isoURL
     }
 
-    /// Generates a lightweight desktop environment installer (minimal XFCE4 + LightDM autologin + Firefox ARM64 .deb + agent GUI tools).
-    /// Automatically configures Xorg for Apple Virtualization.framework (modesetting without glamor with fbdev fallback),
-    /// switches the active VT, and verifies that Xorg + xfce4-session actually started.
+    /// Generates a fast, idempotent desktop environment installer (minimal XFCE4 + LightDM autologin + Firefox ARM64 .deb + SPICE clipboard).
+    /// Automatically creates a 2 GB swapfile on low-RAM VMs, disables screen blanking/DPMS, configures Xorg for Apple Virtualization.framework
+    /// (modesetting without glamor with fbdev fallback), and NEVER kills an already-running desktop session.
     public func generateDesktopSetupScript() -> String {
         """
         #!/usr/bin/env bash
@@ -675,6 +675,43 @@ public final class AgentVMPlugin: @unchecked Sendable {
           echo "[OpenBot GUI] $2"
         }
         trap 'set_status "error" "GUI setup failed during step: ${CURRENT_STEP}"' ERR
+
+        detect_browser() {
+          for candidate in firefox chromium chromium-browser falkon epiphany-browser; do
+            if command -v "$candidate" >/dev/null 2>&1; then
+              echo "$candidate"
+              return 0
+            fi
+          done
+          echo ""
+        }
+
+        is_gui_running() {
+          pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x xfce4-session >/dev/null 2>&1 || pgrep -x xfwm4 >/dev/null 2>&1 || pgrep -x xfdesktop >/dev/null 2>&1)
+        }
+
+        # Ensure swapfile exists on low-RAM VMs (<= 3.5 GB) so Firefox never gets OOM-killed
+        ensure_swap() {
+          if [ ! -f /swapfile ] && ! swapon --show | grep -q '/swapfile'; then
+            MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 4096)
+            if [ "$MEM_MB" -lt 3500 ]; then
+              fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+              chmod 600 /swapfile
+              mkswap /swapfile >/dev/null 2>&1 || true
+              swapon /swapfile 2>/dev/null || true
+              grep -q '/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+            fi
+          fi
+        }
+
+        # Idempotent fast-path: if XFCE4 + Xorg + browser are already up, seal the stamp and NEVER restart LightDM!
+        EXISTING_BROWSER="$(detect_browser)"
+        if [ "${OPENBOT_FORCE_GUI_REINSTALL:-0}" != "1" ] && is_gui_running && [ -n "$EXISTING_BROWSER" ]; then
+          ensure_swap
+          touch /var/lib/openbot-gui.done
+          set_status "desktop_ready" "Ubuntu Desktop (XFCE4 + ${EXISTING_BROWSER}) is ready!"
+          exit 0
+        fi
 
         ensure_network() {
           # Ensure DHCP on any virtio interface (even if the MAC address changed)
@@ -732,11 +769,25 @@ public final class AgentVMPlugin: @unchecked Sendable {
         EOF
         }
 
+        write_xorg_noblank() {
+          mkdir -p /etc/X11/xorg.conf.d
+          cat > /etc/X11/xorg.conf.d/20-openbot-noblank.conf <<'EOF'
+        Section "ServerFlags"
+            Option "BlankTime" "0"
+            Option "StandbyTime" "0"
+            Option "SuspendTime" "0"
+            Option "OffTime" "0"
+        EndSection
+        EOF
+        }
+
         start_and_verify_gui() {
           systemctl disable --now getty@tty1.service 2>/dev/null || true
-          systemctl restart lightdm || systemctl start lightdm || true
+          if ! is_gui_running; then
+            systemctl restart lightdm || systemctl start lightdm || true
+          fi
           for _ in $(seq 1 25); do
-            if pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x xfce4-session >/dev/null 2>&1 || pgrep -x xfwm4 >/dev/null 2>&1 || pgrep -x xfdesktop >/dev/null 2>&1); then
+            if is_gui_running; then
               VT=$(ps -eo args | grep -E 'Xorg.*vt[0-9]+' | grep -oE 'vt[0-9]+' | head -n1 | tr -dc '0-9' || true)
               if [ -n "$VT" ] && command -v chvt >/dev/null 2>&1; then
                 chvt "$VT" 2>/dev/null || true
@@ -759,13 +810,14 @@ public final class AgentVMPlugin: @unchecked Sendable {
           done
         }
 
+        ensure_swap
         set_status "installing_desktop" "Checking network and updating packages (APT)..."
         ensure_network
         wait_apt_lock
         dpkg --configure -a || true
         apt-get $APT_OPTS update -y
 
-        set_status "installing_desktop" "Installing Xorg, LightDM, XFCE4, and SPICE..."
+        set_status "installing_desktop" "Installing Ubuntu Desktop (XFCE4, LightDM, Xorg, SPICE)..."
         echo "lightdm shared/default-x-display-manager select lightdm" | debconf-set-selections || true
         apt-get $APT_OPTS install -y --no-install-recommends \\
           xorg xserver-xorg-core xserver-xorg-legacy xserver-xorg-video-fbdev xserver-xorg-input-libinput \\
@@ -785,12 +837,13 @@ public final class AgentVMPlugin: @unchecked Sendable {
           ln -sf /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
         fi
 
-        # Configure Xorg for Apple Virtualization.framework (simpledrm/virtio-gpu without glamor, or fbdev)
+        # Configure Xorg for Apple Virtualization.framework (virtio-gpu/simpledrm without glamor, or fbdev) and disable screen blanking
         if [ -e /dev/dri/card0 ]; then
           write_xorg_modesetting
         else
           write_xorg_fbdev
         fi
+        write_xorg_noblank
 
         # Native Firefox .deb from Mozilla's official APT repo (no snapd), with Falkon/Epiphany fallback
         set_status "installing_desktop" "Installing Firefox ARM64 browser..."
@@ -808,13 +861,9 @@ public final class AgentVMPlugin: @unchecked Sendable {
           apt-get $APT_OPTS install -y --no-install-recommends falkon || apt-get $APT_OPTS install -y --no-install-recommends epiphany-browser || true
         fi
 
-        BROWSER_BIN="firefox"
-        if command -v firefox >/dev/null 2>&1; then
+        BROWSER_BIN="$(detect_browser)"
+        if [ -z "$BROWSER_BIN" ]; then
           BROWSER_BIN="firefox"
-        elif command -v falkon >/dev/null 2>&1; then
-          BROWSER_BIN="falkon"
-        elif command -v epiphany-browser >/dev/null 2>&1; then
-          BROWSER_BIN="epiphany-browser"
         fi
 
         # Automatic login for user openbot (no password screen)
@@ -837,8 +886,8 @@ public final class AgentVMPlugin: @unchecked Sendable {
         Session=xfce
         EOF
 
-        # Disable compositor and configure default browser
-        mkdir -p /home/openbot/.config/xfce4/xfconf/xfce-perchannel-xml /home/openbot/Desktop
+        # Disable compositor, disable screen blanking, and configure default browser
+        mkdir -p /home/openbot/.config/xfce4/xfconf/xfce-perchannel-xml /home/openbot/.config/autostart /home/openbot/Desktop
         cat > /home/openbot/.config/xfce4/helpers.rc <<EOF
         WebBrowser=${BROWSER_BIN}
         TerminalEmulator=xfce4-terminal
@@ -853,6 +902,16 @@ public final class AgentVMPlugin: @unchecked Sendable {
             <property name="theme" type="string" value="Default"/>
           </property>
         </channel>
+        EOF
+
+        cat > /home/openbot/.config/autostart/openbot-noblank.desktop <<'EOF'
+        [Desktop Entry]
+        Type=Application
+        Name=Disable Screen Blanking
+        Exec=sh -c "xset s off -dpms; xset s noblank"
+        Hidden=false
+        NoDisplay=true
+        X-GNOME-Autostart-enabled=true
         EOF
 
         # Desktop shortcuts: Browser, Terminal, and OpenBot Workspace (/workspace)
@@ -896,16 +955,17 @@ public final class AgentVMPlugin: @unchecked Sendable {
         systemctl enable lightdm 2>/dev/null || true
         systemctl set-default graphical.target
 
-        set_status "starting_desktop" "Starting XFCE4 graphical desktop..."
+        set_status "starting_desktop" "Starting Ubuntu Desktop (XFCE4)..."
         if ! start_and_verify_gui; then
           set_status "starting_desktop" "Switching display driver to fbdev (/dev/fb0)..."
           write_xorg_fbdev
+          systemctl restart lightdm || true
           start_and_verify_gui || true
         fi
 
-        if pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x xfce4-session >/dev/null 2>&1 || pgrep -x xfwm4 >/dev/null 2>&1 || pgrep -x xfdesktop >/dev/null 2>&1); then
+        if is_gui_running; then
           touch /var/lib/openbot-gui.done
-          set_status "desktop_ready" "XFCE4 desktop and browser (${BROWSER_BIN}) are ready!"
+          set_status "desktop_ready" "Ubuntu Desktop (XFCE4 + ${BROWSER_BIN}) is ready!"
         else
           set_status "error" "Xorg/XFCE4 failed to start (see /var/log/Xorg.0.log and /var/log/lightdm/lightdm.log)"
           tail -n 30 /var/log/Xorg.0.log 2>/dev/null || true
@@ -955,7 +1015,12 @@ public final class AgentVMPlugin: @unchecked Sendable {
         if caps.enableInteractiveDesktopTakeover {
             lines.append("# 1. Ensure the graphical desktop environment is installed and running (XFCE4 + LightDM autologin + Firefox)")
             lines.append("if [ ! -f \"$GUI_STAMP\" ]; then")
-            lines.append("  bash /opt/openbot/openbot-gui-setup.sh")
+            lines.append("  if pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x xfce4-session >/dev/null 2>&1 || pgrep -x xfwm4 >/dev/null 2>&1) && (command -v firefox >/dev/null 2>&1 || command -v falkon >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1); then")
+            lines.append("    touch \"$GUI_STAMP\"")
+            lines.append("    printf 'desktop_ready|Ubuntu Desktop (XFCE4) is ready!\\n' > /var/lib/openbot-boot-status")
+            lines.append("  else")
+            lines.append("    bash /opt/openbot/openbot-gui-setup.sh")
+            lines.append("  fi")
             lines.append("else")
             lines.append("  systemctl set-default graphical.target 2>/dev/null || true")
             lines.append("  systemctl disable --now getty@tty1.service 2>/dev/null || true")
@@ -1061,6 +1126,14 @@ public final class AgentVMPlugin: @unchecked Sendable {
             )
             browser = detect_browser()
 
+            # Auto-heal missing gui stamp if desktop and browser are already running
+            if xorg_running and desktop_running and browser and not gui_done:
+                try:
+                    open("/var/lib/openbot-gui.done", "a").close()
+                    gui_done = True
+                except Exception:
+                    pass
+
             return json.dumps({
                 "vsock_ready": True,
                 "gui_installed": gui_done,
@@ -1073,11 +1146,46 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 "browser_name": browser,
             }).encode("utf-8") + b"\\n"
 
+        def handle_open_browser(url: str) -> bytes:
+            browser = detect_browser()
+            if not browser:
+                return json.dumps({
+                    "exit_code": 1,
+                    "stdout": "",
+                    "stderr": "No browser installed in VM yet. Wait for desktop setup to finish.",
+                }).encode("utf-8") + b"\\n"
+            args = [browser]
+            if url:
+                args.append(url)
+            cmd_str = " ".join(subprocess.list2cmdline([a]) for a in args)
+            launch = f"DISPLAY=:0 XAUTHORITY=/home/openbot/.Xauthority nohup {cmd_str} >/tmp/openbot-browser.log 2>&1 &"
+            try:
+                subprocess.Popen(
+                    ["su", "-", "openbot", "-c", launch],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                return json.dumps({
+                    "exit_code": 0,
+                    "stdout": f"Launched {browser}" + (f" ({url})" if url else ""),
+                    "stderr": "",
+                }).encode("utf-8") + b"\\n"
+            except Exception as exc:
+                return json.dumps({
+                    "exit_code": 1,
+                    "stdout": "",
+                    "stderr": str(exc),
+                }).encode("utf-8") + b"\\n"
+
         def handle_request(raw: bytes) -> bytes:
             try:
                 req = json.loads(raw.decode("utf-8"))
-                if req.get("action") == "status":
+                action = req.get("action")
+                if action == "status":
                     return handle_status()
+                if action == "open_browser":
+                    return handle_open_browser(str(req.get("url") or "").strip())
                 cmd = req.get("command", "")
                 cwd = req.get("cwd", "/workspace")
                 timeout = int(req.get("timeout", 60))
@@ -1562,6 +1670,69 @@ public final class AgentVMPlugin: @unchecked Sendable {
         sudo mkdir -p /opt/openbot && echo '\(b64)' | base64 -d | sudo tee /opt/openbot/openbot-gui-setup.sh >/dev/null && sudo chmod +x /opt/openbot/openbot-gui-setup.sh && sudo bash /opt/openbot/openbot-gui-setup.sh
         """
         return try await sendVsockCommand(installCmd, timeout: timeoutSeconds)
+    }
+
+    /// Launches the installed browser (Firefox / Chromium / Falkon) inside the running Ubuntu GUI desktop.
+    public func openBrowserInVM(url: String? = nil) async throws -> AgentVMCommandResult {
+        recordActivity()
+        let isPaused = await MainActor.run { self.virtualMachine?.state == .paused }
+        if isPaused {
+            try await resumeVM()
+        }
+        let isRunning = await MainActor.run { self.virtualMachine?.state == .running }
+        guard isRunning else {
+            throw AgentVMError.vmNotRunning
+        }
+
+        let trimmedURL = url?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let escapedURL = trimmedURL.replacingOccurrences(of: "'", with: "'\\''")
+        let targetArg = escapedURL.isEmpty ? "" : " '\(escapedURL)'"
+        let cmd = """
+        BROWSER=$(command -v firefox || command -v chromium || command -v chromium-browser || command -v falkon || command -v epiphany-browser || true)
+        if [ -z "$BROWSER" ]; then
+          echo "No browser installed yet" >&2
+          exit 1
+        fi
+        su - openbot -c "DISPLAY=:0 XAUTHORITY=/home/openbot/.Xauthority nohup $BROWSER\(targetArg) >/tmp/openbot-browser.log 2>&1 &"
+        echo "Launched $BROWSER"
+        """
+        return try await sendVsockCommand(cmd, cwd: "/home/openbot", timeout: 15)
+    }
+
+    /// Restarts the graphical desktop manager (LightDM + XFCE4) inside a running VM without rebooting.
+    public func restartDesktopInRunningVM() async throws -> AgentVMCommandResult {
+        recordActivity()
+        let isPaused = await MainActor.run { self.virtualMachine?.state == .paused }
+        if isPaused {
+            try await resumeVM()
+        }
+        let isRunning = await MainActor.run { self.virtualMachine?.state == .running }
+        guard isRunning else {
+            throw AgentVMError.vmNotRunning
+        }
+        let cmd = "sudo systemctl restart lightdm && sleep 2 && pgrep -x Xorg >/dev/null"
+        return try await sendVsockCommand(cmd, cwd: "/", timeout: 30)
+    }
+
+    /// Syncs the latest idempotent desktop setup script & guest agent into an existing running VM
+    /// so older provisioned disks stop re-running apt/lightdm on every boot.
+    public func syncGuestScriptsInRunningVM() async {
+        let isRunning = await MainActor.run { self.virtualMachine?.state == .running }
+        guard isRunning else { return }
+        let desktopB64 = Data(generateDesktopSetupScript().utf8).base64EncodedString()
+        let agentB64 = Data(generateGuestAgentPythonScript().utf8).base64EncodedString()
+        let cmd = """
+        sudo mkdir -p /opt/openbot && \
+        echo '\(desktopB64)' | base64 -d | sudo tee /opt/openbot/openbot-gui-setup.sh >/dev/null && \
+        sudo chmod +x /opt/openbot/openbot-gui-setup.sh && \
+        echo '\(agentB64)' | base64 -d | sudo tee /opt/openbot/openbot-vm-agent.py >/dev/null && \
+        sudo chmod +x /opt/openbot/openbot-vm-agent.py && \
+        if pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x xfce4-session >/dev/null 2>&1 || pgrep -x xfwm4 >/dev/null 2>&1) && (command -v firefox >/dev/null 2>&1 || command -v falkon >/dev/null 2>&1); then
+          sudo touch /var/lib/openbot-gui.done
+          printf 'desktop_ready|Ubuntu Desktop (XFCE4) is ready!\\n' | sudo tee /var/lib/openbot-boot-status >/dev/null
+        fi
+        """
+        _ = try? await sendVsockCommand(cmd, cwd: "/", timeout: 15)
     }
 
     /// Probes real guest OS and graphical desktop readiness (XFCE4 + Xorg + browser) over vsock.
