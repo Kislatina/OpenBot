@@ -53,6 +53,10 @@ struct ContentView: View {
                         .socialMedia,
                         dotColor: socialMediaDotColor
                     )
+                    sidebarRow(
+                        .documents,
+                        dotColor: documentsDotColor
+                    )
                 }
 
                 Section("Runtime") {
@@ -175,6 +179,11 @@ struct ContentView: View {
         return OBColor.warning
     }
 
+    private var documentsDotColor: Color? {
+        guard state.config.documentOfficePlugin.enabled else { return nil }
+        return state.documentOfficeEnv.isNativeReady ? OBColor.positive : OBColor.warning
+    }
+
     @ViewBuilder
     private func sidebarRow(
         _ section: SidebarSection,
@@ -220,6 +229,8 @@ struct ContentView: View {
             PersonalConnectorsView()
         case .socialMedia:
             SocialMediaView()
+        case .documents:
+            DocumentOfficeView()
         case .agentVM:
             AgentVMView()
         case .security:

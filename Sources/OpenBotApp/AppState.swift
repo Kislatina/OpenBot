@@ -79,6 +79,7 @@ public final class AppState {
     private let skillManager: SkillManager
     private let connectorsPlugin: PersonalConnectorsPlugin
     private let socialMediaPlugin: SocialMediaPlugin
+    private let documentOfficePlugin: DocumentOfficePlugin
     private let agentVMPlugin: AgentVMPlugin
     private let localSTTPlugin: LocalVoiceSTTPlugin
     private let riskEvaluator: CommandRiskEvaluator
@@ -247,6 +248,12 @@ public final class AppState {
     public var socialMediaStatusMessage: String?
     public var latestSocialMediaOutput: String = ""
 
+    // PDF & Word Office Suite state
+    public var documentOfficeEnv: DocumentEnvironmentStatus
+    public var isInstallingDocumentRuntime: Bool = false
+    public var documentRuntimeInstallLogs: String = ""
+    public var documentOfficeStatusMessage: String?
+
     // Agent Linux VM state
     public var vmState: AgentVMState = .notProvisioned
     public var vmGuestStatus: AgentVMGuestStatus = .offline
@@ -297,6 +304,7 @@ public final class AppState {
         skillManager: SkillManager = SkillManager(),
         connectorsPlugin: PersonalConnectorsPlugin = PersonalConnectorsPlugin(),
         socialMediaPlugin: SocialMediaPlugin = SocialMediaPlugin(),
+        documentOfficePlugin: DocumentOfficePlugin = DocumentOfficePlugin(),
         agentVMPlugin: AgentVMPlugin = AgentVMPlugin(),
         localSTTPlugin: LocalVoiceSTTPlugin = LocalVoiceSTTPlugin(),
         proactiveLoopScheduler: ProactiveLoopScheduler = ProactiveLoopScheduler(),
@@ -317,6 +325,7 @@ public final class AppState {
         self.skillManager = skillManager
         self.connectorsPlugin = connectorsPlugin
         self.socialMediaPlugin = socialMediaPlugin
+        self.documentOfficePlugin = documentOfficePlugin
         self.agentVMPlugin = agentVMPlugin
         self.localSTTPlugin = localSTTPlugin
         self.proactiveLoopScheduler = proactiveLoopScheduler
@@ -355,6 +364,7 @@ public final class AppState {
         self.vmReadiness = agentVMPlugin.inspectReadiness(config: loadedConfig.agentVMPlugin)
         self.sttEnvironment = localSTTPlugin.inspectEnvironment(config: loadedConfig.localVoiceSTTPlugin)
         self.socialMediaEnv = socialMediaPlugin.inspectEnvironment()
+        self.documentOfficeEnv = documentOfficePlugin.inspectEnvironment()
 
         refreshSecretFlags()
         refreshConnectorPermissions()
@@ -1382,7 +1392,7 @@ public final class AppState {
             : nil
 
         let allKnownTextToolTags: [String] = [
-            "CALL_OWNER", "HOST_EXEC", "VM_EXEC", "PRIMARY_TG", "CONNECTOR_QUERY", "MEDIA_QUERY",
+            "CALL_OWNER", "VOICE_RETRANSCRIBE", "HOST_EXEC", "VM_EXEC", "PRIMARY_TG", "CONNECTOR_QUERY", "MEDIA_QUERY", "DOC_QUERY",
             "SKILL_READ", "SKILL_CREATE", "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE",
             "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "DELEGATE_TASK",
             "TASK_LEDGER", "USER_PROFILE_UPDATE", "MEMORY_READ", "MEMORY_SEARCH", "MEMORY_SAVE",
@@ -1831,6 +1841,30 @@ public final class AppState {
                     ))
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: "[MEDIA_RESULT]\n\(resultText)"))
+                    continue
+                }
+
+                // 4d. PDF & Word Office Suite (inspect, read, search, create, edit, convert, merge, split, rotate, render)
+                if let rawDocQuery = extractBlock(named: "DOC_QUERY", from: reply), step < effectiveMaxToolSteps {
+                    if let reporter {
+                        _ = try? await reporter.updatePhase(
+                            .readingMemory,
+                            detail: "Processing PDF / Word document",
+                            forceEdit: true
+                        )
+                    }
+                    let resultText = await documentOfficePlugin.executeAgentQuery(
+                        rawDocQuery,
+                        config: config.documentOfficePlugin
+                    )
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "DOC_QUERY",
+                        inputSummary: rawDocQuery,
+                        outputSummary: resultText,
+                        succeeded: !resultText.lowercased().hasPrefix("error:")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: "[DOC_RESULT]\n\(resultText)"))
                     continue
                 }
 
@@ -2381,7 +2415,7 @@ public final class AppState {
         [[DELEGATE_TASK]]
         {"role": "Research Analyst", "task": "Detailed objective for the worker", "skills": ["research-analyst"], "context": "Optional concise background", "model": "optional-model-id"}
         [[/DELEGATE_TASK]]
-        Background subagents have FULL tool parity with you (`PRIMARY_TG`, `CONNECTOR_QUERY`, `MEDIA_QUERY`, `SESSION_SEARCH`, `MEMORY_READ`, `MEMORY_SEARCH`, `MEMORY_SAVE`, `USER_PROFILE_UPDATE`, `TASK_LEDGER`, `SKILL_READ`, `VM_EXEC`, and auto-approved safe `HOST_EXEC`) and deliver their finished report directly to this chat when done. The user can inspect or cancel workers with `/agents`, or ask quick side questions anytime with `/btw <question>`.
+        Background subagents have FULL tool parity with you (`PRIMARY_TG`, `CONNECTOR_QUERY`, `MEDIA_QUERY`, `DOC_QUERY`, `SESSION_SEARCH`, `MEMORY_READ`, `MEMORY_SEARCH`, `MEMORY_SAVE`, `USER_PROFILE_UPDATE`, `TASK_LEDGER`, `SKILL_READ`, `VM_EXEC`, and auto-approved safe `HOST_EXEC`) and deliver their finished report directly to this chat when done. The user can inspect or cancel workers with `/agents`, or ask quick side questions anytime with `/btw <question>`.
 
         TOOL SYNTAX RULE:
         Always invoke tools strictly with the `[[TOOL_NAME]]...[[/TOOL_NAME]]` delimiters shown above. Never emit XML, DSML (`<|DSML|...>`), `<function_calls>`, or `<tool_call>` tags.
@@ -2547,6 +2581,14 @@ public final class AppState {
         )
         if !mediaPrompt.isEmpty {
             parts.append(mediaPrompt)
+        }
+
+        let docsPrompt = DocumentOfficePlugin.buildPromptSection(
+            config: config.documentOfficePlugin,
+            env: documentOfficeEnv
+        )
+        if !docsPrompt.isEmpty {
+            parts.append(docsPrompt)
         }
 
         if config.skillsPlugin.enabled {
@@ -4968,6 +5010,13 @@ public final class AppState {
             )
             return ("[MEDIA_RESULT]\n\(resultText)", !resultText.lowercased().contains("error"), false)
 
+        case "DOC_QUERY":
+            let resultText = await documentOfficePlugin.executeAgentQuery(
+                payload,
+                config: config.documentOfficePlugin
+            )
+            return ("[DOC_RESULT]\n\(resultText)", !resultText.lowercased().hasPrefix("error:"), false)
+
         case "SKILL_READ":
             let normalizedID = payload.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
             if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID })
@@ -5751,6 +5800,14 @@ public final class AppState {
             toolParts.append(mediaPrompt)
         }
 
+        let docsPrompt = DocumentOfficePlugin.buildPromptSection(
+            config: config.documentOfficePlugin,
+            env: documentOfficeEnv
+        )
+        if !docsPrompt.isEmpty {
+            toolParts.append(docsPrompt)
+        }
+
         if config.memoryVaultPlugin.enabled {
             let recentTitles = memoryGraph.notes.prefix(15).map(\.title).joined(separator: ", ")
             toolParts.append("""
@@ -5860,6 +5917,7 @@ public final class AppState {
             let instagramConfig = config.instagramPlugin
             let twitterConfig = config.twitterPlugin
             let threadsConfig = config.threadsPlugin
+            let documentOfficeConfig = config.documentOfficePlugin
             let sttConfig = config.localVoiceSTTPlugin
             let vmConfig = config.agentVMPlugin
             let securityConfig = config.security
@@ -5871,6 +5929,7 @@ public final class AppState {
             let primaryTGClient = primaryTelegramClient
             let sttPlugin = localSTTPlugin
             let connectors = connectorsPlugin
+            let docsPlugin = documentOfficePlugin
             let mediaPlugin = socialMediaPlugin
             let vmPlugin = agentVMPlugin
             let riskEval = riskEvaluator
@@ -5947,6 +6006,15 @@ public final class AppState {
                                         sttConfig: sttConfig
                                     )
                                     return "[MEDIA_RESULT]\n\(resultText)"
+                                }
+
+                                // 3b. PDF & Word Office Suite
+                                if let rawDocQuery = SubagentRunner.extractToolBlock(named: "DOC_QUERY", from: reply) {
+                                    let resultText = await docsPlugin.executeAgentQuery(
+                                        rawDocQuery,
+                                        config: documentOfficeConfig
+                                    )
+                                    return "[DOC_RESULT]\n\(resultText)"
                                 }
 
                                 // 4. Cross-session SQLite FTS5 Search
@@ -7812,6 +7880,38 @@ public final class AppState {
     }
 
     // MARK: - YouTube & TikTok Media Intelligence Plugin
+
+    public func refreshDocumentOfficeEnvironment() {
+        documentOfficeEnv = documentOfficePlugin.inspectEnvironment()
+    }
+
+    public func installDocumentOfficeRuntime() async {
+        guard !isInstallingDocumentRuntime else { return }
+        isInstallingDocumentRuntime = true
+        documentRuntimeInstallLogs = ""
+        documentOfficeStatusMessage = "Installing isolated Python Office runtime (python-docx, pypdf, pdfplumber, reportlab, openpyxl, python-pptx)..."
+        defer { isInstallingDocumentRuntime = false }
+
+        do {
+            let env = try await documentOfficePlugin.installRuntime { [weak self] line in
+                Task { @MainActor in
+                    self?.documentRuntimeInstallLogs.append(line + "\n")
+                }
+            }
+            documentOfficeEnv = env
+            documentOfficeStatusMessage = env.isPythonOfficeReady
+                ? "Python Office runtime installed and ready."
+                : "Installation completed; check logs for details."
+        } catch {
+            documentOfficeStatusMessage = "Runtime installation failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func revealDocumentOutputDirectory() {
+        let expanded = (config.documentOfficePlugin.outputDirectoryPath as NSString).expandingTildeInPath
+        try? FileManager.default.createDirectory(atPath: expanded, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(URL(fileURLWithPath: expanded, isDirectory: true))
+    }
 
     public func refreshSocialMediaEnvironment() {
         socialMediaEnv = socialMediaPlugin.inspectEnvironment()
