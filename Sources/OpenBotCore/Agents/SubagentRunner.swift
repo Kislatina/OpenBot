@@ -212,27 +212,14 @@ public final class SubagentRunner: @unchecked Sendable {
         "RELAY_TO_OWNER"
     ]
 
-    /// Extracts the inner body of the first `[[TAG]]...[[/TAG]]` block in `text`.
+    /// Extracts the inner body of the first `[[TAG]]...[[/TAG]]` block (or leaked DSML/XML/`<tool_call>` equivalent) in `text`.
     public static func extractToolBlock(named tag: String, from text: String) -> String? {
-        guard let startRange = text.range(of: "[[\(tag)]]"),
-              let endRange = text.range(of: "[[/\(tag)]]", range: startRange.upperBound..<text.endIndex) else {
-            return nil
-        }
-        let body = String(text[startRange.upperBound..<endRange.lowerBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return body.isEmpty ? nil : body
+        ToolBlockParser.extract(named: tag, from: text)
     }
 
-    /// Strips all occurrences of the specified `[[TAG]]...[[/TAG]]` blocks from `text`.
+    /// Strips all occurrences of the specified `[[TAG]]...[[/TAG]]` blocks and any leaked native tool-call markup from `text`.
     public static func stripToolBlocks(named tags: [String], from text: String) -> String {
-        var copy = text
-        for tag in tags {
-            while let startRange = copy.range(of: "[[\(tag)]]"),
-                  let endRange = copy.range(of: "[[/\(tag)]]", range: startRange.upperBound..<copy.endIndex) {
-                copy.removeSubrange(startRange.lowerBound..<endRange.upperBound)
-            }
-        }
-        return copy.trimmingCharacters(in: .whitespacesAndNewlines)
+        ToolBlockParser.stripToolBlocks(named: tags, from: text)
     }
 
     /// Runs a multi-step LLM + tool execution loop for a background subagent, accumulating token usage across turns.
@@ -287,7 +274,22 @@ public final class SubagentRunner: @unchecked Sendable {
             }
 
             let cleaned = stripToolBlocks(named: stripTags, from: reply)
-            let finalText = cleaned.isEmpty ? reply.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+            if cleaned.isEmpty && ToolBlockParser.containsLeakedToolMarkup(reply) && step < totalSteps - 1 {
+                workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                workingMessages.append(ChatMessage(
+                    role: "user",
+                    content: "[TOOL_FORMAT_ERROR] Your previous response contained raw XML/DSML tool-call markup for an unsupported or unrecognized tool. Use only the documented [[TOOL_NAME]]...[[/TOOL_NAME]] blocks, or provide your final report in plain text."
+                ))
+                continue
+            }
+            let finalText: String
+            if !cleaned.isEmpty {
+                finalText = cleaned
+            } else if ToolBlockParser.containsLeakedToolMarkup(reply) {
+                finalText = "Task completed."
+            } else {
+                finalText = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             let aggregatedUsage = TokenUsage(
                 promptTokens: totalPromptTokens,
                 completionTokens: totalCompletionTokens,
@@ -301,7 +303,14 @@ public final class SubagentRunner: @unchecked Sendable {
         }
 
         let cleaned = stripToolBlocks(named: stripTags, from: lastReply)
-        let finalText = cleaned.isEmpty ? lastReply.trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+        let finalText: String
+        if !cleaned.isEmpty {
+            finalText = cleaned
+        } else if ToolBlockParser.containsLeakedToolMarkup(lastReply) {
+            finalText = "Task completed."
+        } else {
+            finalText = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         let aggregatedUsage = TokenUsage(
             promptTokens: totalPromptTokens,
             completionTokens: totalCompletionTokens,

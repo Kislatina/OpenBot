@@ -254,7 +254,7 @@ public enum GuestTextSanitizer {
     /// Strips Unicode bidi override characters, control chars, and all `[[...]]` tool blocks for safe display.
     public static func sanitizeForOwnerDisplay(_ raw: String, maxLength: Int = 300) -> String {
         let strippedBidi = stripInvisibleControlAndBidi(raw)
-        let strippedTags = stripToolTags(strippedBidi)
+        let strippedTags = ToolBlockParser.stripLeakedToolMarkup(from: stripToolTags(strippedBidi))
         let trimmed = strippedTags.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.count <= maxLength {
             return trimmed
