@@ -1,0 +1,293 @@
+import Foundation
+
+/// Unified parser and sanitizer for OpenBot prompt-based tool blocks (`[[TAG]]...[[/TAG]]`)
+/// with fallback support for leaked native model tool-call formats such as DeepSeek DSML
+/// (`< | DSML | invoke name="...">`, `<｜DSML｜invoke name="...">`), Anthropic/XML `<invoke>`,
+/// and Qwen/Hermes `<tool_call>` JSON blocks.
+public enum ToolBlockParser {
+
+    /// Tools whose payload is expected to be a plain string (shell command, skill slug, purpose, etc.)
+    /// rather than a JSON object when unwrapped from a single-parameter DSML/JSON call.
+    private static let plainTextSingleParamTools: Set<String> = [
+        "HOST_EXEC",
+        "VM_EXEC",
+        "SKILL_READ",
+        "SKILL_CREATE",
+        "CALL_OWNER"
+    ]
+
+    /// Preferred parameter names to unwrap directly for plain-text tools.
+    private static let plainTextPreferredKeys: [String: [String]] = [
+        "HOST_EXEC": ["command", "cmd", "script", "shell"],
+        "VM_EXEC": ["command", "cmd", "script", "shell"],
+        "SKILL_READ": ["slug", "id", "skill_id", "skill", "name"],
+        "SKILL_CREATE": ["spec", "content", "markdown", "skill"],
+        "CALL_OWNER": ["purpose", "reason", "message", "topic"]
+    ]
+
+    // MARK: - Extraction
+
+    /// Extracts the payload for `tag` from `text`.
+    /// Checks in order:
+    /// 1. Standard `[[TAG]]...[[/TAG]]`
+    /// 2. DeepSeek DSML or XML `<...invoke name="TAG">...</...invoke>`
+    /// 3. `<tool_call>{"name": "TAG", "arguments": ...}</tool_call>`
+    public static func extract(named tag: String, from text: String) -> String? {
+        if let standard = extractBracketBlock(named: tag, from: text) {
+            return standard
+        }
+        if let dsml = extractInvokeBlock(named: tag, from: text) {
+            return dsml
+        }
+        if let toolCall = extractJSONToolCallBlock(named: tag, from: text) {
+            return toolCall
+        }
+        return nil
+    }
+
+    private static func extractBracketBlock(named tag: String, from text: String) -> String? {
+        guard let startRange = text.range(of: "[[\(tag)]]"),
+              let endRange = text.range(of: "[[/\(tag)]]", range: startRange.upperBound..<text.endIndex) else {
+            return nil
+        }
+        let body = String(text[startRange.upperBound..<endRange.lowerBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? nil : body
+    }
+
+    /// Parses DeepSeek DSML (`< | DSML | invoke name="TAG">` / `<｜DSML｜invoke name="TAG">`)
+    /// and standard XML `<invoke name="TAG">` blocks.
+    private static func extractInvokeBlock(named tag: String, from text: String) -> String? {
+        let escapedTag = NSRegularExpression.escapedPattern(for: tag)
+        // Matches optional DSML prefix like `< | DSML | invoke ...>` or `<｜DSML｜invoke ...>` or `<invoke ...>`
+        let invokePattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?invoke\b[^>]*\bname\s*=\s*["']"# + escapedTag + #"["'][^>]*>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?invoke\s*>"#
+        guard let invokeRegex = try? NSRegularExpression(pattern: invokePattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let nsText = text as NSString
+        let fullRange = NSRange(location: 0, length: nsText.length)
+        guard let match = invokeRegex.firstMatch(in: text, options: [], range: fullRange),
+              match.numberOfRanges >= 2 else {
+            return nil
+        }
+
+        let innerBody = nsText.substring(with: match.range(at: 1))
+        return parseInvokeParameters(innerBody: innerBody, toolTag: tag)
+    }
+
+    private static func parseInvokeParameters(innerBody: String, toolTag: String) -> String? {
+        let paramPattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?parameter\b([^>]*)>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?parameter\s*>"#
+        guard let paramRegex = try? NSRegularExpression(pattern: paramPattern, options: [.caseInsensitive]) else {
+            let trimmed = innerBody.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        let nsInner = innerBody as NSString
+        let matches = paramRegex.matches(in: innerBody, options: [], range: NSRange(location: 0, length: nsInner.length))
+
+        if matches.isEmpty {
+            let trimmed = decodeXMLEntities(innerBody.trimmingCharacters(in: .whitespacesAndNewlines))
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        var params: [String: Any] = [:]
+        var stringValues: [String: String] = [:]
+
+        for match in matches where match.numberOfRanges >= 3 {
+            let attrs = nsInner.substring(with: match.range(at: 1))
+            let rawValue = decodeXMLEntities(nsInner.substring(with: match.range(at: 2)))
+            guard let name = extractAttribute(named: "name", from: attrs), !name.isEmpty else {
+                continue
+            }
+            let stringAttr = extractAttribute(named: "string", from: attrs)?.lowercased()
+            let trimmedValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            stringValues[name] = trimmedValue
+
+            if stringAttr == "false" {
+                params[name] = parseTypedJSONValue(trimmedValue)
+            } else {
+                params[name] = rawValue
+            }
+        }
+
+        guard !params.isEmpty else { return nil }
+        return formatParameters(params, stringValues: stringValues, for: toolTag)
+    }
+
+    /// Parses `<tool_call>{"name": "TAG", "arguments": {...}}</tool_call>` blocks.
+    private static func extractJSONToolCallBlock(named tag: String, from text: String) -> String? {
+        let pattern = #"<tool_call\b[^>]*>([\s\S]*?)</tool_call\s*>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let nsText = text as NSString
+        let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: nsText.length))
+        for match in matches where match.numberOfRanges >= 2 {
+            let rawJSON = nsText.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let data = rawJSON.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let name = obj["name"] as? String,
+                  name.caseInsensitiveCompare(tag) == .orderedSame else {
+                continue
+            }
+            if let argsDict = obj["arguments"] as? [String: Any] {
+                var stringValues: [String: String] = [:]
+                for (k, v) in argsDict {
+                    if let s = v as? String { stringValues[k] = s }
+                }
+                return formatParameters(argsDict, stringValues: stringValues, for: tag)
+            }
+            if let argsString = obj["arguments"] as? String {
+                let trimmed = argsString.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            }
+        }
+        return nil
+    }
+
+    private static func formatParameters(
+        _ params: [String: Any],
+        stringValues: [String: String],
+        for toolTag: String
+    ) -> String? {
+        let upperTag = toolTag.uppercased()
+        if plainTextSingleParamTools.contains(upperTag) {
+            if let preferred = plainTextPreferredKeys[upperTag] {
+                for key in preferred {
+                    if let value = stringValues[key], !value.isEmpty {
+                        return value
+                    }
+                }
+            }
+            if stringValues.count == 1, let onlyValue = stringValues.values.first, !onlyValue.isEmpty {
+                return onlyValue
+            }
+        }
+
+        guard JSONSerialization.isValidJSONObject(params),
+              let data = try? JSONSerialization.data(withJSONObject: params, options: [.sortedKeys]),
+              let jsonString = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        return jsonString
+    }
+
+    private static func extractAttribute(named attr: String, from attributesText: String) -> String? {
+        let escapedAttr = NSRegularExpression.escapedPattern(for: attr)
+        let pattern = #"\b"# + escapedAttr + #"\s*=\s*["']([^"']*)["']"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let ns = attributesText as NSString
+        guard let match = regex.firstMatch(in: attributesText, options: [], range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges >= 2 else {
+            return nil
+        }
+        return ns.substring(with: match.range(at: 1))
+    }
+
+    private static func parseTypedJSONValue(_ raw: String) -> Any {
+        if raw.lowercased() == "true" { return true }
+        if raw.lowercased() == "false" { return false }
+        if let intVal = Int(raw) { return intVal }
+        if let doubleVal = Double(raw) { return doubleVal }
+        if (raw.hasPrefix("{") && raw.hasSuffix("}")) || (raw.hasPrefix("[") && raw.hasSuffix("]")),
+           let data = raw.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) {
+            return parsed
+        }
+        return raw
+    }
+
+    private static func decodeXMLEntities(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    // MARK: - Stripping & Detection
+
+    /// Returns `true` if `text` contains any leaked native tool-calling markup
+    /// (DeepSeek DSML, `<｜tool▁calls▁begin｜>`, `<function_calls>`, `<tool_call>`).
+    public static func containsLeakedToolMarkup(_ text: String) -> Bool {
+        for pattern in leakedMarkupPatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                let ns = text as NSString
+                if regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: ns.length)) != nil {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Strips all occurrences of `[[TAG]]...[[/TAG]]` for the given `tags`, plus any leaked
+    /// DSML / XML / `<tool_call>` / DeepSeek tool-call markup so raw protocol blocks never reach users.
+    public static func stripToolBlocks(named tags: [String], from text: String) -> String {
+        var copy = text
+        for tag in tags {
+            while let startRange = copy.range(of: "[[\(tag)]]"),
+                  let endRange = copy.range(of: "[[/\(tag)]]", range: startRange.upperBound..<copy.endIndex) {
+                copy.removeSubrange(startRange.lowerBound..<endRange.upperBound)
+            }
+        }
+        copy = stripLeakedToolMarkup(from: copy)
+        return copy.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Strips a single `[[TAG]]...[[/TAG]]` block (all occurrences) and any leaked native tool markup.
+    public static func stripBlock(named tag: String, from text: String) -> String {
+        stripToolBlocks(named: [tag], from: text)
+    }
+
+    /// Strips all leaked native tool-calling markup (DeepSeek DSML, `<function_calls>`, `<tool_call>`,
+    /// DeepSeek V3 `<｜tool▁calls▁begin｜>`, including truncated/unclosed blocks).
+    public static func stripLeakedToolMarkup(from text: String) -> String {
+        var copy = text
+        for pattern in leakedMarkupPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+                continue
+            }
+            let ns = copy as NSString
+            copy = regex.stringByReplacingMatches(
+                in: copy,
+                options: [],
+                range: NSRange(location: 0, length: ns.length),
+                withTemplate: ""
+            )
+        }
+        // Collapse 3+ consecutive newlines left behind after stripping blocks.
+        if let nlRegex = try? NSRegularExpression(pattern: #"\n{3,}"#, options: []) {
+            let ns = copy as NSString
+            copy = nlRegex.stringByReplacingMatches(
+                in: copy,
+                options: [],
+                range: NSRange(location: 0, length: ns.length),
+                withTemplate: "\n\n"
+            )
+        }
+        return copy.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Ordered patterns from complete container blocks down to standalone or truncated leaked tags.
+    private static let leakedMarkupPatterns: [String] = [
+        // 1. DeepSeek DSML container: < | DSML | calls>...</ | DSML | calls> or <｜DSML｜function_calls>...</｜DSML｜function_calls>
+        #"<\s*[|｜]\s*DSML\s*[|｜]\s*(?:function_)?calls\b[^>]*>[\s\S]*?</\s*[|｜]\s*DSML\s*[|｜]\s*(?:function_)?calls\s*>"#,
+        // 2. Standalone DeepSeek DSML invoke block
+        #"<\s*[|｜]\s*DSML\s*[|｜]\s*invoke\b[^>]*>[\s\S]*?</\s*[|｜]\s*DSML\s*[|｜]\s*invoke\s*>"#,
+        // 3. Unclosed/truncated DeepSeek DSML block (e.g. cut off by max_tokens)
+        #"<\s*[|｜]\s*DSML\s*[|｜]\s*(?:function_)?(?:calls|invoke|parameter)\b[\s\S]*$"#,
+        // 4. Stray DSML closing tags
+        #"</\s*[|｜]\s*DSML\s*[|｜]\s*[^>]*>"#,
+        // 5. DeepSeek V3 token-style tool call blocks
+        #"<｜tool▁calls▁begin｜>[\s\S]*?(?:<｜tool▁calls▁end｜>|$)"#,
+        #"<｜tool▁call▁begin｜>[\s\S]*?(?:<｜tool▁call▁end｜>|$)"#,
+        // 6. Anthropic/XML function_calls block (closed or truncated)
+        #"<function_calls\b[^>]*>[\s\S]*?(?:</function_calls\s*>|$)"#,
+        // 7. Qwen/Hermes <tool_call> block (closed or truncated)
+        #"<tool_call\b[^>]*>[\s\S]*?(?:</tool_call\s*>|$)"#
+    ]
+}
