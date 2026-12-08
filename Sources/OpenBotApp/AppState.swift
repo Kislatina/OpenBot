@@ -95,6 +95,20 @@ public final class AppState {
     private let subagentRunner: SubagentRunner
     private let guestAccessStore: GuestAccessStore
     private let guestSecurityGuard: GuestSecurityGuard
+    public let systemDoctor: SystemDoctorService
+    public let eventTriggerBus: EventTriggerBus
+    public let companionAuditLogStore: CompanionAuditLogStore
+    public let actionPermissionStore: ActionPermissionStore
+    private var sleepWakeObservers: [NSObjectProtocol] = []
+    private var lastSleepTimestamp: Date?
+
+    // New observable state for Doctor, Audit Logs, Permissions, Dry-Run & Sleep/Wake
+    public var latestDoctorReport: DoctorReport?
+    public var recentAuditLogs: [CompanionScanAuditEntry] = []
+    public var actionPermissionState: ActionPermissionState = ActionPermissionState()
+    public var lastWakeRecoveryNote: String?
+    public var lastDryRunVerdict: String?
+    public var isRunningDoctor: Bool = false
 
     private struct PendingHostCommand {
         let command: String
@@ -317,11 +331,17 @@ public final class AppState {
         self.skillReflectionEngine = SkillReflectionEngine(minimumStepsForReflection: 2)
         self.promptCacheController = PromptCacheController()
         self.subagentRunner = SubagentRunner(maxSpawnDepth: 2, maxConcurrentRuns: 3)
+        self.systemDoctor = SystemDoctorService()
+        self.eventTriggerBus = EventTriggerBus()
+        self.companionAuditLogStore = CompanionAuditLogStore()
+        self.actionPermissionStore = ActionPermissionStore()
 
         let loadedConfig = configStore.load()
         self.config = loadedConfig
         self.proactiveLoops = proactiveLoopScheduler.allLoops()
         self.proactiveCompanionState = proactiveCompanionEngine.currentState()
+        self.recentAuditLogs = companionAuditLogStore.recent(limit: 30)
+        self.actionPermissionState = actionPermissionStore.currentState()
         if let ownerID = OwnerIdentityVerifier.parseNumericOwnerID(loadedConfig.secondaryTelegram.ownerUsernameOrID) {
             _ = guestAccessStore.removeUser(senderID: ownerID)
         }
@@ -341,6 +361,8 @@ public final class AppState {
         reloadSkills()
         refreshPromptCacheSnapshot()
         evaluateTestCommandLocally()
+        configureDoctorAndEventBus()
+        installSleepWakeRecoveryObservers()
 
         // Subscribe to live serial console logs and asynchronous Linux VM shutdown
         self.agentVMPlugin.onSerialLogUpdate = { [weak self] logs in
@@ -1051,9 +1073,24 @@ public final class AppState {
             if Date().timeIntervalSince(pendingLoop.createdAt) > 300 {
                 pendingLoopCreations.removeValue(forKey: msg.chatID)
             } else {
-                switch HostCommandApprovalParser.parse(userText) {
-                case .approve:
+                let permDecision = ActionPermissionStore.parseOwnerReply(userText)
+                let fallbackParsed = HostCommandApprovalParser.parse(userText)
+                let isAlways = permDecision == .approveAlways
+                let isApproved = isAlways || permDecision == .approveOnce || fallbackParsed == .approve
+                let isRejected = permDecision == .deny || fallbackParsed == .reject
+
+                if isApproved {
                     pendingLoopCreations.removeValue(forKey: msg.chatID)
+                    if isAlways {
+                        actionPermissionStore.approveAlways(
+                            pattern: "loop_create",
+                            label: "Proactive Cron Loop Creation",
+                            matchMode: .actionKind,
+                            allowsRiskOverride: true
+                        )
+                        actionPermissionStore.updateState { $0.allowCronLoopCreation = true }
+                        actionPermissionState = actionPermissionStore.currentState()
+                    }
                     await telegramMessageAutoDeleter.scheduleDeletion(
                         chatID: msg.chatID,
                         messageIDs: [pendingLoop.promptMessageID, msg.messageID]
@@ -1067,9 +1104,10 @@ public final class AppState {
                         let df = DateFormatter()
                         df.dateFormat = "yyyy-MM-dd HH:mm"
                         let nextText = created.nextRunAt.map { df.string(from: $0) } ?? "pending"
+                        let alwaysNote = isAlways ? "\n🔓 Saved permanent rule: future proactive loops will activate automatically." : ""
                         _ = try? await telegramDaemon.sendMessage(
                             chatID: msg.chatID,
-                            text: "✅ Proactive loop activated: **\(created.name)** (`\(created.id)`)\nSchedule: \(created.schedule.summary) · Next: \(nextText)\nPause anytime: `/loops pause \(created.id)` or `/loops stopall`"
+                            text: "✅ Proactive loop activated: **\(created.name)** (`\(created.id)`)\nSchedule: \(created.schedule.summary) · Next: \(nextText)\nPause anytime: `/loops pause \(created.id)` or `/loops stopall`\(alwaysNote)"
                         )
                     } catch {
                         _ = try? await telegramDaemon.sendMessage(
@@ -1078,7 +1116,7 @@ public final class AppState {
                         )
                     }
                     return
-                case .reject:
+                } else if isRejected {
                     pendingLoopCreations.removeValue(forKey: msg.chatID)
                     let cancelMessageID = try? await telegramDaemon.sendMessage(
                         chatID: msg.chatID,
@@ -1089,7 +1127,7 @@ public final class AppState {
                         messageIDs: [pendingLoop.promptMessageID, msg.messageID, cancelMessageID]
                     )
                     return
-                case .unrelated:
+                } else {
                     pendingLoopCreations.removeValue(forKey: msg.chatID)
                     await telegramMessageAutoDeleter.scheduleDeletion(
                         chatID: msg.chatID,
@@ -1105,13 +1143,27 @@ public final class AppState {
             if isExpired {
                 pendingHostCommands.removeValue(forKey: msg.chatID)
             } else {
-                switch HostCommandApprovalParser.parse(userText) {
-                case .approve:
+                let permDecision = ActionPermissionStore.parseOwnerReply(userText)
+                let fallbackParsed = HostCommandApprovalParser.parse(userText)
+                let isAlways = permDecision == .approveAlways
+                let isApproved = isAlways || permDecision == .approveOnce || fallbackParsed == .approve
+                let isRejected = permDecision == .deny || fallbackParsed == .reject
+
+                if isApproved {
                     pendingHostCommands.removeValue(forKey: msg.chatID)
+                    if isAlways && pending.assessment.level != .critical {
+                        actionPermissionStore.approveAlways(
+                            pattern: pending.command,
+                            label: "Mac command: \(String(pending.command.prefix(48)))",
+                            matchMode: .exact,
+                            allowsRiskOverride: true
+                        )
+                        actionPermissionState = actionPermissionStore.currentState()
+                    }
                     let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
                     let progressSnapshot = try? await rep.beginTask(
                         chatID: msg.chatID,
-                        ackText: "Confirmed — running on Mac...",
+                        ackText: isAlways ? "Approved permanently — running on Mac..." : "Confirmed — running on Mac...",
                         initialPhase: .runningCommand,
                         detail: "macOS"
                     )
@@ -1145,8 +1197,7 @@ public final class AppState {
                         errorPrefix: "AI reply error"
                     )
                     return
-
-                case .reject:
+                } else if isRejected {
                     pendingHostCommands.removeValue(forKey: msg.chatID)
                     let cancelText = "Mac command cancelled."
                     let cancelMessageID = try? await telegramDaemon.sendMessage(chatID: msg.chatID, text: cancelText)
@@ -1158,8 +1209,7 @@ public final class AppState {
                     appendChatHistory(chatID: msg.chatID, role: "assistant", content: "Command `\(pending.command)` was cancelled by the user.")
                     syncTelegramCallConfig(chatID: msg.chatID)
                     return
-
-                case .unrelated:
+                } else {
                     pendingHostCommands.removeValue(forKey: msg.chatID)
                     await telegramMessageAutoDeleter.scheduleDeletion(
                         chatID: msg.chatID,
@@ -1234,7 +1284,11 @@ public final class AppState {
         emptyFallbackReply: String,
         errorPrefix: String,
         maxToolSteps: Int? = nil,
-        silentWhenNoAction: Bool = false
+        silentWhenNoAction: Bool = false,
+        modelOverride: String? = nil,
+        maxCostUSD: Double? = nil,
+        maxTokensBudget: Int? = nil,
+        isDryRun: Bool = false
     ) async -> String? {
         let effectiveMaxToolSteps = max(10, maxToolSteps ?? config.ai.maxToolStepsPerTurn)
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
@@ -1245,10 +1299,32 @@ public final class AppState {
         let userGoal = initialMessages.last(where: { $0.role == "user" })?.content ?? ""
         var trajectorySteps: [SkillTrajectoryStep] = []
         var usedSkillIDs = Set(activeChatSkills[chatID] ?? [])
+        var loopGuard = AgentLoopGuard(
+            repeatCallThreshold: 3,
+            consecutiveErrorThreshold: 3,
+            maxCostUSD: maxCostUSD,
+            maxTokens: maxTokensBudget
+        )
+        let nativeTools: [NativeToolDefinition]? = config.ai.nativeToolCallingEnabled
+            ? OpenBotToolRegistry.buildTools(
+                vmAvailable: vmAvailable,
+                allowOutgoingCall: allowOutgoingCall && !isDryRun,
+                skillsEnabled: config.skillsPlugin.enabled,
+                allowSelfCreateSkills: config.skillsPlugin.allowAgentSelfCreateSkills
+            )
+            : nil
+
+        let allKnownTextToolTags: [String] = [
+            "CALL_OWNER", "HOST_EXEC", "VM_EXEC", "PRIMARY_TG", "CONNECTOR_QUERY", "MEDIA_QUERY",
+            "SKILL_READ", "SKILL_CREATE", "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE",
+            "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "DELEGATE_TASK",
+            "TASK_LEDGER", "USER_PROFILE_UPDATE", "MEMORY_READ", "MEMORY_SEARCH", "MEMORY_SAVE",
+            "TG_REACT", "WEB_SEARCH", "WEB_FETCH", "DOCTOR", "AUDIT_LOG"
+        ]
 
         do {
             for step in 0...effectiveMaxToolSteps {
-                if !silentWhenNoAction {
+                if !silentWhenNoAction && !isDryRun {
                     await telegramDaemon.sendTyping(chatID: chatID)
                 }
 
@@ -1257,8 +1333,8 @@ public final class AppState {
                     workingMessages.append(ChatMessage(
                         role: "user",
                         content: silentWhenNoAction
-                            ? "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached. Do NOT emit any tool blocks. Either output [[NO_ACTION]][[/NO_ACTION]] if nothing requires notifying the owner now, or write one concise, helpful message in the owner's language."
-                            : "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached for this turn. Do NOT emit any [[TOOL_NAME]] blocks. Summarize everything you found, saved, or accomplished clearly and concisely in plain text in the user's language."
+                            ? "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached. Do NOT emit any tool calls. Either output [[NO_ACTION]][[/NO_ACTION]] if nothing requires notifying the owner now, or write one concise, helpful message in the owner's language."
+                            : "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached for this turn. Do NOT emit any tool calls. Summarize everything you found, saved, or accomplished clearly and concisely in plain text in the user's language."
                     ))
                 }
 
@@ -1279,13 +1355,142 @@ public final class AppState {
                 let completion = try await openRouterClient.completeChatWithUsage(
                     config: config.ai,
                     apiKey: aiKey,
+                    model: modelOverride,
                     messages: prepared.messages,
                     maxTokens: 2400,
-                    enablePromptCache: config.ai.promptCacheEnabled
+                    enablePromptCache: config.ai.promptCacheEnabled,
+                    tools: (step < effectiveMaxToolSteps) ? nativeTools : nil
                 )
                 promptCacheController.recordProviderUsage(completion.usage)
                 refreshPromptCacheSnapshot(for: chatID)
                 let reply = completion.text
+
+                // Cost / Token ceiling guard for autonomous background scans
+                if case .budgetExceeded(_, let budgetMsg) = loopGuard.recordUsage(completion.usage), step < effectiveMaxToolSteps {
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply, toolCalls: completion.toolCalls.isEmpty ? nil : completion.toolCalls))
+                    if !completion.toolCalls.isEmpty {
+                        for tc in completion.toolCalls {
+                            workingMessages.append(.toolResult(callID: tc.id, name: tc.name, content: budgetMsg))
+                        }
+                    } else {
+                        workingMessages.append(ChatMessage(role: "user", content: budgetMsg))
+                    }
+                    continue
+                }
+
+                // MARK: Unified Multi-Tool Execution (Native JSON Schema tool_calls OR Multiple [[TOOL]] Blocks)
+                let hasNativeCalls = !completion.toolCalls.isEmpty && step < effectiveMaxToolSteps
+                let extractedTextCalls = (!hasNativeCalls && step < effectiveMaxToolSteps)
+                    ? ToolBlockParser.extractAll(from: reply, knownTags: allKnownTextToolTags)
+                    : []
+
+                if hasNativeCalls || extractedTextCalls.count >= 2 || extractedTextCalls.contains(where: { $0.tag == "DOCTOR" || $0.tag == "AUDIT_LOG" }) {
+                    struct PendingDispatchItem {
+                        let callID: String?
+                        let rawName: String
+                        let tag: String
+                        let payload: String
+                    }
+                    let items: [PendingDispatchItem] = hasNativeCalls
+                        ? completion.toolCalls.map { tc in
+                            let tag = tc.canonicalTagName
+                            let payload: String
+                            switch tag {
+                            case "HOST_EXEC", "VM_EXEC":
+                                payload = tc.extractPlainTextPayload(preferredKeys: ["command", "cmd", "script"])
+                            case "SKILL_READ":
+                                payload = tc.extractPlainTextPayload(preferredKeys: ["slug", "id", "name"])
+                            case "SKILL_CREATE":
+                                payload = tc.extractPlainTextPayload(preferredKeys: ["spec", "content", "markdown"])
+                            case "CALL_OWNER":
+                                payload = tc.extractPlainTextPayload(preferredKeys: ["purpose", "reason", "message"])
+                            default:
+                                payload = tc.argumentsJSON
+                            }
+                            return PendingDispatchItem(callID: tc.id, rawName: tc.name, tag: tag, payload: payload)
+                        }
+                        : extractedTextCalls.map {
+                            PendingDispatchItem(callID: nil, rawName: $0.tag.lowercased(), tag: $0.tag, payload: $0.payload)
+                        }
+
+                    let assistantMessage = ChatMessage(
+                        role: "assistant",
+                        content: reply,
+                        toolCalls: hasNativeCalls ? completion.toolCalls : nil
+                    )
+                    var toolResultMessages: [ChatMessage] = []
+                    var aggregatedTextFeedback: [String] = []
+                    var loopBreakerInjection: String?
+
+                    for item in items {
+                        // Outgoing voice call terminates turn immediately
+                        if item.tag == "CALL_OWNER", allowOutgoingCall, !isDryRun {
+                            let textOutsideTag = stripBlock(named: "CALL_OWNER", from: reply)
+                            let ackMessage = textOutsideTag.isEmpty ? "Calling you on Telegram..." : textOutsideTag
+                            if let reporter {
+                                _ = try? await reporter.finishTask(finalReply: ackMessage)
+                            } else {
+                                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: ackMessage)
+                            }
+                            appendChatHistory(chatID: chatID, role: "assistant", content: ackMessage)
+                            syncTelegramCallConfig(chatID: chatID)
+                            let callInstructions = buildVoiceCallInstructions(chatID: chatID, purpose: item.payload)
+                            try? await telegramDaemon.startCall(chatID: chatID, purpose: item.payload, instructions: callInstructions)
+                            return ackMessage
+                        }
+
+                        // Execute tool cleanly
+                        let (output, succeeded, pausedForApproval) = await dispatchSingleAgentTool(
+                            tag: item.tag,
+                            payload: item.payload,
+                            chatID: chatID,
+                            vmAvailable: vmAvailable,
+                            allowOutgoingCall: allowOutgoingCall,
+                            aiKey: aiKey,
+                            decisionKey: decisionKey,
+                            assistantReply: reply,
+                            workingMessages: workingMessages,
+                            reporter: &reporter,
+                            usedSkillIDs: &usedSkillIDs,
+                            isDryRun: isDryRun
+                        )
+                        if pausedForApproval {
+                            return nil
+                        }
+
+                        trajectorySteps.append(SkillTrajectoryStep(
+                            toolName: item.tag,
+                            inputSummary: String(item.payload.prefix(200)),
+                            outputSummary: String(output.prefix(400)),
+                            succeeded: succeeded
+                        ))
+
+                        if case .breakLoop(_, let injection) = loopGuard.recordToolCall(
+                            toolName: item.tag,
+                            payload: item.payload,
+                            succeeded: succeeded
+                        ) {
+                            loopBreakerInjection = injection
+                        }
+
+                        if let callID = item.callID {
+                            toolResultMessages.append(.toolResult(callID: callID, name: item.rawName, content: output))
+                        } else {
+                            aggregatedTextFeedback.append(output)
+                        }
+                    }
+
+                    workingMessages.append(assistantMessage)
+                    if hasNativeCalls {
+                        workingMessages.append(contentsOf: toolResultMessages)
+                    } else if !aggregatedTextFeedback.isEmpty {
+                        workingMessages.append(ChatMessage(role: "user", content: aggregatedTextFeedback.joined(separator: "\n\n")))
+                    }
+                    if let loopBreakerInjection {
+                        workingMessages.append(ChatMessage(role: "user", content: loopBreakerInjection))
+                    }
+                    continue
+                }
 
                 // 1. Outgoing Telegram voice call
                 if allowOutgoingCall, let callPurpose = extractCallOwnerPurpose(from: reply) {
@@ -1336,16 +1541,21 @@ public final class AppState {
                         continue
                     }
 
-                    if assessment.requiresConfirmation
+                    let permanentlyApproved = actionPermissionStore.isPermanentlyApproved(
+                        actionKind: "host_exec",
+                        payload: hostCommand,
+                        riskLevel: assessment.level
+                    )
+                    if !permanentlyApproved && (assessment.requiresConfirmation
                         || assessment.verdict == .requireConfirmation
-                        || assessment.verdict == .handoverToHuman {
+                        || assessment.verdict == .handoverToHuman) {
                         let confirmPrompt = """
                         🛡 Security Check (Mac)
                         Command: `\(hostCommand)`
                         Assessment: \(assessment.level.displayName) · \(assessment.verdict.displayName)
                         Reason: \(assessment.summary)
 
-                        Reply "yes" to run, or "no" to cancel.
+                        Reply "yes" to run once, "always" to approve permanently, or "no" to cancel.
                         """
                         let promptMessageID: String
                         if let reporter {
@@ -1532,10 +1742,11 @@ public final class AppState {
                     continue
                 }
 
-                // 5. Load full skill instructions on agent request (progressive disclosure)
+                // 5. Load full skill instructions on agent request (progressive disclosure — user + built-in system skills)
                 if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < effectiveMaxToolSteps {
                     let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
-                    if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID }) {
+                    if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID })
+                        ?? SystemSkillsCatalog.skill(withID: normalizedID) {
                         usedSkillIDs.insert(skill.id)
                         let skillPayload = """
                         [SKILL_CONTENT id=\(skill.id) name="\(skill.name)"]
@@ -1583,7 +1794,10 @@ public final class AppState {
                     switch ProactiveLoopCreateRequest.parse(from: rawLoopCreate) {
                     case .success(let req):
                         // Require explicit owner confirmation for loops that invoke full agent tools or outgoing calls
-                        if req.actionMode == .agentTurn || req.allowCallEscalation {
+                        // unless permanently approved via Action Permission Presets or "Approve Always".
+                        let loopAutoApproved = !req.allowCallEscalation
+                            && actionPermissionStore.isPermanentlyApproved(actionKind: "loop_create", payload: req.name)
+                        if !loopAutoApproved && (req.actionMode == .agentTurn || req.allowCallEscalation) {
                             let callWarning = req.allowCallEscalation ? "\n⚠️ Outgoing call escalation: ENABLED" : ""
                             let confirmText = """
                             🛡 Confirm Proactive Loop
@@ -1592,7 +1806,7 @@ public final class AppState {
                             Mode: \(req.actionMode.displayName) (has access to owner tools)\(callWarning)
                             Task: \(req.prompt)
 
-                            Reply "yes" to activate, or "no" to cancel.
+                            Reply "yes" to activate once, "always" to auto-approve future loops, or "no" to cancel.
                             """
                             let promptMessageID: String
                             if let reporter {
@@ -1830,6 +2044,11 @@ public final class AppState {
                     return nil
                 }
 
+                // Dry-Run mode: return the diagnostic verdict directly without sending any Telegram message
+                if isDryRun {
+                    return finalText.isEmpty ? "Dry-run completed: no alert would have fired." : finalText
+                }
+
                 // If the model emitted only raw DSML/XML/<tool_call> markup for an unrecognized or disabled tool,
                 // ask it to retry using documented [[TOOL_NAME]] syntax or reply directly in plain text.
                 if finalText.isEmpty && ToolBlockParser.containsLeakedToolMarkup(reply) && step < effectiveMaxToolSteps {
@@ -1929,7 +2148,8 @@ public final class AppState {
         var parts: [String] = [
             "You are OpenBot, the user's proactive personal AI agent and Chief of Staff on macOS, communicating via your own dedicated secondary Telegram MTProto user account (NOT a Telegram Bot API bot).",
             "Reply naturally, concisely, and to the point in the user's language. Avoid unnecessary filler.",
-            "PROACTIVE COMPANION MINDSET: Do not merely answer and go back to sleep. Whenever you notice a promise, commitment, or follow-up the owner made (or expects from someone), capture it in [[TASK_LEDGER]]. Whenever you learn durable facts about people, projects, or events, save them in Obsidian Vault via [[MEMORY_SAVE]]. Whenever you learn owner preferences or habits, update USER.md via [[USER_PROFILE_UPDATE]]. Proactively anticipate helpful next steps and offer ready-to-use drafts or research when appropriate."
+            "PROACTIVE COMPANION MINDSET: Do not merely answer and go back to sleep. Whenever you notice a promise, commitment, or follow-up the owner made (or expects from someone), capture it in [[TASK_LEDGER]]. Whenever you learn durable facts about people, projects, or events, save them in Obsidian Vault via [[MEMORY_SAVE]] (use kind=\"temporary\" + ttl_days/expires_at for short-lived plans). Whenever you learn owner preferences or habits, update USER.md via [[USER_PROFILE_UPDATE]]. Proactively anticipate helpful next steps and offer ready-to-use drafts or research when appropriate.",
+            SystemSkillsCatalog.buildSystemPromptIndex()
         ]
 
         // Dedicated USER.md owner profile (separated from factual vault notes)
@@ -3958,7 +4178,26 @@ public final class AppState {
     private func handleIncomingTelegramReaction(_ event: TelegramReactionEvent) async {
         guard event.isOwner, !event.isRemoved, !event.emoji.isEmpty else { return }
         let previewPart = event.messagePreview.map { " on \"\($0)\"" } ?? " on message #\(event.messageID)"
-        let note = "[Owner reacted with \(event.emoji)\(previewPart)]"
+        var learningSuffix = ""
+
+        // 1-click feedback learning for Proactive Companion directive alerts
+        if let dirID = proactiveCompanionEngine.directiveID(forAlertMessageID: String(event.messageID)) {
+            let positiveSet: Set<String> = ["👍", "❤️", "❤", "🔥", "🎉", "👏", "💯", "👌", "🥰"]
+            let negativeSet: Set<String> = ["👎", "🔇", "😴", "🙄", "😡", "🤬", "💩", "🛑"]
+            if positiveSet.contains(event.emoji) {
+                if let updated = proactiveCompanionEngine.recordDirectiveFeedback(id: dirID, positive: true) {
+                    proactiveCompanionState = proactiveCompanionEngine.currentState()
+                    learningSuffix = " [Reinforced directive '\(updated.title)' (\(dirID))]"
+                }
+            } else if negativeSet.contains(event.emoji) {
+                if let updated = proactiveCompanionEngine.recordDirectiveFeedback(id: dirID, positive: false) {
+                    proactiveCompanionState = proactiveCompanionEngine.currentState()
+                    learningSuffix = " [Softened directive '\(updated.title)' (\(dirID)): cooldown now \(updated.cooldownMinutes)m]"
+                }
+            }
+        }
+
+        let note = "[Owner reacted with \(event.emoji)\(previewPart)]\(learningSuffix)"
         sessionMemoryStore?.recordMessage(
             chatID: event.chatID,
             role: "user",
@@ -4092,20 +4331,24 @@ public final class AppState {
         trigger: ProactiveCompanionTrigger,
         targetChatID: String,
         canNudgeOwner: Bool,
-        dmEventContext: String? = nil
+        dmEventContext: String? = nil,
+        isDryRun: Bool = false,
+        overrideDirectives: [CompanionDirective]? = nil,
+        wakeFromSleepGapSeconds: TimeInterval? = nil
     ) async {
         isRunningCompanionScan = true
         let startedAt = Date()
         defer {
             isRunningCompanionScan = false
             proactiveCompanionState = proactiveCompanionEngine.currentState()
+            recentAuditLogs = companionAuditLogStore.recent(limit: 30)
             reloadCronInboxAndLedger()
         }
 
         let hasPrimaryTG = config.primaryTelegramPlugin.enabled && primaryTGState.isConnected
         let hasConnectors = !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
         let openTasksSummary = taskLedgerStore?.formatPromptSummary(limit: 15)
-        let activeDirectives = proactiveCompanionEngine.activeDirectives(for: trigger)
+        let activeDirectives = overrideDirectives ?? proactiveCompanionEngine.activeDirectives(for: trigger)
 
         let companionPrompt = ProactiveCompanionEngine.buildCompanionPrompt(
             trigger: trigger,
@@ -4116,8 +4359,22 @@ public final class AppState {
             hasPrimaryTelegram: hasPrimaryTG,
             hasPersonalConnectors: hasConnectors,
             dmEventContext: dmEventContext,
-            directives: activeDirectives
+            directives: activeDirectives,
+            isDryRun: isDryRun,
+            wakeFromSleepGapSeconds: wakeFromSleepGapSeconds
         )
+
+        // Two-tier model routing: use fast low-cost backgroundModel for passive triage unless a directive forces primary
+        let requiresPrimaryModel = trigger == .morningWakeUp
+            || activeDirectives.contains(where: { $0.modelTier == .primary || $0.priority == .urgent })
+        let chosenModel: String? = {
+            if config.ai.useBackgroundModelForCompanionTriage && !requiresPrimaryModel {
+                let bg = config.ai.backgroundModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                return bg.isEmpty ? nil : bg
+            }
+            return nil
+        }()
+        let resolvedModelName = chosenModel ?? config.ai.primaryModel
 
         let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
         let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: targetChatID)
@@ -4126,7 +4383,8 @@ public final class AppState {
             ChatMessage(role: "user", content: companionPrompt)
         ]
 
-        let allowCallForDirectives = config.secondaryTelegram.allowOutgoingCalls
+        let allowCallForDirectives = !isDryRun
+            && config.secondaryTelegram.allowOutgoingCalls
             && activeDirectives.contains(where: \.allowCallEscalation)
 
         let sentMessage = await runAgentLoop(
@@ -4138,8 +4396,27 @@ public final class AppState {
             emptyFallbackReply: "",
             errorPrefix: "Proactive Companion error",
             maxToolSteps: config.ai.maxToolStepsPerTurn,
-            silentWhenNoAction: trigger != .manualScan
+            silentWhenNoAction: !isDryRun && trigger != .manualScan,
+            modelOverride: chosenModel,
+            maxCostUSD: config.ai.backgroundScanMaxCostUSD > 0 ? config.ai.backgroundScanMaxCostUSD : nil,
+            maxTokensBudget: config.ai.backgroundScanMaxTokens > 0 ? config.ai.backgroundScanMaxTokens : nil,
+            isDryRun: isDryRun
         )
+
+        if isDryRun {
+            let verdict = sentMessage ?? "Dry-run finished: no alert would have been sent."
+            lastDryRunVerdict = verdict
+            companionAuditLogStore.record(CompanionScanAuditEntry(
+                trigger: "dry_run:\(trigger.rawValue)",
+                modelUsed: resolvedModelName,
+                directivesEvaluated: activeDirectives.map(\.id),
+                notifiedOwner: false,
+                isDryRun: true,
+                summary: String(verdict.prefix(240)),
+                verdictDetail: verdict
+            ))
+            return
+        }
 
         let nudged = sentMessage != nil && !(sentMessage?.isEmpty ?? true)
         let summary = nudged
@@ -4151,6 +4428,15 @@ public final class AppState {
             summary: summary,
             nudgedOwner: nudged
         )
+        companionAuditLogStore.record(CompanionScanAuditEntry(
+            trigger: trigger.rawValue,
+            modelUsed: resolvedModelName,
+            directivesEvaluated: activeDirectives.map(\.id),
+            notifiedOwner: nudged,
+            isDryRun: false,
+            summary: summary,
+            verdictDetail: sentMessage ?? ""
+        ))
         sessionMemoryStore?.recordProactiveRun(
             loopID: "companion-\(trigger.rawValue)",
             loopName: "Proactive Companion · \(trigger.displayName)",
@@ -4159,6 +4445,609 @@ public final class AppState {
             resultPreview: summary,
             startedAt: startedAt
         )
+    }
+
+    // MARK: - Unified Multi-Tool Dispatcher, Self-Healing Doctor, EventTriggerBus & Sleep/Wake
+
+    private func dispatchSingleAgentTool(
+        tag: String,
+        payload: String,
+        chatID: String,
+        vmAvailable: Bool,
+        allowOutgoingCall: Bool,
+        aiKey: String?,
+        decisionKey: String?,
+        assistantReply: String,
+        workingMessages: [ChatMessage],
+        reporter: inout TelegramLiveProgressReporter?,
+        usedSkillIDs: inout Set<String>,
+        isDryRun: Bool
+    ) async -> (output: String, succeeded: Bool, pausedForApproval: Bool) {
+        switch tag.uppercased() {
+        case "HOST_EXEC":
+            let assessment = await hostCommandExecutor.evaluate(
+                command: payload,
+                securityConfig: config.security,
+                aiConfig: config.ai,
+                apiKey: aiKey,
+                decisionConfig: config.decisionModel,
+                decisionAPIKey: decisionKey
+            )
+            if assessment.verdict == .block || assessment.level == .critical {
+                return ("[HOST_BLOCKED risk=\(assessment.level.rawValue)] Command blocked by built-in security: \(assessment.summary)", false, false)
+            }
+            let permApproved = actionPermissionStore.isPermanentlyApproved(actionKind: "host_exec", payload: payload, riskLevel: assessment.level)
+            if !permApproved && (assessment.requiresConfirmation || assessment.verdict == .requireConfirmation || assessment.verdict == .handoverToHuman) {
+                let confirmPrompt = """
+                🛡 Security Check (Mac)
+                Command: `\(payload)`
+                Assessment: \(assessment.level.displayName) · \(assessment.verdict.displayName)
+                Reason: \(assessment.summary)
+
+                Reply "yes" to run once, "always" to approve permanently, or "no" to cancel.
+                """
+                let promptMessageID: String?
+                if let rep = reporter {
+                    promptMessageID = try? await rep.finishTask(finalReply: confirmPrompt)
+                } else {
+                    promptMessageID = try? await telegramDaemon.sendMessage(chatID: chatID, text: confirmPrompt)
+                }
+                pendingHostCommands[chatID] = PendingHostCommand(
+                    command: payload,
+                    assessment: assessment,
+                    assistantReply: assistantReply,
+                    workingMessages: workingMessages,
+                    allowOutgoingCall: allowOutgoingCall,
+                    promptMessageID: promptMessageID,
+                    createdAt: Date()
+                )
+                appendChatHistory(chatID: chatID, role: "assistant", content: confirmPrompt)
+                return ("", true, true)
+            }
+            let result = await hostCommandExecutor.executeApprovedCommand(payload, assessment: assessment)
+            return (formatHostCommandResult(result), result.executed && result.exitCode == 0, false)
+
+        case "VM_EXEC":
+            guard vmAvailable else {
+                return ("[VM_ERROR] Linux VM is not running or shell execution is disabled.", false, false)
+            }
+            let result = await agentVMPlugin.executeCommandInVM(
+                payload,
+                config: config.agentVMPlugin,
+                securityConfig: config.security,
+                riskEvaluator: riskEvaluator
+            )
+            vmSerialLogs = agentVMPlugin.readSerialLogs()
+            let combinedOutput = """
+            [VM_RESULT exit_code=\(result.exitCode) executed=\(result.executed)]
+            STDOUT:
+            \(String(result.stdout.prefix(3500)))
+            STDERR:
+            \(String(result.stderr.prefix(1500)))
+            """
+            return (combinedOutput, result.executed && result.exitCode == 0, false)
+
+        case "PRIMARY_TG":
+            guard let query = PrimaryTelegramQuery.parse(payload) else {
+                return ("[PRIMARY_TG_ERROR] Invalid PRIMARY_TG payload.", false, false)
+            }
+            let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
+            let result = await primaryTelegramClient.execute(query: query, config: config.primaryTelegramPlugin, apiHash: primaryHash)
+            return (result.formatForAgent(), result.ok, false)
+
+        case "CONNECTOR_QUERY":
+            let resultText = await connectorsPlugin.executeAgentQuery(
+                payload,
+                config: config.personalConnectorsPlugin,
+                secretStore: secretStore
+            )
+            return ("[CONNECTOR_RESULT]\n\(resultText)", !resultText.lowercased().contains("error"), false)
+
+        case "MEDIA_QUERY":
+            let resultText = await socialMediaPlugin.executeAgentQuery(
+                payload,
+                youtubeConfig: config.youtubePlugin,
+                tiktokConfig: config.tiktokPlugin,
+                instagramConfig: config.instagramPlugin,
+                twitterConfig: config.twitterPlugin,
+                threadsConfig: config.threadsPlugin,
+                sttConfig: config.localVoiceSTTPlugin
+            )
+            return ("[MEDIA_RESULT]\n\(resultText)", !resultText.lowercased().contains("error"), false)
+
+        case "SKILL_READ":
+            let normalizedID = payload.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
+            if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID })
+                ?? SystemSkillsCatalog.skill(withID: normalizedID) {
+                usedSkillIDs.insert(skill.id)
+                return ("[SKILL_CONTENT id=\(skill.id) name=\"\(skill.name)\"]\n\(skill.instructions)", true, false)
+            }
+            return ("[SKILL_NOT_FOUND id=\(normalizedID)] Skill not found or disabled.", false, false)
+
+        case "SKILL_CREATE":
+            guard config.skillsPlugin.enabled && config.skillsPlugin.allowAgentSelfCreateSkills else {
+                return ("[SKILL_CREATE_ERROR] Agent skill creation is disabled.", false, false)
+            }
+            do {
+                let preferredSlug = extractSlugHint(fromSkillSpec: payload)
+                let created = try skillManager.installFromRawMarkdown(
+                    payload,
+                    preferredSlug: preferredSlug,
+                    source: .agentCreated,
+                    overwrite: true,
+                    inDirectory: config.skillsPlugin.skillsDirectoryPath
+                )
+                reloadSkills()
+                return ("[SKILL_CREATED id=\(created.id) name=\"\(created.name)\"] Created skill at \(created.skillFilePath).", true, false)
+            } catch {
+                return ("[SKILL_CREATE_ERROR] \(error.localizedDescription)", false, false)
+            }
+
+        case "LOOP_CREATE":
+            switch ProactiveLoopCreateRequest.parse(from: payload) {
+            case .success(let req):
+                let autoApproved = !req.allowCallEscalation
+                    && actionPermissionStore.isPermanentlyApproved(actionKind: "loop_create", payload: req.name)
+                if !autoApproved && (req.actionMode == .agentTurn || req.allowCallEscalation) {
+                    let confirmText = """
+                    🛡 Confirm Proactive Loop
+                    Name: **\(req.name)**
+                    Schedule: \(req.schedule.summary)
+                    Mode: \(req.actionMode.displayName)
+                    Task: \(req.prompt)
+
+                    Reply "yes" to activate once, "always" to auto-approve future loops, or "no" to cancel.
+                    """
+                    let msgID = try? await telegramDaemon.sendMessage(chatID: chatID, text: confirmText)
+                    pendingLoopCreations[chatID] = PendingLoopCreation(
+                        request: req,
+                        ownerChatID: chatID,
+                        promptMessageID: msgID,
+                        createdAt: Date()
+                    )
+                    return ("", true, true)
+                }
+                do {
+                    let created = try proactiveLoopScheduler.createLoop(from: req, ownerChatID: chatID)
+                    proactiveLoops = proactiveLoopScheduler.allLoops()
+                    return ("[LOOP_CREATED id=\(created.id) name=\"\(created.name)\"] Schedule: \(created.schedule.summary).", true, false)
+                } catch {
+                    return ("[LOOP_CREATE_ERROR] \(error.localizedDescription)", false, false)
+                }
+            case .failure(let err):
+                return ("[LOOP_CREATE_ERROR] \(err.localizedDescription)", false, false)
+            }
+
+        case "LOOP_LIST":
+            return ("[LOOP_LIST_RESULT]\n\(proactiveLoopScheduler.formatLoopList(includeDisabled: true))", true, false)
+
+        case "LOOP_UPDATE":
+            let res = handleLoopUpdateToolPayload(payload)
+            return (res, !res.hasPrefix("[LOOP_ERROR]"), false)
+
+        case "LOOP_DELETE":
+            let res = handleLoopModifyToolPayload(payload)
+            return (res, !res.hasPrefix("[LOOP_ERROR]"), false)
+
+        case "COMPANION_DIRECTIVE":
+            let res = handleCompanionDirectiveToolPayload(payload)
+            syncEventTriggerBusRules()
+            return (res, !res.hasPrefix("[COMPANION_DIRECTIVE_ERROR]"), false)
+
+        case "COMPANION_CONFIG":
+            let res = handleCompanionConfigToolPayload(payload)
+            return (res, !res.hasPrefix("[COMPANION_CONFIG_ERROR]"), false)
+
+        case "SESSION_SEARCH":
+            if let store = sessionMemoryStore, let parsed = SessionSearchQuery.parse(from: payload) {
+                let hits = store.search(parsed)
+                return ("[SESSION_SEARCH_RESULT]\n\(SessionMemoryStore.formatSearchResults(hits, query: parsed.query))", true, false)
+            }
+            return ("[SESSION_SEARCH_ERROR] Session search query invalid or SQLite store unavailable.", false, false)
+
+        case "DELEGATE_TASK":
+            let res = handleSubagentDelegationPayload(payload, chatID: chatID)
+            return (res, !res.hasPrefix("[DELEGATE_ERROR]"), false)
+
+        case "TASK_LEDGER":
+            let res = handleTaskLedgerToolPayload(payload, chatID: chatID)
+            return (res, !res.hasPrefix("[TASK_LEDGER_ERROR]"), false)
+
+        case "USER_PROFILE_UPDATE":
+            let res = handleUserProfileUpdatePayload(payload)
+            return (res, !res.hasPrefix("[USER_PROFILE_ERROR]"), false)
+
+        case "MEMORY_READ":
+            let res = handleMemoryReadPayload(payload)
+            return (res, !res.hasPrefix("[MEMORY_ERROR]"), false)
+
+        case "MEMORY_SEARCH":
+            let res = handleMemorySearchPayload(payload)
+            return (res, !res.hasPrefix("[MEMORY_ERROR]"), false)
+
+        case "MEMORY_SAVE":
+            let res = handleMemorySavePayload(payload)
+            return (res, !res.hasPrefix("[MEMORY_ERROR]"), false)
+
+        case "TG_REACT":
+            if isDryRun {
+                return ("[TG_REACT_DRY_RUN] Skipped sending reaction in dry-run mode.", true, false)
+            }
+            let res = await handleTelegramReactPayload(payload, chatID: chatID)
+            return (res, !res.hasPrefix("[TG_REACT_ERROR]"), false)
+
+        case "WEB_SEARCH":
+            let res = await handleWebSearchPayload(payload)
+            return (res, !res.hasPrefix("[WEB_SEARCH_ERROR]"), false)
+
+        case "WEB_FETCH":
+            let res = await handleWebFetchPayload(payload)
+            return (res, !res.hasPrefix("[WEB_FETCH_ERROR]"), false)
+
+        case "DOCTOR":
+            let res = await handleDoctorToolPayload(payload)
+            return (res, !res.contains("[BROKEN]"), false)
+
+        case "AUDIT_LOG":
+            let res = handleAuditLogToolPayload(payload)
+            return (res, true, false)
+
+        default:
+            return ("[TOOL_ERROR] Unknown tool '\(tag)'.", false, false)
+        }
+    }
+
+    private func handleDoctorToolPayload(_ raw: String) async -> String {
+        var action = "diagnose"
+        var target: DoctorSubsystem = .all
+        if let data = raw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let a = obj["action"] as? String, !a.isEmpty { action = a }
+            if let t = obj["target"] as? String, !t.isEmpty { target = DoctorSubsystem.parse(t) }
+        }
+        let report = await systemDoctor.run(action: action, target: target)
+        latestDoctorReport = report
+        return report.formatForAgent()
+    }
+
+    private func handleAuditLogToolPayload(_ raw: String) -> String {
+        var action = "recent"
+        var query: String? = nil
+        var limit = 12
+        if let data = raw.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let a = obj["action"] as? String, !a.isEmpty { action = a }
+            if let q = obj["query"] as? String, !q.isEmpty { query = q }
+            if let l = obj["limit"] as? Int { limit = max(1, min(50, l)) }
+        }
+        return companionAuditLogStore.formatForAgent(action: action, query: query, limit: limit)
+    }
+
+    private func configureDoctorAndEventBus() {
+        Task { [weak self] in
+            guard let self else { return }
+
+            await self.systemDoctor.register(subsystem: .telegramDaemon, handler: DoctorSubsystemHandler(
+                diagnose: { [weak self] in
+                    let running = await MainActor.run { self?.telegramAgentState.isRunning ?? false }
+                    return DoctorCheckResult(
+                        subsystem: .telegramDaemon,
+                        status: running ? .healthy : .broken,
+                        summary: running ? "Secondary Telegram agent daemon is online." : "Secondary Telegram agent daemon is offline.",
+                        shouldNotifyOwner: !running
+                    )
+                },
+                repair: { [weak self] in
+                    await MainActor.run { self?.startTelegramAgent() }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    let running = await MainActor.run { self?.telegramAgentState.isRunning ?? false }
+                    return DoctorCheckResult(
+                        subsystem: .telegramDaemon,
+                        status: running ? .healthy : .broken,
+                        summary: running ? "Restarted Secondary Telegram daemon." : "Secondary Telegram daemon failed to restart.",
+                        repairNote: running ? "Auto-restarted" : "Check API credentials / session in Telegram tab",
+                        shouldNotifyOwner: !running
+                    )
+                }
+            ))
+
+            await self.systemDoctor.register(subsystem: .primaryTelegram, handler: DoctorSubsystemHandler(
+                diagnose: { [weak self] in
+                    guard let self else {
+                        return DoctorCheckResult(subsystem: .primaryTelegram, status: .disabled, summary: "Unavailable")
+                    }
+                    let enabled = await MainActor.run { self.config.primaryTelegramPlugin.enabled }
+                    guard enabled else {
+                        return DoctorCheckResult(subsystem: .primaryTelegram, status: .disabled, summary: "Primary Telegram plugin is disabled.")
+                    }
+                    let warm = await self.primaryTelegramClient.isWorkerRunning()
+                    return DoctorCheckResult(
+                        subsystem: .primaryTelegram,
+                        status: warm ? .healthy : .degraded,
+                        summary: warm ? "Persistent read-only Primary TG worker is warm and connected." : "Primary TG worker is cold (will start on next query or repair)."
+                    )
+                },
+                repair: { [weak self] in
+                    guard let self else {
+                        return DoctorCheckResult(subsystem: .primaryTelegram, status: .disabled, summary: "Unavailable")
+                    }
+                    let (cfg, hash) = await MainActor.run {
+                        (self.config.primaryTelegramPlugin, try? self.secretStore.loadSecret(for: .primaryTelegramAPIHash))
+                    }
+                    let ok = await self.primaryTelegramClient.reconnectWorker(config: cfg, apiHash: hash)
+                    return DoctorCheckResult(
+                        subsystem: .primaryTelegram,
+                        status: ok ? .healthy : .broken,
+                        summary: ok ? "Reconnected persistent read-only Primary TG worker." : "Failed to reconnect Primary TG worker.",
+                        repairNote: ok ? "Fresh MTProto session established" : "Reconnect Primary account in OpenBot → Telegram",
+                        shouldNotifyOwner: !ok
+                    )
+                }
+            ))
+
+            await self.systemDoctor.register(subsystem: .agentVM, handler: DoctorSubsystemHandler(
+                diagnose: { [weak self] in
+                    guard let self else {
+                        return DoctorCheckResult(subsystem: .agentVM, status: .disabled, summary: "Unavailable")
+                    }
+                    let (enabled, state) = await MainActor.run { (self.config.agentVMPlugin.enabled, self.vmState) }
+                    guard enabled else {
+                        return DoctorCheckResult(subsystem: .agentVM, status: .disabled, summary: "Linux Agent VM plugin is disabled.")
+                    }
+                    if state.isRunning {
+                        return DoctorCheckResult(subsystem: .agentVM, status: .healthy, summary: "Linux Agent VM is running.")
+                    }
+                    if state.isActive {
+                        return DoctorCheckResult(subsystem: .agentVM, status: .degraded, summary: "Linux Agent VM is paused (0% CPU) and ready to resume.")
+                    }
+                    return DoctorCheckResult(subsystem: .agentVM, status: .broken, summary: "Linux Agent VM is stopped or in error state.")
+                },
+                repair: { [weak self] in
+                    guard let self else {
+                        return DoctorCheckResult(subsystem: .agentVM, status: .disabled, summary: "Unavailable")
+                    }
+                    await self.startAgentVM()
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    let active = await MainActor.run { self.vmState.isActive }
+                    return DoctorCheckResult(
+                        subsystem: .agentVM,
+                        status: active ? .healthy : .broken,
+                        summary: active ? "Linux Agent VM started/resumed." : "Linux Agent VM could not start.",
+                        repairNote: active ? "VM boot triggered" : "Inspect VM readiness in Linux VM tab",
+                        shouldNotifyOwner: !active
+                    )
+                }
+            ))
+
+            await self.systemDoctor.register(subsystem: .memoryVault, handler: DoctorSubsystemHandler(
+                diagnose: { [weak self] in
+                    guard let self else {
+                        return DoctorCheckResult(subsystem: .memoryVault, status: .disabled, summary: "Unavailable")
+                    }
+                    let (enabled, path) = await MainActor.run { (self.config.memoryVaultPlugin.enabled, self.config.memoryVaultPlugin.vaultPath) }
+                    guard enabled else {
+                        return DoctorCheckResult(subsystem: .memoryVault, status: .disabled, summary: "Obsidian Vault is disabled.")
+                    }
+                    let expanded = (path as NSString).expandingTildeInPath
+                    let exists = FileManager.default.fileExists(atPath: expanded)
+                    return DoctorCheckResult(
+                        subsystem: .memoryVault,
+                        status: exists ? .healthy : .broken,
+                        summary: exists ? "Obsidian Vault accessible at \(expanded)." : "Obsidian Vault folder missing at \(expanded)."
+                    )
+                },
+                repair: { [weak self] in
+                    guard let self else {
+                        return DoctorCheckResult(subsystem: .memoryVault, status: .disabled, summary: "Unavailable")
+                    }
+                    let path = await MainActor.run { self.config.memoryVaultPlugin.vaultPath }
+                    do {
+                        _ = try self.memoryPlugin.initializeVault(at: path)
+                        let report = try self.memoryPlugin.compactExpiredTemporaryNotes(inVaultAt: path)
+                        await MainActor.run { self.reloadMemoryVault() }
+                        return DoctorCheckResult(
+                            subsystem: .memoryVault,
+                            status: .healthy,
+                            summary: "Vault verified and compacted (\(report.archivedNotes.count) expired notes archived)."
+                        )
+                    } catch {
+                        return DoctorCheckResult(
+                            subsystem: .memoryVault,
+                            status: .broken,
+                            summary: "Vault repair failed: \(error.localizedDescription)",
+                            shouldNotifyOwner: true
+                        )
+                    }
+                }
+            ))
+
+            await self.systemDoctor.register(subsystem: .eventBus, handler: DoctorSubsystemHandler(
+                diagnose: { [weak self] in
+                    guard let self else {
+                        return DoctorCheckResult(subsystem: .eventBus, status: .disabled, summary: "Unavailable")
+                    }
+                    let rulesCount = await self.eventTriggerBus.activeRules().count
+                    return DoctorCheckResult(
+                        subsystem: .eventBus,
+                        status: .healthy,
+                        summary: "EventTriggerBus active with \(rulesCount) zero-token trigger rule(s)."
+                    )
+                },
+                repair: { [weak self] in
+                    await MainActor.run { self?.syncEventTriggerBusRules() }
+                    let rulesCount = await self?.eventTriggerBus.activeRules().count ?? 0
+                    return DoctorCheckResult(
+                        subsystem: .eventBus,
+                        status: .healthy,
+                        summary: "Re-synced EventTriggerBus rules (\(rulesCount) active)."
+                    )
+                }
+            ))
+
+            // Wire real-time Primary TG NewMessage events into zero-token EventTriggerBus
+            await self.primaryTelegramClient.setRealtimeEventHandler { [weak self] event in
+                guard let self else { return }
+                _ = await self.eventTriggerBus.ingest(event)
+            }
+
+            await self.eventTriggerBus.setHandlers(
+                onMatch: { [weak self] dispatch in
+                    await MainActor.run {
+                        guard let self,
+                              let ownerID = OwnerIdentityVerifier.parseNumericOwnerID(self.config.secondaryTelegram.ownerUsernameOrID),
+                              self.telegramAgentState.isRunning else { return }
+                        let ctx = "Zero-token real-time event matched rule '\(dispatch.rule.name)' (\(dispatch.matchReason)):\nSource: \(dispatch.event.source.identifier) · Channel: \(dispatch.event.channelTitle) [id=\(dispatch.event.channelID)]\nSender: \(dispatch.event.sender)\nMessage #\(dispatch.event.messageID ?? 0): \(String(dispatch.event.body.prefix(400)))"
+                        Task {
+                            await self.executeProactiveCompanionCycle(
+                                trigger: .primaryTelegramEvent,
+                                targetChatID: String(ownerID),
+                                canNudgeOwner: true,
+                                dmEventContext: ctx
+                            )
+                        }
+                    }
+                },
+                unreadRevalidator: { [weak self] event in
+                    guard let self, event.source == .telegramNewMessage else { return true }
+                    let (cfg, hash) = await MainActor.run {
+                        (self.config.primaryTelegramPlugin, try? self.secretStore.loadSecret(for: .primaryTelegramAPIHash))
+                    }
+                    let res = await self.primaryTelegramClient.execute(
+                        query: PrimaryTelegramQuery(action: .read, chat: event.channelID, limit: 5, unreadOnly: true),
+                        config: cfg,
+                        apiHash: hash
+                    )
+                    guard res.ok else { return true }
+                    if let msgID = event.messageID {
+                        return res.messages.contains(where: { $0.messageID == msgID && ($0.isUnread ?? true) })
+                    }
+                    return (res.chatUnreadCount ?? 0) > 0
+                }
+            )
+
+            await MainActor.run { self.syncEventTriggerBusRules() }
+        }
+    }
+
+    public func syncEventTriggerBusRules() {
+        let rules = proactiveCompanionEngine.buildEventTriggerRules()
+        Task {
+            await eventTriggerBus.updateRules(rules)
+        }
+    }
+
+    private func installSleepWakeRecoveryObservers() {
+        let nc = NSWorkspace.shared.notificationCenter
+        let sleepObs = nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.lastSleepTimestamp = Date()
+            }
+        }
+        let wakeObs = nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                await self?.handleMacDidWakeFromSleep()
+            }
+        }
+        sleepWakeObservers = [sleepObs, wakeObs]
+    }
+
+    private func handleMacDidWakeFromSleep() async {
+        let gap = lastSleepTimestamp.map { Date().timeIntervalSince($0) } ?? 0
+        lastSleepTimestamp = nil
+        let coalesced = proactiveLoopScheduler.coalesceOverdueAfterWake()
+        proactiveLoops = proactiveLoopScheduler.allLoops()
+
+        if config.primaryTelegramPlugin.enabled {
+            let hash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
+            _ = await primaryTelegramClient.reconnectWorker(config: config.primaryTelegramPlugin, apiHash: hash)
+        }
+
+        // Run memory compaction quietly after wake
+        if config.memoryVaultPlugin.enabled {
+            _ = try? memoryPlugin.compactExpiredTemporaryNotes(inVaultAt: config.memoryVaultPlugin.vaultPath)
+        }
+
+        let mins = Int(gap / 60)
+        lastWakeRecoveryNote = "Recovered from \(mins)m sleep · coalesced \(coalesced) overdue interval loop(s)."
+
+        if gap >= 300,
+           config.proactiveCompanion.enabled,
+           telegramAgentState.isRunning,
+           let ownerID = OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID),
+           proactiveCompanionEngine.claimManualScan() {
+            await executeProactiveCompanionCycle(
+                trigger: .returnedOnlineCatchUp,
+                targetChatID: String(ownerID),
+                canNudgeOwner: true,
+                wakeFromSleepGapSeconds: gap
+            )
+        }
+    }
+
+    // MARK: - Public UI Actions (Doctor, Dry-Run, Memory Compaction, Permissions, Backup)
+
+    public func runDoctorNow(action: String = "diagnose", target: DoctorSubsystem = .all) {
+        isRunningDoctor = true
+        Task {
+            let report = await systemDoctor.run(action: action, target: target)
+            latestDoctorReport = report
+            isRunningDoctor = false
+            statusBanner = report.overallHealthy
+                ? "Doctor: all checked subsystems healthy."
+                : "Doctor found issues in \(report.results.filter { $0.status == .broken || $0.status == .degraded }.count) subsystem(s)."
+        }
+    }
+
+    public func runDirectiveDryRun(directiveID: String) {
+        guard let directive = proactiveCompanionEngine.listDirectives(includeDisabled: true).first(where: { $0.id == directiveID }),
+              let ownerID = OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID) else {
+            return
+        }
+        Task {
+            await executeProactiveCompanionCycle(
+                trigger: .manualScan,
+                targetChatID: String(ownerID),
+                canNudgeOwner: false,
+                isDryRun: true,
+                overrideDirectives: [directive]
+            )
+        }
+    }
+
+    public func compactExpiredMemoriesNow() {
+        guard config.memoryVaultPlugin.enabled else { return }
+        do {
+            let report = try memoryPlugin.compactExpiredTemporaryNotes(inVaultAt: config.memoryVaultPlugin.vaultPath)
+            reloadMemoryVault()
+            statusBanner = report.archivedNotes.isEmpty
+                ? "Memory Gardener: no expired temporary notes found (\(report.scannedNotes) scanned)."
+                : "Memory Gardener archived \(report.archivedNotes.count) expired note(s)."
+        } catch {
+            statusBanner = "Memory compaction failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func exportBackupToDirectory(_ destinationDir: URL) {
+        do {
+            let res = try OpenBotStateBackup.exportSnapshot(
+                to: destinationDir,
+                skillsDirectoryPath: config.skillsPlugin.skillsDirectoryPath
+            )
+            statusBanner = "Backup exported (\(res.copiedFiles.count) items) to \(res.backupDirectory.lastPathComponent)."
+        } catch {
+            statusBanner = "Backup export failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func applyPermissionPreset(_ preset: ActionPermissionPreset) {
+        actionPermissionStore.applyPreset(preset)
+        actionPermissionState = actionPermissionStore.currentState()
+        statusBanner = "Applied permission preset: \(preset.displayName)."
+    }
+
+    public func revokePermanentApproval(id: String) {
+        actionPermissionStore.revokeRule(id: id)
+        actionPermissionState = actionPermissionStore.currentState()
     }
 
     private func evaluateDueProactiveLoops() async {
@@ -5209,9 +6098,23 @@ public final class AppState {
         }
 
         let folder = (json["folder"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let append = (json["append"] as? Bool) ?? true
+        let modeStr = (json["mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let append = (modeStr == "overwrite") ? false : ((json["append"] as? Bool) ?? true)
         let tags = (json["tags"] as? [String]) ?? []
         let links = (json["links"] as? [String]) ?? []
+        let kindStr = (json["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let kind: MemoryNoteKind = (kindStr == "temporary" || kindStr == "temp" || kindStr == "ephemeral") ? .temporary : .durable
+        var expiresAt: Date? = nil
+        if let rawExp = json["expires_at"] as? String, !rawExp.isEmpty {
+            let fullISO = ISO8601DateFormatter()
+            let dateOnly = ISO8601DateFormatter()
+            dateOnly.formatOptions = [.withFullDate]
+            expiresAt = fullISO.date(from: rawExp) ?? dateOnly.date(from: rawExp)
+        } else if let ttlDays = json["ttl_days"] as? Int, ttlDays > 0 {
+            expiresAt = Date().addingTimeInterval(TimeInterval(ttlDays) * 86400)
+        } else if kind == .temporary {
+            expiresAt = Date().addingTimeInterval(7 * 86400)
+        }
 
         do {
             let url: URL
@@ -5222,6 +6125,8 @@ public final class AppState {
                     addition: body,
                     tags: tags,
                     links: links,
+                    kind: kind,
+                    expiresAt: expiresAt,
                     inVaultAt: config.memoryVaultPlugin.vaultPath
                 )
             } else {
@@ -5231,13 +6136,16 @@ public final class AppState {
                     body: body,
                     tags: tags,
                     links: links,
+                    kind: kind,
+                    expiresAt: expiresAt,
                     inVaultAt: config.memoryVaultPlugin.vaultPath
                 )
             }
             reloadMemoryVault()
             promptCacheController.invalidate()
             refreshPromptCacheSnapshot()
-            return "[MEMORY_SAVED] Saved note '\(url.deletingPathExtension().lastPathComponent)' in Obsidian Vault."
+            let ttlInfo = expiresAt.map { " (temporary, expires \(ISO8601DateFormatter().string(from: $0).prefix(10)))" } ?? ""
+            return "[MEMORY_SAVED] Saved note '\(url.deletingPathExtension().lastPathComponent)'\(ttlInfo) in Obsidian Vault."
         } catch {
             return "[MEMORY_ERROR] \(error.localizedDescription)"
         }
@@ -5534,15 +6442,19 @@ public final class AppState {
                 scope: CompanionDirectiveScope.parse(json["scope"] as? String),
                 sources: stringArray(forKey: "sources") ?? [],
                 targetChats: stringArray(forKey: "target_chats") ?? stringArray(forKey: "chats") ?? [],
+                keywords: stringArray(forKey: "keywords") ?? [],
                 onlyIfUnread: (json["only_if_unread"] as? Bool) ?? true,
                 priority: CompanionDirectivePriority.parse(json["priority"] as? String),
+                modelTier: CompanionDirectiveModelTier.parse(json["model_tier"] as? String),
+                recencyMinutes: intValue(forKey: "recency_minutes") ?? 0,
                 bypassQuietHoursAndCooldown: (json["bypass_quiet_hours"] as? Bool) ?? (json["bypass_silent_mode"] as? Bool) ?? false,
                 allowCallEscalation: (json["allow_call_escalation"] as? Bool) ?? false,
                 cooldownMinutes: intValue(forKey: "cooldown_minutes") ?? 30,
                 enabled: (json["enabled"] as? Bool) ?? true
             )
             proactiveCompanionState = proactiveCompanionEngine.currentState()
-            return "[COMPANION_DIRECTIVE_SAVED id=\(created.id)] Wired '\(created.title)' into Proactive Companion (scope=\(created.scope.rawValue), priority=\(created.priority.rawValue), only_if_unread=\(created.onlyIfUnread), bypass_quiet=\(created.bypassQuietHoursAndCooldown))."
+            syncEventTriggerBusRules()
+            return "[COMPANION_DIRECTIVE_SAVED id=\(created.id)] Wired '\(created.title)' into Proactive Companion (scope=\(created.scope.rawValue), priority=\(created.priority.rawValue), tier=\(created.modelTier.rawValue), only_if_unread=\(created.onlyIfUnread), recency=\(created.recencyMinutes)m)."
 
         case "update", "edit":
             guard let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else {
@@ -5555,8 +6467,11 @@ public final class AppState {
                 scope: (json["scope"] as? String).map { CompanionDirectiveScope.parse($0) },
                 sources: stringArray(forKey: "sources"),
                 targetChats: stringArray(forKey: "target_chats") ?? stringArray(forKey: "chats"),
+                keywords: stringArray(forKey: "keywords"),
                 onlyIfUnread: json["only_if_unread"] as? Bool,
                 priority: (json["priority"] as? String).map { CompanionDirectivePriority.parse($0) },
+                modelTier: (json["model_tier"] as? String).map { CompanionDirectiveModelTier.parse($0) },
+                recencyMinutes: intValue(forKey: "recency_minutes"),
                 bypassQuietHoursAndCooldown: (json["bypass_quiet_hours"] as? Bool) ?? (json["bypass_silent_mode"] as? Bool),
                 allowCallEscalation: json["allow_call_escalation"] as? Bool,
                 cooldownMinutes: intValue(forKey: "cooldown_minutes"),
@@ -5565,7 +6480,8 @@ public final class AppState {
                 return "[COMPANION_DIRECTIVE_ERROR] Directive '\(id)' not found."
             }
             proactiveCompanionState = proactiveCompanionEngine.currentState()
-            return "[COMPANION_DIRECTIVE_UPDATED id=\(updated.id)] Updated '\(updated.title)' (enabled=\(updated.enabled), priority=\(updated.priority.rawValue), only_if_unread=\(updated.onlyIfUnread))."
+            syncEventTriggerBusRules()
+            return "[COMPANION_DIRECTIVE_UPDATED id=\(updated.id)] Updated '\(updated.title)' (enabled=\(updated.enabled), priority=\(updated.priority.rawValue), tier=\(updated.modelTier.rawValue), only_if_unread=\(updated.onlyIfUnread))."
 
         case "pause", "disable":
             guard let id = (json["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty,
@@ -5596,11 +6512,19 @@ public final class AppState {
                 return "[COMPANION_DIRECTIVE_ERROR] Specify 'id' to record a trigger."
             }
             let outcome = (json["outcome"] as? String) ?? "Matched and notified owner"
-            guard let updated = proactiveCompanionEngine.recordDirectiveTrigger(id: id, outcome: outcome) else {
+            let chatID = (json["chat_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let msgID = intValue(forKey: "message_id")
+            guard let updated = proactiveCompanionEngine.recordDirectiveTrigger(
+                id: id,
+                outcome: outcome,
+                chatID: chatID,
+                messageID: msgID
+            ) else {
                 return "[COMPANION_DIRECTIVE_ERROR] Directive '\(id)' not found."
             }
             proactiveCompanionState = proactiveCompanionEngine.currentState()
-            return "[COMPANION_DIRECTIVE_TRIGGERED id=\(updated.id)] Recorded trigger #\(updated.triggerCount) for '\(updated.title)'."
+            let wmNote = (chatID != nil && msgID != nil) ? " (watermark \(chatID!)=#\(msgID!))" : ""
+            return "[COMPANION_DIRECTIVE_TRIGGERED id=\(updated.id)] Recorded trigger #\(updated.triggerCount) for '\(updated.title)'\(wmNote)."
 
         default:
             return "[COMPANION_DIRECTIVE_ERROR] Unsupported action '\(action)'. Use create, update, list, pause, resume, delete, or record_trigger."
