@@ -116,6 +116,33 @@ public enum PluginRegistry {
                 serverMirror: .full
             ),
             OpenBotPluginDescriptor(
+                id: "plugin.media.instagram",
+                name: "Instagram Reels Intelligence",
+                summary: "Understand Instagram Reels and posts: captions, creator profiles, comments, automatic local STT speech-to-text transcription, and media export.",
+                iconName: "film.stack",
+                isCoreNonRemovable: false,
+                status: config.instagramPlugin.enabled ? .active : .disabled,
+                serverMirror: .full
+            ),
+            OpenBotPluginDescriptor(
+                id: "plugin.media.twitter",
+                name: "X (Twitter) Post Intelligence",
+                summary: "Read X / Twitter posts, articles, quoted tweets, media alt text, polls, and metrics; transcribe video tweets via Local STT and export video/audio.",
+                iconName: "text.bubble.fill",
+                isCoreNonRemovable: false,
+                status: config.twitterPlugin.enabled ? .active : .disabled,
+                serverMirror: .full
+            ),
+            OpenBotPluginDescriptor(
+                id: "plugin.media.threads",
+                name: "Threads Post Intelligence",
+                summary: "Understand Meta Threads posts, thread replies, quoted posts, and attached media; transcribe video threads via Local STT.",
+                iconName: "at.circle.fill",
+                isCoreNonRemovable: false,
+                status: config.threadsPlugin.enabled ? .active : .disabled,
+                serverMirror: .full
+            ),
+            OpenBotPluginDescriptor(
                 id: "plugin.server.companion",
                 name: "24/7 Server Companion",
                 summary: "Optional memory sync and handoff to a server-side agent while your Mac is powered off.",

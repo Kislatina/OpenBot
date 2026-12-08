@@ -5,6 +5,9 @@ import Foundation
 public enum SocialMediaPlatform: String, Codable, CaseIterable, Sendable, Identifiable {
     case youtube = "youtube"
     case tiktok = "tiktok"
+    case instagram = "instagram"
+    case twitter = "twitter"
+    case threads = "threads"
 
     public var id: String { rawValue }
 
@@ -12,6 +15,9 @@ public enum SocialMediaPlatform: String, Codable, CaseIterable, Sendable, Identi
         switch self {
         case .youtube: "YouTube"
         case .tiktok: "TikTok"
+        case .instagram: "Instagram Reels"
+        case .twitter: "X (Twitter)"
+        case .threads: "Threads"
         }
     }
 
@@ -19,6 +25,9 @@ public enum SocialMediaPlatform: String, Codable, CaseIterable, Sendable, Identi
         switch self {
         case .youtube: "YT"
         case .tiktok: "TT"
+        case .instagram: "IG"
+        case .twitter: "X"
+        case .threads: "TH"
         }
     }
 
@@ -38,6 +47,29 @@ public enum SocialMediaPlatform: String, Codable, CaseIterable, Sendable, Identi
             || lower.hasPrefix("tiktok:")
             || lower.hasPrefix("tt:") {
             return .tiktok
+        }
+        if lower.contains("instagram.com")
+            || lower.contains("instagr.am")
+            || lower.hasPrefix("instagram:")
+            || lower.hasPrefix("ig:")
+            || lower.hasPrefix("reels:")
+            || lower.hasPrefix("reel:") {
+            return .instagram
+        }
+        if lower.contains("twitter.com")
+            || lower.contains("x.com")
+            || lower.contains("fxtwitter.com")
+            || lower.contains("vxtwitter.com")
+            || lower.contains("fixupx.com")
+            || lower.hasPrefix("twitter:")
+            || lower.hasPrefix("x:") {
+            return .twitter
+        }
+        if lower.contains("threads.net")
+            || lower.contains("threads.com")
+            || lower.hasPrefix("threads:")
+            || lower.hasPrefix("th:") {
+            return .threads
         }
         return nil
     }
@@ -280,9 +312,66 @@ public enum MediaTranscriptSource: String, Codable, Sendable {
     }
 }
 
+public enum MediaPostKind: String, Codable, Sendable {
+    case video = "video"
+    case reel = "reel"
+    case post = "post"
+    case thread = "thread"
+    case article = "article"
+
+    public var displayName: String {
+        switch self {
+        case .video: "Video"
+        case .reel: "Reel"
+        case .post: "Post"
+        case .thread: "Thread"
+        case .article: "Article"
+        }
+    }
+}
+
+public struct QuotedMediaPost: Codable, Equatable, Sendable {
+    public let author: String
+    public let authorHandle: String?
+    public let text: String
+    public let url: String?
+
+    public init(
+        author: String,
+        authorHandle: String? = nil,
+        text: String,
+        url: String? = nil
+    ) {
+        self.author = author
+        self.authorHandle = authorHandle
+        self.text = text
+        self.url = url
+    }
+}
+
+public struct MediaAttachmentSummary: Codable, Equatable, Sendable {
+    public let kind: String // "photo", "video", "gif", "poll", "link"
+    public let description: String?
+    public let url: String?
+    public let durationSeconds: Double?
+
+    public init(
+        kind: String,
+        description: String? = nil,
+        url: String? = nil,
+        durationSeconds: Double? = nil
+    ) {
+        self.kind = kind
+        self.description = description
+        self.url = url
+        self.durationSeconds = durationSeconds
+    }
+}
+
 public struct MediaVideoContext: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let platform: SocialMediaPlatform
+    public let postKind: MediaPostKind
     public let url: String
     public let title: String
     public let description: String
@@ -291,10 +380,14 @@ public struct MediaVideoContext: Codable, Equatable, Sendable, Identifiable {
     public let viewCount: Int?
     public let likeCount: Int?
     public let commentCount: Int?
+    public let repostCount: Int?
+    public let bookmarkCount: Int?
     public let language: String?
     public let tags: [String]
     public let chapters: [MediaChapter]
     public let channel: MediaChannelInfo?
+    public let quotedPost: QuotedMediaPost?
+    public let mediaAttachments: [MediaAttachmentSummary]
     public let comments: [MediaComment]
     public let transcript: String?
     public let transcriptSource: MediaTranscriptSource
@@ -306,6 +399,7 @@ public struct MediaVideoContext: Codable, Equatable, Sendable, Identifiable {
     public init(
         id: String,
         platform: SocialMediaPlatform,
+        postKind: MediaPostKind = .video,
         url: String,
         title: String,
         description: String = "",
@@ -314,10 +408,14 @@ public struct MediaVideoContext: Codable, Equatable, Sendable, Identifiable {
         viewCount: Int? = nil,
         likeCount: Int? = nil,
         commentCount: Int? = nil,
+        repostCount: Int? = nil,
+        bookmarkCount: Int? = nil,
         language: String? = nil,
         tags: [String] = [],
         chapters: [MediaChapter] = [],
         channel: MediaChannelInfo? = nil,
+        quotedPost: QuotedMediaPost? = nil,
+        mediaAttachments: [MediaAttachmentSummary] = [],
         comments: [MediaComment] = [],
         transcript: String? = nil,
         transcriptSource: MediaTranscriptSource = .none,
@@ -328,6 +426,7 @@ public struct MediaVideoContext: Codable, Equatable, Sendable, Identifiable {
     ) {
         self.id = id
         self.platform = platform
+        self.postKind = postKind
         self.url = url
         self.title = title
         self.description = description
@@ -336,10 +435,14 @@ public struct MediaVideoContext: Codable, Equatable, Sendable, Identifiable {
         self.viewCount = viewCount
         self.likeCount = likeCount
         self.commentCount = commentCount
+        self.repostCount = repostCount
+        self.bookmarkCount = bookmarkCount
         self.language = language
         self.tags = tags
         self.chapters = chapters
         self.channel = channel
+        self.quotedPost = quotedPost
+        self.mediaAttachments = mediaAttachments
         self.comments = comments
         self.transcript = transcript
         self.transcriptSource = transcriptSource
@@ -405,15 +508,15 @@ public enum SocialMediaPluginError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .pluginDisabled(let platform):
-            return "\(platform.displayName) plugin is disabled. Enable it in OpenBot -> YouTube & TikTok."
+            return "\(platform.displayName) plugin is disabled. Enable it in OpenBot -> Social Media."
         case .unsupportedURL(let url):
-            return "Could not identify YouTube or TikTok from '\(url)'. Provide a valid YouTube or TikTok URL or handle."
+            return "Could not identify YouTube, TikTok, Instagram Reels, X (Twitter), or Threads from '\(url)'. Provide a valid URL or handle."
         case .downloadsDisabled(let platform):
             return "Video saving is disabled for \(platform.displayName). Enable 'Allow Video Downloads' in plugin settings."
         case .audioExportDisabled(let platform):
             return "Audio export is disabled for \(platform.displayName). Enable 'Allow Audio Export' in plugin settings."
         case .missingYtdlp:
-            return "yt-dlp was not found. Click 'Install yt-dlp Runtime' in OpenBot -> YouTube & TikTok or run `brew install yt-dlp`."
+            return "yt-dlp was not found. Click 'Install yt-dlp Runtime' in OpenBot -> Social Media or run `brew install yt-dlp`."
         case .missingFFmpeg:
             return "ffmpeg was not found (required for audio export and media merging). Install it with `brew install ffmpeg`."
         case .missingPythonOrUV:

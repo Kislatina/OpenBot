@@ -993,6 +993,207 @@ public struct TikTokPluginConfig: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Instagram Reels Plugin Config
+
+public struct InstagramPluginConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var allowVideoDownloads: Bool
+    public var allowAudioExport: Bool
+    /// Automatically export audio and transcribe via LocalVoiceSTTPlugin for full spoken Reels context.
+    public var autoTranscribeAudio: Bool
+    public var fetchCommentsByDefault: Bool
+    public var maxComments: Int
+    public var maxVideoQuality: MediaVideoQuality
+    public var audioFormat: MediaAudioFormat
+    public var browserCookiesSource: BrowserCookiesSource
+    public var saveDirectoryPath: String
+    public var injectContextIntoAgent: Bool
+    public var saveAnalysisToVault: Bool
+
+    public init(
+        enabled: Bool = false,
+        allowVideoDownloads: Bool = true,
+        allowAudioExport: Bool = true,
+        autoTranscribeAudio: Bool = true,
+        fetchCommentsByDefault: Bool = true,
+        maxComments: Int = 30,
+        maxVideoQuality: MediaVideoQuality = .p1080,
+        audioFormat: MediaAudioFormat = .m4a,
+        browserCookiesSource: BrowserCookiesSource = .none,
+        saveDirectoryPath: String = Self.defaultSaveDirectoryPath(),
+        injectContextIntoAgent: Bool = true,
+        saveAnalysisToVault: Bool = false
+    ) {
+        self.enabled = enabled
+        self.allowVideoDownloads = allowVideoDownloads
+        self.allowAudioExport = allowAudioExport
+        self.autoTranscribeAudio = autoTranscribeAudio
+        self.fetchCommentsByDefault = fetchCommentsByDefault
+        self.maxComments = max(1, min(200, maxComments))
+        self.maxVideoQuality = maxVideoQuality
+        self.audioFormat = audioFormat
+        self.browserCookiesSource = browserCookiesSource
+        self.saveDirectoryPath = saveDirectoryPath
+        self.injectContextIntoAgent = injectContextIntoAgent
+        self.saveAnalysisToVault = saveAnalysisToVault
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.allowVideoDownloads = try c.decodeIfPresent(Bool.self, forKey: .allowVideoDownloads) ?? true
+        self.allowAudioExport = try c.decodeIfPresent(Bool.self, forKey: .allowAudioExport) ?? true
+        self.autoTranscribeAudio = try c.decodeIfPresent(Bool.self, forKey: .autoTranscribeAudio) ?? true
+        self.fetchCommentsByDefault = try c.decodeIfPresent(Bool.self, forKey: .fetchCommentsByDefault) ?? true
+        self.maxComments = max(1, min(200, try c.decodeIfPresent(Int.self, forKey: .maxComments) ?? 30))
+        self.maxVideoQuality = try c.decodeIfPresent(MediaVideoQuality.self, forKey: .maxVideoQuality) ?? .p1080
+        self.audioFormat = try c.decodeIfPresent(MediaAudioFormat.self, forKey: .audioFormat) ?? .m4a
+        self.browserCookiesSource = try c.decodeIfPresent(BrowserCookiesSource.self, forKey: .browserCookiesSource) ?? .none
+        self.saveDirectoryPath = try c.decodeIfPresent(String.self, forKey: .saveDirectoryPath) ?? Self.defaultSaveDirectoryPath()
+        self.injectContextIntoAgent = try c.decodeIfPresent(Bool.self, forKey: .injectContextIntoAgent) ?? true
+        self.saveAnalysisToVault = try c.decodeIfPresent(Bool.self, forKey: .saveAnalysisToVault) ?? false
+    }
+
+    public static func defaultSaveDirectoryPath() -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent("Documents/OpenBotMedia/Instagram").path
+    }
+}
+
+// MARK: - X (Twitter) Plugin Config
+
+public struct TwitterPluginConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var allowVideoDownloads: Bool
+    public var allowAudioExport: Bool
+    /// Automatically transcribe spoken audio on video posts via LocalVoiceSTTPlugin.
+    public var autoTranscribeVideoAudio: Bool
+    public var fetchRepliesByDefault: Bool
+    public var maxReplies: Int
+    public var maxVideoQuality: MediaVideoQuality
+    public var audioFormat: MediaAudioFormat
+    public var browserCookiesSource: BrowserCookiesSource
+    public var saveDirectoryPath: String
+    public var injectContextIntoAgent: Bool
+    public var saveAnalysisToVault: Bool
+
+    public init(
+        enabled: Bool = false,
+        allowVideoDownloads: Bool = true,
+        allowAudioExport: Bool = true,
+        autoTranscribeVideoAudio: Bool = true,
+        fetchRepliesByDefault: Bool = true,
+        maxReplies: Int = 20,
+        maxVideoQuality: MediaVideoQuality = .p1080,
+        audioFormat: MediaAudioFormat = .m4a,
+        browserCookiesSource: BrowserCookiesSource = .none,
+        saveDirectoryPath: String = Self.defaultSaveDirectoryPath(),
+        injectContextIntoAgent: Bool = true,
+        saveAnalysisToVault: Bool = false
+    ) {
+        self.enabled = enabled
+        self.allowVideoDownloads = allowVideoDownloads
+        self.allowAudioExport = allowAudioExport
+        self.autoTranscribeVideoAudio = autoTranscribeVideoAudio
+        self.fetchRepliesByDefault = fetchRepliesByDefault
+        self.maxReplies = max(1, min(100, maxReplies))
+        self.maxVideoQuality = maxVideoQuality
+        self.audioFormat = audioFormat
+        self.browserCookiesSource = browserCookiesSource
+        self.saveDirectoryPath = saveDirectoryPath
+        self.injectContextIntoAgent = injectContextIntoAgent
+        self.saveAnalysisToVault = saveAnalysisToVault
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.allowVideoDownloads = try c.decodeIfPresent(Bool.self, forKey: .allowVideoDownloads) ?? true
+        self.allowAudioExport = try c.decodeIfPresent(Bool.self, forKey: .allowAudioExport) ?? true
+        self.autoTranscribeVideoAudio = try c.decodeIfPresent(Bool.self, forKey: .autoTranscribeVideoAudio) ?? true
+        self.fetchRepliesByDefault = try c.decodeIfPresent(Bool.self, forKey: .fetchRepliesByDefault) ?? true
+        self.maxReplies = max(1, min(100, try c.decodeIfPresent(Int.self, forKey: .maxReplies) ?? 20))
+        self.maxVideoQuality = try c.decodeIfPresent(MediaVideoQuality.self, forKey: .maxVideoQuality) ?? .p1080
+        self.audioFormat = try c.decodeIfPresent(MediaAudioFormat.self, forKey: .audioFormat) ?? .m4a
+        self.browserCookiesSource = try c.decodeIfPresent(BrowserCookiesSource.self, forKey: .browserCookiesSource) ?? .none
+        self.saveDirectoryPath = try c.decodeIfPresent(String.self, forKey: .saveDirectoryPath) ?? Self.defaultSaveDirectoryPath()
+        self.injectContextIntoAgent = try c.decodeIfPresent(Bool.self, forKey: .injectContextIntoAgent) ?? true
+        self.saveAnalysisToVault = try c.decodeIfPresent(Bool.self, forKey: .saveAnalysisToVault) ?? false
+    }
+
+    public static func defaultSaveDirectoryPath() -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent("Documents/OpenBotMedia/Twitter").path
+    }
+}
+
+// MARK: - Threads Plugin Config
+
+public struct ThreadsPluginConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var allowVideoDownloads: Bool
+    public var allowAudioExport: Bool
+    /// Automatically transcribe spoken audio on Threads video posts via LocalVoiceSTTPlugin.
+    public var autoTranscribeVideoAudio: Bool
+    public var fetchRepliesByDefault: Bool
+    public var maxReplies: Int
+    public var maxVideoQuality: MediaVideoQuality
+    public var audioFormat: MediaAudioFormat
+    public var browserCookiesSource: BrowserCookiesSource
+    public var saveDirectoryPath: String
+    public var injectContextIntoAgent: Bool
+    public var saveAnalysisToVault: Bool
+
+    public init(
+        enabled: Bool = false,
+        allowVideoDownloads: Bool = true,
+        allowAudioExport: Bool = true,
+        autoTranscribeVideoAudio: Bool = true,
+        fetchRepliesByDefault: Bool = true,
+        maxReplies: Int = 20,
+        maxVideoQuality: MediaVideoQuality = .p1080,
+        audioFormat: MediaAudioFormat = .m4a,
+        browserCookiesSource: BrowserCookiesSource = .none,
+        saveDirectoryPath: String = Self.defaultSaveDirectoryPath(),
+        injectContextIntoAgent: Bool = true,
+        saveAnalysisToVault: Bool = false
+    ) {
+        self.enabled = enabled
+        self.allowVideoDownloads = allowVideoDownloads
+        self.allowAudioExport = allowAudioExport
+        self.autoTranscribeVideoAudio = autoTranscribeVideoAudio
+        self.fetchRepliesByDefault = fetchRepliesByDefault
+        self.maxReplies = max(1, min(100, maxReplies))
+        self.maxVideoQuality = maxVideoQuality
+        self.audioFormat = audioFormat
+        self.browserCookiesSource = browserCookiesSource
+        self.saveDirectoryPath = saveDirectoryPath
+        self.injectContextIntoAgent = injectContextIntoAgent
+        self.saveAnalysisToVault = saveAnalysisToVault
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.allowVideoDownloads = try c.decodeIfPresent(Bool.self, forKey: .allowVideoDownloads) ?? true
+        self.allowAudioExport = try c.decodeIfPresent(Bool.self, forKey: .allowAudioExport) ?? true
+        self.autoTranscribeVideoAudio = try c.decodeIfPresent(Bool.self, forKey: .autoTranscribeVideoAudio) ?? true
+        self.fetchRepliesByDefault = try c.decodeIfPresent(Bool.self, forKey: .fetchRepliesByDefault) ?? true
+        self.maxReplies = max(1, min(100, try c.decodeIfPresent(Int.self, forKey: .maxReplies) ?? 20))
+        self.maxVideoQuality = try c.decodeIfPresent(MediaVideoQuality.self, forKey: .maxVideoQuality) ?? .p1080
+        self.audioFormat = try c.decodeIfPresent(MediaAudioFormat.self, forKey: .audioFormat) ?? .m4a
+        self.browserCookiesSource = try c.decodeIfPresent(BrowserCookiesSource.self, forKey: .browserCookiesSource) ?? .none
+        self.saveDirectoryPath = try c.decodeIfPresent(String.self, forKey: .saveDirectoryPath) ?? Self.defaultSaveDirectoryPath()
+        self.injectContextIntoAgent = try c.decodeIfPresent(Bool.self, forKey: .injectContextIntoAgent) ?? true
+        self.saveAnalysisToVault = try c.decodeIfPresent(Bool.self, forKey: .saveAnalysisToVault) ?? false
+    }
+
+    public static func defaultSaveDirectoryPath() -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent("Documents/OpenBotMedia/Threads").path
+    }
+}
+
 // MARK: - Root Application Config
 
 public struct AppConfig: Codable, Equatable, Sendable {
@@ -1009,6 +1210,9 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var personalConnectorsPlugin: PersonalConnectorsPluginConfig
     public var youtubePlugin: YouTubePluginConfig
     public var tiktokPlugin: TikTokPluginConfig
+    public var instagramPlugin: InstagramPluginConfig
+    public var twitterPlugin: TwitterPluginConfig
+    public var threadsPlugin: ThreadsPluginConfig
     public var guestAccess: GuestAccessConfig
     public var security: CoreSecurityConfig
 
@@ -1026,6 +1230,9 @@ public struct AppConfig: Codable, Equatable, Sendable {
         personalConnectorsPlugin: PersonalConnectorsPluginConfig = PersonalConnectorsPluginConfig(),
         youtubePlugin: YouTubePluginConfig = YouTubePluginConfig(),
         tiktokPlugin: TikTokPluginConfig = TikTokPluginConfig(),
+        instagramPlugin: InstagramPluginConfig = InstagramPluginConfig(),
+        twitterPlugin: TwitterPluginConfig = TwitterPluginConfig(),
+        threadsPlugin: ThreadsPluginConfig = ThreadsPluginConfig(),
         guestAccess: GuestAccessConfig = GuestAccessConfig(),
         security: CoreSecurityConfig = CoreSecurityConfig()
     ) {
@@ -1042,6 +1249,9 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.personalConnectorsPlugin = personalConnectorsPlugin
         self.youtubePlugin = youtubePlugin
         self.tiktokPlugin = tiktokPlugin
+        self.instagramPlugin = instagramPlugin
+        self.twitterPlugin = twitterPlugin
+        self.threadsPlugin = threadsPlugin
         self.guestAccess = guestAccess
         self.security = security
     }
@@ -1061,6 +1271,9 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.personalConnectorsPlugin = try container.decodeIfPresent(PersonalConnectorsPluginConfig.self, forKey: .personalConnectorsPlugin) ?? PersonalConnectorsPluginConfig()
         self.youtubePlugin = try container.decodeIfPresent(YouTubePluginConfig.self, forKey: .youtubePlugin) ?? YouTubePluginConfig()
         self.tiktokPlugin = try container.decodeIfPresent(TikTokPluginConfig.self, forKey: .tiktokPlugin) ?? TikTokPluginConfig()
+        self.instagramPlugin = try container.decodeIfPresent(InstagramPluginConfig.self, forKey: .instagramPlugin) ?? InstagramPluginConfig()
+        self.twitterPlugin = try container.decodeIfPresent(TwitterPluginConfig.self, forKey: .twitterPlugin) ?? TwitterPluginConfig()
+        self.threadsPlugin = try container.decodeIfPresent(ThreadsPluginConfig.self, forKey: .threadsPlugin) ?? ThreadsPluginConfig()
         self.guestAccess = try container.decodeIfPresent(GuestAccessConfig.self, forKey: .guestAccess) ?? GuestAccessConfig()
         self.security = try container.decodeIfPresent(CoreSecurityConfig.self, forKey: .security) ?? CoreSecurityConfig()
     }
