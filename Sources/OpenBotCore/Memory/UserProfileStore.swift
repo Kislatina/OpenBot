@@ -280,23 +280,31 @@ public final class UserProfileStore: Sendable {
             cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        // Try extracting JSON array or object even if wrapped in prose
+        // Try parsing full JSON first, then extracting JSON array/object even if wrapped in prose
+        if let data = cleaned.data(using: .utf8),
+           let parsed = try? JSONSerialization.jsonObject(with: data) {
+            let results = extractObservations(from: parsed)
+            if !results.isEmpty {
+                return results
+            }
+        }
         if let start = cleaned.firstIndex(of: "["), let end = cleaned.lastIndex(of: "]"), start <= end {
             let slice = String(cleaned[start...end])
             if let data = slice.data(using: .utf8),
-               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                return arr.compactMap(parseSingleDict)
+               let parsed = try? JSONSerialization.jsonObject(with: data) {
+                let results = extractObservations(from: parsed)
+                if !results.isEmpty {
+                    return results
+                }
             }
         }
         if let start = cleaned.firstIndex(of: "{"), let end = cleaned.lastIndex(of: "}"), start <= end {
             let slice = String(cleaned[start...end])
             if let data = slice.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if let nested = obj["observations"] as? [[String: Any]] {
-                    return nested.compactMap(parseSingleDict)
-                }
-                if let single = parseSingleDict(obj) {
-                    return [single]
+               let parsed = try? JSONSerialization.jsonObject(with: data) {
+                let results = extractObservations(from: parsed)
+                if !results.isEmpty {
+                    return results
                 }
             }
         }
@@ -309,23 +317,66 @@ public final class UserProfileStore: Sendable {
         return []
     }
 
+    private static func extractObservations(from jsonObject: Any) -> [UserProfileObservation] {
+        if let arr = jsonObject as? [[String: Any]] {
+            return arr.compactMap(parseSingleDict)
+        }
+        if let obj = jsonObject as? [String: Any] {
+            for arrayKey in ["observations", "entries", "facts", "items"] {
+                if let nested = obj[arrayKey] as? [[String: Any]] {
+                    let parsed = nested.compactMap(parseSingleDict)
+                    if !parsed.isEmpty {
+                        return parsed
+                    }
+                }
+                if let stringList = obj[arrayKey] as? [String] {
+                    let sectionRaw = (obj["section"] as? String) ?? (obj["category"] as? String) ?? "behavioral_patterns"
+                    let section = UserProfileSection.from(raw: sectionRaw)
+                    let confidence = parseConfidence(from: obj)
+                    let parsed = stringList
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .map { UserProfileObservation(section: section, fact: $0, confidence: confidence) }
+                    if !parsed.isEmpty {
+                        return parsed
+                    }
+                }
+            }
+            if let single = parseSingleDict(obj) {
+                return [single]
+            }
+        }
+        return []
+    }
+
+    private static func parseConfidence(from dict: [String: Any]) -> Double {
+        if let d = dict["confidence"] as? Double {
+            return d
+        }
+        if let i = dict["confidence"] as? Int {
+            return Double(i)
+        }
+        return 0.85
+    }
+
     private static func parseSingleDict(_ dict: [String: Any]) -> UserProfileObservation? {
-        let fact = ((dict["fact"] as? String) ?? (dict["observation"] as? String) ?? (dict["note"] as? String) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let fact = (
+            (dict["fact"] as? String)
+            ?? (dict["entry"] as? String)
+            ?? (dict["observation"] as? String)
+            ?? (dict["note"] as? String)
+            ?? (dict["preference"] as? String)
+            ?? (dict["content"] as? String)
+            ?? (dict["text"] as? String)
+            ?? (dict["value"] as? String)
+            ?? ""
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !fact.isEmpty else { return nil }
         let sectionRaw = (dict["section"] as? String) ?? (dict["category"] as? String) ?? "behavioral_patterns"
-        let confidence: Double
-        if let d = dict["confidence"] as? Double {
-            confidence = d
-        } else if let i = dict["confidence"] as? Int {
-            confidence = Double(i)
-        } else {
-            confidence = 0.85
-        }
         return UserProfileObservation(
             section: UserProfileSection.from(raw: sectionRaw),
             fact: fact,
-            confidence: confidence
+            confidence: parseConfidence(from: dict)
         )
     }
 

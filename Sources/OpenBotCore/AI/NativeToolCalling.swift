@@ -343,10 +343,15 @@ public enum OpenBotToolRegistry {
                 description: "Update the owner's persistent profile (USER.md) with learned preferences, habits, tone, or boundaries.",
                 parameters: .objectSchema(
                     properties: [
-                        "section": .prop("string", description: "Profile section to update."),
-                        "entry": .prop("string", description: "Concise fact or preference to record.")
+                        "section": .prop(
+                            "string",
+                            description: "Profile section to update.",
+                            enumValues: UserProfileSection.allCases.map(\.rawValue)
+                        ),
+                        "fact": .prop("string", description: "Concise durable fact or preference to record."),
+                        "confidence": .prop("number", description: "Optional confidence score between 0.0 and 1.0 (default 0.85).")
                     ],
-                    required: ["entry"]
+                    required: ["fact"]
                 )
             ),
             NativeToolDefinition(
