@@ -211,6 +211,10 @@ public final class AppState {
     private var lastOwnerMessageIDByChat: [String: String] = [:]
     private var guestChatHistories: [Int64: [ChatMessage]] = [:]
     private var incomingChatTasks: [String: Task<Void, Never>] = [:]
+    private var pendingAlbumBuffers: [String: [IncomingTelegramMessage]] = [:]
+    private var pendingAlbumTasks: [String: Task<Void, Never>] = [:]
+    private var lastInboxPruneAt: Date = .distantPast
+    public let mediaLibraryStore = MediaLibraryStore()
     private var inFlightGuestIDs: Set<Int64> = []
     private var guestLastReplyAt: [Int64: Date] = [:]
     private var guestLastRelayAt: [Int64: Date] = [:]
@@ -788,7 +792,9 @@ public final class AppState {
                 sessionName: config.secondaryTelegram.sessionDirectoryName,
                 ownerUsernameOrID: config.secondaryTelegram.ownerUsernameOrID,
                 callConfig: buildDaemonCallConfig(),
-                allowedAvatarDirectories: allowedAvatarDirs
+                allowedAvatarDirectories: allowedAvatarDirs,
+                mediaInboxDirectory: config.mediaExchange.inboxDirectoryPath,
+                maxIncomingMediaMB: config.mediaExchange.maxIncomingDownloadMB
             )
             statusBanner = "Telegram agent is starting and going online..."
         } catch {
@@ -1090,22 +1096,49 @@ public final class AppState {
             }
         }
 
-        let key = msg.chatID
-        let previousTask = incomingChatTasks[key]
+        // Coalesce multi-photo/video Telegram albums (shared grouped_id) into a single agent turn
+        if isVerifiedOwner(msg),
+           config.mediaExchange.enabled,
+           let groupedID = msg.mediaGroupedID,
+           !groupedID.isEmpty {
+            let albumKey = "\(msg.chatID)#\(groupedID)"
+            pendingAlbumBuffers[albumKey, default: []].append(msg)
+            pendingAlbumTasks[albumKey]?.cancel()
+            let waitNs = UInt64(max(200, config.mediaExchange.albumCoalesceWindowMs)) * 1_000_000
+            pendingAlbumTasks[albumKey] = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: waitNs)
+                guard !Task.isCancelled, let self else { return }
+                self.pendingAlbumTasks.removeValue(forKey: albumKey)
+                guard let batch = self.pendingAlbumBuffers.removeValue(forKey: albumKey), !batch.isEmpty else {
+                    return
+                }
+                self.enqueueIncomingBatch(batch, chatID: msg.chatID)
+            }
+            return
+        }
+
+        enqueueIncomingBatch([msg], chatID: msg.chatID)
+    }
+
+    private func enqueueIncomingBatch(_ batch: [IncomingTelegramMessage], chatID: String) {
+        let previousTask = incomingChatTasks[chatID]
         let nextTask = Task { @MainActor [weak self] in
             if let previousTask {
                 await previousTask.value
             }
             guard let self else { return }
-            await self.handleIncomingTelegramMessage(msg)
+            await self.handleIncomingTelegramMessages(batch)
         }
-        incomingChatTasks[key] = nextTask
+        incomingChatTasks[chatID] = nextTask
     }
 
-    private func handleIncomingTelegramMessage(_ msg: IncomingTelegramMessage) async {
+    private func handleIncomingTelegramMessages(_ batch: [IncomingTelegramMessage]) async {
+        guard let msg = batch.first else { return }
         // Hard zero-trust gate: non-owners NEVER reach owner commands, memory, tools, or runAgentLoop.
         guard isVerifiedOwner(msg) else {
-            await handleIncomingGuestMessage(msg)
+            for item in batch {
+                await handleIncomingGuestMessage(item)
+            }
             return
         }
 
@@ -1120,10 +1153,24 @@ public final class AppState {
             try? configStore.save(config)
         }
 
-        var userText = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Periodically prune expired unsaved ephemeral inbox files (at most once per hour)
+        if config.mediaExchange.enabled, Date().timeIntervalSince(lastInboxPruneAt) > 3600 {
+            lastInboxPruneAt = Date()
+            _ = mediaLibraryStore.pruneExpiredInbox(
+                retentionDays: config.mediaExchange.inboxRetentionDays,
+                inboxDirectoryPath: config.mediaExchange.inboxDirectoryPath
+            )
+        }
+
+        // Combine captions/texts across the batch (for albums, usually only the first item has caption)
+        let combinedCaptions = batch
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var userText = combinedCaptions.joined(separator: "\n")
 
         // Chat slash commands (`/help`, `/new`, `/clear`, `/skills`, `/use`, `/status`, `/model`, `/<skill-id>`, etc.)
-        if !msg.isVoice,
+        if batch.count == 1,
+           !msg.hasMedia,
            let parsedCommand = ChatCommandRouter.parse(
                userText,
                availableSkills: config.skillsPlugin.enabled ? skills : []
@@ -1132,53 +1179,162 @@ public final class AppState {
             return
         }
 
-        // If a voice message arrives and local STT is ready, transcribe it and clearly tag it as a voice message
+        // Process all media items in the message / album (voice, photo, video, video_note, GIF, audio, document, sticker)
         var sttFailureReason: String?
-        if msg.isVoice {
-            if let mediaPath = msg.mediaPath,
-               config.localVoiceSTTPlugin.enabled,
-               config.localVoiceSTTPlugin.autoTranscribeTelegramVoice,
-               sttEnvironment.isReadyToTranscribe {
-                do {
-                    let transcript = try await localSTTPlugin.transcribeAudio(
-                        at: URL(fileURLWithPath: mediaPath),
-                        config: config.localVoiceSTTPlugin
+        var turnVisualAttachments: [ChatMediaAttachment] = []
+        var mediaDescriptorLines: [String] = []
+        let maxVisualAttachmentsPerTurn = 10
+
+        for (index, item) in batch.enumerated() where item.hasMedia {
+            let kind = item.mediaKind ?? (item.isVoice ? .voice : .document)
+
+            if item.isVoice {
+                if let mediaPath = item.mediaPath {
+                    let tracked = mediaLibraryStore.registerInboxItem(
+                        kind: .voice,
+                        filePath: mediaPath,
+                        originalFileName: item.mediaFileName,
+                        mimeType: item.mediaMimeType,
+                        sizeBytes: item.mediaSizeBytes,
+                        durationSeconds: item.mediaDurationSeconds,
+                        caption: item.text,
+                        sourceChatID: item.chatID,
+                        sourceMessageID: item.messageID,
+                        groupedID: item.mediaGroupedID
                     )
-                    lastVoiceAudioByChat[msg.chatID] = (
-                        path: mediaPath,
-                        engine: transcript.engine,
-                        durationSeconds: transcript.durationSeconds
-                    )
-                    let decoded = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !decoded.isEmpty {
-                        await telegramDaemon.markMessageContentsRead(
-                            chatID: msg.chatID,
-                            messageID: msg.messageID
-                        )
-                        let fallbackNote = transcript.usedFallback ? ", auto-fallback from TinyASR" : ""
-                        let canRetranscribeWithParakeet = transcript.engine == LocalSTTEngine.tinyASR.rawValue
-                            && config.localVoiceSTTPlugin.enableParakeetFallback
-                            && sttEnvironment.isParakeetReady
-                        let hint = canRetranscribeWithParakeet
-                            ? " (if speech looks misheard/garbled, you may call [[VOICE_RETRANSCRIBE]]parakeet[[/VOICE_RETRANSCRIBE]])"
-                            : ""
-                        let voiceLine = "[User voice message, transcribed by \(transcript.engine) (\(transcript.modelID)\(fallbackNote))\(hint)]: \(decoded)"
-                        userText = userText.isEmpty ? voiceLine : "\(userText)\n\(voiceLine)"
+                    if config.localVoiceSTTPlugin.enabled,
+                       config.localVoiceSTTPlugin.autoTranscribeTelegramVoice,
+                       sttEnvironment.isReadyToTranscribe {
+                        do {
+                            let transcript = try await localSTTPlugin.transcribeAudio(
+                                at: URL(fileURLWithPath: mediaPath),
+                                config: config.localVoiceSTTPlugin
+                            )
+                            lastVoiceAudioByChat[item.chatID] = (
+                                path: mediaPath,
+                                engine: transcript.engine,
+                                durationSeconds: transcript.durationSeconds
+                            )
+                            let decoded = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !decoded.isEmpty {
+                                await telegramDaemon.markMessageContentsRead(
+                                    chatID: item.chatID,
+                                    messageID: item.messageID
+                                )
+                                let fallbackNote = transcript.usedFallback ? ", auto-fallback from TinyASR" : ""
+                                let canRetranscribeWithParakeet = transcript.engine == LocalSTTEngine.tinyASR.rawValue
+                                    && config.localVoiceSTTPlugin.enableParakeetFallback
+                                    && sttEnvironment.isParakeetReady
+                                let hint = canRetranscribeWithParakeet
+                                    ? " (if speech looks misheard/garbled, you may call [[VOICE_RETRANSCRIBE]]parakeet[[/VOICE_RETRANSCRIBE]])"
+                                    : ""
+                                let voiceLine = "[User voice message id=\(tracked.id), transcribed by \(transcript.engine) (\(transcript.modelID)\(fallbackNote))\(hint)]: \(decoded)"
+                                userText = userText.isEmpty ? voiceLine : "\(userText)\n\(voiceLine)"
+                            } else {
+                                sttFailureReason = "Local STT could not recognize speech in the voice message (silence or unintelligible audio)."
+                            }
+                        } catch {
+                            sttFailureReason = "Local STT error: \(error.localizedDescription)"
+                        }
                     } else {
-                        sttFailureReason = "Local STT could not recognize speech in the voice message (silence or unintelligible audio)."
+                        sttFailureReason = "Local STT is not installed yet or is disabled in \"Voice (STT)\"."
                     }
-                } catch {
-                    sttFailureReason = "Local STT error: \(error.localizedDescription)"
+                } else {
+                    sttFailureReason = item.mediaDownloadSkippedReason ?? "Received a voice message, but could not download it."
                 }
-            } else {
-                sttFailureReason = "Local STT is not installed yet or is disabled in \"Voice (STT)\"."
+                continue
             }
+
+            // Non-voice media (photo, video, video_note, animation, audio, document, sticker)
+            guard config.mediaExchange.enabled else {
+                mediaDescriptorLines.append("[User attached \(kind.displayName.lowercased()), but Media Exchange is disabled in settings.]")
+                continue
+            }
+
+            guard let mediaPath = item.mediaPath, !mediaPath.isEmpty else {
+                let reason = item.mediaDownloadSkippedReason ?? "Media file could not be downloaded."
+                mediaDescriptorLines.append("[User attached \(kind.displayName.lowercased()) (not downloaded: \(reason))]")
+                continue
+            }
+
+            let fileURL = URL(fileURLWithPath: mediaPath)
+            var resolvedWidth = item.mediaWidth
+            var resolvedHeight = item.mediaHeight
+            if (resolvedWidth == nil || resolvedHeight == nil),
+               TelegramMediaKind.isImageFile(path: mediaPath, mimeType: item.mediaMimeType),
+               let dims = MediaProcessingService.imageDimensions(at: fileURL) {
+                resolvedWidth = dims.width
+                resolvedHeight = dims.height
+            }
+
+            let tracked = mediaLibraryStore.registerInboxItem(
+                kind: kind,
+                filePath: mediaPath,
+                originalFileName: item.mediaFileName,
+                mimeType: item.mediaMimeType,
+                sizeBytes: item.mediaSizeBytes,
+                width: resolvedWidth,
+                height: resolvedHeight,
+                durationSeconds: item.mediaDurationSeconds,
+                caption: item.text,
+                sourceChatID: item.chatID,
+                sourceMessageID: item.messageID,
+                groupedID: item.mediaGroupedID
+            )
+
+            var itemNotes: [String] = ["User attached \(tracked.compactContextDescriptor)"]
+
+            // Visual extraction (photos directly, videos/animations as chronological keyframes)
+            if turnVisualAttachments.count < maxVisualAttachmentsPerTurn {
+                let visual = await MediaProcessingService.prepareVisualContext(
+                    forFileAt: fileURL,
+                    kind: kind,
+                    mimeType: item.mediaMimeType,
+                    config: config.mediaExchange
+                )
+                if !visual.attachments.isEmpty {
+                    let remainingSlots = maxVisualAttachmentsPerTurn - turnVisualAttachments.count
+                    let prefixPrefix = batch.count > 1 ? "[Album item \(index + 1)/\(batch.count) \(tracked.id)] " : ""
+                    let tagged = visual.attachments.prefix(remainingSlots).map { att in
+                        ChatMediaAttachment(
+                            mimeType: att.mimeType,
+                            base64Data: att.base64Data,
+                            label: prefixPrefix.isEmpty ? att.label : "\(prefixPrefix)\(att.label ?? kind.displayName)"
+                        )
+                    }
+                    turnVisualAttachments.append(contentsOf: tagged)
+                    itemNotes.append(visual.note)
+                }
+            }
+
+            // Optional spoken-audio transcription for video, video_note, and audio files
+            if kind.supportsAudioTranscription,
+               config.mediaExchange.autoTranscribeVideoAudio,
+               config.localVoiceSTTPlugin.enabled,
+               sttEnvironment.isReadyToTranscribe {
+                if let transcript = try? await localSTTPlugin.transcribeAudio(
+                    at: fileURL,
+                    config: config.localVoiceSTTPlugin
+                ) {
+                    let spoken = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !spoken.isEmpty {
+                        itemNotes.append("Spoken audio transcript (\(transcript.engine)): \"\(spoken)\"")
+                    }
+                }
+            }
+
+            mediaDescriptorLines.append(itemNotes.joined(separator: " — "))
+        }
+
+        if !mediaDescriptorLines.isEmpty {
+            let mediaBlock = mediaDescriptorLines.joined(separator: "\n")
+            userText = userText.isEmpty ? mediaBlock : "\(userText)\n\n\(mediaBlock)"
         }
 
         if userText.isEmpty {
             _ = try? await telegramDaemon.sendMessage(
                 chatID: msg.chatID,
-                text: sttFailureReason ?? "Received a voice message, but could not transcribe it."
+                text: sttFailureReason ?? "Received a message, but could not process its content."
             )
             return
         }
@@ -1349,7 +1505,20 @@ public final class AppState {
 
         let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
         let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: msg.chatID)
-        let workingMessages: [ChatMessage] = [ChatMessage(role: "system", content: systemPrompt)] + (telegramChatHistories[msg.chatID] ?? [])
+        var historyMessages = telegramChatHistories[msg.chatID] ?? []
+        // Attach live base64 visual frames ONLY to the active turn's user message (never stored in SQLite history)
+        if !turnVisualAttachments.isEmpty, let lastIdx = historyMessages.indices.last, historyMessages[lastIdx].role == "user" {
+            let last = historyMessages[lastIdx]
+            historyMessages[lastIdx] = ChatMessage(
+                role: last.role,
+                content: last.content,
+                toolCalls: last.toolCalls,
+                toolCallID: last.toolCallID,
+                toolName: last.toolName,
+                attachments: turnVisualAttachments
+            )
+        }
+        let workingMessages: [ChatMessage] = [ChatMessage(role: "system", content: systemPrompt)] + historyMessages
 
         await runAgentLoop(
             chatID: msg.chatID,
@@ -1432,6 +1601,7 @@ public final class AppState {
 
         let allKnownTextToolTags: [String] = [
             "CALL_OWNER", "VOICE_RETRANSCRIBE", "HOST_EXEC", "VM_EXEC", "PRIMARY_TG", "CONNECTOR_QUERY", "MEDIA_QUERY", "DOC_QUERY",
+            "TG_SEND_MEDIA", "MEDIA_LIBRARY",
             "SKILL_READ", "SKILL_CREATE", "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE",
             "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "DELEGATE_TASK",
             "TASK_LEDGER", "USER_PROFILE_UPDATE", "MEMORY_READ", "MEMORY_SEARCH", "MEMORY_SAVE",
@@ -1500,7 +1670,7 @@ public final class AppState {
                     ? ToolBlockParser.extractAll(from: reply, knownTags: allKnownTextToolTags)
                     : []
 
-                if hasNativeCalls || extractedTextCalls.count >= 2 || extractedTextCalls.contains(where: { $0.tag == "DOCTOR" || $0.tag == "AUDIT_LOG" }) {
+                if hasNativeCalls || extractedTextCalls.count >= 2 || extractedTextCalls.contains(where: { ["DOCTOR", "AUDIT_LOG", "TG_SEND_MEDIA", "MEDIA_LIBRARY"].contains($0.tag) }) {
                     struct PendingDispatchItem {
                         let callID: String?
                         let rawName: String
@@ -1536,6 +1706,7 @@ public final class AppState {
                     )
                     var toolResultMessages: [ChatMessage] = []
                     var aggregatedTextFeedback: [String] = []
+                    var pendingVisualAttachments: [ChatMediaAttachment] = []
                     var loopBreakerInjection: String?
                     var silentReactRequested = false
 
@@ -1569,6 +1740,7 @@ public final class AppState {
                             workingMessages: workingMessages,
                             reporter: &reporter,
                             usedSkillIDs: &usedSkillIDs,
+                            pendingVisualAttachments: &pendingVisualAttachments,
                             isDryRun: isDryRun
                         )
                         if pausedForApproval {
@@ -1624,6 +1796,13 @@ public final class AppState {
                         workingMessages.append(contentsOf: toolResultMessages)
                     } else if !aggregatedTextFeedback.isEmpty {
                         workingMessages.append(ChatMessage(role: "user", content: aggregatedTextFeedback.joined(separator: "\n\n")))
+                    }
+                    if !pendingVisualAttachments.isEmpty {
+                        workingMessages.append(ChatMessage(
+                            role: "user",
+                            content: "[VISUAL_CONTEXT] Attached \(pendingVisualAttachments.count) visual frame(s) from media_library inspect for your direct inspection.",
+                            attachments: pendingVisualAttachments
+                        ))
                     }
                     if let loopBreakerInjection {
                         workingMessages.append(ChatMessage(role: "user", content: loopBreakerInjection))
@@ -2488,6 +2667,22 @@ public final class AppState {
         - Set `"silent": true` when the emoji reaction alone is the complete response — the turn ends immediately and NO text message is sent.
         - You can also end ANY turn silently (after a reaction without `silent: true`, or with no reaction at all) by replying with ONLY `[[NO_ACTION]][[/NO_ACTION]]`. Never send filler placeholders like `"..."` or `"."` when no text reply is needed.
         - Optional `"message_id"` targets a specific message; omitting it reacts to the owner's latest message. You also receive the owner's reactions to your messages as `[Owner reacted with <emoji> ...]` context notes.
+
+        BIDIRECTIONAL TELEGRAM MEDIA (`tg_send_media` / `[[TG_SEND_MEDIA]]`) & MEDIA LIBRARY (`media_library` / `[[MEDIA_LIBRARY]]`):
+        You have native bidirectional photo, video, video-note, GIF, audio, document, and album support with the owner:
+        - **Receiving & Understanding**: When the owner sends photos, videos, video notes (circles), GIFs, albums, audio, or files, you automatically receive them in your ephemeral Inbox with an ID (`med_xxxxxxxx`), visual frames (photos directly; videos/GIFs as chronological keyframes), and spoken audio transcripts (when Local STT is enabled).
+        - **Context-Only vs. Permanent Save**:
+          - By default, incoming media stays in the ephemeral Inbox (auto-cleaned after \(config.mediaExchange.inboxRetentionDays) days) purely for conversation context. Do NOT save casual/one-off screenshots or questions unless asked.
+          - When the owner asks to save, keep, or archive a photo/video/file (or specifies a folder), call `media_library` with `action="save"`, providing `media_id`, a clear `title`, `category` (e.g. `"Receipts"`, `"Projects"`, `"Travel"`, `"Personal"`), `tags`, and a concise visual `summary` so you can find it later. Set `"link_to_vault": true` when it also belongs in Obsidian Vault memory.
+        - **Searching & Re-Inspecting Visuals**:
+          - Use `media_library` with `action="search"` or `action="list"` to locate previously received or saved items.
+          - Use `media_library` with `action="inspect"` (with `media_id` OR any local `file_path`, e.g. a screenshot you captured or a rendered PDF page) to load its image/video keyframes into your live visual context!
+        - **Sending Media to the Owner (`tg_send_media`)**:
+          - Send any local Mac photo, video, audio, voice note, document, or multi-item album directly to the owner's Telegram chat:
+          [[TG_SEND_MEDIA]]
+          {"file_path": "/path/to/photo.png", "caption": "Here is the screenshot"}
+          [[/TG_SEND_MEDIA]]
+          - Or send a saved/inbox item by `media_id`, or multiple items together as an album with `file_paths` / `media_ids`. Optional flags: `"kind"` (`auto|photo|video|video_note|animation|audio|voice|document|album`), `"force_document": true`, `"spoiler": true`, `"silent": true`.
         """)
 
         // Ability to hear voice messages (TinyASR default + Parakeet/MLX fallback)
@@ -4979,6 +5174,7 @@ public final class AppState {
         workingMessages: [ChatMessage],
         reporter: inout TelegramLiveProgressReporter?,
         usedSkillIDs: inout Set<String>,
+        pendingVisualAttachments: inout [ChatMediaAttachment],
         isDryRun: Bool
     ) async -> (output: String, succeeded: Bool, pausedForApproval: Bool) {
         switch tag.uppercased() {
@@ -5074,6 +5270,63 @@ public final class AppState {
                 secretStore: secretStore
             )
             return ("[CONNECTOR_RESULT]\n\(resultText)", !resultText.lowercased().contains("error"), false)
+
+        case "TG_SEND_MEDIA":
+            guard config.mediaExchange.enabled else {
+                return ("[TG_SEND_MEDIA_RESULT] Error: Bidirectional Telegram Media Exchange is disabled in settings.", false, false)
+            }
+            if isDryRun {
+                return ("[TG_SEND_MEDIA_RESULT] Dry-run mode: skipped sending media to Telegram.", true, false)
+            }
+            switch OutgoingTelegramMediaRequest.parse(from: payload) {
+            case .failure(let err):
+                return ("[TG_SEND_MEDIA_RESULT] Error: \(err.localizedDescription)", false, false)
+            case .success(let req):
+                var resolvedPaths: [String] = req.filePaths
+                for mediaID in req.mediaIDs {
+                    if let p = mediaLibraryStore.resolveMediaPath(mediaID: mediaID) {
+                        if !resolvedPaths.contains(p) { resolvedPaths.append(p) }
+                    } else {
+                        return ("[TG_SEND_MEDIA_RESULT] Error: No inbox or saved media item found with media_id '\(mediaID)'.", false, false)
+                    }
+                }
+                do {
+                    let sent = try await telegramDaemon.sendMedia(
+                        chatID: chatID,
+                        filePaths: resolvedPaths,
+                        caption: req.caption,
+                        mode: req.mode,
+                        forceDocument: req.forceDocument,
+                        spoiler: req.spoiler,
+                        silent: req.silent,
+                        replyToMessageID: req.replyToMessageID,
+                        maxUploadMB: config.mediaExchange.maxOutgoingUploadMB
+                    )
+                    let idsText = sent.messageIDs.isEmpty ? "none" : sent.messageIDs.joined(separator: ", ")
+                    return (
+                        "[TG_SEND_MEDIA_RESULT] Sent \(sent.sentCount) media file(s) to owner chat (message_ids: \(idsText)).",
+                        true,
+                        false
+                    )
+                } catch {
+                    return ("[TG_SEND_MEDIA_RESULT] Error: \(error.localizedDescription)", false, false)
+                }
+            }
+
+        case "MEDIA_LIBRARY":
+            guard config.mediaExchange.enabled else {
+                return ("[MEDIA_LIBRARY_RESULT] Error: Bidirectional Telegram Media Exchange is disabled in settings.", false, false)
+            }
+            let result = await mediaLibraryStore.executeAgentQuery(
+                payload,
+                config: config.mediaExchange,
+                vaultPlugin: memoryPlugin,
+                vaultConfig: config.memoryVaultPlugin
+            )
+            if !result.visualAttachments.isEmpty {
+                pendingVisualAttachments.append(contentsOf: result.visualAttachments.prefix(8))
+            }
+            return ("[MEDIA_LIBRARY_RESULT]\n\(result.text)", result.ok, false)
 
         case "MEDIA_QUERY":
             let resultText = await socialMediaPlugin.executeAgentQuery(

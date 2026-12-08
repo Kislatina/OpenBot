@@ -189,6 +189,48 @@ public enum OpenBotToolRegistry {
                 )
             ),
             NativeToolDefinition(
+                name: "tg_send_media",
+                description: "Send one or more photos, videos, video notes, GIFs, audio files, voice notes, documents, or a multi-item album directly to the verified owner in Telegram. Accepts local Mac file paths (`file_path`/`file_paths`) OR tracked inbox/saved library IDs (`media_id`/`media_ids`).",
+                parameters: .objectSchema(
+                    properties: [
+                        "file_path": .prop("string", description: "Local file path on Mac to send."),
+                        "file_paths": .stringArrayProp(description: "Multiple local file paths to send together as a Telegram album (2..10 items)."),
+                        "media_id": .prop("string", description: "Tracked inbox or saved Media Library ID (e.g. 'med_a1b2c3d4') to send."),
+                        "media_ids": .stringArrayProp(description: "Multiple tracked Media Library IDs to send together as an album."),
+                        "caption": .prop("string", description: "Optional caption shown under the sent media."),
+                        "kind": .prop("string", description: "Delivery mode.", enumValues: ["auto", "photo", "video", "video_note", "animation", "audio", "voice", "document", "album"]),
+                        "force_document": .prop("boolean", description: "When true, send uncompressed original file as a document."),
+                        "spoiler": .prop("boolean", description: "When true, blur the photo/video behind a Telegram spoiler."),
+                        "silent": .prop("boolean", description: "When true, deliver without notification sound."),
+                        "reply_to_message_id": .prop("string", description: "Optional Telegram message ID to reply to.")
+                    ]
+                )
+            ),
+            NativeToolDefinition(
+                name: "media_library",
+                description: "Manage incoming ephemeral inbox media and permanently saved media in OpenBot Media Library. Use action='save' ONLY when the owner wants to keep/archive an item (with title, category, tags, visual summary, and optional Obsidian Vault link), 'list' or 'search' to find past media, 'inspect' to load any inbox/saved/local image or video into your live visual context, or 'delete' to remove an item.",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop("string", description: "Operation to perform.", enumValues: ["save", "list", "search", "inspect", "delete"]),
+                        "media_id": .prop("string", description: "Tracked inbox or saved media ID (e.g. 'med_a1b2c3d4') for save, inspect, or delete."),
+                        "file_path": .prop("string", description: "Local file path on Mac (for save or inspect of any local image/video)."),
+                        "title": .prop("string", description: "Human-readable title when saving."),
+                        "category": .prop("string", description: "Folder/category name when saving or filtering (e.g. 'Receipts', 'Travel', 'Projects', 'Screenshots')."),
+                        "tags": .stringArrayProp(description: "Searchable tags when saving."),
+                        "summary": .prop("string", description: "Concise visual/contextual description of the media when saving so it can be found later."),
+                        "destination_dir": .prop("string", description: "Optional custom destination folder on Mac when saving (defaults to ~/Documents/OpenBotMedia/<category>)."),
+                        "link_to_vault": .prop("boolean", description: "When true on save, also create a linked Obsidian Vault note referencing the saved file."),
+                        "copy_only": .prop("boolean", description: "When true on save, copy instead of moving the source file."),
+                        "query": .prop("string", description: "Search keywords (for search)."),
+                        "scope": .prop("string", description: "Filter by lifecycle scope.", enumValues: ["all", "inbox", "saved"]),
+                        "kind": .prop("string", description: "Filter by media kind.", enumValues: ["photo", "video", "video_note", "animation", "voice", "audio", "document", "sticker"]),
+                        "limit": .prop("integer", description: "Max results to return."),
+                        "delete_file": .prop("boolean", description: "When true on delete (default), also delete the file from managed inbox/library disk.")
+                    ],
+                    required: ["action"]
+                )
+            ),
+            NativeToolDefinition(
                 name: "media_query",
                 description: "Inspect, download, export audio, or transcribe videos and social posts (YouTube, TikTok, Instagram Reels, X/Twitter, Threads) or transcribe any local audio/video file on Mac using offline Local Voice STT.",
                 parameters: .objectSchema(
