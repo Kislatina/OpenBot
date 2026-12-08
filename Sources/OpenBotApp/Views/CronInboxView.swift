@@ -186,9 +186,14 @@ struct CronInboxView: View {
                             Text("Built-in Proactive Companion")
                                 .font(.system(size: 14, weight: .semibold))
                             OBStatusBadge(
-                                text: state.ownerPresenceState.displayName,
+                                text: "Mac: \(state.ownerPresenceState.displayName)",
                                 color: state.ownerPresenceState == .active ? .green : .secondary,
                                 isLive: state.ownerPresenceState == .active
+                            )
+                            OBStatusBadge(
+                                text: state.proactiveCompanionState.telegramOnline ? "TG: Online" : "TG: Offline",
+                                color: state.proactiveCompanionState.telegramOnline ? .green : .secondary,
+                                isLive: state.proactiveCompanionState.telegramOnline
                             )
                         }
                         Text("Passively analyzes your chats & connectors to track promises in Task Ledger, enrich USER.md and Obsidian Vault, and notify you only when something matters.")
@@ -224,6 +229,10 @@ struct CronInboxView: View {
                         value: "\(state.proactiveCompanionState.nudgesToday) / \(state.config.proactiveCompanion.maxProactiveNudgesPerDay)"
                     )
                     companionStatCard(
+                        title: "Learned Wake-Up",
+                        value: state.proactiveCompanionState.typicalWakeUpTimeFormatted ?? "Learning..."
+                    )
+                    companionStatCard(
                         title: "Last Scan",
                         value: state.proactiveCompanionState.lastPassiveScanAt.map { formatRelativeTime($0) } ?? "Never"
                     )
@@ -256,6 +265,22 @@ struct CronInboxView: View {
 
                     Toggle("Detect when I come online (Welcome-back catch-up)", isOn: $bindable.config.proactiveCompanion.presenceDetectionEnabled)
                         .onChange(of: state.config.proactiveCompanion.presenceDetectionEnabled) { _, _ in state.saveConfig() }
+
+                    Toggle("Track my Telegram online status & learn daily wake-up rhythm", isOn: $bindable.config.proactiveCompanion.trackTelegramPresence)
+                        .onChange(of: state.config.proactiveCompanion.trackTelegramPresence) { _, _ in state.saveConfig() }
+
+                    HStack(spacing: 12) {
+                        Toggle("Morning wake-up briefing when I first come online after", isOn: $bindable.config.proactiveCompanion.morningWakeUpBriefingEnabled)
+                            .onChange(of: state.config.proactiveCompanion.morningWakeUpBriefingEnabled) { _, _ in state.saveConfig() }
+                        Picker("Earliest hour", selection: $bindable.config.proactiveCompanion.wakeUpEarliestHour) {
+                            ForEach(5...12, id: \.self) { h in
+                                Text(String(format: "%02d:00", h)).tag(h)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 84)
+                        .onChange(of: state.config.proactiveCompanion.wakeUpEarliestHour) { _, _ in state.saveConfig() }
+                    }
 
                     Toggle("Auto-prepare helpful drafts & research for my promises", isOn: $bindable.config.proactiveCompanion.autoPrepareCommitments)
                         .onChange(of: state.config.proactiveCompanion.autoPrepareCommitments) { _, _ in state.saveConfig() }

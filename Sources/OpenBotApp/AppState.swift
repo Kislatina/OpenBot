@@ -152,6 +152,7 @@ public final class AppState {
     public var liveProgressMessages: [SimulatedTelegramMessage] = []
     public var isSimulatingTelegramTask: Bool = false
     private var telegramChatHistories: [String: [ChatMessage]] = [:]
+    private var lastOwnerMessageIDByChat: [String: String] = [:]
     private var guestChatHistories: [Int64: [ChatMessage]] = [:]
     private var incomingChatTasks: [String: Task<Void, Never>] = [:]
     private var inFlightGuestIDs: Set<Int64> = []
@@ -402,6 +403,16 @@ public final class AppState {
         self.telegramDaemon.onCallToolAction = { [weak self] action in
             Task { @MainActor in
                 await self?.handleTelegramCallToolAction(action)
+            }
+        }
+        self.telegramDaemon.onReactionEvent = { [weak self] event in
+            Task { @MainActor in
+                await self?.handleIncomingTelegramReaction(event)
+            }
+        }
+        self.telegramDaemon.onOwnerPresenceUpdate = { [weak self] event in
+            Task { @MainActor in
+                await self?.handleOwnerTelegramPresenceUpdate(event)
             }
         }
 
@@ -935,6 +946,20 @@ public final class AppState {
     /// Serializes incoming Telegram messages per chat so startup unread catch-up and rapid bursts
     /// are processed strictly in chronological FIFO order without racing on chat history.
     private func enqueueIncomingTelegramMessage(_ msg: IncomingTelegramMessage) {
+        if isVerifiedOwner(msg) {
+            if !msg.messageID.isEmpty && msg.messageID != "0" {
+                lastOwnerMessageIDByChat[msg.chatID] = msg.messageID
+            }
+            // `/btw <question>` runs immediately in parallel without waiting for or polluting the main conversation thread
+            let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if case .btw(let question) = ChatCommandRouter.parse(trimmed) {
+                Task { @MainActor [weak self] in
+                    await self?.handleBtwSideQuestion(chatID: msg.chatID, question: question)
+                }
+                return
+            }
+        }
+
         let key = msg.chatID
         let previousTask = incomingChatTasks[key]
         let nextTask = Task { @MainActor [weak self] in
@@ -1708,6 +1733,14 @@ public final class AppState {
                     continue
                 }
 
+                // 15. Telegram Emoji Reaction (`[[TG_REACT]]`)
+                if let rawReact = extractBlock(named: "TG_REACT", from: reply), step < maxToolSteps {
+                    let reactFeedback = await handleTelegramReactPayload(rawReact, chatID: chatID)
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: reactFeedback))
+                    continue
+                }
+
                 let hasNoActionTag = reply.contains("[[NO_ACTION]]")
                     || extractBlock(named: "NO_ACTION", from: reply) != nil
 
@@ -1880,14 +1913,21 @@ public final class AppState {
         (`window` optional: e.g. `"24h"`, `"7d"`, `"30d"`; `source` optional: `"telegram"`, `"proactive_loop"`, `"subagent"`).
 
         BACKGROUND SUBAGENT DELEGATION (`delegate_task`):
-        For long research, deep analysis, or heavy tasks that shouldn't block or clutter the main chat, delegate to an isolated background worker (max depth \(subagentRunner.maxSpawnDepth), max \(subagentRunner.maxConcurrentRuns) concurrent):
+        For long research, multi-chat Telegram analysis, deep memory/profile building, or heavy tasks that shouldn't block or clutter the main chat, IMMEDIATELY delegate to an isolated background worker (max depth \(subagentRunner.maxSpawnDepth), max \(subagentRunner.maxConcurrentRuns) concurrent) so you remain 100% free and responsive if the owner messages you urgently:
         [[DELEGATE_TASK]]
         {"role": "Research Analyst", "task": "Detailed objective for the worker", "skills": ["research-analyst"], "context": "Optional concise background", "model": "optional-model-id"}
         [[/DELEGATE_TASK]]
-        The worker runs asynchronously in the background with autonomous multi-step access to enabled research tools (`PRIMARY_TG`, `CONNECTOR_QUERY`, `MEDIA_QUERY`, `SESSION_SEARCH`, `SKILL_READ`, and `VM_EXEC` when active) and sends its finished report directly to this chat when done. The user can inspect or cancel workers with `/agents`.
+        Background subagents have FULL tool parity with you (`PRIMARY_TG`, `CONNECTOR_QUERY`, `MEDIA_QUERY`, `SESSION_SEARCH`, `MEMORY_READ`, `MEMORY_SEARCH`, `MEMORY_SAVE`, `USER_PROFILE_UPDATE`, `TASK_LEDGER`, `SKILL_READ`, `VM_EXEC`, and auto-approved safe `HOST_EXEC`) and deliver their finished report directly to this chat when done. The user can inspect or cancel workers with `/agents`, or ask quick side questions anytime with `/btw <question>`.
 
         TOOL SYNTAX RULE:
         Always invoke tools strictly with the `[[TOOL_NAME]]...[[/TOOL_NAME]]` delimiters shown above. Never emit XML, DSML (`<|DSML|...>`), `<function_calls>`, or `<tool_call>` tags.
+
+        TELEGRAM REACTIONS (`[[TG_REACT]]`):
+        You can react to the owner's messages with a standard Telegram emoji (e.g. 👀, 👍, 🔥, ❤️, ✅, 🤝, 🎉) when it feels natural (for example 👀 while acknowledging something, or 👍/🔥 when confirming):
+        [[TG_REACT]]
+        {"emoji": "👀"}
+        [[/TG_REACT]]
+        (optional `"message_id"` targets a specific message; omitting it reacts to the owner's latest message). You also receive the owner's reactions to your messages as `[Owner reacted with <emoji> ...]` context notes.
         """)
 
         // Ability to hear voice messages (Parakeet / MLX STT)
@@ -2042,6 +2082,7 @@ public final class AppState {
         var dynamicParts: [String] = [
             "LIVE TURN CONTEXT (do not assume stale timestamps):",
             "Current local time: \(now).",
+            "Owner presence & rhythm: \(proactiveCompanionEngine.formatPresenceRhythmForPrompt(macPresence: ownerPresenceState)).",
             proactiveFlagNote
         ]
         if let ledgerSummary = taskLedgerStore?.formatPromptSummary(limit: 10), !ledgerSummary.isEmpty {
@@ -3272,6 +3313,9 @@ public final class AppState {
             )
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: report)
 
+        case .btw(let question):
+            await handleBtwSideQuestion(chatID: chatID, question: question)
+
         case .skills(let sub):
             await handleTelegramSkillsSubcommand(sub, chatID: chatID)
 
@@ -3627,9 +3671,9 @@ public final class AppState {
         }
     }
 
-    /// Built-in always-on Proactive Companion tick: observes macOS owner presence,
+    /// Built-in always-on Proactive Companion tick: observes macOS & Telegram owner presence,
     /// triggers silent passive harvesting of chats/connectors, and delivers timely catch-ups.
-    private func evaluateProactiveCompanionTick() async {
+    private func evaluateProactiveCompanionTick(telegramJustCameOnline: Bool = false) async {
         let now = Date()
         let idleSeconds = OwnerPresenceMonitor.currentSystemIdleSeconds()
         let sample = ownerPresenceMonitor.recordSample(
@@ -3670,6 +3714,7 @@ public final class AppState {
             config: config.proactiveCompanion,
             quietHours: config.realtimeVoice.quietHours,
             presenceSample: sample,
+            telegramJustCameOnline: telegramJustCameOnline,
             hasUrgentOrOverdueTasks: hasUrgentOrOverdue,
             hasContextSources: hasContextSources
         ) else {
@@ -3686,6 +3731,147 @@ public final class AppState {
             targetChatID: String(verifiedOwnerID),
             canNudgeOwner: canNudge
         )
+    }
+
+    private func handleTelegramReactPayload(_ raw: String, chatID: String) async -> String {
+        var emoji = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var targetMessageID = lastOwnerMessageIDByChat[chatID] ?? ""
+        if let data = emoji.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            emoji = ((json["emoji"] as? String) ?? (json["reaction"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let mid = json["message_id"] as? String, !mid.isEmpty {
+                targetMessageID = mid
+            } else if let midInt = json["message_id"] as? Int {
+                targetMessageID = String(midInt)
+            }
+        }
+        guard !targetMessageID.isEmpty else {
+            return "[TG_REACT_ERROR] No target message ID available to react to."
+        }
+        do {
+            try await telegramDaemon.sendReaction(chatID: chatID, messageID: targetMessageID, emoji: emoji)
+            return "[TG_REACT_OK] Reacted with \(emoji.isEmpty ? "(cleared)" : emoji) to message \(targetMessageID)."
+        } catch {
+            return "[TG_REACT_ERROR] \(error.localizedDescription)"
+        }
+    }
+
+    private func handleIncomingTelegramReaction(_ event: TelegramReactionEvent) async {
+        guard event.isOwner, !event.isRemoved, !event.emoji.isEmpty else { return }
+        let previewPart = event.messagePreview.map { " on \"\($0)\"" } ?? " on message #\(event.messageID)"
+        let note = "[Owner reacted with \(event.emoji)\(previewPart)]"
+        sessionMemoryStore?.recordMessage(
+            chatID: event.chatID,
+            role: "user",
+            content: note,
+            source: "reaction"
+        )
+        // Add to active chat context so the agent understands the owner's feedback without interrupting
+        var history = telegramChatHistories[event.chatID] ?? []
+        history.append(ChatMessage(role: "user", content: note))
+        if history.count > 24 {
+            history = Array(history.suffix(24))
+        }
+        telegramChatHistories[event.chatID] = history
+    }
+
+    private func handleOwnerTelegramPresenceUpdate(_ event: TelegramOwnerPresenceEvent) async {
+        guard config.proactiveCompanion.trackTelegramPresence else { return }
+        let justCameOnline = proactiveCompanionEngine.recordTelegramPresence(
+            isOnline: event.isOnline,
+            lastSeen: event.lastSeen
+        )
+        proactiveCompanionState = proactiveCompanionEngine.currentState()
+        if justCameOnline {
+            await evaluateProactiveCompanionTick(telegramJustCameOnline: true)
+        }
+    }
+
+    /// Parallel, non-intrusive one-off side-chat (`/btw <question>`).
+    /// Does not block or pollute the main conversation thread; saves both sides under `source = "btw"` in SQLite.
+    private func handleBtwSideQuestion(chatID: String, question: String) async {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: "Usage: `/btw <quick question>` — asks a side question without interrupting the current chat or background tasks."
+            )
+            return
+        }
+
+        let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+        if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "💬 /btw: AI API key is not configured.")
+            return
+        }
+
+        sessionMemoryStore?.recordMessage(
+            chatID: chatID,
+            role: "user",
+            content: "/btw \(trimmed)",
+            source: "btw"
+        )
+
+        let activeSubagents = subagentRunner.allRecords().prefix(6).map { rec in
+            "- \(rec.id) (\(rec.role)): \(rec.status.rawValue) — \(String(rec.task.prefix(120)))"
+        }.joined(separator: "\n")
+        let tasksSummary = taskLedgerStore?.formatPromptSummary(limit: 12) ?? "No active tasks."
+        let loopsSummary = proactiveLoopScheduler.formatLoopList(includeDisabled: false)
+        let recentMainContext = (telegramChatHistories[chatID] ?? []).suffix(6).map { msg in
+            "\(msg.role): \(String(msg.content.prefix(220)))"
+        }.joined(separator: "\n")
+        let presenceSummary = proactiveCompanionEngine.formatPresenceRhythmForPrompt(macPresence: ownerPresenceState)
+        let profileSnippet = userProfileDocument?.promptBody ?? ""
+
+        let sideSystemPrompt = """
+        You are OpenBot answering a quick, one-off `/btw` side-chat question from the owner.
+        - Be ultra-concise, direct, and helpful in the owner's language.
+        - Do NOT emit tool blocks; answer directly using the live snapshot below.
+        - Presence: \(presenceSummary)
+
+        RUNNING / RECENT SUBAGENTS:
+        \(activeSubagents.isEmpty ? "None." : activeSubagents)
+
+        TASK LEDGER:
+        \(tasksSummary)
+
+        ACTIVE PROACTIVE LOOPS:
+        \(loopsSummary)
+
+        RECENT MAIN CHAT CONTEXT (read-only):
+        \(recentMainContext.isEmpty ? "None." : recentMainContext)
+
+        OWNER PROFILE (USER.md):
+        \(String(profileSnippet.prefix(1500)))
+        """
+
+        do {
+            let result = try await openRouterClient.completeChatWithUsage(
+                config: config.ai,
+                apiKey: aiKey,
+                messages: [
+                    ChatMessage(role: "system", content: sideSystemPrompt),
+                    ChatMessage(role: "user", content: trimmed)
+                ],
+                maxTokens: 600,
+                enablePromptCache: false
+            )
+            let cleaned = ToolBlockParser.stripToolBlocks(
+                named: SubagentRunner.defaultToolTags,
+                from: result.text
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            let replyText = "💬 /btw\n\(cleaned.isEmpty ? "Done." : cleaned)"
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: replyText)
+            sessionMemoryStore?.recordMessage(
+                chatID: chatID,
+                role: "assistant",
+                content: replyText,
+                source: "btw"
+            )
+        } catch {
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "💬 /btw error: \(error.localizedDescription)")
+        }
     }
 
     /// Manually triggers a built-in Proactive Companion scan from the macOS UI.
@@ -4053,6 +4239,40 @@ public final class AppState {
             toolParts.append(mediaPrompt)
         }
 
+        if config.memoryVaultPlugin.enabled {
+            let recentTitles = memoryGraph.notes.prefix(15).map(\.title).joined(separator: ", ")
+            toolParts.append("""
+            OBSIDIAN MEMORY VAULT & USER PROFILE (`USER.md`):
+            You HAVE direct native read/search/write access to the owner's Obsidian Vault (notes include: \(recentTitles.isEmpty ? "none yet" : recentTitles)) and `USER.md`:
+            - Read a note or `USER.md`:
+            [[MEMORY_READ]]
+            {"title": "Note Title or USER.md"}
+            [[/MEMORY_READ]]
+            - Search notes:
+            [[MEMORY_SEARCH]]
+            {"query": "keywords", "limit": 8}
+            [[/MEMORY_SEARCH]]
+            - Save or append structured knowledge (people, projects, events, agreements):
+            [[MEMORY_SAVE]]
+            {"title": "Note Title", "folder": "People|Projects|Events|Preferences", "body": "Markdown facts", "append": true, "tags": ["tag"], "links": ["Related Note"]}
+            [[/MEMORY_SAVE]]
+            - Update `USER.md` with durable owner preferences, habits, or communication boundaries:
+            [[USER_PROFILE_UPDATE]]
+            {"section": "communication_style|working_rhythms|priorities_and_focus|proactive_preferences|behavioral_patterns", "fact": "Concise durable trait"}
+            [[/USER_PROFILE_UPDATE]]
+            """)
+        }
+
+        if taskLedgerStore != nil {
+            toolParts.append("""
+            TASK LEDGER (promises, commitments, deadlines, follow-ups):
+            [[TASK_LEDGER]]
+            {"action": "create", "title": "Concise task/promise", "details": "Context or prepared draft", "priority": "normal", "due_in_hours": 24}
+            [[/TASK_LEDGER]]
+            Supported actions: "create", "update", "complete", "cancel", "list", "delete".
+            """)
+        }
+
         if sessionMemoryStore != nil {
             toolParts.append("""
             CROSS-SESSION MEMORY SEARCH (SQLite FTS5):
@@ -4087,6 +4307,14 @@ public final class AppState {
             """)
         }
 
+        toolParts.append("""
+        MACOS HOST EXECUTION (safe/auto-approved commands):
+        You may run safe read-only or low-risk commands on the owner's Mac when needed (commands requiring interactive confirmation are skipped so you never interrupt the owner):
+        [[HOST_EXEC]]
+        <zsh command>
+        [[/HOST_EXEC]]
+        """)
+
         return toolParts.joined(separator: "\n\n")
     }
 
@@ -4120,6 +4348,9 @@ public final class AppState {
             let mediaPlugin = socialMediaPlugin
             let vmPlugin = agentVMPlugin
             let riskEval = riskEvaluator
+            let hostExec = hostCommandExecutor
+            let decisionConfig = config.decisionModel
+            let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
             let sessionStore = sessionMemoryStore
             let secrets = secretStore
 
@@ -4224,6 +4455,61 @@ public final class AppState {
                                     )
                                     return """
                                     [VM_RESULT exit_code=\(result.exitCode) executed=\(result.executed)]
+                                    STDOUT:
+                                    \(String(result.stdout.prefix(3500)))
+                                    STDERR:
+                                    \(String(result.stderr.prefix(1500)))
+                                    """
+                                }
+
+                                // 7. Native Obsidian Vault Read / Search / Save & USER.md Profile Update
+                                if let rawMemoryRead = SubagentRunner.extractToolBlock(named: "MEMORY_READ", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleMemoryReadPayload(rawMemoryRead) ?? "[MEMORY_ERROR] App state unavailable."
+                                    }
+                                }
+                                if let rawMemorySearch = SubagentRunner.extractToolBlock(named: "MEMORY_SEARCH", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleMemorySearchPayload(rawMemorySearch) ?? "[MEMORY_ERROR] App state unavailable."
+                                    }
+                                }
+                                if let rawMemorySave = SubagentRunner.extractToolBlock(named: "MEMORY_SAVE", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleMemorySavePayload(rawMemorySave) ?? "[MEMORY_ERROR] App state unavailable."
+                                    }
+                                }
+                                if let rawProfileUpdate = SubagentRunner.extractToolBlock(named: "USER_PROFILE_UPDATE", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleUserProfileUpdatePayload(rawProfileUpdate) ?? "[USER_PROFILE_ERROR] App state unavailable."
+                                    }
+                                }
+
+                                // 8. Task Ledger (commitments, promises, follow-ups)
+                                if let rawLedger = SubagentRunner.extractToolBlock(named: "TASK_LEDGER", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleTaskLedgerToolPayload(rawLedger, chatID: chatID) ?? "[TASK_LEDGER_ERROR] App state unavailable."
+                                    }
+                                }
+
+                                // 9. Safe / auto-approved macOS Host execution (non-blocking)
+                                if let hostCommand = SubagentRunner.extractToolBlock(named: "HOST_EXEC", from: reply) {
+                                    let assessment = await hostExec.evaluate(
+                                        command: hostCommand,
+                                        securityConfig: securityConfig,
+                                        aiConfig: aiConfig,
+                                        apiKey: apiKey,
+                                        decisionConfig: decisionConfig,
+                                        decisionAPIKey: decisionKey
+                                    )
+                                    if assessment.verdict == .block || assessment.level == .critical {
+                                        return "[HOST_BLOCKED risk=\(assessment.level.rawValue)] \(assessment.summary)"
+                                    }
+                                    if assessment.requiresConfirmation || assessment.verdict != .allow {
+                                        return "[HOST_CONFIRMATION_REQUIRED] Background subagents cannot prompt for interactive confirmation (\(assessment.summary)). Mention this command in your final report for the owner to approve."
+                                    }
+                                    let result = await hostExec.executeApprovedCommand(hostCommand, assessment: assessment)
+                                    return """
+                                    [HOST_RESULT exit_code=\(result.exitCode) executed=\(result.executed)]
                                     STDOUT:
                                     \(String(result.stdout.prefix(3500)))
                                     STDERR:
