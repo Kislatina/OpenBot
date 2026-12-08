@@ -8,6 +8,8 @@ public enum PrimaryTelegramAction: String, Codable, Equatable, Sendable {
     case read
     case readBatch = "read_batch"
     case search
+    case calls
+    case transcribeVoice = "transcribe_voice"
 }
 
 public struct PrimaryTelegramQuery: Equatable, Sendable {
@@ -20,6 +22,12 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
     public let unreadOnly: Bool
     /// Optional chat type filter: `["private"]`, `["group"]`, `["channel"]`, `["bot"]`.
     public let chatTypes: [String]?
+    /// Specific message ID for `transcribe_voice`.
+    public let messageID: Int?
+    /// Multiple message IDs for `transcribe_voice`.
+    public let messageIDs: [Int]?
+    /// When true on `read` / `read_batch`, automatically downloads & transcribes recent voice/video_note messages via local Parakeet/MLX STT.
+    public let transcribeVoice: Bool
 
     public init(
         action: PrimaryTelegramAction,
@@ -28,7 +36,10 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
         query: String? = nil,
         limit: Int? = nil,
         unreadOnly: Bool = false,
-        chatTypes: [String]? = nil
+        chatTypes: [String]? = nil,
+        messageID: Int? = nil,
+        messageIDs: [Int]? = nil,
+        transcribeVoice: Bool = false
     ) {
         self.action = action
         self.chat = chat
@@ -37,6 +48,9 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
         self.limit = limit
         self.unreadOnly = unreadOnly
         self.chatTypes = chatTypes
+        self.messageID = messageID
+        self.messageIDs = messageIDs
+        self.transcribeVoice = transcribeVoice
     }
 
     public static func normalizeChatTypes(_ rawList: [String]) -> [String] {
@@ -157,6 +171,38 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
                 return nil
             }()
 
+            let messageIDVal: Int? = {
+                if let i = obj["message_id"] as? Int { return i }
+                if let n = obj["message_id"] as? NSNumber { return n.intValue }
+                if let s = obj["message_id"] as? String, let i = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return i }
+                if let i = obj["msg_id"] as? Int { return i }
+                if let n = obj["msg_id"] as? NSNumber { return n.intValue }
+                return nil
+            }()
+
+            let messageIDsVal: [Int]? = {
+                if let arr = obj["message_ids"] as? [Int] {
+                    return arr.isEmpty ? nil : arr
+                }
+                if let arr = obj["message_ids"] as? [Any] {
+                    let parsed = arr.compactMap { item -> Int? in
+                        if let i = item as? Int { return i }
+                        if let n = item as? NSNumber { return n.intValue }
+                        if let s = item as? String { return Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                        return nil
+                    }
+                    return parsed.isEmpty ? nil : parsed
+                }
+                return nil
+            }()
+
+            let transcribeVoiceVal: Bool = {
+                if let b = obj["transcribe_voice"] as? Bool { return b }
+                if let b = obj["transcribeVoice"] as? Bool { return b }
+                if let b = obj["transcribe"] as? Bool { return b }
+                return false
+            }()
+
             switch rawAction {
             case "status", "check", "whoami", "info", "me":
                 return PrimaryTelegramQuery(action: .status)
@@ -164,21 +210,25 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
                 return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
             case "unread", "unread_chats", "unread_messages":
                 return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: true, chatTypes: chatTypesVal)
+            case "calls", "call_history", "call_log", "phone_calls":
+                return PrimaryTelegramQuery(action: .calls, chat: chatVal, limit: limitVal)
+            case "transcribe_voice", "transcribe", "voice_transcript", "transcribe_audio":
+                return PrimaryTelegramQuery(action: .transcribeVoice, chat: chatVal, limit: limitVal, messageID: messageIDVal, messageIDs: messageIDsVal, transcribeVoice: true)
             case "read_batch", "batch_read", "read_many", "read_multiple":
-                return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
+                return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
             case "read", "read_chat", "read_messages", "messages", "history", "get_messages":
                 if let chatsVal, !chatsVal.isEmpty {
-                    return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
+                    return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
                 }
-                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
+                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
             case "search", "search_messages", "find":
                 return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
             default:
                 if let chatsVal, !chatsVal.isEmpty {
-                    return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
+                    return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
                 }
                 if chatVal != nil {
-                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
+                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
                 }
                 if nonEmptyQuery != nil {
                     return PrimaryTelegramQuery(action: .search, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
@@ -187,7 +237,7 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
             }
         }
 
-        // 2. Fallback shorthand syntax: "status", "dialogs", "unread", "read <chat>", "search <query>"
+        // 2. Fallback shorthand syntax: "status", "dialogs", "unread", "calls [chat]", "transcribe_voice <chat>", "read <chat>", "search <query>"
         let firstLine = cleaned.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? cleaned
         let parts = firstLine.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
         guard let firstToken = parts.first else { return nil }
@@ -201,6 +251,10 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
             return PrimaryTelegramQuery(action: .dialogs, query: rest.isEmpty ? nil : rest)
         case "unread", "unread_chats", "unread_messages":
             return PrimaryTelegramQuery(action: .dialogs, query: rest.isEmpty ? nil : rest, unreadOnly: true)
+        case "calls", "call_history", "call_log", "phone_calls":
+            return PrimaryTelegramQuery(action: .calls, chat: rest.isEmpty ? nil : rest)
+        case "transcribe_voice", "transcribe":
+            return PrimaryTelegramQuery(action: .transcribeVoice, chat: rest.isEmpty ? nil : rest, transcribeVoice: true)
         case "read", "read_chat", "messages", "history":
             return PrimaryTelegramQuery(action: .read, chat: rest.isEmpty ? nil : rest)
         case "search", "find":
@@ -280,6 +334,11 @@ public struct PrimaryTelegramMessageItem: Codable, Equatable, Sendable {
     public let isUnread: Bool?
     public let date: String
     public let text: String
+    public let reactions: [String]?
+    public let mediaKind: String?
+    public let durationSeconds: Int?
+    public let audioFilePath: String?
+    public let transcript: String?
 
     public init(
         messageID: Int,
@@ -289,7 +348,12 @@ public struct PrimaryTelegramMessageItem: Codable, Equatable, Sendable {
         isOutgoing: Bool,
         isUnread: Bool? = nil,
         date: String,
-        text: String
+        text: String,
+        reactions: [String]? = nil,
+        mediaKind: String? = nil,
+        durationSeconds: Int? = nil,
+        audioFilePath: String? = nil,
+        transcript: String? = nil
     ) {
         self.messageID = messageID
         self.chatID = chatID
@@ -299,6 +363,29 @@ public struct PrimaryTelegramMessageItem: Codable, Equatable, Sendable {
         self.isUnread = isUnread
         self.date = date
         self.text = text
+        self.reactions = reactions
+        self.mediaKind = mediaKind
+        self.durationSeconds = durationSeconds
+        self.audioFilePath = audioFilePath
+        self.transcript = transcript
+    }
+
+    public func withTranscript(_ transcript: String?, clearingAudioFilePath: Bool = true) -> PrimaryTelegramMessageItem {
+        PrimaryTelegramMessageItem(
+            messageID: messageID,
+            chatID: chatID,
+            chatTitle: chatTitle,
+            sender: sender,
+            isOutgoing: isOutgoing,
+            isUnread: isUnread,
+            date: date,
+            text: text,
+            reactions: reactions,
+            mediaKind: mediaKind,
+            durationSeconds: durationSeconds,
+            audioFilePath: clearingAudioFilePath ? nil : audioFilePath,
+            transcript: transcript
+        )
     }
 
     enum CodingKeys: String, CodingKey {
@@ -310,6 +397,11 @@ public struct PrimaryTelegramMessageItem: Codable, Equatable, Sendable {
         case isUnread = "is_unread"
         case date
         case text
+        case reactions
+        case mediaKind = "media_kind"
+        case durationSeconds = "duration_seconds"
+        case audioFilePath = "audio_file_path"
+        case transcript
     }
 }
 
@@ -441,7 +533,9 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
                         return isUnread ? "[UNREAD] " : "[READ] "
                     }()
                     let body = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    lines.append("[\(msg.date)] \(readBadge)\(dir): \(String(body.prefix(500)))")
+                    let reactionSuffix = Self.formatReactionSuffix(msg.reactions)
+                    let transcriptSuffix = Self.formatTranscriptSuffix(msg.transcript)
+                    lines.append("[#\(msg.messageID) | \(msg.date)] \(readBadge)\(dir): \(String(body.prefix(500)))\(transcriptSuffix)\(reactionSuffix)")
                 }
             }
 
@@ -471,7 +565,9 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
                                 return isUnread ? "[UNREAD] " : "[READ] "
                             }()
                             let body = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            lines.append("  [#\(msg.messageID) | \(msg.date)] \(readBadge)\(dir): \(String(body.prefix(380)))")
+                            let reactionSuffix = Self.formatReactionSuffix(msg.reactions)
+                            let transcriptSuffix = Self.formatTranscriptSuffix(msg.transcript)
+                            lines.append("  [#\(msg.messageID) | \(msg.date)] \(readBadge)\(dir): \(String(body.prefix(380)))\(transcriptSuffix)\(reactionSuffix)")
                         }
                     }
                 }
@@ -491,7 +587,41 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
                         return isUnread ? "[UNREAD] " : "[READ] "
                     }()
                     let body = msg.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-                    lines.append("[\(msg.date)] \(readBadge)[\(chatLabel) | id=\(msg.chatID ?? "")] \(dir): \(String(body.prefix(350)))")
+                    let reactionSuffix = Self.formatReactionSuffix(msg.reactions)
+                    lines.append("[#\(msg.messageID) | \(msg.date)] \(readBadge)[\(chatLabel) | id=\(msg.chatID ?? "")] \(dir): \(String(body.prefix(350)))\(reactionSuffix)")
+                }
+            }
+
+        case .calls:
+            let scopeLabel = chatTitle.map { " chat=\"\($0)\"" } ?? ""
+            lines.append("[PRIMARY_TG_CALLS count=\(messages.count)\(scopeLabel) read_only=true]")
+            if messages.isEmpty {
+                lines.append("No call history records found.")
+            } else {
+                for msg in messages {
+                    let chatLabel = msg.chatTitle ?? msg.chatID ?? "Chat"
+                    let dir = msg.isOutgoing ? "Me -> \(chatLabel)" : "\(msg.sender) -> Me"
+                    let body = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    lines.append("[#\(msg.messageID) | \(msg.date)] [\(chatLabel) | id=\(msg.chatID ?? "")] \(dir): \(body)")
+                }
+            }
+
+        case .transcribeVoice:
+            let headerTitle = chatTitle ?? chatID ?? "Chat"
+            lines.append("[PRIMARY_TG_VOICE_TRANSCRIPT chat=\"\(headerTitle)\" id=\(chatID ?? "") count=\(messages.count) read_only=true]")
+            if messages.isEmpty {
+                lines.append("No voice or video-note messages found to transcribe.")
+            } else {
+                for msg in messages {
+                    let dir = msg.isOutgoing ? "Me" : msg.sender
+                    let body = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let reactionSuffix = Self.formatReactionSuffix(msg.reactions)
+                    let transcriptText = (msg.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if transcriptText.isEmpty {
+                        lines.append("[#\(msg.messageID) | \(msg.date)] \(dir) \(body)\(reactionSuffix): (transcript unavailable)")
+                    } else {
+                        lines.append("[#\(msg.messageID) | \(msg.date)] \(dir) \(body)\(reactionSuffix):\n  \"\(String(transcriptText.prefix(1500)))\"")
+                    }
                 }
             }
         }
@@ -501,6 +631,16 @@ public struct PrimaryTelegramQueryResult: Equatable, Sendable {
             return String(joined.prefix(maxCharacters)) + "\n...[truncated]"
         }
         return joined
+    }
+
+    private static func formatReactionSuffix(_ reactions: [String]?) -> String {
+        guard let reactions, !reactions.isEmpty else { return "" }
+        return " [reactions: \(reactions.joined(separator: ", "))]"
+    }
+
+    private static func formatTranscriptSuffix(_ transcript: String?) -> String {
+        guard let t = transcript?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return "" }
+        return " [transcript: \"\(String(t.prefix(600)))\"]"
     }
 }
 
@@ -568,6 +708,8 @@ public actor TelegramPrimaryContextClient {
     private var workerSessionKey: String?
     private var pendingRequests: [String: CheckedContinuation<PrimaryTelegramBridgePayload, Error>] = [:]
     private var realtimeEventHandler: (@Sendable (NormalizedTriggerEvent) async -> Void)?
+    /// In-memory cache of local Parakeet/MLX transcripts keyed by "<chat_id>:<message_id>".
+    private var transcriptCache: [String: String] = [:]
 
     public init(baseSessionDirectory: URL? = nil, runtimeDirectory: URL? = nil) {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -794,11 +936,17 @@ public actor TelegramPrimaryContextClient {
             .appendingPathComponent("telethon.session")
     }
 
+    private var voiceTempDirectory: URL {
+        runtimeDirectory.appendingPathComponent("voice_tmp", isDirectory: true)
+    }
+
     /// Executes a strictly read-only query against the primary Telegram session.
     public func execute(
         query: PrimaryTelegramQuery,
         config: PrimaryTelegramPluginConfig,
-        apiHash: String?
+        apiHash: String?,
+        sttConfig: LocalVoiceSTTPluginConfig? = nil,
+        sttPlugin: LocalVoiceSTTPlugin? = nil
     ) async -> PrimaryTelegramQueryResult {
         guard config.enabled else {
             return PrimaryTelegramQueryResult(
@@ -884,10 +1032,19 @@ public actor TelegramPrimaryContextClient {
                 return 25
             case .dialogs:
                 return max(1, min(100, query.limit ?? 25))
+            case .calls:
+                return max(1, min(100, query.limit ?? 25))
+            case .transcribeVoice:
+                return max(1, min(5, query.limit ?? 3))
             case .read, .readBatch, .search:
                 return max(1, min(maxMessages, query.limit ?? min(20, maxMessages)))
             }
         }()
+
+        let wantsVoiceDownload = query.action == .transcribeVoice || query.transcribeVoice
+        if wantsVoiceDownload {
+            try? fm.createDirectory(at: voiceTempDirectory, withIntermediateDirectories: true)
+        }
 
         var payload: [String: Any] = [
             "action": query.action.rawValue,
@@ -913,11 +1070,23 @@ public actor TelegramPrimaryContextClient {
         if let q = query.query, !q.isEmpty {
             payload["query"] = q
         }
+        if let messageID = query.messageID {
+            payload["message_id"] = messageID
+        }
+        if let messageIDs = query.messageIDs, !messageIDs.isEmpty {
+            payload["message_ids"] = messageIDs
+        }
+        if wantsVoiceDownload {
+            payload["transcribe_voice"] = true
+            payload["voice_download_dir"] = voiceTempDirectory.path
+        }
 
         // Fast path: reuse persistent warm read-only Telethon worker (with 60s dialog cache & zero cold boot)
         if (try? ensureWorkerStarted(apiID: numericAPIID, apiHash: trimmedHash, config: config)) == true {
-            if let decoded = try? await sendWorkerRequest(payload) {
-                return buildResult(from: decoded, action: query.action)
+            let workerTimeout: UInt64 = wantsVoiceDownload ? 60 : 25
+            if let decoded = try? await sendWorkerRequest(payload, timeoutSeconds: workerTimeout) {
+                let rawResult = buildResult(from: decoded, action: query.action)
+                return await enrichWithLocalSTT(rawResult, sttConfig: sttConfig, sttPlugin: sttPlugin)
             }
             // If persistent worker errored/timed out, recycle it and fall through to one-shot
             stopWorker()
@@ -935,7 +1104,8 @@ public actor TelegramPrimaryContextClient {
             if let line = result.stdout.components(separatedBy: .newlines).last(where: { $0.hasPrefix(prefix) }) {
                 let jsonPart = String(line.dropFirst(prefix.count))
                 let decoded = try JSONDecoder().decode(PrimaryTelegramBridgePayload.self, from: Data(jsonPart.utf8))
-                return buildResult(from: decoded, action: query.action)
+                let rawResult = buildResult(from: decoded, action: query.action)
+                return await enrichWithLocalSTT(rawResult, sttConfig: sttConfig, sttPlugin: sttPlugin)
             }
 
             let errDetail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -965,6 +1135,104 @@ public actor TelegramPrimaryContextClient {
                 errorMessage: error.localizedDescription
             )
         }
+    }
+
+    private func enrichWithLocalSTT(
+        _ result: PrimaryTelegramQueryResult,
+        sttConfig: LocalVoiceSTTPluginConfig?,
+        sttPlugin: LocalVoiceSTTPlugin?
+    ) async -> PrimaryTelegramQueryResult {
+        guard result.ok else { return result }
+
+        let updatedMessages = await transcribeItems(result.messages, sttConfig: sttConfig, sttPlugin: sttPlugin)
+        var updatedBatch: [PrimaryTelegramBatchChatResult] = []
+        updatedBatch.reserveCapacity(result.batchResults.count)
+        for batchItem in result.batchResults {
+            let enrichedMsgs = await transcribeItems(batchItem.messages, sttConfig: sttConfig, sttPlugin: sttPlugin)
+            updatedBatch.append(PrimaryTelegramBatchChatResult(
+                query: batchItem.query,
+                ok: batchItem.ok,
+                chatTitle: batchItem.chatTitle,
+                chatID: batchItem.chatID,
+                unreadCount: batchItem.unreadCount,
+                readInboxMaxID: batchItem.readInboxMaxID,
+                messages: enrichedMsgs,
+                error: batchItem.error
+            ))
+        }
+
+        return PrimaryTelegramQueryResult(
+            ok: result.ok,
+            action: result.action,
+            account: result.account,
+            dialogs: result.dialogs,
+            chatTitle: result.chatTitle,
+            chatID: result.chatID,
+            chatUnreadCount: result.chatUnreadCount,
+            readInboxMaxID: result.readInboxMaxID,
+            messages: updatedMessages,
+            batchResults: updatedBatch,
+            excludedCount: result.excludedCount,
+            errorMessage: result.errorMessage
+        )
+    }
+
+    private func transcribeItems(
+        _ items: [PrimaryTelegramMessageItem],
+        sttConfig: LocalVoiceSTTPluginConfig?,
+        sttPlugin: LocalVoiceSTTPlugin?
+    ) async -> [PrimaryTelegramMessageItem] {
+        var output: [PrimaryTelegramMessageItem] = []
+        output.reserveCapacity(items.count)
+
+        for item in items {
+            let cacheKey = "\(item.chatID ?? "unknown"):\(item.messageID)"
+
+            // Reuse already-cached Parakeet/MLX transcript even on normal `read` calls
+            if let cached = transcriptCache[cacheKey] {
+                if let path = item.audioFilePath {
+                    try? FileManager.default.removeItem(atPath: path)
+                }
+                output.append(item.withTranscript(cached))
+                continue
+            }
+
+            guard let audioPath = item.audioFilePath, !audioPath.isEmpty else {
+                output.append(item)
+                continue
+            }
+
+            defer {
+                try? FileManager.default.removeItem(atPath: audioPath)
+            }
+
+            guard let sttConfig, sttConfig.enabled else {
+                output.append(item.withTranscript("[Local Voice STT (Parakeet/MLX) is disabled in OpenBot settings]"))
+                continue
+            }
+
+            let plugin = sttPlugin ?? LocalVoiceSTTPlugin()
+            do {
+                let sttResult = try await plugin.transcribeAudio(
+                    at: URL(fileURLWithPath: audioPath),
+                    config: sttConfig
+                )
+                let cleaned = sttResult.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    if transcriptCache.count >= 500 {
+                        transcriptCache.removeAll()
+                    }
+                    transcriptCache[cacheKey] = cleaned
+                    output.append(item.withTranscript(cleaned))
+                } else {
+                    output.append(item.withTranscript("(no speech detected)"))
+                }
+            } catch {
+                output.append(item.withTranscript("[STT error: \(error.localizedDescription)]"))
+            }
+        }
+
+        return output
     }
 
     private func buildResult(from decoded: PrimaryTelegramBridgePayload, action: PrimaryTelegramAction) -> PrimaryTelegramQueryResult {
@@ -1028,12 +1296,38 @@ public actor TelegramPrimaryContextClient {
             Chat,
             DialogFilter,
             DialogFilterChatlist,
+            InputMessagesFilterPhoneCalls,
+            MessageActionPhoneCall,
+            PhoneCallDiscardReasonBusy,
+            PhoneCallDiscardReasonDisconnect,
+            PhoneCallDiscardReasonHangup,
+            PhoneCallDiscardReasonMissed,
             User,
         )
+        try:
+            from telethon.tl.types import MessageActionGroupCall, MessageActionInviteToGroupCall
+        except ImportError:
+            MessageActionGroupCall = None
+            MessageActionInviteToGroupCall = None
+        try:
+            from telethon.tl.types import ReactionEmoji, ReactionCustomEmoji
+        except ImportError:
+            ReactionEmoji = None
+            ReactionCustomEmoji = None
+        try:
+            from telethon.tl.types import ReactionPaid
+        except ImportError:
+            ReactionPaid = None
+        try:
+            from telethon.tl.types import DocumentAttributeAudio, DocumentAttributeVideo
+        except ImportError:
+            DocumentAttributeAudio = None
+            DocumentAttributeVideo = None
 
         PREFIX = "OPENBOT_PRIMARY_TG_JSON:"
         EVENT_PREFIX = "OPENBOT_PRIMARY_TG_EVENT:"
         SAVED_ALIASES = {"saved messages", "saved", "избранное", "збережене", "self", "me"}
+        MAX_VOICE_DOWNLOAD_BYTES = 25 * 1024 * 1024
 
 
         def emit(obj: dict, req_id: str | None = None) -> None:
@@ -1113,27 +1407,230 @@ public actor TelegramPrimaryContextClient {
             return f"User {sid}" if sid is not None else "Unknown"
 
 
+        def format_duration(seconds: int | float | None) -> str:
+            if seconds is None:
+                return ""
+            try:
+                total = int(round(float(seconds)))
+            except Exception:
+                return ""
+            if total <= 0:
+                return "0s"
+            hours, rem = divmod(total, 3600)
+            mins, secs = divmod(rem, 60)
+            if hours > 0:
+                return f"{hours}h {mins:02d}m {secs:02d}s"
+            if mins > 0:
+                return f"{mins}m {secs:02d}s"
+            return f"{secs}s"
+
+
+        def extract_media_duration(msg) -> int | None:
+            file_obj = getattr(msg, "file", None)
+            if file_obj is not None:
+                dur = getattr(file_obj, "duration", None)
+                if dur is not None:
+                    try:
+                        return int(round(float(dur)))
+                    except Exception:
+                        pass
+            doc = getattr(msg, "document", None)
+            attrs = getattr(doc, "attributes", None) if doc is not None else None
+            if attrs:
+                for attr in attrs:
+                    if (DocumentAttributeAudio is not None and isinstance(attr, DocumentAttributeAudio)) or (
+                        DocumentAttributeVideo is not None and isinstance(attr, DocumentAttributeVideo)
+                    ):
+                        dur = getattr(attr, "duration", None)
+                        if dur is not None:
+                            try:
+                                return int(round(float(dur)))
+                            except Exception:
+                                pass
+            return None
+
+
+        def extract_reactions(msg) -> list[str]:
+            reactions_obj = getattr(msg, "reactions", None)
+            if reactions_obj is None:
+                return []
+            results = getattr(reactions_obj, "results", None) or []
+            rendered: list[str] = []
+            for rc in results:
+                r = getattr(rc, "reaction", None)
+                count = int(getattr(rc, "count", 1) or 1)
+                chosen = getattr(rc, "chosen_order", None) is not None
+                label = ""
+                if ReactionEmoji is not None and isinstance(r, ReactionEmoji):
+                    label = getattr(r, "emoticon", "") or ""
+                elif ReactionCustomEmoji is not None and isinstance(r, ReactionCustomEmoji):
+                    label = "✨"
+                elif ReactionPaid is not None and isinstance(r, ReactionPaid):
+                    label = "⭐"
+                else:
+                    emoticon = getattr(r, "emoticon", None)
+                    label = str(emoticon) if emoticon else "👍"
+                if not label:
+                    continue
+                entry = f"{label}×{count}" if count > 1 else label
+                if chosen:
+                    entry += " (you)"
+                rendered.append(entry)
+            return rendered
+
+
+        def format_phone_call_action(msg) -> tuple[str, str, int | None] | None:
+            action = getattr(msg, "action", None)
+            if action is None:
+                return None
+
+            if isinstance(action, MessageActionPhoneCall):
+                is_out = bool(getattr(msg, "out", False))
+                direction = "outgoing" if is_out else "incoming"
+                call_type = "video call" if bool(getattr(action, "video", False)) else "voice call"
+                raw_dur = getattr(action, "duration", None)
+                dur_int = int(raw_dur) if raw_dur is not None else None
+                reason = getattr(action, "reason", None)
+
+                if isinstance(reason, PhoneCallDiscardReasonMissed):
+                    status = "no answer" if is_out else "missed"
+                elif isinstance(reason, PhoneCallDiscardReasonBusy):
+                    status = "busy"
+                elif isinstance(reason, PhoneCallDiscardReasonHangup):
+                    status = "completed" if (dur_int and dur_int > 0) else "cancelled"
+                elif isinstance(reason, PhoneCallDiscardReasonDisconnect):
+                    status = "disconnected"
+                elif dur_int and dur_int > 0:
+                    status = "completed"
+                else:
+                    status = "ended"
+
+                parts = [f"{direction} {call_type}", status]
+                if dur_int and dur_int > 0:
+                    parts.append(format_duration(dur_int))
+                return (f"[{' · '.join(parts)}]", "phone_call", dur_int)
+
+            if MessageActionGroupCall is not None and isinstance(action, MessageActionGroupCall):
+                raw_dur = getattr(action, "duration", None)
+                dur_int = int(raw_dur) if raw_dur is not None else None
+                if dur_int and dur_int > 0:
+                    return (f"[group call · completed · {format_duration(dur_int)}]", "group_call", dur_int)
+                return ("[group call started]", "group_call", None)
+
+            if MessageActionInviteToGroupCall is not None and isinstance(action, MessageActionInviteToGroupCall):
+                return ("[invited to group call]", "group_call", None)
+
+            return None
+
+
+        def is_transcribable_voice(msg) -> bool:
+            if getattr(msg, "voice", None) is not None:
+                return True
+            if getattr(msg, "video_note", None) is not None:
+                return True
+            if getattr(msg, "audio", None) is not None:
+                dur = extract_media_duration(msg)
+                return dur is None or dur <= 600
+            return False
+
+
+        def classify_media_kind(msg) -> str | None:
+            call_info = format_phone_call_action(msg)
+            if call_info is not None:
+                return call_info[1]
+            media = getattr(msg, "media", None)
+            if media is None:
+                return None
+            if getattr(msg, "voice", None):
+                return "voice"
+            if getattr(msg, "video_note", None):
+                return "video_note"
+            if getattr(msg, "audio", None):
+                return "audio"
+            if getattr(msg, "photo", None):
+                return "photo"
+            if getattr(msg, "video", None):
+                return "video"
+            if getattr(msg, "sticker", None):
+                return "sticker"
+            if getattr(msg, "document", None):
+                return "document"
+            return type(media).__name__.replace("MessageMedia", "").lower() or "media"
+
+
         def message_text_or_media(msg) -> str:
+            call_info = format_phone_call_action(msg)
+            if call_info is not None:
+                return call_info[0]
             text = (getattr(msg, "message", None) or getattr(msg, "raw_text", None) or "").strip()
             media = getattr(msg, "media", None)
             if media is not None:
-                media_kind = type(media).__name__.replace("MessageMedia", "").lower() or "media"
-                if getattr(msg, "voice", None):
-                    media_kind = "voice"
-                elif getattr(msg, "video_note", None):
-                    media_kind = "video_note"
-                elif getattr(msg, "photo", None):
-                    media_kind = "photo"
-                elif getattr(msg, "video", None):
-                    media_kind = "video"
-                elif getattr(msg, "sticker", None):
-                    media_kind = "sticker"
-                elif getattr(msg, "document", None):
-                    media_kind = "document"
+                media_kind = classify_media_kind(msg) or "media"
+                tag = media_kind
+                if media_kind in ("voice", "video_note", "audio"):
+                    dur = extract_media_duration(msg)
+                    if dur is not None and dur > 0:
+                        tag = f"{media_kind} {format_duration(dur)}"
                 if text:
-                    return f"[{media_kind}] {text}"
-                return f"[{media_kind}]"
+                    return f"[{tag}] {text}"
+                return f"[{tag}]"
             return text or "[empty]"
+
+
+        def serialize_message(
+            msg,
+            chat_id: str,
+            chat_title: str,
+            msg_unread: bool,
+            audio_file_path: str | None = None,
+        ) -> dict:
+            call_info = format_phone_call_action(msg)
+            media_kind = classify_media_kind(msg)
+            duration_sec = call_info[2] if call_info is not None else (
+                extract_media_duration(msg) if media_kind in ("voice", "video_note", "audio") else None
+            )
+            reactions = extract_reactions(msg)
+            item = {
+                "message_id": int(msg.id),
+                "chat_id": chat_id,
+                "chat_title": chat_title,
+                "sender": sender_display_name(msg, fallback_title=chat_title),
+                "is_outgoing": bool(getattr(msg, "out", False)),
+                "is_unread": msg_unread,
+                "date": format_date(getattr(msg, "date", None)),
+                "text": message_text_or_media(msg),
+            }
+            if reactions:
+                item["reactions"] = reactions
+            if media_kind:
+                item["media_kind"] = media_kind
+            if duration_sec is not None:
+                item["duration_seconds"] = duration_sec
+            if audio_file_path:
+                item["audio_file_path"] = audio_file_path
+            return item
+
+
+        async def download_voice_if_eligible(client: TelegramClient, msg, voice_dir: str, chat_id: str) -> str | None:
+            if not voice_dir or not is_transcribable_voice(msg):
+                return None
+            file_obj = getattr(msg, "file", None)
+            file_size = getattr(file_obj, "size", None) if file_obj is not None else None
+            if file_size is not None and int(file_size) > MAX_VOICE_DOWNLOAD_BYTES:
+                return None
+            os.makedirs(voice_dir, exist_ok=True)
+            ext = (getattr(file_obj, "ext", None) or "").strip() if file_obj is not None else ""
+            if not ext:
+                ext = ".mp4" if getattr(msg, "video_note", None) else ".ogg"
+            safe_chat = str(chat_id).replace("-", "n")
+            dest_path = os.path.join(voice_dir, f"tg_{safe_chat}_{int(msg.id)}_{int(time.time() * 1000)}{ext}")
+            try:
+                downloaded = await client.download_media(msg, file=dest_path)
+                if downloaded and os.path.isfile(downloaded):
+                    return str(downloaded)
+            except Exception:
+                pass
+            return None
 
 
         async def load_folders(client: TelegramClient) -> list[dict]:
@@ -1332,6 +1829,10 @@ public actor TelegramPrimaryContextClient {
             text_query = str(req.get("query") or "").strip()
             allowed_filters = [str(x) for x in (req.get("allowed_filters") or []) if str(x).strip()]
             excluded_filters = [str(x) for x in (req.get("excluded_filters") or []) if str(x).strip()]
+            transcribe_voice = bool(req.get("transcribe_voice", False))
+            voice_download_dir = str(req.get("voice_download_dir") or "").strip()
+            raw_msg_id = req.get("message_id")
+            raw_msg_ids = req.get("message_ids") or []
 
             if not await client.is_user_authorized():
                 return {
@@ -1348,7 +1849,7 @@ public actor TelegramPrimaryContextClient {
             else:
                 me = await client.get_me()
                 folders = await load_folders(client)
-                scan_limit = 200 if action in ("read", "read_batch", "search") else max(100, limit * 3)
+                scan_limit = 200 if action in ("read", "read_batch", "search", "calls", "transcribe_voice") else max(100, limit * 3)
                 all_dialogs = await client.get_dialogs(limit=scan_limit)
                 if cache is not None:
                     cache["me"] = me
@@ -1448,24 +1949,33 @@ public actor TelegramPrimaryContextClient {
                         raw_msgs.append(m)
 
                 raw_msgs.reverse()
+                chat_id_str = str(target_dialog.id)
+                chat_title_str = (target_dialog.name or chat_id_str).strip()
+
+                # Optionally download up to 3 most recent voice/video_note messages for local Parakeet STT
+                voice_paths: dict[int, str] = {}
+                if transcribe_voice and voice_download_dir:
+                    eligible = [m for m in reversed(raw_msgs) if is_transcribable_voice(m)][:3]
+                    for vm in eligible:
+                        p = await download_voice_if_eligible(client, vm, voice_download_dir, chat_id_str)
+                        if p:
+                            voice_paths[int(vm.id)] = p
+
                 items = []
                 for m in raw_msgs:
                     msg_unread = is_message_unread(m, read_max_id, dialog_unread)
                     if unread_only and not msg_unread:
                         continue
-                    items.append({
-                        "message_id": int(m.id),
-                        "chat_id": str(target_dialog.id),
-                        "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
-                        "sender": sender_display_name(m, fallback_title=target_dialog.name or ""),
-                        "is_outgoing": bool(getattr(m, "out", False)),
-                        "is_unread": msg_unread,
-                        "date": format_date(getattr(m, "date", None)),
-                        "text": message_text_or_media(m),
-                    })
+                    items.append(serialize_message(
+                        m,
+                        chat_id=chat_id_str,
+                        chat_title=chat_title_str,
+                        msg_unread=msg_unread,
+                        audio_file_path=voice_paths.get(int(m.id)),
+                    ))
                 return {
-                    "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
-                    "chat_id": str(target_dialog.id),
+                    "chat_title": chat_title_str,
+                    "chat_id": chat_id_str,
                     "unread_count": dialog_unread,
                     "read_inbox_max_id": read_max_id,
                     "messages": items,
@@ -1572,20 +2082,13 @@ public actor TelegramPrimaryContextClient {
                     target_dialog, _ = target
                     dialog_unread = int(getattr(target_dialog, "unread_count", 0) or 0)
                     read_max_id = dialog_read_inbox_max_id(target_dialog)
+                    chat_id_str = str(target_dialog.id)
+                    chat_title_str = (target_dialog.name or chat_id_str).strip()
                     async for m in client.iter_messages(target_dialog.entity, limit=search_limit, search=text_query):
                         msg_unread = is_message_unread(m, read_max_id, dialog_unread)
                         if unread_only and not msg_unread:
                             continue
-                        items.append({
-                            "message_id": int(m.id),
-                            "chat_id": str(target_dialog.id),
-                            "chat_title": (target_dialog.name or str(target_dialog.id)).strip(),
-                            "sender": sender_display_name(m, fallback_title=target_dialog.name or ""),
-                            "is_outgoing": bool(getattr(m, "out", False)),
-                            "is_unread": msg_unread,
-                            "date": format_date(getattr(m, "date", None)),
-                            "text": message_text_or_media(m),
-                        })
+                        items.append(serialize_message(m, chat_id=chat_id_str, chat_title=chat_title_str, msg_unread=msg_unread))
                 else:
                     async for m in client.iter_messages(None, limit=max(search_limit * 3, 60), search=text_query):
                         cid = getattr(m, "chat_id", None)
@@ -1597,22 +2100,146 @@ public actor TelegramPrimaryContextClient {
                         msg_unread = is_message_unread(m, dlg_read_max_id, dlg_unread)
                         if unread_only and not msg_unread:
                             continue
-                        items.append({
-                            "message_id": int(m.id),
-                            "chat_id": str(dlg.id),
-                            "chat_title": (dlg.name or str(dlg.id)).strip(),
-                            "sender": sender_display_name(m, fallback_title=dlg.name or ""),
-                            "is_outgoing": bool(getattr(m, "out", False)),
-                            "is_unread": msg_unread,
-                            "date": format_date(getattr(m, "date", None)),
-                            "text": message_text_or_media(m),
-                        })
+                        items.append(serialize_message(
+                            m,
+                            chat_id=str(dlg.id),
+                            chat_title=(dlg.name or str(dlg.id)).strip(),
+                            msg_unread=msg_unread,
+                        ))
                         if len(items) >= search_limit:
                             break
 
                 return {
                     "status": "ok",
                     "account": account,
+                    "messages": items,
+                    "excluded_count": len(excluded_dialogs),
+                }
+
+            if action == "calls":
+                call_limit = max(1, min(100, limit))
+                items = []
+                if chat_query:
+                    status_kind, target = resolve_target(chat_query)
+                    if status_kind == "excluded":
+                        return {
+                            "status": "error",
+                            "message": "Access to this chat is blocked by the user's Primary Telegram privacy filters.",
+                        }
+                    if status_kind != "allowed" or target is None:
+                        return {
+                            "status": "error",
+                            "message": f"Chat '{chat_query}' was not found among allowed dialogs.",
+                        }
+                    target_dialog, _ = target
+                    chat_id_str = str(target_dialog.id)
+                    chat_title_str = (target_dialog.name or chat_id_str).strip()
+                    async for m in client.iter_messages(
+                        target_dialog.entity,
+                        limit=call_limit,
+                        filter=InputMessagesFilterPhoneCalls(),
+                    ):
+                        items.append(serialize_message(m, chat_id=chat_id_str, chat_title=chat_title_str, msg_unread=False))
+                    return {
+                        "status": "ok",
+                        "account": account,
+                        "chat_title": chat_title_str,
+                        "chat_id": chat_id_str,
+                        "messages": items,
+                        "excluded_count": len(excluded_dialogs),
+                    }
+                else:
+                    async for m in client.iter_messages(
+                        None,
+                        limit=max(call_limit * 3, 60),
+                        filter=InputMessagesFilterPhoneCalls(),
+                    ):
+                        cid = getattr(m, "chat_id", None)
+                        if cid not in allowed_by_id:
+                            continue
+                        dlg, _ = allowed_by_id[cid]
+                        items.append(serialize_message(
+                            m,
+                            chat_id=str(dlg.id),
+                            chat_title=(dlg.name or str(dlg.id)).strip(),
+                            msg_unread=False,
+                        ))
+                        if len(items) >= call_limit:
+                            break
+                    return {
+                        "status": "ok",
+                        "account": account,
+                        "messages": items,
+                        "excluded_count": len(excluded_dialogs),
+                    }
+
+            if action == "transcribe_voice":
+                if not chat_query:
+                    return {
+                        "status": "error",
+                        "message": "Specify a chat (`chat`: chat_id, @username, or chat title) to transcribe voice messages.",
+                    }
+                status_kind, target = resolve_target(chat_query)
+                if status_kind == "excluded":
+                    return {
+                        "status": "error",
+                        "message": "Access to this chat is blocked by the user's Primary Telegram privacy filters.",
+                    }
+                if status_kind != "allowed" or target is None:
+                    return {
+                        "status": "error",
+                        "message": f"Chat '{chat_query}' was not found among allowed dialogs.",
+                    }
+                target_dialog, _ = target
+                chat_id_str = str(target_dialog.id)
+                chat_title_str = (target_dialog.name or chat_id_str).strip()
+
+                requested_ids: list[int] = []
+                if raw_msg_id is not None:
+                    try:
+                        requested_ids.append(int(raw_msg_id))
+                    except Exception:
+                        pass
+                for mid in raw_msg_ids:
+                    try:
+                        val = int(mid)
+                        if val not in requested_ids:
+                            requested_ids.append(val)
+                    except Exception:
+                        pass
+
+                voice_msgs = []
+                max_to_transcribe = max(1, min(5, limit))
+                if requested_ids:
+                    fetched = await client.get_messages(target_dialog.entity, ids=requested_ids[:5])
+                    if not isinstance(fetched, list):
+                        fetched = [fetched] if fetched is not None else []
+                    for m in fetched:
+                        if m is not None and is_transcribable_voice(m):
+                            voice_msgs.append(m)
+                else:
+                    async for m in client.iter_messages(target_dialog.entity, limit=40):
+                        if is_transcribable_voice(m):
+                            voice_msgs.append(m)
+                            if len(voice_msgs) >= max_to_transcribe:
+                                break
+                    voice_msgs.reverse()
+
+                items = []
+                for m in voice_msgs[:5]:
+                    audio_path = await download_voice_if_eligible(client, m, voice_download_dir, chat_id_str)
+                    items.append(serialize_message(
+                        m,
+                        chat_id=chat_id_str,
+                        chat_title=chat_title_str,
+                        msg_unread=False,
+                        audio_file_path=audio_path,
+                    ))
+                return {
+                    "status": "ok",
+                    "account": account,
+                    "chat_title": chat_title_str,
+                    "chat_id": chat_id_str,
                     "messages": items,
                     "excluded_count": len(excluded_dialogs),
                 }
