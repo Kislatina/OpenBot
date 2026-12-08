@@ -9,7 +9,7 @@ struct SkillsView: View {
     private enum ViewMode: String, CaseIterable {
         case installed = "Installed"
         case catalog = "Catalog"
-        case commands = "Chat Commands"
+        case commands = "Commands"
     }
 
     @State private var mode: ViewMode = .installed
@@ -66,9 +66,6 @@ struct SkillsView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Rectangle()
-                .fill(OBColor.border(scheme))
-                .frame(height: 1)
 
             if let msg = state.skillsStatusMessage, !msg.isEmpty {
                 OBInlineNotice(message: msg, tone: .info) {
@@ -112,29 +109,16 @@ struct SkillsView: View {
 
     private var headerBar: some View {
         @Bindable var bindable = state
+        let activeCount = state.skills.filter(\.isEnabled).count
 
-        return HStack(spacing: 12) {
-            Toggle("Skills System", isOn: $bindable.config.skillsPlugin.enabled)
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .accessibilityLabel("Enable Skills System")
-                .onChange(of: state.config.skillsPlugin.enabled) { _, _ in
-                    state.saveConfig()
-                }
-
-            VStack(alignment: .leading, spacing: 2) {
-                let activeCount = state.skills.filter(\.isEnabled).count
-                Text("Agent Skills · \(activeCount) active of \(state.skills.count)")
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                Text(state.config.skillsPlugin.skillsDirectoryPath)
-                    .font(.system(size: 11.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: 10)
-
+        return OBWorkspaceHeader(
+            icon: "wand.and.stars",
+            iconTint: state.config.skillsPlugin.enabled ? OBColor.positive : nil,
+            title: "Skills",
+            badge: state.config.skillsPlugin.enabled ? "\(activeCount)/\(state.skills.count) active" : "Paused",
+            badgeTint: state.config.skillsPlugin.enabled ? nil : OBColor.warning,
+            subtitle: state.config.skillsPlugin.skillsDirectoryPath
+        ) {
             Picker("Mode", selection: $mode) {
                 ForEach(ViewMode.allCases, id: \.self) { m in
                     Text(m.rawValue).tag(m)
@@ -142,47 +126,68 @@ struct SkillsView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 280)
+            .frame(width: 224)
 
-            HStack(spacing: 6) {
-                Button {
-                    showCreateSheet = true
-                } label: {
-                    Label("Create", systemImage: "plus")
-                }
-                .buttonStyle(.obSecondary(compact: true))
+            Button {
+                showCreateSheet = true
+            } label: {
+                Label("Create", systemImage: "plus")
+            }
+            .buttonStyle(.obPrimary(compact: true))
 
+            Menu {
                 Button {
                     showInstallSheet = true
                 } label: {
-                    Label("Install", systemImage: "square.and.arrow.down")
+                    Label("Install from URL / File…", systemImage: "square.and.arrow.down")
                 }
-                .buttonStyle(.obPrimary(compact: true))
+
+                Divider()
+
+                Toggle("Enable Skills System", isOn: $bindable.config.skillsPlugin.enabled)
+                    .onChange(of: state.config.skillsPlugin.enabled) { _, _ in
+                        state.saveConfig()
+                    }
+
+                Toggle("Allow Agent to Create Skills", isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills)
+                    .onChange(of: state.config.skillsPlugin.allowAgentSelfCreateSkills) { _, _ in
+                        state.saveConfig()
+                    }
+
+                Divider()
 
                 Button {
                     state.reloadSkills()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    Label("Reload from Disk", systemImage: "arrow.clockwise")
                 }
-                .buttonStyle(.obSecondary(compact: true))
-                .help("Reload skills from disk")
-                .accessibilityLabel("Reload skills from disk")
 
                 Button {
                     let expanded = (state.config.skillsPlugin.skillsDirectoryPath as NSString).expandingTildeInPath
                     try? FileManager.default.createDirectory(atPath: expanded, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
                 } label: {
-                    Image(systemName: "folder")
+                    Label("Reveal in Finder", systemImage: "folder")
                 }
-                .buttonStyle(.obSecondary(compact: true))
-                .help("Open skills folder in Finder")
-                .accessibilityLabel("Open skills folder in Finder")
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .fill(OBColor.surfaceSubtle(scheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                    )
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 28, height: 28)
+            .help("Skills actions")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
-        .background(OBColor.surface(scheme))
     }
 
     // MARK: - Installed Skills Split View
@@ -241,31 +246,9 @@ struct SkillsView: View {
         @Bindable var bindable = state
 
         return VStack(spacing: 0) {
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-
-                TextField("Search skills...", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(OBColor.surface(scheme))
+            OBSearchField(placeholder: "Search skills…", text: $searchText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
 
             Rectangle()
                 .fill(OBColor.divider(scheme))
@@ -273,7 +256,12 @@ struct SkillsView: View {
 
             List(filteredSkills, selection: $bindable.selectedSkillID) { skill in
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
+                    OBStatusDot(
+                        color: skill.isEnabled ? OBColor.positive : .secondary.opacity(0.45),
+                        size: 6
+                    )
+
+                    VStack(alignment: .leading, spacing: 2.5) {
                         HStack(spacing: 5) {
                             Text(skill.name)
                                 .font(.system(size: 13, weight: .medium))
@@ -282,81 +270,74 @@ struct SkillsView: View {
 
                             if skill.alwaysActive && skill.isEnabled {
                                 Image(systemName: "pin.fill")
-                                    .font(.system(size: 9.5))
+                                    .font(.system(size: 9))
                                     .foregroundStyle(OBColor.warning)
                                     .help("Always active in system prompt")
                             }
                         }
 
                         Text("/\(skill.id)")
-                            .font(.system(size: 11.5, design: .monospaced))
+                            .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
 
-                    Spacer()
-
-                    Toggle("", isOn: Binding(
-                        get: { skill.isEnabled },
-                        set: { state.setSkillEnabled(skill.id, enabled: $0) }
-                    ))
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .labelsHidden()
-                    .accessibilityLabel("Enable \(skill.name)")
+                    Spacer(minLength: 4)
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 4)
+                .contextMenu {
+                    Button(skill.isEnabled ? "Disable Skill" : "Enable Skill") {
+                        state.setSkillEnabled(skill.id, enabled: !skill.isEnabled)
+                    }
+                    Button("Reveal SKILL.md in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: skill.skillFilePath)])
+                    }
+                    Divider()
+                    Button("Delete Skill", role: .destructive) {
+                        state.deleteSkill(id: skill.id)
+                    }
+                }
                 .tag(skill.id)
             }
-            .listStyle(.inset)
-
-            Rectangle()
-                .fill(OBColor.divider(scheme))
-                .frame(height: 1)
-
-            Toggle(isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Agent can create skills")
-                        .font(.system(size: 12, weight: .medium))
-                    Text("When requested in Telegram chat")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .padding(12)
-            .background(OBColor.surface(scheme))
-            .onChange(of: state.config.skillsPlugin.allowAgentSelfCreateSkills) { _, _ in
-                state.saveConfig()
-            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
         }
+        .background(OBColor.canvas(scheme))
     }
 
     @ViewBuilder
     private var skillInspector: some View {
         if let skill = selectedSkill {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(alignment: .center, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(skill.name)
+                                .font(.system(size: 20, weight: .semibold))
+                                .tracking(-0.3)
+                                .lineLimit(2)
+
                             HStack(spacing: 8) {
-                                Text(skill.name)
-                                    .font(.system(size: 19, weight: .semibold))
-                                    .tracking(-0.25)
-
                                 OBTag(text: "/\(skill.id)", monospaced: true)
+                                Text("\(skill.source.displayName) · v\(skill.version)")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-
-                            Text("Source: \(skill.source.displayName) · v\(skill.version) · \(skill.skillFilePath)")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
                         }
 
-                        Spacer()
+                        Spacer(minLength: 12)
 
-                        HStack(spacing: 6) {
+                        HStack(spacing: 8) {
+                            Toggle("Enabled", isOn: Binding(
+                                get: { skill.isEnabled },
+                                set: { state.setSkillEnabled(skill.id, enabled: $0) }
+                            ))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .labelsHidden()
+                            .help(skill.isEnabled ? "Disable skill" : "Enable skill")
+
                             Button {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: skill.skillFilePath)])
                             } label: {
@@ -432,9 +413,10 @@ struct SkillsView: View {
                         OBFieldGroup(label: "Instructions (Markdown)") {
                             TextEditor(text: $draftInstructions)
                                 .font(.system(size: 12.5, design: .monospaced))
+                                .scrollContentBackground(.hidden)
                                 .frame(minHeight: 260)
-                                .padding(6)
-                                .background(OBColor.canvas(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
+                                .padding(10)
+                                .background(OBColor.consoleBackground, in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
                                         .strokeBorder(OBColor.border(scheme), lineWidth: 1)
