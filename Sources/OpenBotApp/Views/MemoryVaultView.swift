@@ -77,19 +77,22 @@ struct MemoryVaultView: View {
             badgeTint: state.config.memoryVaultPlugin.enabled ? nil : OBColor.warning,
             subtitle: state.config.memoryVaultPlugin.vaultPath
         ) {
-            Picker("View Mode", selection: $showGraphMode) {
-                Text("Notes").tag(false)
-                Text("Graph").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 148)
+            OBSegmentedControl(
+                options: [
+                    OBSegmentedOption(value: false, title: "Notes", icon: .fileText),
+                    OBSegmentedOption(value: true, title: "Graph", icon: .brainCircuit),
+                ],
+                selection: $showGraphMode
+            )
 
             Button {
                 state.selectedNoteID = "USER"
                 showGraphMode = false
             } label: {
-                Label("USER.md", systemImage: "person.text.rectangle")
+                HStack(spacing: 5) {
+                    OBIconView(icon: .user, size: 12.5)
+                    Text("USER.md")
+                }
             }
             .buttonStyle(.obSecondary(compact: true))
             .help("Open owner dialectical profile (USER.md)")
@@ -97,7 +100,10 @@ struct MemoryVaultView: View {
             Button {
                 showNewNoteSheet = true
             } label: {
-                Label("New Note", systemImage: "plus")
+                HStack(spacing: 5) {
+                    OBIconView(icon: .plus, size: 12)
+                    Text("New Note")
+                }
             }
             .buttonStyle(.obPrimary(compact: true))
 

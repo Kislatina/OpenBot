@@ -119,10 +119,8 @@ struct ContentView: View {
 
     private var sidebarSearchField: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
+            OBIconView(icon: .search, size: 13)
                 .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
 
             TextField("Search", text: $sidebarQuery)
                 .textFieldStyle(.plain)
@@ -132,9 +130,10 @@ struct ContentView: View {
                 Button {
                     sidebarQuery = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
+                    OBIconView(icon: .close, size: 11.5)
                         .foregroundStyle(.secondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -245,8 +244,7 @@ struct ContentView: View {
                         state.startTelegramAgent()
                     }
                 } label: {
-                    Image(systemName: isOnline ? "stop.fill" : "play.fill")
-                        .font(.system(size: 10, weight: .semibold))
+                    OBIconView(icon: isOnline ? .stop : .play, size: 11.5)
                         .foregroundStyle(.primary)
                         .frame(width: 26, height: 26)
                         .background(
@@ -330,8 +328,9 @@ private struct SidebarRowButton: View {
                 OBIconBadge(
                     systemImage: section.systemImage,
                     size: 24,
-                    iconSize: 11.5,
-                    isSelected: isSelected
+                    iconSize: 12,
+                    isSelected: isSelected,
+                    isHovered: isHovered
                 )
 
                 Text(section.title)

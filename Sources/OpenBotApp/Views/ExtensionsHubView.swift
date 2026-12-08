@@ -17,14 +17,12 @@ struct ExtensionsHubView: View {
                 badge: "\(activeCount)/\(state.pluginsCatalog.count) active",
                 subtitle: "Connectors, Social Media, PDF & Word Office, and modular plugins"
             ) {
-                Picker("Extensions Section", selection: $bindableState.selectedExtensionTab) {
-                    ForEach(ExtensionTab.allCases) { tab in
-                        Text(tab.title).tag(tab)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 340)
+                OBSegmentedControl(
+                    options: ExtensionTab.allCases.map { tab in
+                        OBSegmentedOption(value: tab, title: tab.title)
+                    },
+                    selection: $bindableState.selectedExtensionTab
+                )
             }
 
             Group {

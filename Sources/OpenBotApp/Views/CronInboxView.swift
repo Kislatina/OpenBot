@@ -147,28 +147,34 @@ struct CronInboxView: View {
             badge: activeTaskCount > 0 ? "\(activeTaskCount) active" : nil,
             subtitle: "\(state.proactiveRunHistory.count) runs · \(state.subagentRuns.filter { $0.status == .running }.count) running subagents"
         ) {
-            Picker("Mode", selection: $activeTab) {
-                Text("Inbox").tag(InboxTab.cronInbox)
-                Text(activeTaskCount > 0 ? "Tasks (\(activeTaskCount))" : "Tasks").tag(InboxTab.taskLedger)
-                Text(activeMonitorCount > 0 ? "Watch (\(activeMonitorCount))" : "Watch").tag(InboxTab.webWatch)
-                Text("Companion").tag(InboxTab.companion)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 310)
+            OBSegmentedControl(
+                options: [
+                    OBSegmentedOption(value: InboxTab.cronInbox, title: "Inbox"),
+                    OBSegmentedOption(value: InboxTab.taskLedger, title: "Tasks", badge: activeTaskCount > 0 ? "\(activeTaskCount)" : nil),
+                    OBSegmentedOption(value: InboxTab.webWatch, title: "Watch", badge: activeMonitorCount > 0 ? "\(activeMonitorCount)" : nil),
+                    OBSegmentedOption(value: InboxTab.companion, title: "Companion"),
+                ],
+                selection: $activeTab
+            )
 
             if activeTab == .taskLedger {
                 Button {
                     showNewTaskSheet = true
                 } label: {
-                    Label("New Task", systemImage: "plus")
+                    HStack(spacing: 5) {
+                        OBIconView(icon: .plus, size: 12)
+                        Text("New Task")
+                    }
                 }
                 .buttonStyle(.obPrimary(compact: true))
             } else if activeTab == .webWatch {
                 Button {
                     showNewMonitorSheet = true
                 } label: {
-                    Label("New Monitor", systemImage: "plus")
+                    HStack(spacing: 5) {
+                        OBIconView(icon: .plus, size: 12)
+                        Text("New Monitor")
+                    }
                 }
                 .buttonStyle(.obPrimary(compact: true))
             }
@@ -177,7 +183,7 @@ struct CronInboxView: View {
                 state.reloadCronInboxAndLedger()
                 state.refreshWebMonitors()
             } label: {
-                Image(systemName: "arrow.clockwise")
+                OBIconView(icon: .refresh, size: 13)
             }
             .buttonStyle(.obSecondary(compact: true))
             .help("Reload Activity from SQLite")
@@ -332,13 +338,12 @@ struct CronInboxView: View {
                     HStack(spacing: 12) {
                         Toggle("Morning wake-up briefing when I first come online after", isOn: $bindable.config.proactiveCompanion.morningWakeUpBriefingEnabled)
                             .onChange(of: state.config.proactiveCompanion.morningWakeUpBriefingEnabled) { _, _ in state.saveConfig() }
-                        Picker("Earliest hour", selection: $bindable.config.proactiveCompanion.wakeUpEarliestHour) {
-                            ForEach(5...12, id: \.self) { h in
-                                Text(String(format: "%02d:00", h)).tag(h)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 84)
+                        OBDropdownPicker(
+                            selection: $bindable.config.proactiveCompanion.wakeUpEarliestHour,
+                            options: (5...12).map { OBDropdownOption(value: $0, title: String(format: "%02d:00", $0)) },
+                            minWidth: 84,
+                            maxWidth: 96
+                        )
                         .onChange(of: state.config.proactiveCompanion.wakeUpEarliestHour) { _, _ in state.saveConfig() }
                     }
 
@@ -368,24 +373,42 @@ struct CronInboxView: View {
                     Divider()
 
                     HStack(spacing: 16) {
-                        Picker("Passive Scan Interval", selection: $bindable.config.proactiveCompanion.passiveScanIntervalMinutes) {
-                            Text("15 min").tag(15)
-                            Text("30 min").tag(30)
-                            Text("45 min").tag(45)
-                            Text("60 min").tag(60)
-                            Text("2 hours").tag(120)
+                        HStack(spacing: 8) {
+                            Text("Passive Scan Interval")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                            OBDropdownPicker(
+                                selection: $bindable.config.proactiveCompanion.passiveScanIntervalMinutes,
+                                options: [
+                                    OBDropdownOption(value: 15, title: "15 min"),
+                                    OBDropdownOption(value: 30, title: "30 min"),
+                                    OBDropdownOption(value: 45, title: "45 min"),
+                                    OBDropdownOption(value: 60, title: "60 min"),
+                                    OBDropdownOption(value: 120, title: "2 hours"),
+                                ],
+                                minWidth: 96,
+                                maxWidth: 112
+                            )
+                            .onChange(of: state.config.proactiveCompanion.passiveScanIntervalMinutes) { _, _ in state.saveConfig() }
                         }
-                        .frame(maxWidth: 240)
-                        .onChange(of: state.config.proactiveCompanion.passiveScanIntervalMinutes) { _, _ in state.saveConfig() }
 
-                        Picker("Away Threshold", selection: $bindable.config.proactiveCompanion.awayThresholdMinutes) {
-                            Text("30 min").tag(30)
-                            Text("45 min").tag(45)
-                            Text("60 min").tag(60)
-                            Text("2 hours").tag(120)
+                        HStack(spacing: 8) {
+                            Text("Away Threshold")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                            OBDropdownPicker(
+                                selection: $bindable.config.proactiveCompanion.awayThresholdMinutes,
+                                options: [
+                                    OBDropdownOption(value: 30, title: "30 min"),
+                                    OBDropdownOption(value: 45, title: "45 min"),
+                                    OBDropdownOption(value: 60, title: "60 min"),
+                                    OBDropdownOption(value: 120, title: "2 hours"),
+                                ],
+                                minWidth: 96,
+                                maxWidth: 112
+                            )
+                            .onChange(of: state.config.proactiveCompanion.awayThresholdMinutes) { _, _ in state.saveConfig() }
                         }
-                        .frame(maxWidth: 220)
-                        .onChange(of: state.config.proactiveCompanion.awayThresholdMinutes) { _, _ in state.saveConfig() }
                     }
 
                     HStack(spacing: 16) {
@@ -662,13 +685,12 @@ struct CronInboxView: View {
             VStack(spacing: 8) {
                 OBSearchField(placeholder: "Filter runs…", text: $searchText)
 
-                Picker("Status", selection: $runFilter) {
-                    ForEach(RunStatusFilter.allCases) { filter in
-                        Text(filter.rawValue).tag(filter)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                OBSegmentedControl(
+                    options: RunStatusFilter.allCases.map { filter in
+                        OBSegmentedOption(value: filter, title: filter.rawValue)
+                    },
+                    selection: $runFilter
+                )
             }
             .padding(10)
 
@@ -867,14 +889,12 @@ struct CronInboxView: View {
 
                 Spacer()
 
-                Picker("Ledger Filter", selection: $ledgerFilter) {
-                    ForEach(LedgerFilter.allCases) { f in
-                        Text(f.rawValue).tag(f)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 220)
+                OBSegmentedControl(
+                    options: LedgerFilter.allCases.map { f in
+                        OBSegmentedOption(value: f, title: f.rawValue)
+                    },
+                    selection: $ledgerFilter
+                )
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
@@ -1020,13 +1040,13 @@ struct CronInboxView: View {
             HStack {
                 Text("Priority")
                     .font(.system(size: 12.5))
-                Picker("Priority", selection: $newTaskPriority) {
-                    ForEach(TaskLedgerPriority.allCases) { p in
-                        Text(p.displayName).tag(p)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                Spacer()
+                OBSegmentedControl(
+                    options: TaskLedgerPriority.allCases.map { p in
+                        OBSegmentedOption(value: p, title: p.displayName)
+                    },
+                    selection: $newTaskPriority
+                )
             }
 
             Toggle("Set due date", isOn: $hasDueDate)

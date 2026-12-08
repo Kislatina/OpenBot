@@ -101,8 +101,7 @@ struct OverviewView: View {
                         Label("Open Memory Vault", systemImage: "brain.head.profile")
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .semibold))
+                    OBIconView(icon: .dotsHorizontal, size: 14)
                         .foregroundStyle(.primary)
                         .frame(width: 32, height: 32)
                         .background(

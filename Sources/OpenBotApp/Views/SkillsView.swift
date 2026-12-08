@@ -119,19 +119,20 @@ struct SkillsView: View {
             badgeTint: state.config.skillsPlugin.enabled ? nil : OBColor.warning,
             subtitle: state.config.skillsPlugin.skillsDirectoryPath
         ) {
-            Picker("Mode", selection: $mode) {
-                ForEach(ViewMode.allCases, id: \.self) { m in
-                    Text(m.rawValue).tag(m)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 224)
+            OBSegmentedControl(
+                options: ViewMode.allCases.map { m in
+                    OBSegmentedOption(value: m, title: m.rawValue)
+                },
+                selection: $mode
+            )
 
             Button {
                 showCreateSheet = true
             } label: {
-                Label("Create", systemImage: "plus")
+                HStack(spacing: 5) {
+                    OBIconView(icon: .plus, size: 12)
+                    Text("Create")
+                }
             }
             .buttonStyle(.obPrimary(compact: true))
 

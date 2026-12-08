@@ -300,14 +300,14 @@ struct PersonalConnectorsView: View {
             ) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Picker("", selection: $previewTab) {
-                            Text("Mail (\(state.connectorMail.count))").tag(ConnectorPreviewTab.mail)
-                            Text("Calendar (\(state.connectorEvents.count))").tag(ConnectorPreviewTab.calendar)
-                            Text("Notes (\(state.connectorNotes.count))").tag(ConnectorPreviewTab.notes)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(maxWidth: 360)
+                        OBSegmentedControl(
+                            options: [
+                                OBSegmentedOption(value: ConnectorPreviewTab.mail, title: "Mail", badge: "\(state.connectorMail.count)"),
+                                OBSegmentedOption(value: ConnectorPreviewTab.calendar, title: "Calendar", badge: "\(state.connectorEvents.count)"),
+                                OBSegmentedOption(value: ConnectorPreviewTab.notes, title: "Notes", badge: "\(state.connectorNotes.count)"),
+                            ],
+                            selection: $previewTab
+                        )
 
                         Spacer()
                     }

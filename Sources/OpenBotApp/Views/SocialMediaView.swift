@@ -47,7 +47,10 @@ struct SocialMediaView: View {
                     Button {
                         state.refreshSocialMediaEnvironment()
                     } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
+                        HStack(spacing: 5) {
+                            OBIconView(icon: .refresh, size: 12.5)
+                            Text("Refresh")
+                        }
                     }
                     .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
                 }
@@ -202,21 +205,19 @@ struct SocialMediaView: View {
                     subtitle: "Default output formats for saved YouTube media"
                 ) {
                     HStack(spacing: 8) {
-                        Picker("Quality", selection: $bindableState.config.youtubePlugin.maxVideoQuality) {
-                            ForEach(MediaVideoQuality.allCases) { q in
-                                Text(q.displayName).tag(q)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 145)
+                        OBDropdownPicker(
+                            selection: $bindableState.config.youtubePlugin.maxVideoQuality,
+                            options: MediaVideoQuality.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) },
+                            minWidth: 148,
+                            maxWidth: 160
+                        )
 
-                        Picker("Audio", selection: $bindableState.config.youtubePlugin.audioFormat) {
-                            ForEach(MediaAudioFormat.allCases) { f in
-                                Text(f.rawValue.uppercased()).tag(f)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 85)
+                        OBDropdownPicker(
+                            selection: $bindableState.config.youtubePlugin.audioFormat,
+                            options: MediaAudioFormat.allCases.map { OBDropdownOption(value: $0, title: $0.rawValue.uppercased()) },
+                            minWidth: 82,
+                            maxWidth: 92
+                        )
                     }
                 }
 
@@ -226,13 +227,12 @@ struct SocialMediaView: View {
                     title: "Browser Cookies (Optional)",
                     subtitle: "Use local browser session for age-restricted or member videos"
                 ) {
-                    Picker("Cookies", selection: $bindableState.config.youtubePlugin.browserCookiesSource) {
-                        ForEach(BrowserCookiesSource.allCases) { src in
-                            Text(src.displayName).tag(src)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 170)
+                    OBDropdownPicker(
+                        selection: $bindableState.config.youtubePlugin.browserCookiesSource,
+                        options: BrowserCookiesSource.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) },
+                        minWidth: 180,
+                        maxWidth: 210
+                    )
                 }
 
                 OBDivider()
@@ -315,13 +315,12 @@ struct SocialMediaView: View {
                     title: "Browser Cookies (Optional)",
                     subtitle: "Recommended if TikTok rate-limits comments or profile metadata"
                 ) {
-                    Picker("Cookies", selection: $bindableState.config.tiktokPlugin.browserCookiesSource) {
-                        ForEach(BrowserCookiesSource.allCases) { src in
-                            Text(src.displayName).tag(src)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 170)
+                    OBDropdownPicker(
+                        selection: $bindableState.config.tiktokPlugin.browserCookiesSource,
+                        options: BrowserCookiesSource.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) },
+                        minWidth: 180,
+                        maxWidth: 210
+                    )
                 }
 
                 OBDivider()
@@ -404,13 +403,12 @@ struct SocialMediaView: View {
                     title: "Browser Cookies (Recommended)",
                     subtitle: "Use local browser session for private, age-gated, or rate-limited Instagram Reels"
                 ) {
-                    Picker("Cookies", selection: $bindableState.config.instagramPlugin.browserCookiesSource) {
-                        ForEach(BrowserCookiesSource.allCases) { src in
-                            Text(src.displayName).tag(src)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 170)
+                    OBDropdownPicker(
+                        selection: $bindableState.config.instagramPlugin.browserCookiesSource,
+                        options: BrowserCookiesSource.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) },
+                        minWidth: 180,
+                        maxWidth: 210
+                    )
                 }
 
                 OBDivider()
@@ -564,13 +562,12 @@ struct SocialMediaView: View {
                         TextField("YouTube, TikTok, Instagram Reel, X/Twitter, or Threads URL...", text: $quickURLInput)
                             .textFieldStyle(.roundedBorder)
 
-                        Picker("Action", selection: $quickAction) {
-                            ForEach(MediaQuickAction.allCases) { act in
-                                Text(act.label).tag(act)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 145)
+                        OBDropdownPicker(
+                            selection: $quickAction,
+                            options: MediaQuickAction.allCases.map { OBDropdownOption(value: $0, title: $0.label) },
+                            minWidth: 148,
+                            maxWidth: 165
+                        )
 
                         Button {
                             let target = quickURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
