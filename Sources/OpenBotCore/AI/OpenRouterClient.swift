@@ -37,29 +37,62 @@ public struct OpenRouterModelInfo: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// Inline visual attachment (resized JPEG/PNG/WebP/GIF image) sent to multimodal LLM providers.
+public struct ChatMediaAttachment: Codable, Equatable, Sendable {
+    public let mimeType: String
+    public let base64Data: String
+    public let label: String?
+
+    public init(mimeType: String = "image/jpeg", base64Data: String, label: String? = nil) {
+        self.mimeType = mimeType
+        self.base64Data = base64Data
+        self.label = label
+    }
+
+    public var dataURI: String {
+        "data:\(mimeType);base64,\(base64Data)"
+    }
+}
+
 public struct ChatMessage: Codable, Equatable, Sendable {
     public let role: String
     public let content: String
     public let toolCalls: [NativeToolCall]?
     public let toolCallID: String?
     public let toolName: String?
+    public let attachments: [ChatMediaAttachment]?
 
     public init(
         role: String,
         content: String,
         toolCalls: [NativeToolCall]? = nil,
         toolCallID: String? = nil,
-        toolName: String? = nil
+        toolName: String? = nil,
+        attachments: [ChatMediaAttachment]? = nil
     ) {
         self.role = role
         self.content = content
         self.toolCalls = toolCalls
         self.toolCallID = toolCallID
         self.toolName = toolName
+        self.attachments = attachments
     }
 
     public static func toolResult(callID: String, name: String, content: String) -> ChatMessage {
         ChatMessage(role: "tool", content: content, toolCalls: nil, toolCallID: callID, toolName: name)
+    }
+
+    /// Returns a copy without heavy base64 image attachments (safe for long-term history/SQLite storage).
+    public func strippingAttachments() -> ChatMessage {
+        guard attachments != nil else { return self }
+        return ChatMessage(
+            role: role,
+            content: content,
+            toolCalls: toolCalls,
+            toolCallID: toolCallID,
+            toolName: toolName,
+            attachments: nil
+        )
     }
 }
 
@@ -442,10 +475,23 @@ public final class OpenRouterClient: Sendable {
             let type: String
         }
 
+        struct ImageURLPayload: Encodable {
+            let url: String
+            let detail: String?
+        }
+
         struct ContentPart: Encodable {
             let type: String
-            let text: String
+            let text: String?
+            let image_url: ImageURLPayload?
             let cache_control: CacheControl?
+
+            init(type: String, text: String? = nil, image_url: ImageURLPayload? = nil, cache_control: CacheControl? = nil) {
+                self.type = type
+                self.text = text
+                self.image_url = image_url
+                self.cache_control = cache_control
+            }
         }
 
         enum OutgoingContent: Encodable {
@@ -540,9 +586,10 @@ public final class OpenRouterClient: Sendable {
             let usage: ResponseUsage?
         }
 
+        let hasVisionAttachments = messages.contains { ($0.attachments?.isEmpty == false) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 45
+        request.timeoutInterval = hasVisionAttachments ? 90 : 45
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuthHeaders(to: &request, provider: config.provider, apiKey: trimmedKey, siteName: config.siteName)
 
@@ -588,6 +635,28 @@ public final class OpenRouterClient: Sendable {
                             cache_control: CacheControl(type: "ephemeral")
                         )
                     ]),
+                    tool_calls: nil,
+                    tool_call_id: nil,
+                    name: nil
+                )
+            }
+            if let attachments = msg.attachments, !attachments.isEmpty {
+                var parts: [ContentPart] = []
+                if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    parts.append(ContentPart(type: "text", text: msg.content))
+                }
+                for att in attachments {
+                    if let label = att.label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        parts.append(ContentPart(type: "text", text: label))
+                    }
+                    parts.append(ContentPart(
+                        type: "image_url",
+                        image_url: ImageURLPayload(url: att.dataURI, detail: "auto")
+                    ))
+                }
+                return OutgoingMessage(
+                    role: msg.role,
+                    content: .parts(parts),
                     tool_calls: nil,
                     tool_call_id: nil,
                     name: nil
@@ -740,13 +809,20 @@ public final class OpenRouterClient: Sendable {
             let input_schema: JSONSchemaValue
         }
 
+        struct AnthropicImageSource: Encodable {
+            let type: String
+            let media_type: String
+            let data: String
+        }
+
         enum AnthropicOutgoingBlock: Encodable {
             case text(String)
+            case image(mediaType: String, base64Data: String)
             case toolUse(id: String, name: String, input: JSONSchemaValue)
             case toolResult(toolUseID: String, content: String)
 
             enum CodingKeys: String, CodingKey {
-                case type, text, id, name, input, tool_use_id, content
+                case type, text, source, id, name, input, tool_use_id, content
             }
 
             func encode(to encoder: Encoder) throws {
@@ -755,6 +831,12 @@ public final class OpenRouterClient: Sendable {
                 case .text(let t):
                     try c.encode("text", forKey: .type)
                     try c.encode(t, forKey: .text)
+                case .image(let mediaType, let base64Data):
+                    try c.encode("image", forKey: .type)
+                    try c.encode(
+                        AnthropicImageSource(type: "base64", media_type: mediaType, data: base64Data),
+                        forKey: .source
+                    )
                 case .toolUse(let id, let name, let input):
                     try c.encode("tool_use", forKey: .type)
                     try c.encode(id, forKey: .id)
@@ -800,9 +882,10 @@ public final class OpenRouterClient: Sendable {
             let usage: AnthropicUsage?
         }
 
+        let hasVisionAttachments = messages.contains { ($0.attachments?.isEmpty == false) }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 45
+        request.timeoutInterval = hasVisionAttachments ? 90 : 45
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuthHeaders(to: &request, provider: .anthropic, apiKey: apiKey, siteName: config.siteName)
 
@@ -839,6 +922,18 @@ public final class OpenRouterClient: Sendable {
                     blocks.append(.toolUse(id: tc.id, name: tc.name, input: parsedInput))
                 }
                 anthropicMessages.append(AnthropicOutgoingMessage(role: "assistant", content: blocks))
+            } else if let attachments = msg.attachments, !attachments.isEmpty {
+                var blocks: [AnthropicOutgoingBlock] = []
+                if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    blocks.append(.text(msg.content))
+                }
+                for att in attachments {
+                    if let label = att.label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        blocks.append(.text(label))
+                    }
+                    blocks.append(.image(mediaType: att.mimeType, base64Data: att.base64Data))
+                }
+                anthropicMessages.append(AnthropicOutgoingMessage(role: msg.role, content: blocks))
             } else {
                 anthropicMessages.append(AnthropicOutgoingMessage(role: msg.role, content: [.text(msg.content)]))
             }

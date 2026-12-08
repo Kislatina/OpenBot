@@ -140,6 +140,8 @@ public enum ToolResultPruner {
         "[PRIMARY_TG_",
         "[CONNECTOR_RESULT]",
         "[MEDIA_RESULT]",
+        "[MEDIA_LIBRARY_RESULT]",
+        "[TG_SEND_MEDIA_RESULT]",
         "[SKILL_CONTENT",
         "[SESSION_SEARCH_RESULT]",
         "[LOOP_LIST_RESULT]",
