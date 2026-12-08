@@ -81,6 +81,8 @@ public final class AppState {
     private let riskEvaluator: CommandRiskEvaluator
     private let hostCommandExecutor: HostCommandExecutor
     private let proactiveLoopScheduler: ProactiveLoopScheduler
+    private let proactiveCompanionEngine: ProactiveCompanionEngine
+    private let ownerPresenceMonitor: OwnerPresenceMonitor
     private let preCheckEvaluator: ProactivePreCheckEvaluator
     private let webhookReceiver: WebhookReceiver
     private let sessionMemoryStore: SessionMemoryStore?
@@ -161,10 +163,13 @@ public final class AppState {
     private var proactiveLoopTask: Task<Void, Never>?
     private var appWillTerminateObserver: NSObjectProtocol?
 
-    // Proactive Loops, Cron Inbox, Task Ledger, External Guest Access & Profile Identity state
+    // Proactive Loops, Proactive Companion, Cron Inbox, Task Ledger, External Guest Access & Profile Identity state
     public var proactiveLoops: [ProactiveLoop] = []
     public var proactiveRunHistory: [ProactiveRunRecord] = []
     public var taskLedgerItems: [TaskLedgerItem] = []
+    public var ownerPresenceState: OwnerPresenceState = .active
+    public var proactiveCompanionState: ProactiveCompanionState = ProactiveCompanionState()
+    public var isRunningCompanionScan: Bool = false
     public var webhookReceiverPort: UInt16? = nil
     public var subagentRuns: [SubagentRunRecord] = []
     public var externalUsers: [ExternalUserRecord] = []
@@ -271,6 +276,8 @@ public final class AppState {
         agentVMPlugin: AgentVMPlugin = AgentVMPlugin(),
         localSTTPlugin: LocalVoiceSTTPlugin = LocalVoiceSTTPlugin(),
         proactiveLoopScheduler: ProactiveLoopScheduler = ProactiveLoopScheduler(),
+        proactiveCompanionEngine: ProactiveCompanionEngine = ProactiveCompanionEngine(),
+        ownerPresenceMonitor: OwnerPresenceMonitor = OwnerPresenceMonitor(),
         guestAccessStore: GuestAccessStore = GuestAccessStore()
     ) {
         self.configStore = configStore
@@ -289,6 +296,8 @@ public final class AppState {
         self.agentVMPlugin = agentVMPlugin
         self.localSTTPlugin = localSTTPlugin
         self.proactiveLoopScheduler = proactiveLoopScheduler
+        self.proactiveCompanionEngine = proactiveCompanionEngine
+        self.ownerPresenceMonitor = ownerPresenceMonitor
         self.guestAccessStore = guestAccessStore
         self.guestSecurityGuard = GuestSecurityGuard(decisionClient: decisionClient)
         let evaluator = CommandRiskEvaluator(openRouterClient: openRouterClient, decisionClient: decisionClient)
@@ -306,6 +315,7 @@ public final class AppState {
         let loadedConfig = configStore.load()
         self.config = loadedConfig
         self.proactiveLoops = proactiveLoopScheduler.allLoops()
+        self.proactiveCompanionState = proactiveCompanionEngine.currentState()
         if let ownerID = OwnerIdentityVerifier.parseNumericOwnerID(loadedConfig.secondaryTelegram.ownerUsernameOrID) {
             _ = guestAccessStore.removeUser(senderID: ownerID)
         }
@@ -1184,6 +1194,7 @@ public final class AppState {
         """
     }
 
+    @discardableResult
     private func runAgentLoop(
         chatID: String,
         workingMessages initialMessages: [ChatMessage],
@@ -1191,8 +1202,10 @@ public final class AppState {
         vmAvailable: Bool,
         initialReporter: TelegramLiveProgressReporter?,
         emptyFallbackReply: String,
-        errorPrefix: String
-    ) async {
+        errorPrefix: String,
+        maxToolSteps: Int = 10,
+        silentWhenNoAction: Bool = false
+    ) async -> String? {
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
         let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
         var workingMessages = initialMessages
@@ -1203,8 +1216,20 @@ public final class AppState {
         var usedSkillIDs = Set(activeChatSkills[chatID] ?? [])
 
         do {
-            for step in 0..<6 {
-                await telegramDaemon.sendTyping(chatID: chatID)
+            for step in 0...maxToolSteps {
+                if !silentWhenNoAction {
+                    await telegramDaemon.sendTyping(chatID: chatID)
+                }
+
+                // On the final step after tool calls, instruct the model to stop calling tools and summarize clearly
+                if step == maxToolSteps && !trajectorySteps.isEmpty {
+                    workingMessages.append(ChatMessage(
+                        role: "user",
+                        content: silentWhenNoAction
+                            ? "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached. Do NOT emit any tool blocks. Either output [[NO_ACTION]][[/NO_ACTION]] if nothing requires notifying the owner now, or write one concise, helpful message in the owner's language."
+                            : "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached for this turn. Do NOT emit any [[TOOL_NAME]] blocks. Summarize everything you found, saved, or accomplished clearly and concisely in plain text in the user's language."
+                    ))
+                }
 
                 // Separate static/dynamic system prompts and apply Prompt Cache stabilization + old tool-result pruning
                 let promptParts = buildAgentSystemPromptParts(vmAvailable: vmAvailable, chatID: chatID)
@@ -1256,11 +1281,11 @@ public final class AppState {
                             text: "Could not reach you on Telegram: \(error.localizedDescription)"
                         )
                     }
-                    return
+                    return ackMessage
                 }
 
                 // 2. Execute command on the user's Mac with mandatory security check
-                if let hostCommand = extractHostExecCommand(from: reply), step < 5 {
+                if let hostCommand = extractHostExecCommand(from: reply), step < maxToolSteps {
                     let assessment = await hostCommandExecutor.evaluate(
                         command: hostCommand,
                         securityConfig: config.security,
@@ -1308,7 +1333,7 @@ public final class AppState {
                         )
                         appendChatHistory(chatID: chatID, role: "assistant", content: confirmPrompt)
                         syncTelegramCallConfig(chatID: chatID)
-                        return
+                        return nil
                     }
 
                     if reporter == nil {
@@ -1347,7 +1372,7 @@ public final class AppState {
                 }
 
                 // 3. Execute command in the isolated Linux VM
-                if vmAvailable, let vmCommand = extractVMExecCommand(from: reply), step < 5 {
+                if vmAvailable, let vmCommand = extractVMExecCommand(from: reply), step < maxToolSteps {
                     if reporter == nil {
                         let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
                         _ = try? await rep.beginTask(
@@ -1393,7 +1418,7 @@ public final class AppState {
                 }
 
                 // 4. Read-only access to the user's primary Telegram account (Context Plugin)
-                if let rawPrimaryQuery = extractBlock(named: "PRIMARY_TG", from: reply), step < 5 {
+                if let rawPrimaryQuery = extractBlock(named: "PRIMARY_TG", from: reply), step < maxToolSteps {
                     let primaryFeedback: String
                     if !config.primaryTelegramPlugin.enabled {
                         primaryFeedback = "[PRIMARY_TG_ERROR] Primary Telegram Context plugin is disabled in OpenBot settings."
@@ -1423,7 +1448,7 @@ public final class AppState {
                 }
 
                 // 4b. Personal Connectors (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
-                if let rawConnectorQuery = extractBlock(named: "CONNECTOR_QUERY", from: reply), step < 5 {
+                if let rawConnectorQuery = extractBlock(named: "CONNECTOR_QUERY", from: reply), step < maxToolSteps {
                     if let reporter {
                         _ = try? await reporter.updatePhase(
                             .readingMemory,
@@ -1448,7 +1473,7 @@ public final class AppState {
                 }
 
                 // 4c. Social Media Intelligence (YouTube, TikTok, Instagram Reels, X / Twitter, Threads)
-                if let rawMediaQuery = extractBlock(named: "MEDIA_QUERY", from: reply), step < 5 {
+                if let rawMediaQuery = extractBlock(named: "MEDIA_QUERY", from: reply), step < maxToolSteps {
                     if let reporter {
                         _ = try? await reporter.updatePhase(
                             .readingMemory,
@@ -1477,7 +1502,7 @@ public final class AppState {
                 }
 
                 // 5. Load full skill instructions on agent request (progressive disclosure)
-                if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < 5 {
+                if config.skillsPlugin.enabled, let requestedSkillID = extractBlock(named: "SKILL_READ", from: reply), step < maxToolSteps {
                     let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
                     if let skill = skills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID }) {
                         usedSkillIDs.insert(skill.id)
@@ -1498,7 +1523,7 @@ public final class AppState {
                 if config.skillsPlugin.enabled,
                    config.skillsPlugin.allowAgentSelfCreateSkills,
                    let rawSkillSpec = extractBlock(named: "SKILL_CREATE", from: reply),
-                   step < 5 {
+                   step < maxToolSteps {
                     let resultFeedback: String
                     do {
                         let preferredSlug = extractSlugHint(fromSkillSpec: rawSkillSpec)
@@ -1522,7 +1547,7 @@ public final class AppState {
                 }
 
                 // 7. Native Proactive Loops & Scheduled Background Tasks (Owner-only)
-                if let rawLoopCreate = extractBlock(named: "LOOP_CREATE", from: reply), step < 5 {
+                if let rawLoopCreate = extractBlock(named: "LOOP_CREATE", from: reply), step < maxToolSteps {
                     let loopFeedback: String
                     switch ProactiveLoopCreateRequest.parse(from: rawLoopCreate) {
                     case .success(let req):
@@ -1551,7 +1576,7 @@ public final class AppState {
                                 createdAt: Date()
                             )
                             appendChatHistory(chatID: chatID, role: "assistant", content: confirmText)
-                            return
+                            return nil
                         }
                         do {
                             let created = try proactiveLoopScheduler.createLoop(from: req, ownerChatID: chatID)
@@ -1574,7 +1599,7 @@ public final class AppState {
                     continue
                 }
 
-                if let rawLoopList = extractBlock(named: "LOOP_LIST", from: reply), step < 5 {
+                if let rawLoopList = extractBlock(named: "LOOP_LIST", from: reply), step < maxToolSteps {
                     let includeDisabled = rawLoopList.lowercased().contains("true")
                     let listText = proactiveLoopScheduler.formatLoopList(includeDisabled: includeDisabled)
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
@@ -1582,7 +1607,7 @@ public final class AppState {
                     continue
                 }
 
-                if let rawLoopDelete = extractBlock(named: "LOOP_DELETE", from: reply), step < 5 {
+                if let rawLoopDelete = extractBlock(named: "LOOP_DELETE", from: reply), step < maxToolSteps {
                     let feedback = handleLoopModifyToolPayload(rawLoopDelete)
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: feedback))
@@ -1590,7 +1615,7 @@ public final class AppState {
                 }
 
                 // 8. Cross-session SQLite FTS5 Search (`[[SESSION_SEARCH]]`)
-                if let rawSessionSearch = extractBlock(named: "SESSION_SEARCH", from: reply), step < 5 {
+                if let rawSessionSearch = extractBlock(named: "SESSION_SEARCH", from: reply), step < maxToolSteps {
                     let searchFeedback: String
                     if let store = sessionMemoryStore, let parsed = SessionSearchQuery.parse(from: rawSessionSearch) {
                         let hits = store.search(parsed)
@@ -1606,7 +1631,7 @@ public final class AppState {
                 }
 
                 // 9. Background Subagent Delegation (`[[DELEGATE_TASK]]`)
-                if let rawDelegate = extractBlock(named: "DELEGATE_TASK", from: reply), step < 5 {
+                if let rawDelegate = extractBlock(named: "DELEGATE_TASK", from: reply), step < maxToolSteps {
                     let delegateFeedback = handleSubagentDelegationPayload(rawDelegate, chatID: chatID)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "DELEGATE_TASK",
@@ -1620,7 +1645,7 @@ public final class AppState {
                 }
 
                 // 10. SQLite Task Ledger (`[[TASK_LEDGER]]`)
-                if let rawLedger = extractBlock(named: "TASK_LEDGER", from: reply), step < 5 {
+                if let rawLedger = extractBlock(named: "TASK_LEDGER", from: reply), step < maxToolSteps {
                     let ledgerFeedback = handleTaskLedgerToolPayload(rawLedger, chatID: chatID)
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "TASK_LEDGER",
@@ -1634,28 +1659,104 @@ public final class AppState {
                 }
 
                 // 11. Dialectical Owner Profile Update (`[[USER_PROFILE_UPDATE]]`)
-                if let rawProfileUpdate = extractBlock(named: "USER_PROFILE_UPDATE", from: reply), step < 5 {
+                if let rawProfileUpdate = extractBlock(named: "USER_PROFILE_UPDATE", from: reply), step < maxToolSteps {
                     let profileFeedback = handleUserProfileUpdatePayload(rawProfileUpdate)
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: profileFeedback))
                     continue
                 }
 
+                // 12. Native Obsidian Vault Memory Read (`[[MEMORY_READ]]`)
+                if let rawMemoryRead = extractBlock(named: "MEMORY_READ", from: reply), step < maxToolSteps {
+                    let readFeedback = handleMemoryReadPayload(rawMemoryRead)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "MEMORY_READ",
+                        inputSummary: rawMemoryRead,
+                        outputSummary: readFeedback,
+                        succeeded: !readFeedback.hasPrefix("[MEMORY_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: readFeedback))
+                    continue
+                }
+
+                // 13. Native Obsidian Vault Memory Search (`[[MEMORY_SEARCH]]`)
+                if let rawMemorySearch = extractBlock(named: "MEMORY_SEARCH", from: reply), step < maxToolSteps {
+                    let searchFeedback = handleMemorySearchPayload(rawMemorySearch)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "MEMORY_SEARCH",
+                        inputSummary: rawMemorySearch,
+                        outputSummary: searchFeedback,
+                        succeeded: !searchFeedback.hasPrefix("[MEMORY_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: searchFeedback))
+                    continue
+                }
+
+                // 14. Native Obsidian Vault Memory Save/Append (`[[MEMORY_SAVE]]`)
+                if let rawMemorySave = extractBlock(named: "MEMORY_SAVE", from: reply), step < maxToolSteps {
+                    let saveFeedback = handleMemorySavePayload(rawMemorySave)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "MEMORY_SAVE",
+                        inputSummary: rawMemorySave,
+                        outputSummary: saveFeedback,
+                        succeeded: !saveFeedback.hasPrefix("[MEMORY_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: saveFeedback))
+                    continue
+                }
+
+                let hasNoActionTag = reply.contains("[[NO_ACTION]]")
+                    || extractBlock(named: "NO_ACTION", from: reply) != nil
+
                 let cleaned = ToolBlockParser.stripToolBlocks(
                     named: SubagentRunner.defaultToolTags,
                     from: reply
                 )
-                let finalText = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+                var finalText = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                // Silent background companion runs: if the model explicitly signalled [[NO_ACTION]]
+                // or had nothing to say to the owner, stay completely silent.
+                if silentWhenNoAction && (hasNoActionTag || finalText.isEmpty) {
+                    return nil
+                }
 
                 // If the model emitted only raw DSML/XML/<tool_call> markup for an unrecognized or disabled tool,
                 // ask it to retry using documented [[TOOL_NAME]] syntax or reply directly in plain text.
-                if finalText.isEmpty && ToolBlockParser.containsLeakedToolMarkup(reply) && step < 5 {
+                if finalText.isEmpty && ToolBlockParser.containsLeakedToolMarkup(reply) && step < maxToolSteps {
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(
                         role: "user",
                         content: "[TOOL_FORMAT_ERROR] Your previous response contained raw XML/DSML tool-call markup for an unsupported or unrecognized tool. Always use the documented [[TOOL_NAME]]...[[/TOOL_NAME]] blocks for enabled tools, or answer the user directly in plain text."
                     ))
                     continue
+                }
+
+                // If the model still emitted an empty/stripped response after running tools, force one clean plain-text summary
+                if finalText.isEmpty && !trajectorySteps.isEmpty && !silentWhenNoAction {
+                    var summaryMessages = workingMessages
+                    summaryMessages.append(ChatMessage(role: "assistant", content: reply))
+                    summaryMessages.append(ChatMessage(
+                        role: "user",
+                        content: "[FINAL_SUMMARY_REQUIRED] Do NOT emit any tool blocks. Give the user a clear, concise summary in their language of what you found and did."
+                    ))
+                    if let summaryCompletion = try? await openRouterClient.completeChatWithUsage(
+                        config: config.ai,
+                        apiKey: aiKey,
+                        messages: summaryMessages,
+                        maxTokens: 1000,
+                        enablePromptCache: false
+                    ) {
+                        let summaryCleaned = ToolBlockParser.stripToolBlocks(
+                            named: SubagentRunner.defaultToolTags,
+                            from: summaryCompletion.text
+                        ).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !summaryCleaned.isEmpty {
+                            finalText = summaryCleaned
+                        }
+                    }
                 }
 
                 let safeReply = finalText.isEmpty ? emptyFallbackReply : finalText
@@ -1679,18 +1780,21 @@ public final class AppState {
                     durationSeconds: Date().timeIntervalSince(turnStartedAt)
                 )
                 schedulePostTaskLearningHooks(chatID: chatID, trajectory: trajectory)
-                return
+                return safeReply
             }
         } catch {
-            if let reporter {
-                _ = try? await reporter.failTask(errorText: error.localizedDescription)
-            } else {
-                _ = try? await telegramDaemon.sendMessage(
-                    chatID: chatID,
-                    text: "\(errorPrefix): \(error.localizedDescription)"
-                )
+            if !silentWhenNoAction {
+                if let reporter {
+                    _ = try? await reporter.failTask(errorText: error.localizedDescription)
+                } else {
+                    _ = try? await telegramDaemon.sendMessage(
+                        chatID: chatID,
+                        text: "\(errorPrefix): \(error.localizedDescription)"
+                    )
+                }
             }
         }
+        return nil
     }
 
     private func buildAgentSystemPrompt(
@@ -1716,16 +1820,20 @@ public final class AppState {
         let now = formatter.string(from: Date())
 
         var parts: [String] = [
-            "You are OpenBot, the user's proactive personal AI agent on macOS, communicating via your own dedicated secondary Telegram MTProto user account (NOT a Telegram Bot API bot).",
-            "Reply naturally, concisely, and to the point in the user's language. Avoid unnecessary filler."
+            "You are OpenBot, the user's proactive personal AI agent and Chief of Staff on macOS, communicating via your own dedicated secondary Telegram MTProto user account (NOT a Telegram Bot API bot).",
+            "Reply naturally, concisely, and to the point in the user's language. Avoid unnecessary filler.",
+            "PROACTIVE COMPANION MINDSET: Do not merely answer and go back to sleep. Whenever you notice a promise, commitment, or follow-up the owner made (or expects from someone), capture it in [[TASK_LEDGER]]. Whenever you learn durable facts about people, projects, or events, save them in Obsidian Vault via [[MEMORY_SAVE]]. Whenever you learn owner preferences or habits, update USER.md via [[USER_PROFILE_UPDATE]]. Proactively anticipate helpful next steps and offer ready-to-use drafts or research when appropriate."
         ]
 
         // Dedicated USER.md owner profile (separated from factual vault notes)
-        if config.memoryVaultPlugin.enabled, let profile = userProfileDocument, !profile.promptBody.isEmpty {
+        if config.memoryVaultPlugin.enabled {
+            let profileText = (userProfileDocument?.promptBody.isEmpty == false)
+                ? userProfileDocument!.promptBody
+                : "(USER.md currently has no recorded traits yet.)"
             parts.append("""
-            OWNER PROFILE (USER.md — communication style, working rhythms, priorities, and proactive boundaries):
-            \(profile.promptBody)
-            - When the owner states a durable personal preference, working rhythm, or communication boundary, update USER.md with:
+            OWNER PROFILE (`USER.md` — ALREADY LOADED BELOW; NEVER run terminal/HOST_EXEC commands like `cat` or `find` to read `USER.md` or `OpenBotVault`):
+            \(profileText)
+            - Whenever you learn a durable personal preference, communication style, working rhythm, priority, or proactive boundary about the owner, persist it to `USER.md` with:
             [[USER_PROFILE_UPDATE]]
             {"section": "communication_style|working_rhythms|priorities_and_focus|proactive_preferences|behavioral_patterns", "fact": "Concise durable preference"}
             [[/USER_PROFILE_UPDATE]]
@@ -1869,9 +1977,32 @@ public final class AppState {
             """)
         }
 
-        if config.memoryVaultPlugin.enabled && !memoryGraph.notes.isEmpty {
-            let recentTitles = memoryGraph.notes.prefix(8).map(\.title).joined(separator: ", ")
-            parts.append("Your long-term memory (Obsidian Vault) currently contains these notes: \(recentTitles).")
+        if config.memoryVaultPlugin.enabled {
+            let recentTitles = memoryGraph.notes.prefix(15).map(\.title).joined(separator: ", ")
+            let titlesLine = recentTitles.isEmpty
+                ? "The Obsidian Vault currently has no notes yet."
+                : "Your long-term memory (Obsidian Vault) currently contains \(memoryGraph.notes.count) note(s), including: \(recentTitles)."
+            parts.append("""
+            LONG-TERM MEMORY (OBSIDIAN VAULT — NATIVE TOOLS):
+            \(titlesLine)
+            You HAVE direct native read/search/write access to the Obsidian Vault — NEVER use [[HOST_EXEC]] (`cat`, `ls`, `find`, `grep`) to inspect or edit files in `OpenBotVault` or `USER.md`!
+            - Read a specific note (or `USER.md`) directly:
+            [[MEMORY_READ]]
+            {"title": "Note Title or Folder/Note"}
+            [[/MEMORY_READ]]
+            - Search across all notes by keyword:
+            [[MEMORY_SEARCH]]
+            {"query": "keywords", "limit": 8}
+            [[/MEMORY_SEARCH]]
+            - Save or append structured knowledge (people, projects, events, agreements) with `[[wikilinks]]` and `#tags`:
+            [[MEMORY_SAVE]]
+            {"title": "Note Title", "folder": "People|Projects|Events|Preferences", "body": "Concise structured markdown facts", "append": true, "tags": ["person"], "links": ["Active Projects"]}
+            [[/MEMORY_SAVE]]
+            WHERE TO STORE WHAT:
+            - Owner habits, communication style, rhythms, boundaries -> `[[USER_PROFILE_UPDATE]]` (`USER.md`)
+            - Facts about people, projects, events, relationships, research -> `[[MEMORY_SAVE]]` (Obsidian Vault)
+            - Promises, commitments, follow-ups, deadlines (yours or others') -> `[[TASK_LEDGER]]`
+            """)
         }
 
         let connectorsPrompt = PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin)
@@ -3491,8 +3622,152 @@ public final class AppState {
                 try? await Task.sleep(for: .seconds(15))
                 guard let self, !Task.isCancelled else { break }
                 await self.evaluateDueProactiveLoops()
+                await self.evaluateProactiveCompanionTick()
             }
         }
+    }
+
+    /// Built-in always-on Proactive Companion tick: observes macOS owner presence,
+    /// triggers silent passive harvesting of chats/connectors, and delivers timely catch-ups.
+    private func evaluateProactiveCompanionTick() async {
+        let now = Date()
+        let idleSeconds = OwnerPresenceMonitor.currentSystemIdleSeconds()
+        let sample = ownerPresenceMonitor.recordSample(
+            idleSeconds: idleSeconds,
+            awayThresholdMinutes: config.proactiveCompanion.awayThresholdMinutes,
+            now: now
+        )
+        ownerPresenceState = sample.state
+
+        guard config.proactiveCompanion.enabled,
+              config.secondaryTelegram.allowProactiveMessages,
+              telegramAgentState.isRunning,
+              let verifiedOwnerID = OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID) else {
+            return
+        }
+
+        let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+        if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            return
+        }
+
+        let hasPrimaryTG = config.primaryTelegramPlugin.enabled
+            && primaryTGState.isConnected
+            && config.proactiveCompanion.scanPrimaryTelegram
+        let hasConnectors = config.proactiveCompanion.scanPersonalConnectors
+            && !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
+        let hasContextSources = hasPrimaryTG || hasConnectors
+
+        let openTasks = taskLedgerStore?.listTasks(includeCompleted: false, limit: 30) ?? []
+        let twoHoursAhead = now.addingTimeInterval(2 * 3600)
+        let hasUrgentOrOverdue = openTasks.contains { item in
+            guard let due = item.dueAt else { return false }
+            return due <= twoHoursAhead
+        }
+
+        guard let trigger = proactiveCompanionEngine.claimNextTrigger(
+            now: now,
+            config: config.proactiveCompanion,
+            quietHours: config.realtimeVoice.quietHours,
+            presenceSample: sample,
+            hasUrgentOrOverdueTasks: hasUrgentOrOverdue,
+            hasContextSources: hasContextSources
+        ) else {
+            return
+        }
+
+        let canNudge = proactiveCompanionEngine.canSendProactiveNudge(
+            now: now,
+            config: config.proactiveCompanion,
+            quietHours: config.realtimeVoice.quietHours
+        )
+        await executeProactiveCompanionCycle(
+            trigger: trigger,
+            targetChatID: String(verifiedOwnerID),
+            canNudgeOwner: canNudge
+        )
+    }
+
+    /// Manually triggers a built-in Proactive Companion scan from the macOS UI.
+    public func runProactiveCompanionScanNow() {
+        guard let verifiedOwnerID = OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID),
+              telegramAgentState.isRunning else {
+            return
+        }
+        guard proactiveCompanionEngine.claimManualScan() else { return }
+        Task {
+            await executeProactiveCompanionCycle(
+                trigger: .manualScan,
+                targetChatID: String(verifiedOwnerID),
+                canNudgeOwner: true
+            )
+        }
+    }
+
+    private func executeProactiveCompanionCycle(
+        trigger: ProactiveCompanionTrigger,
+        targetChatID: String,
+        canNudgeOwner: Bool
+    ) async {
+        isRunningCompanionScan = true
+        let startedAt = Date()
+        defer {
+            isRunningCompanionScan = false
+            proactiveCompanionState = proactiveCompanionEngine.currentState()
+            reloadCronInboxAndLedger()
+        }
+
+        let hasPrimaryTG = config.primaryTelegramPlugin.enabled && primaryTGState.isConnected
+        let hasConnectors = !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
+        let openTasksSummary = taskLedgerStore?.formatPromptSummary(limit: 15)
+
+        let companionPrompt = ProactiveCompanionEngine.buildCompanionPrompt(
+            trigger: trigger,
+            presence: ownerPresenceState,
+            openTasksSummary: openTasksSummary,
+            canNudgeOwner: canNudgeOwner,
+            config: config.proactiveCompanion,
+            hasPrimaryTelegram: hasPrimaryTG,
+            hasPersonalConnectors: hasConnectors
+        )
+
+        let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
+        let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: targetChatID)
+        let workingMessages: [ChatMessage] = [
+            ChatMessage(role: "system", content: systemPrompt),
+            ChatMessage(role: "user", content: companionPrompt)
+        ]
+
+        let sentMessage = await runAgentLoop(
+            chatID: targetChatID,
+            workingMessages: workingMessages,
+            allowOutgoingCall: false,
+            vmAvailable: vmAvailable,
+            initialReporter: nil,
+            emptyFallbackReply: "",
+            errorPrefix: "Proactive Companion error",
+            maxToolSteps: 10,
+            silentWhenNoAction: trigger != .manualScan
+        )
+
+        let nudged = sentMessage != nil && !(sentMessage?.isEmpty ?? true)
+        let summary = nudged
+            ? "Sent proactive update: \(String((sentMessage ?? "").prefix(220)))"
+            : "Silent background harvest completed (no owner interruption needed)."
+
+        proactiveCompanionEngine.completeRun(
+            trigger: trigger,
+            summary: summary,
+            nudgedOwner: nudged
+        )
+        sessionMemoryStore?.recordProactiveRun(
+            loopID: "companion-\(trigger.rawValue)",
+            loopName: "Proactive Companion · \(trigger.displayName)",
+            triggerType: trigger.rawValue,
+            status: nudged ? "Notified owner" : "Silent harvest",
+            resultPreview: summary,
+            startedAt: startedAt
+        )
     }
 
     private func evaluateDueProactiveLoops() async {
@@ -4299,6 +4574,132 @@ public final class AppState {
             return "[USER_PROFILE_UNCHANGED] Observation already present in USER.md."
         } catch {
             return "[USER_PROFILE_ERROR] \(error.localizedDescription)"
+        }
+    }
+
+    private func handleMemoryReadPayload(_ raw: String) -> String {
+        guard config.memoryVaultPlugin.enabled else {
+            return "[MEMORY_ERROR] Memory Vault is disabled in settings."
+        }
+        var target = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let data = target.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            target = ((json["title"] as? String) ?? (json["path"] as? String) ?? (json["note"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !target.isEmpty else {
+            return "[MEMORY_ERROR] Specify a note title or relative path in [[MEMORY_READ]]."
+        }
+
+        if target.lowercased() == "user.md" || target.lowercased() == "user" {
+            reloadUserProfile()
+            if let doc = userProfileDocument {
+                return "[MEMORY_NOTE title=\"USER.md\"]\n\(String(doc.markdown.prefix(6000)))"
+            }
+            return "[MEMORY_NOT_FOUND] USER.md could not be loaded."
+        }
+
+        do {
+            if let note = try memoryPlugin.readNote(titleOrPath: target, inVaultAt: config.memoryVaultPlugin.vaultPath) {
+                let tagsLine = note.tags.isEmpty ? "" : "\nTags: \(note.tags.map { "#\($0)" }.joined(separator: " "))"
+                let linksLine = note.outgoingLinks.isEmpty ? "" : "\nLinks: \(note.outgoingLinks.map { "[[\($0)]]" }.joined(separator: ", "))"
+                return "[MEMORY_NOTE title=\"\(note.title)\"]\(tagsLine)\(linksLine)\n\n\(String(note.content.prefix(6000)))"
+            }
+            let available = memoryGraph.notes.prefix(15).map(\.title).joined(separator: ", ")
+            return "[MEMORY_NOT_FOUND] No note matching '\(target)'. Available notes: \(available)"
+        } catch {
+            return "[MEMORY_ERROR] \(error.localizedDescription)"
+        }
+    }
+
+    private func handleMemorySearchPayload(_ raw: String) -> String {
+        guard config.memoryVaultPlugin.enabled else {
+            return "[MEMORY_ERROR] Memory Vault is disabled in settings."
+        }
+        var query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var limit = 8
+        if let data = query.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            query = ((json["query"] as? String) ?? (json["q"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let l = json["limit"] as? Int {
+                limit = max(1, min(l, 20))
+            }
+        }
+        do {
+            let matches = try memoryPlugin.searchNotes(query: query, limit: limit, inVaultAt: config.memoryVaultPlugin.vaultPath)
+            guard !matches.isEmpty else {
+                return "[MEMORY_SEARCH_RESULTS query=\"\(query)\"] No matching notes found."
+            }
+            let formatted = matches.map { note -> String in
+                let snippet = note.content
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return "- **\(note.title)**: \(String(snippet.prefix(260)))"
+            }.joined(separator: "\n")
+            return "[MEMORY_SEARCH_RESULTS query=\"\(query)\" count=\(matches.count)]\n\(formatted)"
+        } catch {
+            return "[MEMORY_ERROR] \(error.localizedDescription)"
+        }
+    }
+
+    private func handleMemorySavePayload(_ raw: String) -> String {
+        guard config.memoryVaultPlugin.enabled else {
+            return "[MEMORY_ERROR] Memory Vault is disabled in settings."
+        }
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("```") {
+            if let nl = cleaned.firstIndex(of: "\n") {
+                cleaned = String(cleaned[cleaned.index(after: nl)...])
+            }
+            if cleaned.hasSuffix("```") {
+                cleaned = String(cleaned.dropLast(3))
+            }
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard let data = cleaned.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return "[MEMORY_ERROR] [[MEMORY_SAVE]] requires JSON: {\"title\": \"...\", \"folder\": \"People|Projects|Events|Preferences\", \"body\": \"...\", \"append\": true}."
+        }
+
+        let title = ((json["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = ((json["body"] as? String) ?? (json["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, !body.isEmpty else {
+            return "[MEMORY_ERROR] Both 'title' and 'body' are required in [[MEMORY_SAVE]]."
+        }
+
+        let folder = (json["folder"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let append = (json["append"] as? Bool) ?? true
+        let tags = (json["tags"] as? [String]) ?? []
+        let links = (json["links"] as? [String]) ?? []
+
+        do {
+            let url: URL
+            if append {
+                url = try memoryPlugin.appendToNote(
+                    title: title,
+                    folder: folder,
+                    addition: body,
+                    tags: tags,
+                    links: links,
+                    inVaultAt: config.memoryVaultPlugin.vaultPath
+                )
+            } else {
+                url = try memoryPlugin.saveNote(
+                    title: title,
+                    folder: folder,
+                    body: body,
+                    tags: tags,
+                    links: links,
+                    inVaultAt: config.memoryVaultPlugin.vaultPath
+                )
+            }
+            reloadMemoryVault()
+            promptCacheController.invalidate()
+            refreshPromptCacheSnapshot()
+            return "[MEMORY_SAVED] Saved note '\(url.deletingPathExtension().lastPathComponent)' in Obsidian Vault."
+        } catch {
+            return "[MEMORY_ERROR] \(error.localizedDescription)"
         }
     }
 

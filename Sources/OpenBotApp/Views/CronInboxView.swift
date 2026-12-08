@@ -8,6 +8,7 @@ struct CronInboxView: View {
     enum InboxTab: String, CaseIterable, Identifiable {
         case cronInbox = "Cron Inbox"
         case taskLedger = "Task Ledger"
+        case companion = "Companion"
         var id: String { rawValue }
     }
 
@@ -101,10 +102,13 @@ struct CronInboxView: View {
                 .fill(OBColor.border(scheme))
                 .frame(height: 1)
 
-            if activeTab == .cronInbox {
+            switch activeTab {
+            case .cronInbox:
                 cronInboxContent
-            } else {
+            case .taskLedger:
                 taskLedgerContent
+            case .companion:
+                companionContent
             }
         }
         .background(OBColor.canvas(scheme))
@@ -132,11 +136,12 @@ struct CronInboxView: View {
 
             Picker("Mode", selection: $activeTab) {
                 Label("Cron Inbox", systemImage: "tray.and.arrow.down").tag(InboxTab.cronInbox)
-                Label("Task Ledger (\(activeTaskCount))", systemImage: "checklist").tag(InboxTab.taskLedger)
+                Label("Ledger (\(activeTaskCount))", systemImage: "checklist").tag(InboxTab.taskLedger)
+                Label("Companion", systemImage: "sparkles").tag(InboxTab.companion)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 280)
+            .frame(width: 360)
 
             HStack(spacing: 6) {
                 if activeTab == .taskLedger {
@@ -160,6 +165,177 @@ struct CronInboxView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 11)
         .background(OBColor.surface(scheme))
+    }
+
+    // MARK: - Built-in Proactive Companion Panel
+
+    private var companionContent: some View {
+        @Bindable var bindable = state
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // Live Status Card
+                HStack(alignment: .center, spacing: 14) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(state.config.proactiveCompanion.enabled ? Color.green : Color.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(OBColor.canvas(scheme), in: RoundedRectangle(cornerRadius: 8))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Text("Built-in Proactive Companion")
+                                .font(.system(size: 14, weight: .semibold))
+                            OBStatusBadge(
+                                text: state.ownerPresenceState.displayName,
+                                color: state.ownerPresenceState == .active ? .green : .secondary,
+                                isLive: state.ownerPresenceState == .active
+                            )
+                        }
+                        Text("Passively analyzes your chats & connectors to track promises in Task Ledger, enrich USER.md and Obsidian Vault, and notify you only when something matters.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 12)
+
+                    Button {
+                        state.runProactiveCompanionScanNow()
+                    } label: {
+                        Label(
+                            state.isRunningCompanionScan ? "Scanning..." : "Scan Now",
+                            systemImage: "sparkle.magnifyingglass"
+                        )
+                    }
+                    .buttonStyle(.obPrimary(compact: true))
+                    .disabled(state.isRunningCompanionScan || !state.telegramAgentState.isRunning)
+                }
+                .padding(16)
+                .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(OBColor.border(scheme), lineWidth: 1))
+
+                // Metrics Row
+                HStack(spacing: 12) {
+                    companionStatCard(
+                        title: "Total Scans",
+                        value: "\(state.proactiveCompanionState.totalScansCompleted)"
+                    )
+                    companionStatCard(
+                        title: "Nudges Today",
+                        value: "\(state.proactiveCompanionState.nudgesToday) / \(state.config.proactiveCompanion.maxProactiveNudgesPerDay)"
+                    )
+                    companionStatCard(
+                        title: "Last Scan",
+                        value: state.proactiveCompanionState.lastPassiveScanAt.map { formatRelativeTime($0) } ?? "Never"
+                    )
+                }
+
+                if let lastSummary = state.proactiveCompanionState.lastScanSummary, !lastSummary.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("LAST SCAN SUMMARY")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(lastSummary)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(OBColor.border(scheme), lineWidth: 1))
+                }
+
+                // Configuration Card
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("BEHAVIOR & GUARDRAILS")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+
+                    Toggle("Enable Built-in Proactive Companion", isOn: $bindable.config.proactiveCompanion.enabled)
+                        .onChange(of: state.config.proactiveCompanion.enabled) { _, _ in state.saveConfig() }
+
+                    Toggle("Detect when I come online (Welcome-back catch-up)", isOn: $bindable.config.proactiveCompanion.presenceDetectionEnabled)
+                        .onChange(of: state.config.proactiveCompanion.presenceDetectionEnabled) { _, _ in state.saveConfig() }
+
+                    Toggle("Auto-prepare helpful drafts & research for my promises", isOn: $bindable.config.proactiveCompanion.autoPrepareCommitments)
+                        .onChange(of: state.config.proactiveCompanion.autoPrepareCommitments) { _, _ in state.saveConfig() }
+
+                    Divider()
+
+                    Toggle("Passively analyze Primary Telegram (Read-Only, respects exclusions)", isOn: $bindable.config.proactiveCompanion.scanPrimaryTelegram)
+                        .onChange(of: state.config.proactiveCompanion.scanPrimaryTelegram) { _, _ in state.saveConfig() }
+
+                    Toggle("Passively analyze Personal Connectors (Calendar, Mail, Notes)", isOn: $bindable.config.proactiveCompanion.scanPersonalConnectors)
+                        .onChange(of: state.config.proactiveCompanion.scanPersonalConnectors) { _, _ in state.saveConfig() }
+
+                    Divider()
+
+                    HStack(spacing: 16) {
+                        Picker("Passive Scan Interval", selection: $bindable.config.proactiveCompanion.passiveScanIntervalMinutes) {
+                            Text("15 min").tag(15)
+                            Text("30 min").tag(30)
+                            Text("45 min").tag(45)
+                            Text("60 min").tag(60)
+                            Text("2 hours").tag(120)
+                        }
+                        .frame(maxWidth: 240)
+                        .onChange(of: state.config.proactiveCompanion.passiveScanIntervalMinutes) { _, _ in state.saveConfig() }
+
+                        Picker("Away Threshold", selection: $bindable.config.proactiveCompanion.awayThresholdMinutes) {
+                            Text("30 min").tag(30)
+                            Text("45 min").tag(45)
+                            Text("60 min").tag(60)
+                            Text("2 hours").tag(120)
+                        }
+                        .frame(maxWidth: 220)
+                        .onChange(of: state.config.proactiveCompanion.awayThresholdMinutes) { _, _ in state.saveConfig() }
+                    }
+
+                    HStack(spacing: 16) {
+                        Stepper(
+                            "Max proactive nudges/day: \(state.config.proactiveCompanion.maxProactiveNudgesPerDay)",
+                            value: $bindable.config.proactiveCompanion.maxProactiveNudgesPerDay,
+                            in: 1...24
+                        )
+                        .onChange(of: state.config.proactiveCompanion.maxProactiveNudgesPerDay) { _, _ in state.saveConfig() }
+
+                        Stepper(
+                            "Min cooldown: \(state.config.proactiveCompanion.minMinutesBetweenNudges) min",
+                            value: $bindable.config.proactiveCompanion.minMinutesBetweenNudges,
+                            in: 15...240,
+                            step: 15
+                        )
+                        .onChange(of: state.config.proactiveCompanion.minMinutesBetweenNudges) { _, _ in state.saveConfig() }
+                    }
+                }
+                .font(.system(size: 12.5))
+                .padding(16)
+                .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(OBColor.border(scheme), lineWidth: 1))
+            }
+            .padding(18)
+            .frame(maxWidth: 820, alignment: .leading)
+        }
+    }
+
+    private func companionStatCard(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 16, weight: .semibold).monospacedDigit())
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(OBColor.border(scheme), lineWidth: 1))
+    }
+
+    private func formatRelativeTime(_ date: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: Date())
     }
 
     // MARK: - Cron Inbox Split View
