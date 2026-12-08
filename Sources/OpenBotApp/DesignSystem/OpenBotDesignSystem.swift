@@ -18,52 +18,52 @@ enum OBColor {
 
     // MARK: Adaptive Neutral Grounds (Light & Dark)
 
-    /// Primary window canvas — flat, calm, distraction-free.
+    /// Primary window canvas — deep, calm, distraction-free.
     static func canvas(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.090, green: 0.094, blue: 0.104)
+            ? Color(red: 0.055, green: 0.059, blue: 0.068)
             : Color(red: 0.962, green: 0.965, blue: 0.972)
     }
 
-    /// Elevated card surface — single clean contrast step above canvas.
+    /// Elevated card surface — clean contrast step above canvas.
     static func surface(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.125, green: 0.130, blue: 0.144)
+            ? Color(red: 0.095, green: 0.100, blue: 0.114)
             : Color.white
     }
 
     /// Hover surface for interactive cards and rows.
     static func surfaceHover(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.148, green: 0.154, blue: 0.170)
-            : Color(red: 0.985, green: 0.987, blue: 0.992)
+            ? Color(red: 0.125, green: 0.132, blue: 0.148)
+            : Color(red: 0.978, green: 0.980, blue: 0.986)
     }
 
-    /// Subtle recessed surface for inset outputs, code boxes, and tags.
+    /// Subtle recessed surface for inset outputs, icon badges, and pills.
     static func surfaceSubtle(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.045)
-            : Color.black.opacity(0.035)
+            ? Color.white.opacity(0.055)
+            : Color.black.opacity(0.04)
     }
 
-    /// Crisp 1pt hairline border separating surfaces.
+    /// Soft 1pt hairline border separating surfaces without visual harshness.
     static func border(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.095)
-            : Color.black.opacity(0.085)
+            ? Color.white.opacity(0.075)
+            : Color.black.opacity(0.08)
     }
 
     /// Slightly stronger border on hover/focus.
     static func borderStrong(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.18)
-            : Color.black.opacity(0.16)
+            ? Color.white.opacity(0.15)
+            : Color.black.opacity(0.15)
     }
 
     /// Internal row divider inside a grouped card.
     static func divider(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color.white.opacity(0.07)
+            ? Color.white.opacity(0.065)
             : Color.black.opacity(0.065)
     }
 
@@ -85,14 +85,15 @@ enum OBSpace {
     static let xl: CGFloat = 24
     static let xxl: CGFloat = 32
 
-    static let pageMaxWidth: CGFloat = 920
-    static let pagePadding: CGFloat = 28
+    static let pageMaxWidth: CGFloat = 840
+    static let pagePadding: CGFloat = 30
 }
 
 enum OBRadius {
-    static let card: CGFloat = 10
-    static let control: CGFloat = 7
-    static let badge: CGFloat = 5
+    static let hero: CGFloat = 14
+    static let card: CGFloat = 12
+    static let control: CGFloat = 8
+    static let badge: CGFloat = 6
 }
 
 // MARK: - Motion Tokens (Emil Kowalski + Apple Fluid Interfaces)
@@ -119,37 +120,140 @@ enum OBMotion {
 extension SidebarSection {
     var subtitle: String {
         switch self {
-        case .overview: "System readiness and quick actions"
-        case .cronInbox: "Background proactive runs, interactive chat continuation, and SQLite Task Ledger"
+        case .overview: "System status, agent controls, and workspace overview"
+        case .cronInbox: "Background proactive runs, interactive chat continuation, and Task Ledger"
         case .aiAndCalls: "Language models, decision routing, and realtime voice calls"
-        case .telegram: "MTProto agent account, context plugin, and live daemon"
         case .localVoice: "Offline Apple Silicon MLX speech recognition"
         case .memory: "Local Obsidian Markdown vault and knowledge graph"
         case .skills: "Modular SKILL.md instructions and chat slash commands"
-        case .connectors: "Apple Mail, Calendar, Notes, Gmail, and Google Calendar"
-        case .socialMedia: "YouTube, TikTok, Instagram Reels, X (Twitter), and Threads understanding, STT transcripts, and export"
-        case .documents: "Read, search, create, edit, merge, split, and convert PDF, Word (.docx/.doc/.rtf), and Office files"
+        case .extensions: "Connectors, Social Media, PDF & Word Office, and modular plugins"
+        case .telegram: "MTProto agent account, context plugin, and live daemon"
         case .agentVM: "Isolated Ubuntu ARM64 Linux sandbox and human takeover"
-        case .security: "Built-in command risk guard and action policies"
-        case .plugins: "Modular capabilities and 24/7 server compatibility"
+        case .security: "Built-in command risk guard, permissions, and audit trail"
         }
     }
 
     var shortcutDigit: KeyEquivalent {
         switch self {
         case .overview: "1"
-        case .cronInbox: "i"
-        case .aiAndCalls: "2"
-        case .telegram: "3"
+        case .cronInbox: "2"
+        case .aiAndCalls: "3"
         case .localVoice: "4"
         case .memory: "5"
         case .skills: "6"
-        case .connectors: "7"
-        case .socialMedia: "y"
-        case .documents: "d"
-        case .agentVM: "8"
-        case .security: "9"
-        case .plugins: "0"
+        case .extensions: "7"
+        case .telegram: "8"
+        case .agentVM: "9"
+        case .security: "0"
+        }
+    }
+}
+
+// MARK: - Crisp Icon Badge (Monochrome Rounded Tile)
+
+struct OBIconBadge: View {
+    let systemImage: String
+    var size: CGFloat = 28
+    var iconSize: CGFloat = 13
+    var tint: Color? = nil
+    var isSelected: Bool = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                .fill(backgroundColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 0.75)
+                )
+
+            Image(systemName: systemImage)
+                .font(.system(size: iconSize, weight: .medium))
+                .foregroundStyle(foregroundColor)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private var backgroundColor: Color {
+        if let tint {
+            return tint.opacity(scheme == .dark ? 0.18 : 0.12)
+        }
+        if isSelected {
+            return scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
+        }
+        return scheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.05)
+    }
+
+    private var borderColor: Color {
+        if let tint {
+            return tint.opacity(0.24)
+        }
+        return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
+    }
+
+    private var foregroundColor: Color {
+        if let tint {
+            return tint
+        }
+        return isSelected ? .primary : .primary.opacity(0.86)
+    }
+}
+
+// MARK: - Clickable Grouped Navigation Row
+
+struct OBNavigationRow: View {
+    let icon: String
+    let title: String
+    var value: String
+    var valueColor: Color = .secondary
+    var statusDot: Color? = nil
+    var isLive: Bool = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                OBIconBadge(systemImage: icon, size: 28, iconSize: 13)
+
+                Text(title)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 16)
+
+                HStack(spacing: 7) {
+                    if let statusDot {
+                        OBStatusDot(color: statusDot, isLive: isLive, size: 6)
+                    }
+
+                    Text(value)
+                        .font(.system(size: 12.5).monospacedDigit())
+                        .foregroundStyle(valueColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isHovered ? OBColor.surfaceHover(scheme) : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(OBMotion.resolve(OBMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
         }
     }
 }
@@ -604,9 +708,11 @@ private struct OBButtonBody: View {
     var body: some View {
         configuration.label
             .font(.system(size: compact ? 12 : 12.5, weight: .medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(foregroundColor)
-            .padding(.horizontal, compact ? 10 : 13)
-            .frame(minHeight: compact ? 27 : 31)
+            .padding(.horizontal, compact ? 11 : 14)
+            .frame(minHeight: compact ? 28 : 32)
             .background(
                 RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
                     .fill(backgroundColor)
