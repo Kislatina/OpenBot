@@ -1298,6 +1298,7 @@ public final class AppState {
         let turnStartedAt = Date()
         let userGoal = initialMessages.last(where: { $0.role == "user" })?.content ?? ""
         var trajectorySteps: [SkillTrajectoryStep] = []
+        var reactedEmojisThisTurn: [String] = []
         var usedSkillIDs = Set(activeChatSkills[chatID] ?? [])
         var loopGuard = AgentLoopGuard(
             repeatCallThreshold: 3,
@@ -1421,6 +1422,7 @@ public final class AppState {
                     var toolResultMessages: [ChatMessage] = []
                     var aggregatedTextFeedback: [String] = []
                     var loopBreakerInjection: String?
+                    var silentReactRequested = false
 
                     for item in items {
                         // Outgoing voice call terminates turn immediately
@@ -1465,6 +1467,16 @@ public final class AppState {
                             succeeded: succeeded
                         ))
 
+                        if item.tag == "TG_REACT", succeeded, !isDryRun {
+                            let reactReq = TelegramReactRequest.parse(from: item.payload)
+                            if !reactReq.emoji.isEmpty {
+                                reactedEmojisThisTurn.append(reactReq.emoji)
+                            }
+                            if reactReq.silent {
+                                silentReactRequested = true
+                            }
+                        }
+
                         if case .breakLoop(_, let injection) = loopGuard.recordToolCall(
                             toolName: item.tag,
                             payload: item.payload,
@@ -1478,6 +1490,18 @@ public final class AppState {
                         } else {
                             aggregatedTextFeedback.append(output)
                         }
+                    }
+
+                    if silentReactRequested && !isDryRun {
+                        if let reporter {
+                            await reporter.finishSilently()
+                        }
+                        if !reactedEmojisThisTurn.isEmpty {
+                            let summary = "[Reacted with \(reactedEmojisThisTurn.joined(separator: " "))]"
+                            appendChatHistory(chatID: chatID, role: "assistant", content: summary)
+                            syncTelegramCallConfig(chatID: chatID)
+                        }
+                        return nil
                     }
 
                     workingMessages.append(assistantMessage)
@@ -1997,7 +2021,33 @@ public final class AppState {
 
                 // 15. Telegram Emoji Reaction (`[[TG_REACT]]`)
                 if let rawReact = extractBlock(named: "TG_REACT", from: reply), step < effectiveMaxToolSteps {
-                    let reactFeedback = await handleTelegramReactPayload(rawReact, chatID: chatID)
+                    let reactReq = TelegramReactRequest.parse(from: rawReact)
+                    let reactFeedback = isDryRun
+                        ? "[TG_REACT_DRY_RUN] Skipped sending reaction in dry-run mode."
+                        : await handleTelegramReactPayload(rawReact, chatID: chatID)
+                    let succeeded = !reactFeedback.hasPrefix("[TG_REACT_ERROR]")
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "TG_REACT",
+                        inputSummary: String(rawReact.prefix(200)),
+                        outputSummary: String(reactFeedback.prefix(400)),
+                        succeeded: succeeded
+                    ))
+                    if succeeded && !isDryRun {
+                        if !reactReq.emoji.isEmpty {
+                            reactedEmojisThisTurn.append(reactReq.emoji)
+                        }
+                        if reactReq.silent {
+                            if let reporter {
+                                await reporter.finishSilently()
+                            }
+                            if !reactedEmojisThisTurn.isEmpty {
+                                let summary = "[Reacted with \(reactedEmojisThisTurn.joined(separator: " "))]"
+                                appendChatHistory(chatID: chatID, role: "assistant", content: summary)
+                                syncTelegramCallConfig(chatID: chatID)
+                            }
+                            return nil
+                        }
+                    }
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: reactFeedback))
                     continue
@@ -2031,8 +2081,7 @@ public final class AppState {
                     continue
                 }
 
-                let hasNoActionTag = reply.contains("[[NO_ACTION]]")
-                    || extractBlock(named: "NO_ACTION", from: reply) != nil
+                let explicitSilent = ToolBlockParser.isExplicitSilentReply(reply)
 
                 let cleaned = ToolBlockParser.stripToolBlocks(
                     named: SubagentRunner.defaultToolTags,
@@ -2040,15 +2089,31 @@ public final class AppState {
                 )
                 var finalText = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
 
-                // Silent background companion runs: if the model explicitly signalled [[NO_ACTION]]
-                // or had nothing to say to the owner, stay completely silent.
-                if silentWhenNoAction && (hasNoActionTag || finalText.isEmpty) {
-                    return nil
-                }
-
                 // Dry-Run mode: return the diagnostic verdict directly without sending any Telegram message
                 if isDryRun {
                     return finalText.isEmpty ? "Dry-run completed: no alert would have fired." : finalText
+                }
+
+                let reactedOnlyThisTurn = !reactedEmojisThisTurn.isEmpty
+                    && !trajectorySteps.isEmpty
+                    && trajectorySteps.allSatisfy { $0.toolName == "TG_REACT" }
+
+                // Silent completion:
+                // - Background companion runs when nothing requires notifying the owner
+                // - Interactive turns when the model explicitly signals [[NO_ACTION]] / [[NO_REPLY]]
+                // - Interactive turns where the model only reacted via tg_react and left no text reply
+                if (silentWhenNoAction && (explicitSilent || finalText.isEmpty))
+                    || explicitSilent
+                    || (finalText.isEmpty && reactedOnlyThisTurn) {
+                    if let reporter {
+                        await reporter.finishSilently()
+                    }
+                    if !reactedEmojisThisTurn.isEmpty {
+                        let summary = "[Reacted with \(reactedEmojisThisTurn.joined(separator: " "))]"
+                        appendChatHistory(chatID: chatID, role: "assistant", content: summary)
+                        syncTelegramCallConfig(chatID: chatID)
+                    }
+                    return nil
                 }
 
                 // If the model emitted only raw DSML/XML/<tool_call> markup for an unrecognized or disabled tool,
@@ -2250,12 +2315,14 @@ public final class AppState {
         TOOL SYNTAX RULE:
         Always invoke tools strictly with the `[[TOOL_NAME]]...[[/TOOL_NAME]]` delimiters shown above. Never emit XML, DSML (`<|DSML|...>`), `<function_calls>`, or `<tool_call>` tags.
 
-        TELEGRAM REACTIONS (`[[TG_REACT]]`):
+        TELEGRAM REACTIONS (`tg_react` / `[[TG_REACT]]`) & SILENT TURNS (`[[NO_ACTION]][[/NO_ACTION]]`):
         You can react to the owner's messages with a standard Telegram emoji (e.g. 👀, 👍, 🔥, ❤️, ✅, 🤝, 🎉) when it feels natural (for example 👀 while acknowledging something, or 👍/🔥 when confirming):
         [[TG_REACT]]
-        {"emoji": "👀"}
+        {"emoji": "🔥", "silent": true}
         [[/TG_REACT]]
-        (optional `"message_id"` targets a specific message; omitting it reacts to the owner's latest message). You also receive the owner's reactions to your messages as `[Owner reacted with <emoji> ...]` context notes.
+        - Set `"silent": true` when the emoji reaction alone is the complete response — the turn ends immediately and NO text message is sent.
+        - You can also end ANY turn silently (after a reaction without `silent: true`, or with no reaction at all) by replying with ONLY `[[NO_ACTION]][[/NO_ACTION]]`. Never send filler placeholders like `"..."` or `"."` when no text reply is needed.
+        - Optional `"message_id"` targets a specific message; omitting it reacts to the owner's latest message. You also receive the owner's reactions to your messages as `[Owner reacted with <emoji> ...]` context notes.
         """)
 
         // Ability to hear voice messages (Parakeet / MLX STT)
@@ -4158,24 +4225,14 @@ public final class AppState {
     }
 
     private func handleTelegramReactPayload(_ raw: String, chatID: String) async -> String {
-        var emoji = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        var targetMessageID = lastOwnerMessageIDByChat[chatID] ?? ""
-        if let data = emoji.data(using: .utf8),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            emoji = ((json["emoji"] as? String) ?? (json["reaction"] as? String) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if let mid = json["message_id"] as? String, !mid.isEmpty {
-                targetMessageID = mid
-            } else if let midInt = json["message_id"] as? Int {
-                targetMessageID = String(midInt)
-            }
-        }
+        let request = TelegramReactRequest.parse(from: raw)
+        let targetMessageID = request.messageID ?? lastOwnerMessageIDByChat[chatID] ?? ""
         guard !targetMessageID.isEmpty else {
             return "[TG_REACT_ERROR] No target message ID available to react to."
         }
         do {
-            try await telegramDaemon.sendReaction(chatID: chatID, messageID: targetMessageID, emoji: emoji)
-            return "[TG_REACT_OK] Reacted with \(emoji.isEmpty ? "(cleared)" : emoji) to message \(targetMessageID)."
+            try await telegramDaemon.sendReaction(chatID: chatID, messageID: targetMessageID, emoji: request.emoji)
+            return "[TG_REACT_OK] Reacted with \(request.emoji.isEmpty ? "(cleared)" : request.emoji) to message \(targetMessageID). If no text reply is needed, respond with [[NO_ACTION]][[/NO_ACTION]]."
         } catch {
             return "[TG_REACT_ERROR] \(error.localizedDescription)"
         }
