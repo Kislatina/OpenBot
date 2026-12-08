@@ -1,0 +1,463 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+// MARK: - Owner Presence Detection
+
+public enum OwnerPresenceState: String, Codable, Equatable, Sendable {
+    case active
+    case idle
+    case away
+
+    public var displayName: String {
+        switch self {
+        case .active: "Online · Active"
+        case .idle: "Idle"
+        case .away: "Away"
+        }
+    }
+
+    public var sfSymbol: String {
+        switch self {
+        case .active: "circle.fill"
+        case .idle: "moon.zzz"
+        case .away: "figure.walk"
+        }
+    }
+}
+
+public enum OwnerPresenceTransition: String, Equatable, Sendable {
+    case none
+    case returnedOnline
+    case wentAway
+}
+
+public struct OwnerPresenceSample: Equatable, Sendable {
+    public let state: OwnerPresenceState
+    public let transition: OwnerPresenceTransition
+    public let idleSeconds: TimeInterval
+    public let awayDurationSeconds: TimeInterval
+
+    public init(
+        state: OwnerPresenceState,
+        transition: OwnerPresenceTransition,
+        idleSeconds: TimeInterval,
+        awayDurationSeconds: TimeInterval = 0
+    ) {
+        self.state = state
+        self.transition = transition
+        self.idleSeconds = idleSeconds
+        self.awayDurationSeconds = awayDurationSeconds
+    }
+}
+
+/// Lightweight, thread-safe macOS owner presence detector.
+/// Observes HID idle time (keyboard/mouse/trackpad) to distinguish Active, Idle, and Away states
+/// and emits a `returnedOnline` transition when the owner comes back after being away.
+public final class OwnerPresenceMonitor: @unchecked Sendable {
+    private let lock = NSLock()
+    private var currentState: OwnerPresenceState = .active
+    private var awaySince: Date?
+    private var lastActiveAt: Date?
+
+    public init() {}
+
+    /// Reads the current macOS HID idle time in seconds (0 if unavailable).
+    public static func currentSystemIdleSeconds() -> TimeInterval {
+        #if canImport(CoreGraphics)
+        let anyInput = CGEventType(rawValue: ~0) ?? .mouseMoved
+        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        return max(0, seconds)
+        #else
+        return 0
+        #endif
+    }
+
+    /// Evaluates a new idle-time reading and returns the state + transition.
+    public func recordSample(
+        idleSeconds: TimeInterval,
+        awayThresholdMinutes: Int,
+        idleThresholdSeconds: TimeInterval = 300,
+        now: Date = Date()
+    ) -> OwnerPresenceSample {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let awayThreshold = TimeInterval(max(10, awayThresholdMinutes) * 60)
+        let nextState: OwnerPresenceState
+        if idleSeconds >= awayThreshold {
+            nextState = .away
+        } else if idleSeconds >= idleThresholdSeconds {
+            nextState = .idle
+        } else {
+            nextState = .active
+        }
+
+        let previous = currentState
+        var transition: OwnerPresenceTransition = .none
+        var awayDuration: TimeInterval = 0
+
+        if nextState == .away {
+            if previous != .away {
+                awaySince = now.addingTimeInterval(-idleSeconds)
+                transition = .wentAway
+            }
+        } else if nextState == .active {
+            if previous == .away {
+                if let since = awaySince {
+                    awayDuration = max(0, now.timeIntervalSince(since))
+                }
+                transition = .returnedOnline
+                awaySince = nil
+            }
+            lastActiveAt = now
+        }
+
+        currentState = nextState
+        return OwnerPresenceSample(
+            state: nextState,
+            transition: transition,
+            idleSeconds: idleSeconds,
+            awayDurationSeconds: awayDuration
+        )
+    }
+
+    public func snapshotState() -> OwnerPresenceState {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentState
+    }
+}
+
+// MARK: - Proactive Companion Trigger & State
+
+public enum ProactiveCompanionTrigger: String, Codable, Equatable, Sendable {
+    case passiveHarvest = "passive_harvest"
+    case returnedOnlineCatchUp = "returned_online"
+    case dueCommitmentCheck = "due_commitment"
+    case manualScan = "manual_scan"
+
+    public var displayName: String {
+        switch self {
+        case .passiveHarvest: "Passive Context Harvest"
+        case .returnedOnlineCatchUp: "Welcome-Back Catch-Up"
+        case .dueCommitmentCheck: "Commitment Follow-Up"
+        case .manualScan: "Manual Companion Scan"
+        }
+    }
+}
+
+public struct ProactiveCompanionState: Codable, Equatable, Sendable {
+    public var lastPassiveScanAt: Date?
+    public var lastReturnCatchUpAt: Date?
+    public var lastDueCheckAt: Date?
+    public var lastNudgeAt: Date?
+    public var nudgeDayKey: String
+    public var nudgesToday: Int
+    public var totalScansCompleted: Int
+    public var lastScanSummary: String?
+
+    public init(
+        lastPassiveScanAt: Date? = nil,
+        lastReturnCatchUpAt: Date? = nil,
+        lastDueCheckAt: Date? = nil,
+        lastNudgeAt: Date? = nil,
+        nudgeDayKey: String = GuestDailyUsage.currentUTCDayKey(),
+        nudgesToday: Int = 0,
+        totalScansCompleted: Int = 0,
+        lastScanSummary: String? = nil
+    ) {
+        self.lastPassiveScanAt = lastPassiveScanAt
+        self.lastReturnCatchUpAt = lastReturnCatchUpAt
+        self.lastDueCheckAt = lastDueCheckAt
+        self.lastNudgeAt = lastNudgeAt
+        self.nudgeDayKey = nudgeDayKey
+        self.nudgesToday = nudgesToday
+        self.totalScansCompleted = totalScansCompleted
+        self.lastScanSummary = lastScanSummary
+    }
+}
+
+// MARK: - Built-in Proactive Companion Engine
+
+/// Built-in always-on Proactive Companion ("Chief of Staff") coordinator.
+/// Schedules silent background context harvesting (personal Telegram + connectors -> Task Ledger, USER.md, Obsidian Vault),
+/// tracks owner online presence to deliver timely catch-ups, and enforces strict anti-spam / quiet-hours guardrails.
+public final class ProactiveCompanionEngine: @unchecked Sendable {
+    public let storageURL: URL
+    private let lock = NSLock()
+    private var state: ProactiveCompanionState
+    private var isRunning: Bool = false
+
+    public init(storageURL: URL? = nil) {
+        if let storageURL {
+            self.storageURL = storageURL
+        } else {
+            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+            self.storageURL = appSupport
+                .appendingPathComponent("OpenBot", isDirectory: true)
+                .appendingPathComponent("proactive_companion_state.json")
+        }
+        self.state = Self.loadFromDisk(url: self.storageURL)
+    }
+
+    public func currentState() -> ProactiveCompanionState {
+        lock.lock()
+        defer { lock.unlock() }
+        return state
+    }
+
+    public func isRunInFlight() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isRunning
+    }
+
+    /// Checks whether the companion is allowed to proactively message the owner right now
+    /// (respecting quiet hours, daily nudge cap, and minimum cooldown between nudges).
+    public func canSendProactiveNudge(
+        now: Date = Date(),
+        config: ProactiveCompanionConfig,
+        quietHours: QuietHoursConfig,
+        calendar: Calendar = .current
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return canSendProactiveNudgeLocked(now: now, config: config, quietHours: quietHours, calendar: calendar)
+    }
+
+    private func canSendProactiveNudgeLocked(
+        now: Date,
+        config: ProactiveCompanionConfig,
+        quietHours: QuietHoursConfig,
+        calendar: Calendar
+    ) -> Bool {
+        let currentHour = calendar.component(.hour, from: now)
+        if quietHours.isQuiet(atHour: currentHour) {
+            return false
+        }
+        let todayKey = GuestDailyUsage.currentUTCDayKey(for: now)
+        let usedToday = (state.nudgeDayKey == todayKey) ? state.nudgesToday : 0
+        if usedToday >= config.maxProactiveNudgesPerDay {
+            return false
+        }
+        if let lastNudge = state.lastNudgeAt {
+            let cooldown = TimeInterval(config.minMinutesBetweenNudges * 60)
+            if now.timeIntervalSince(lastNudge) < cooldown {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Evaluates whether a built-in companion cycle should run on this tick and atomically claims it.
+    public func claimNextTrigger(
+        now: Date = Date(),
+        config: ProactiveCompanionConfig,
+        quietHours: QuietHoursConfig,
+        presenceSample: OwnerPresenceSample,
+        hasUrgentOrOverdueTasks: Bool,
+        hasContextSources: Bool,
+        calendar: Calendar = .current
+    ) -> ProactiveCompanionTrigger? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard config.enabled, !isRunning else { return nil }
+
+        // 1. Owner just came back online after being away -> timely catch-up if we can nudge & have context/tasks
+        if config.presenceDetectionEnabled,
+           presenceSample.transition == .returnedOnline,
+           canSendProactiveNudgeLocked(now: now, config: config, quietHours: quietHours, calendar: calendar) {
+            let minGap: TimeInterval = 30 * 60
+            let cooledDown = state.lastReturnCatchUpAt.map { now.timeIntervalSince($0) >= minGap } ?? true
+            if cooledDown && (hasUrgentOrOverdueTasks || hasContextSources) {
+                isRunning = true
+                return .returnedOnlineCatchUp
+            }
+        }
+
+        // 2. Urgent or overdue commitments in Task Ledger -> follow up if owner is not in quiet hours & cooldown passed
+        if hasUrgentOrOverdueTasks,
+           presenceSample.state != .away,
+           canSendProactiveNudgeLocked(now: now, config: config, quietHours: quietHours, calendar: calendar) {
+            let dueGap: TimeInterval = 45 * 60
+            let cooledDown = state.lastDueCheckAt.map { now.timeIntervalSince($0) >= dueGap } ?? true
+            if cooledDown {
+                isRunning = true
+                return .dueCommitmentCheck
+            }
+        }
+
+        // 3. Periodic silent passive harvest (extracts promises, profile traits, and vault facts even while away)
+        if hasContextSources {
+            let intervalSeconds = TimeInterval(config.passiveScanIntervalMinutes * 60)
+            let dueForHarvest = state.lastPassiveScanAt.map { now.timeIntervalSince($0) >= intervalSeconds } ?? true
+            if dueForHarvest {
+                isRunning = true
+                return .passiveHarvest
+            }
+        }
+
+        return nil
+    }
+
+    /// Manually claims a companion scan (e.g. triggered from macOS UI button).
+    public func claimManualScan() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isRunning else { return false }
+        isRunning = true
+        return true
+    }
+
+    /// Releases the in-flight lock and records scan metadata & optional owner nudge.
+    public func completeRun(
+        trigger: ProactiveCompanionTrigger,
+        summary: String,
+        nudgedOwner: Bool,
+        now: Date = Date()
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        isRunning = false
+        state.totalScansCompleted += 1
+        state.lastScanSummary = String(summary.prefix(320))
+
+        switch trigger {
+        case .passiveHarvest, .manualScan:
+            state.lastPassiveScanAt = now
+        case .returnedOnlineCatchUp:
+            state.lastReturnCatchUpAt = now
+        case .dueCommitmentCheck:
+            state.lastDueCheckAt = now
+        }
+
+        if nudgedOwner {
+            let todayKey = GuestDailyUsage.currentUTCDayKey(for: now)
+            if state.nudgeDayKey != todayKey {
+                state.nudgeDayKey = todayKey
+                state.nudgesToday = 0
+            }
+            state.nudgesToday += 1
+            state.lastNudgeAt = now
+        }
+
+        persistLocked()
+    }
+
+    /// Builds the structured, anti-spam prompt for a built-in Proactive Companion cycle.
+    public static func buildCompanionPrompt(
+        trigger: ProactiveCompanionTrigger,
+        presence: OwnerPresenceState,
+        openTasksSummary: String?,
+        canNudgeOwner: Bool,
+        config: ProactiveCompanionConfig,
+        hasPrimaryTelegram: Bool,
+        hasPersonalConnectors: Bool
+    ) -> String {
+        var sources: [String] = []
+        if hasPrimaryTelegram && config.scanPrimaryTelegram {
+            sources.append("Personal Telegram (`[[PRIMARY_TG]]` — strictly read-only, check recent dialogs & messages from active chats)")
+        }
+        if hasPersonalConnectors && config.scanPersonalConnectors {
+            sources.append("Personal Connectors (`[[CONNECTOR_QUERY]]` — upcoming calendar events, recent mail/notes)")
+        }
+        let sourcesList = sources.isEmpty
+            ? "No external context sources connected; review existing Task Ledger and Memory Vault only."
+            : sources.map { "- \($0)" }.joined(separator: "\n")
+
+        let existingTasksBlock = (openTasksSummary?.isEmpty == false)
+            ? "\nCURRENT OPEN COMMITMENTS IN TASK LEDGER (do NOT create duplicates):\n\(openTasksSummary!)"
+            : "\nCURRENT OPEN COMMITMENTS IN TASK LEDGER: None."
+
+        let autoPrepareRule = config.autoPrepareCommitments
+            ? """
+            - AUTONOMOUS PREPARATION: If you discover a promise the owner made that you can genuinely help with right now (for example: "I'll look up how to ship a parcel", "I'll check the schedule", "I'll prepare a draft reply"), prepare a concise, practical answer or draft and save it in the Obsidian Vault (`[[MEMORY_SAVE]]`) or attach it to the task's `details` in `[[TASK_LEDGER]]`.
+            """
+            : "- Do NOT run autonomous research; only record commitments and memory updates."
+
+        let nudgeRule: String
+        if !canNudgeOwner {
+            nudgeRule = """
+            NOTIFICATION POLICY: SILENT MODE (quiet hours or nudge cooldown active).
+            - Perform all background memory/ledger updates silently.
+            - End your turn with ONLY `[[NO_ACTION]][[/NO_ACTION]]` — do NOT send a Telegram message to the owner right now.
+            """
+        } else {
+            switch trigger {
+            case .passiveHarvest:
+                nudgeRule = """
+                NOTIFICATION POLICY: SILENT BY DEFAULT.
+                - If nothing is urgent, overdue, forgotten, or newly prepared for immediate action, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]` so you do not spam the owner.
+                - ONLY send a short, helpful Telegram message if:
+                  (a) the owner made a promise they appear to have forgotten or a deadline is approaching soon, OR
+                  (b) you proactively prepared a ready-to-use answer/draft for a recent commitment that will genuinely save them time right now.
+                """
+            case .returnedOnlineCatchUp:
+                nudgeRule = """
+                NOTIFICATION POLICY: OWNER JUST CAME BACK ONLINE.
+                - Review open commitments, recent messages, and any prepared items.
+                - If there is something genuinely helpful (a forgotten promise, an approaching deadline, or a prepared result), send ONE crisp, friendly catch-up message in the owner's language.
+                - If nothing needs attention, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]`.
+                """
+            case .dueCommitmentCheck:
+                nudgeRule = """
+                NOTIFICATION POLICY: DUE / FORGOTTEN COMMITMENT FOLLOW-UP.
+                - Focus on overdue or soon-due commitments in the Task Ledger.
+                - Send ONE concise, actionable nudge in the owner's language (offering concrete help or the prepared result if available), or `[[NO_ACTION]][[/NO_ACTION]]` if already resolved.
+                """
+            case .manualScan:
+                nudgeRule = """
+                NOTIFICATION POLICY: MANUAL SCAN REQUESTED BY OWNER.
+                - Summarize concisely in the owner's language what you harvested (new commitments, memory/profile updates, or prepared items), or state in one line that everything is up to date.
+                """
+            }
+        }
+
+        return """
+        [BUILT-IN PROACTIVE COMPANION CYCLE: \(trigger.displayName)]
+        Owner presence on Mac: \(presence.displayName).
+
+        Your role is the owner's proactive Chief of Staff & Life Companion — you complement the owner by catching what they might forget, remembering who matters to them, and preparing helpful follow-through ahead of time.
+
+        SOURCES TO INSPECT:
+        \(sourcesList)
+        \(existingTasksBlock)
+
+        WHAT TO DO:
+        1. Inspect recent conversations/events from the sources above (keep tool calls focused and efficient — do not scan irrelevant channels/news feeds; focus on real people and direct conversations).
+        2. Store each discovery in the RIGHT place:
+           - Promises, commitments, favors, deadlines (e.g. "I'll check how to send the parcel", "I'll reply tonight", "Waiting for X") -> `[[TASK_LEDGER]]` (`action: "create"` or `"update"`, never duplicate existing open items).
+           - Durable owner traits, communication style, rhythms, preferences -> `[[USER_PROFILE_UPDATE]]` (`USER.md`).
+           - Structured facts about people, projects, agreements, or events -> `[[MEMORY_SAVE]]` (Obsidian Vault folders: `People`, `Projects`, `Events`, `Preferences` with `[[wikilinks]]`).
+        \(autoPrepareRule)
+        3. NEVER use `[[HOST_EXEC]]` during a passive companion scan. Use only native memory, ledger, Telegram, and connector tools.
+
+        \(nudgeRule)
+        """
+    }
+
+    // MARK: - Persistence
+
+    private static func loadFromDisk(url: URL) -> ProactiveCompanionState {
+        guard let data = try? Data(contentsOf: url) else { return ProactiveCompanionState() }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode(ProactiveCompanionState.self, from: data)) ?? ProactiveCompanionState()
+    }
+
+    private func persistLocked() {
+        let dir = storageURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(state) else { return }
+        try? data.write(to: storageURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
+    }
+}

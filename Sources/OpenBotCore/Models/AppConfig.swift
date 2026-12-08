@@ -1194,6 +1194,63 @@ public struct ThreadsPluginConfig: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Built-in Proactive Companion Config
+
+/// Built-in always-on Proactive Companion ("Chief of Staff") settings.
+/// Passively learns from personal chats/connectors, tracks promises & commitments in Task Ledger,
+/// updates USER.md and Obsidian Vault, detects when the owner comes online, and reaches out
+/// only when there is genuinely helpful or forgotten actionable context.
+public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var passiveScanIntervalMinutes: Int
+    public var presenceDetectionEnabled: Bool
+    public var awayThresholdMinutes: Int
+    public var autoPrepareCommitments: Bool
+    public var scanPrimaryTelegram: Bool
+    public var scanPersonalConnectors: Bool
+    public var maxProactiveNudgesPerDay: Int
+    public var minMinutesBetweenNudges: Int
+
+    public init(
+        enabled: Bool = true,
+        passiveScanIntervalMinutes: Int = 45,
+        presenceDetectionEnabled: Bool = true,
+        awayThresholdMinutes: Int = 45,
+        autoPrepareCommitments: Bool = true,
+        scanPrimaryTelegram: Bool = true,
+        scanPersonalConnectors: Bool = true,
+        maxProactiveNudgesPerDay: Int = 6,
+        minMinutesBetweenNudges: Int = 60
+    ) {
+        self.enabled = enabled
+        self.passiveScanIntervalMinutes = min(max(passiveScanIntervalMinutes, 15), 360)
+        self.presenceDetectionEnabled = presenceDetectionEnabled
+        self.awayThresholdMinutes = min(max(awayThresholdMinutes, 10), 240)
+        self.autoPrepareCommitments = autoPrepareCommitments
+        self.scanPrimaryTelegram = scanPrimaryTelegram
+        self.scanPersonalConnectors = scanPersonalConnectors
+        self.maxProactiveNudgesPerDay = min(max(maxProactiveNudgesPerDay, 1), 24)
+        self.minMinutesBetweenNudges = min(max(minMinutesBetweenNudges, 15), 360)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        let interval = try c.decodeIfPresent(Int.self, forKey: .passiveScanIntervalMinutes) ?? 45
+        self.passiveScanIntervalMinutes = min(max(interval, 15), 360)
+        self.presenceDetectionEnabled = try c.decodeIfPresent(Bool.self, forKey: .presenceDetectionEnabled) ?? true
+        let away = try c.decodeIfPresent(Int.self, forKey: .awayThresholdMinutes) ?? 45
+        self.awayThresholdMinutes = min(max(away, 10), 240)
+        self.autoPrepareCommitments = try c.decodeIfPresent(Bool.self, forKey: .autoPrepareCommitments) ?? true
+        self.scanPrimaryTelegram = try c.decodeIfPresent(Bool.self, forKey: .scanPrimaryTelegram) ?? true
+        self.scanPersonalConnectors = try c.decodeIfPresent(Bool.self, forKey: .scanPersonalConnectors) ?? true
+        let maxNudges = try c.decodeIfPresent(Int.self, forKey: .maxProactiveNudgesPerDay) ?? 6
+        self.maxProactiveNudgesPerDay = min(max(maxNudges, 1), 24)
+        let cooldown = try c.decodeIfPresent(Int.self, forKey: .minMinutesBetweenNudges) ?? 60
+        self.minMinutesBetweenNudges = min(max(cooldown, 15), 360)
+    }
+}
+
 // MARK: - Root Application Config
 
 public struct AppConfig: Codable, Equatable, Sendable {
@@ -1215,6 +1272,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var threadsPlugin: ThreadsPluginConfig
     public var guestAccess: GuestAccessConfig
     public var security: CoreSecurityConfig
+    public var proactiveCompanion: ProactiveCompanionConfig
 
     public init(
         schemaVersion: Int = 2,
@@ -1234,7 +1292,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         twitterPlugin: TwitterPluginConfig = TwitterPluginConfig(),
         threadsPlugin: ThreadsPluginConfig = ThreadsPluginConfig(),
         guestAccess: GuestAccessConfig = GuestAccessConfig(),
-        security: CoreSecurityConfig = CoreSecurityConfig()
+        security: CoreSecurityConfig = CoreSecurityConfig(),
+        proactiveCompanion: ProactiveCompanionConfig = ProactiveCompanionConfig()
     ) {
         self.schemaVersion = schemaVersion
         self.ai = ai
@@ -1254,6 +1313,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.threadsPlugin = threadsPlugin
         self.guestAccess = guestAccess
         self.security = security
+        self.proactiveCompanion = proactiveCompanion
     }
 
     public init(from decoder: Decoder) throws {
@@ -1276,5 +1336,6 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.threadsPlugin = try container.decodeIfPresent(ThreadsPluginConfig.self, forKey: .threadsPlugin) ?? ThreadsPluginConfig()
         self.guestAccess = try container.decodeIfPresent(GuestAccessConfig.self, forKey: .guestAccess) ?? GuestAccessConfig()
         self.security = try container.decodeIfPresent(CoreSecurityConfig.self, forKey: .security) ?? CoreSecurityConfig()
+        self.proactiveCompanion = try container.decodeIfPresent(ProactiveCompanionConfig.self, forKey: .proactiveCompanion) ?? ProactiveCompanionConfig()
     }
 }
