@@ -127,6 +127,7 @@ struct ProactiveCompanionAndMemoryTests {
             presenceDetectionEnabled: true,
             awayThresholdMinutes: 45,
             autoPrepareCommitments: true,
+            morningWakeUpBriefingEnabled: false,
             maxProactiveNudgesPerDay: 2,
             minMinutesBetweenNudges: 60
         )
@@ -199,5 +200,65 @@ struct ProactiveCompanionAndMemoryTests {
         #expect(decoded.proactiveCompanion.enabled == true)
         #expect(decoded.proactiveCompanion.passiveScanIntervalMinutes == 45)
         #expect(decoded.proactiveCompanion.autoPrepareCommitments == true)
+        #expect(decoded.proactiveCompanion.trackTelegramPresence == true)
+        #expect(decoded.proactiveCompanion.morningWakeUpBriefingEnabled == true)
+        #expect(decoded.proactiveCompanion.wakeUpEarliestHour == 7)
+    }
+
+    @Test("ChatCommandRouter parses /btw side-chat command")
+    func btwCommandParsing() {
+        #expect(ChatCommandRouter.parse("/btw what is the status of the parcel task?") == .btw(question: "what is the status of the parcel task?"))
+        #expect(ChatCommandRouter.parse("/btw") == .btw(question: ""))
+    }
+
+    @Test("ProactiveCompanionEngine learns Telegram wake-up rhythm and fires morningWakeUp once per day")
+    func telegramPresenceAndMorningWakeUp() {
+        let tmpFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("companion-wake-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpFile) }
+
+        let engine = ProactiveCompanionEngine(storageURL: tmpFile)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let morning0815 = cal.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 8, minute: 15))!
+
+        let cameOnline = engine.recordTelegramPresence(isOnline: true, now: morning0815, calendar: cal)
+        #expect(cameOnline == true)
+        #expect(engine.currentState().telegramOnline == true)
+        #expect(engine.currentState().typicalWakeUpTimeFormatted == "08:15")
+
+        let config = ProactiveCompanionConfig(
+            enabled: true,
+            morningWakeUpBriefingEnabled: true,
+            wakeUpEarliestHour: 7
+        )
+        let quiet = QuietHoursConfig(enabled: false, startHour: 23, endHour: 8)
+        let sample = OwnerPresenceSample(state: .idle, transition: .none, idleSeconds: 600)
+
+        let trigger = engine.claimNextTrigger(
+            now: morning0815,
+            config: config,
+            quietHours: quiet,
+            presenceSample: sample,
+            telegramJustCameOnline: true,
+            hasUrgentOrOverdueTasks: false,
+            hasContextSources: true,
+            calendar: cal
+        )
+        #expect(trigger == .morningWakeUp)
+        engine.completeRun(trigger: .morningWakeUp, summary: "Morning briefing sent", nudgedOwner: true, now: morning0815)
+
+        // Same day again -> should NOT fire morningWakeUp a second time
+        let second = engine.claimNextTrigger(
+            now: morning0815.addingTimeInterval(3 * 3600),
+            config: config,
+            quietHours: quiet,
+            presenceSample: sample,
+            telegramJustCameOnline: true,
+            hasUrgentOrOverdueTasks: false,
+            hasContextSources: false,
+            calendar: cal
+        )
+        #expect(second != .morningWakeUp)
     }
 }
