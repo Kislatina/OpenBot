@@ -212,6 +212,8 @@ public final class SubagentRunner: @unchecked Sendable {
         "MEMORY_READ",
         "MEMORY_SEARCH",
         "MEMORY_SAVE",
+        "WEB_SEARCH",
+        "WEB_FETCH",
         "TG_REACT",
         "NO_ACTION",
         "RELAY_TO_OWNER"
