@@ -349,12 +349,146 @@ public struct QuietHoursConfig: Codable, Equatable, Sendable {
     }
 }
 
+public enum VoiceCallMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case realtimeNative = "realtime_native"
+    case sttModelTTS = "stt_model_tts"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .realtimeNative: "Realtime Audio (WebSocket · Low Latency)"
+        case .sttModelTTS: "Pipeline (STT → AI Model → TTS)"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .realtimeNative: "Realtime"
+        case .sttModelTTS: "STT → AI → TTS Pipeline"
+        }
+    }
+}
+
+public enum VoiceCallSTTEngine: String, Codable, CaseIterable, Sendable, Identifiable {
+    case tinyASRStreaming = "tinyasr_streaming"
+    case defaultLocalSTT = "default_local_stt"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .tinyASRStreaming: "TinyASR Streaming + Silero VAD (Recommended)"
+        case .defaultLocalSTT: "Configured Local STT (TinyASR / Parakeet Fallback)"
+        }
+    }
+}
+
+public enum VoiceTTSProvider: String, Codable, CaseIterable, Sendable, Identifiable {
+    case macOSSay = "macos_say"
+    case openAICompatible = "openai_tts"
+    case localMLXTTS = "local_mlx_tts"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .macOSSay: "macOS System Speech (Offline · Zero Setup)"
+        case .openAICompatible: "OpenAI-Compatible TTS (/v1/audio/speech)"
+        case .localMLXTTS: "Local Neural TTS (MLX Audio / Kokoro)"
+        }
+    }
+
+    public var defaultEndpoint: String {
+        switch self {
+        case .macOSSay: ""
+        case .openAICompatible: "https://api.openai.com/v1/audio/speech"
+        case .localMLXTTS: "http://127.0.0.1:8880/v1/audio/speech"
+        }
+    }
+
+    public var defaultModel: String {
+        switch self {
+        case .macOSSay: "system"
+        case .openAICompatible: "gpt-4o-mini-tts"
+        case .localMLXTTS: "kokoro"
+        }
+    }
+
+    public var defaultVoices: [String] {
+        switch self {
+        case .macOSSay: ["auto", "Milena", "Yuri", "Samantha", "Alex", "Daniel"]
+        case .openAICompatible: ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
+        case .localMLXTTS: ["af_heart", "af_bella", "am_adam", "bf_emma"]
+        }
+    }
+}
+
+public struct VoicePipelineConfig: Codable, Equatable, Sendable {
+    public var sttEngine: VoiceCallSTTEngine
+    /// Optional AI model override for voice calls (blank = uses OpenBot's primary AI model).
+    public var aiModelOverride: String
+    public var ttsProvider: VoiceTTSProvider
+    public var ttsEndpointURL: String
+    public var ttsModel: String
+    public var ttsVoice: String
+    /// Speech rate in words-per-minute for macOS `say` (default 185).
+    public var ttsSpeechRate: Int
+    /// Interrupt outbound agent TTS audio immediately when the user starts speaking.
+    public var bargeInEnabled: Bool
+    /// Silence duration in milliseconds before committing an utterance if EOU head does not fire earlier.
+    public var silenceCommitMs: Int
+
+    public init(
+        sttEngine: VoiceCallSTTEngine = .tinyASRStreaming,
+        aiModelOverride: String = "",
+        ttsProvider: VoiceTTSProvider = .macOSSay,
+        ttsEndpointURL: String = VoiceTTSProvider.openAICompatible.defaultEndpoint,
+        ttsModel: String = VoiceTTSProvider.openAICompatible.defaultModel,
+        ttsVoice: String = "auto",
+        ttsSpeechRate: Int = 185,
+        bargeInEnabled: Bool = true,
+        silenceCommitMs: Int = 700
+    ) {
+        self.sttEngine = sttEngine
+        self.aiModelOverride = aiModelOverride
+        self.ttsProvider = ttsProvider
+        self.ttsEndpointURL = ttsEndpointURL
+        self.ttsModel = ttsModel
+        self.ttsVoice = ttsVoice
+        self.ttsSpeechRate = min(max(ttsSpeechRate, 110), 280)
+        self.bargeInEnabled = bargeInEnabled
+        self.silenceCommitMs = min(max(silenceCommitMs, 300), 2500)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sttEngine = try c.decodeIfPresent(VoiceCallSTTEngine.self, forKey: .sttEngine) ?? .tinyASRStreaming
+        self.aiModelOverride = try c.decodeIfPresent(String.self, forKey: .aiModelOverride) ?? ""
+        self.ttsProvider = try c.decodeIfPresent(VoiceTTSProvider.self, forKey: .ttsProvider) ?? .macOSSay
+        self.ttsEndpointURL = try c.decodeIfPresent(String.self, forKey: .ttsEndpointURL)
+            ?? VoiceTTSProvider.openAICompatible.defaultEndpoint
+        self.ttsModel = try c.decodeIfPresent(String.self, forKey: .ttsModel)
+            ?? VoiceTTSProvider.openAICompatible.defaultModel
+        self.ttsVoice = try c.decodeIfPresent(String.self, forKey: .ttsVoice) ?? "auto"
+        let rate = try c.decodeIfPresent(Int.self, forKey: .ttsSpeechRate) ?? 185
+        self.ttsSpeechRate = min(max(rate, 110), 280)
+        self.bargeInEnabled = try c.decodeIfPresent(Bool.self, forKey: .bargeInEnabled) ?? true
+        let silence = try c.decodeIfPresent(Int.self, forKey: .silenceCommitMs) ?? 700
+        self.silenceCommitMs = min(max(silence, 300), 2500)
+    }
+}
+
 public struct RealtimeVoiceConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
+    /// Active call architecture: native low-latency Realtime WebSocket or STT → AI Model → TTS pipeline.
+    public var callMode: VoiceCallMode
     public var provider: RealtimeVoiceProvider
     public var endpointURL: String
     public var model: String
     public var voice: String
+    /// Configuration for the alternative STT → AI Model → TTS call pipeline.
+    public var pipeline: VoicePipelineConfig
     public var escalationPolicy: CallEscalationPolicy
     public var quietHours: QuietHoursConfig
     /// Minutes without a reply before escalating to a call
@@ -362,22 +496,41 @@ public struct RealtimeVoiceConfig: Codable, Equatable, Sendable {
 
     public init(
         enabled: Bool = true,
+        callMode: VoiceCallMode = .realtimeNative,
         provider: RealtimeVoiceProvider = .xaiGrokRealtime,
         endpointURL: String = RealtimeVoiceProvider.xaiGrokRealtime.defaultEndpoint,
         model: String = RealtimeVoiceProvider.xaiGrokRealtime.defaultModel,
         voice: String = "Ara",
+        pipeline: VoicePipelineConfig = VoicePipelineConfig(),
         escalationPolicy: CallEscalationPolicy = .messageThenCallIfUrgent,
         quietHours: QuietHoursConfig = QuietHoursConfig(),
         escalationDelayMinutes: Int = 10
     ) {
         self.enabled = enabled
+        self.callMode = callMode
         self.provider = provider
         self.endpointURL = endpointURL
         self.model = model
         self.voice = voice
+        self.pipeline = pipeline
         self.escalationPolicy = escalationPolicy
         self.quietHours = quietHours
         self.escalationDelayMinutes = escalationDelayMinutes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.callMode = try c.decodeIfPresent(VoiceCallMode.self, forKey: .callMode) ?? .realtimeNative
+        let decodedProvider = try c.decodeIfPresent(RealtimeVoiceProvider.self, forKey: .provider) ?? .xaiGrokRealtime
+        self.provider = decodedProvider
+        self.endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? decodedProvider.defaultEndpoint
+        self.model = try c.decodeIfPresent(String.self, forKey: .model) ?? decodedProvider.defaultModel
+        self.voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? (decodedProvider.defaultVoices.first ?? "Ara")
+        self.pipeline = try c.decodeIfPresent(VoicePipelineConfig.self, forKey: .pipeline) ?? VoicePipelineConfig()
+        self.escalationPolicy = try c.decodeIfPresent(CallEscalationPolicy.self, forKey: .escalationPolicy) ?? .messageThenCallIfUrgent
+        self.quietHours = try c.decodeIfPresent(QuietHoursConfig.self, forKey: .quietHours) ?? QuietHoursConfig()
+        self.escalationDelayMinutes = try c.decodeIfPresent(Int.self, forKey: .escalationDelayMinutes) ?? 10
     }
 }
 
@@ -791,7 +944,79 @@ public struct AgentVMPluginConfig: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Local Voice STT Plugin (Parakeet v3 / MLX Whisper)
+// MARK: - Local Voice STT Plugin (TinyASR Rust Default + Parakeet v3 / MLX Whisper Fallback)
+
+public enum LocalSTTEngine: String, Codable, CaseIterable, Sendable, Identifiable {
+    case tinyASR = "tinyasr"
+    case parakeetMLX = "parakeet_mlx"
+    case whisperMLX = "whisper_mlx"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .tinyASR: "TinyASR (Rust · Fast & Lightweight · Default)"
+        case .parakeetMLX: "NVIDIA Parakeet TDT (MLX · High Accuracy)"
+        case .whisperMLX: "Whisper (MLX · 99 Languages)"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .tinyASR: "TinyASR"
+        case .parakeetMLX: "Parakeet MLX"
+        case .whisperMLX: "Whisper MLX"
+        }
+    }
+}
+
+public enum TinyASRModelPreset: String, Codable, CaseIterable, Sendable, Identifiable {
+    case enRuUk = "en-ru-uk"
+    case enEsItPt = "en-es-it-pt"
+    case frDe = "fr-de"
+    case plCsSk = "pl-cs-sk"
+    case bgSrHrBsSlMk = "bg-sr-hr-bs-sl-mk"
+    case nlSvNoDaIsAf = "nl-sv-no-da-is-af"
+    case trAz = "tr-az"
+    case ar = "ar"
+    case zh = "zh"
+    case ko = "ko"
+    case vi = "vi"
+    case hiMrUr = "hi-mr-ur"
+    case idMs = "id-ms"
+    case enFa = "en-fa"
+    case enKm = "en-km"
+    case uz = "uz"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .enRuUk: "en-ru-uk (English, Russian, Ukrainian · 31.9 MiB · Recommended)"
+        case .enEsItPt: "en-es-it-pt (English, Spanish, Italian, Portuguese · 30.7 MiB)"
+        case .frDe: "fr-de (French, German · 30.8 MiB)"
+        case .plCsSk: "pl-cs-sk (Polish, Czech, Slovak · 30.3 MiB)"
+        case .bgSrHrBsSlMk: "bg-sr-hr-bs-sl-mk (South Slavic · 35.1 MiB)"
+        case .nlSvNoDaIsAf: "nl-sv-no-da-is-af (Dutch, Nordic, Afrikaans · 36.5 MiB)"
+        case .trAz: "tr-az (Turkish, Azerbaijani · 29.9 MiB)"
+        case .ar: "ar (Arabic · 29.8 MiB)"
+        case .zh: "zh (Chinese · 35.5 MiB)"
+        case .ko: "ko (Korean · 36.0 MiB)"
+        case .vi: "vi (Vietnamese · 35.1 MiB)"
+        case .hiMrUr: "hi-mr-ur (Hindi, Marathi, Urdu · 30.4 MiB)"
+        case .idMs: "id-ms (Indonesian, Malay · 29.9 MiB)"
+        case .enFa: "en-fa (English, Persian · 28.7 MiB)"
+        case .enKm: "en-km (English, Khmer · 28.7 MiB)"
+        case .uz: "uz (Uzbek · 32.6 MiB)"
+        }
+    }
+
+    public var modelFileName: String { "\(rawValue).tzf" }
+    public var gzippedFileName: String { "\(rawValue).tzf.gz" }
+    public var downloadURLString: String {
+        "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models/\(gzippedFileName)"
+    }
+}
 
 public enum LocalSTTModelPreset: String, Codable, CaseIterable, Sendable, Identifiable {
     case parakeetTDTv3 = "mlx-community/parakeet-tdt-0.6b-v3"
@@ -803,7 +1028,7 @@ public enum LocalSTTModelPreset: String, Codable, CaseIterable, Sendable, Identi
 
     public var displayName: String {
         switch self {
-        case .parakeetTDTv3: "NVIDIA Parakeet TDT 0.6B v3 (MLX · Recommended)"
+        case .parakeetTDTv3: "NVIDIA Parakeet TDT 0.6B v3 (MLX · Recommended Fallback)"
         case .parakeetTDTv2: "NVIDIA Parakeet TDT 0.6B v2 (MLX · EN)"
         case .whisperLargeV3Turbo: "Whisper Large v3 Turbo (MLX · Multilingual)"
         case .whisperSmallMultilingual: "Whisper Small (MLX · Lightweight)"
@@ -832,22 +1057,40 @@ public enum LocalSTTModelPreset: String, Codable, CaseIterable, Sendable, Identi
 
 public struct LocalVoiceSTTPluginConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
+    /// Default STT engine: TinyASR (lightweight Rust, ~32 MiB) or MLX Parakeet / Whisper.
+    public var primaryEngine: LocalSTTEngine
+    /// TinyASR multilingual model preset (default `en-ru-uk`).
+    public var tinyASRModel: TinyASRModelPreset
+    /// Beam width for TinyASR full-context pass (1 = greedy fastest, 4 = default high accuracy).
+    public var tinyASRBeamWidth: Int
+    /// Use TinyASR's 700 KB `tinypar` model to format long transcripts (>300 chars) into paragraphs.
+    public var tinyASRUseParagrapher: Bool
+    /// Allow Parakeet MLX as a high-accuracy fallback (both automatic and agent-invoked via `VOICE_RETRANSCRIBE`).
+    public var enableParakeetFallback: Bool
+    /// Automatically re-transcribe with Parakeet MLX when TinyASR returns empty or suspiciously low-quality output.
+    public var autoFallbackToParakeetOnLowQuality: Bool
     public var modelPreset: LocalSTTModelPreset
-    /// Custom HuggingFace repo ID (to override the preset)
+    /// Custom HuggingFace repo ID (to override the MLX preset)
     public var customModelID: String
     /// Automatically transcribe incoming Telegram voice messages (.ogg/.opus)
     public var autoTranscribeTelegramVoice: Bool
     /// Save voice note transcripts to Obsidian Vault
     public var saveTranscriptsToMemory: Bool
-    /// Language code (auto / en / ru)
+    /// Language code (auto / en / ru / uk)
     public var languageHint: String
     /// Parakeet decoding mode (greedy / beam)
     public var decodingMode: String
-    /// Directory for the isolated Python/MLX runtime and model cache
+    /// Directory for the isolated TinyASR + Python/MLX runtimes and model cache
     public var runtimeDirectoryPath: String
 
     public init(
         enabled: Bool = true,
+        primaryEngine: LocalSTTEngine = .tinyASR,
+        tinyASRModel: TinyASRModelPreset = .enRuUk,
+        tinyASRBeamWidth: Int = 4,
+        tinyASRUseParagrapher: Bool = true,
+        enableParakeetFallback: Bool = true,
+        autoFallbackToParakeetOnLowQuality: Bool = true,
         modelPreset: LocalSTTModelPreset = .parakeetTDTv3,
         customModelID: String = "",
         autoTranscribeTelegramVoice: Bool = true,
@@ -857,6 +1100,12 @@ public struct LocalVoiceSTTPluginConfig: Codable, Equatable, Sendable {
         runtimeDirectoryPath: String = Self.defaultRuntimePath()
     ) {
         self.enabled = enabled
+        self.primaryEngine = primaryEngine
+        self.tinyASRModel = tinyASRModel
+        self.tinyASRBeamWidth = min(max(tinyASRBeamWidth, 1), 8)
+        self.tinyASRUseParagrapher = tinyASRUseParagrapher
+        self.enableParakeetFallback = enableParakeetFallback
+        self.autoFallbackToParakeetOnLowQuality = autoFallbackToParakeetOnLowQuality
         self.modelPreset = modelPreset
         self.customModelID = customModelID
         self.autoTranscribeTelegramVoice = autoTranscribeTelegramVoice
@@ -866,9 +1115,39 @@ public struct LocalVoiceSTTPluginConfig: Codable, Equatable, Sendable {
         self.runtimeDirectoryPath = runtimeDirectoryPath
     }
 
-    public var activeModelID: String {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.primaryEngine = try c.decodeIfPresent(LocalSTTEngine.self, forKey: .primaryEngine) ?? .tinyASR
+        self.tinyASRModel = try c.decodeIfPresent(TinyASRModelPreset.self, forKey: .tinyASRModel) ?? .enRuUk
+        let beam = try c.decodeIfPresent(Int.self, forKey: .tinyASRBeamWidth) ?? 4
+        self.tinyASRBeamWidth = min(max(beam, 1), 8)
+        self.tinyASRUseParagrapher = try c.decodeIfPresent(Bool.self, forKey: .tinyASRUseParagrapher) ?? true
+        self.enableParakeetFallback = try c.decodeIfPresent(Bool.self, forKey: .enableParakeetFallback) ?? true
+        self.autoFallbackToParakeetOnLowQuality = try c.decodeIfPresent(Bool.self, forKey: .autoFallbackToParakeetOnLowQuality) ?? true
+        self.modelPreset = try c.decodeIfPresent(LocalSTTModelPreset.self, forKey: .modelPreset) ?? .parakeetTDTv3
+        self.customModelID = try c.decodeIfPresent(String.self, forKey: .customModelID) ?? ""
+        self.autoTranscribeTelegramVoice = try c.decodeIfPresent(Bool.self, forKey: .autoTranscribeTelegramVoice) ?? true
+        self.saveTranscriptsToMemory = try c.decodeIfPresent(Bool.self, forKey: .saveTranscriptsToMemory) ?? true
+        self.languageHint = try c.decodeIfPresent(String.self, forKey: .languageHint) ?? "auto"
+        self.decodingMode = try c.decodeIfPresent(String.self, forKey: .decodingMode) ?? "greedy"
+        self.runtimeDirectoryPath = try c.decodeIfPresent(String.self, forKey: .runtimeDirectoryPath) ?? Self.defaultRuntimePath()
+    }
+
+    /// Active MLX model ID (Parakeet or Whisper).
+    public var mlxModelID: String {
         let trimmed = customModelID.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? modelPreset.rawValue : trimmed
+    }
+
+    /// Active model identifier for the selected primary STT engine.
+    public var activeModelID: String {
+        switch primaryEngine {
+        case .tinyASR:
+            return "tinyasr/\(tinyASRModel.rawValue)"
+        case .parakeetMLX, .whisperMLX:
+            return mlxModelID
+        }
     }
 
     public static func defaultRuntimePath() -> String {
