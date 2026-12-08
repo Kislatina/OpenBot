@@ -985,7 +985,13 @@ struct OpenBotCoreTests {
         sys.modules["telethon.errors"].FloodWaitError = Exception
         sys.modules["telethon.errors"].RPCError = Exception
         sys.modules["telethon.tl.functions.messages"].GetDialogFiltersRequest = object
-        for cls in ("Channel", "Chat", "DialogFilter", "DialogFilterChatlist", "User"):
+        for cls in (
+            "Channel", "Chat", "DialogFilter", "DialogFilterChatlist", "User",
+            "InputMessagesFilterPhoneCalls", "MessageActionPhoneCall",
+            "PhoneCallDiscardReasonBusy", "PhoneCallDiscardReasonDisconnect",
+            "PhoneCallDiscardReasonHangup", "PhoneCallDiscardReasonMissed",
+            "ReactionEmoji", "ReactionCustomEmoji", "ReactionPaid",
+        ):
             setattr(sys.modules["telethon.tl.types"], cls, type(cls, (), {}))
         spec.loader.exec_module(mod)
         assert mod.matches_filter_entry("Saved Messages", "99", "Owner", "owner", [], True) is True
@@ -995,6 +1001,38 @@ struct OpenBotCoreTests {
         assert mod.matches_filter_entry("102", "102", "Alice", "alice", [], False) is True
         assert mod.matches_filter_entry("Secret Chat 🔒", "103", "Secret Chat 🔒", "", [], False) is True
         assert mod.matches_filter_entry("Banks", "104", "Work Team", "workteam", ["Work"], False) is False
+
+        # Verify phone call formatting (outgoing completed with duration, incoming missed video call)
+        tl = sys.modules["telethon.tl.types"]
+        call_action_ok = tl.MessageActionPhoneCall()
+        call_action_ok.video = False
+        call_action_ok.duration = 754
+        call_action_ok.reason = tl.PhoneCallDiscardReasonHangup()
+        call_msg_ok = types.SimpleNamespace(out=True, action=call_action_ok, message=None, raw_text=None, media=None)
+        assert mod.message_text_or_media(call_msg_ok) == "[outgoing voice call · completed · 12m 34s]"
+
+        call_action_missed = tl.MessageActionPhoneCall()
+        call_action_missed.video = True
+        call_action_missed.duration = None
+        call_action_missed.reason = tl.PhoneCallDiscardReasonMissed()
+        call_msg_missed = types.SimpleNamespace(out=False, action=call_action_missed, message=None, raw_text=None, media=None)
+        assert mod.message_text_or_media(call_msg_missed) == "[incoming video call · missed]"
+
+        # Verify reactions extraction (including owner's own reaction marker)
+        r1 = tl.ReactionEmoji(); r1.emoticon = "👍"
+        r2 = tl.ReactionEmoji(); r2.emoticon = "❤️"
+        rc1 = types.SimpleNamespace(reaction=r1, count=2, chosen_order=0)
+        rc2 = types.SimpleNamespace(reaction=r2, count=1, chosen_order=None)
+        react_msg = types.SimpleNamespace(reactions=types.SimpleNamespace(results=[rc1, rc2]))
+        assert mod.extract_reactions(react_msg) == ["👍×2 (you)", "❤️"]
+
+        # Verify voice duration formatting
+        voice_msg = types.SimpleNamespace(
+            action=None, message="", raw_text="", media=object(), voice=object(),
+            video_note=None, audio=None, photo=None, video=None, sticker=None, document=None,
+            file=types.SimpleNamespace(duration=42),
+        )
+        assert mod.message_text_or_media(voice_msg) == "[voice 42s]"
         """
         let filterProc = Process()
         filterProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -1004,7 +1042,101 @@ struct OpenBotCoreTests {
         try filterProc.run()
         filterProc.waitUntilExit()
         let filterErrText = String(data: filterErr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        #expect(filterProc.terminationStatus == 0, "Privacy filter test failed: \(filterErrText)")
+        #expect(filterProc.terminationStatus == 0, "Privacy filter / call / reaction Python test failed: \(filterErrText)")
+    }
+
+    @Test("PrimaryTelegramQuery parses calls, transcribe_voice, and formats call history, transcripts, and reactions")
+    func testPrimaryTelegramCallsVoiceAndReactions() {
+        let callsGlobal = PrimaryTelegramQuery.parse(#"{"action": "calls", "limit": 15}"#)
+        #expect(callsGlobal == PrimaryTelegramQuery(action: .calls, limit: 15))
+
+        let callsScoped = PrimaryTelegramQuery.parse(#"{"action": "call_history", "chat": "Mom", "limit": 10}"#)
+        #expect(callsScoped == PrimaryTelegramQuery(action: .calls, chat: "Mom", limit: 10))
+        #expect(PrimaryTelegramQuery.parse("calls Mom") == PrimaryTelegramQuery(action: .calls, chat: "Mom"))
+
+        let voiceSingle = PrimaryTelegramQuery.parse(#"{"action": "transcribe_voice", "chat": "Mom", "message_id": 4242}"#)
+        #expect(voiceSingle == PrimaryTelegramQuery(action: .transcribeVoice, chat: "Mom", messageID: 4242, transcribeVoice: true))
+
+        let voiceMulti = PrimaryTelegramQuery.parse(#"{"action": "transcribe_voice", "chat": "Mom", "message_ids": [101, 102]}"#)
+        #expect(voiceMulti == PrimaryTelegramQuery(action: .transcribeVoice, chat: "Mom", messageIDs: [101, 102], transcribeVoice: true))
+
+        let readWithVoice = PrimaryTelegramQuery.parse(#"{"action": "read", "chat": "Mom", "transcribe_voice": true}"#)
+        #expect(readWithVoice == PrimaryTelegramQuery(action: .read, chat: "Mom", transcribeVoice: true))
+
+        let callsResult = PrimaryTelegramQueryResult(
+            ok: true,
+            action: .calls,
+            account: nil,
+            dialogs: [],
+            chatTitle: "Mom",
+            chatID: "777",
+            messages: [
+                PrimaryTelegramMessageItem(
+                    messageID: 501,
+                    chatID: "777",
+                    chatTitle: "Mom",
+                    sender: "Me",
+                    isOutgoing: true,
+                    isUnread: false,
+                    date: "2026-12-08 14:05",
+                    text: "[outgoing voice call · completed · 12m 34s]",
+                    mediaKind: "phone_call",
+                    durationSeconds: 754
+                )
+            ],
+            excludedCount: 0,
+            errorMessage: nil
+        )
+        let formattedCalls = callsResult.formatForAgent()
+        #expect(formattedCalls.contains("[PRIMARY_TG_CALLS count=1 chat=\"Mom\" read_only=true]"))
+        #expect(formattedCalls.contains("Me -> Mom: [outgoing voice call · completed · 12m 34s]"))
+
+        let readResult = PrimaryTelegramQueryResult(
+            ok: true,
+            action: .read,
+            account: nil,
+            dialogs: [],
+            chatTitle: "Mom",
+            chatID: "777",
+            chatUnreadCount: 0,
+            messages: [
+                PrimaryTelegramMessageItem(
+                    messageID: 502,
+                    chatID: "777",
+                    chatTitle: "Mom",
+                    sender: "Mom",
+                    isOutgoing: false,
+                    isUnread: false,
+                    date: "2026-12-08 14:20",
+                    text: "[voice 25s]",
+                    reactions: ["👍 (you)", "❤️"],
+                    mediaKind: "voice",
+                    durationSeconds: 25,
+                    transcript: "Thanks for calling, see you on Sunday!"
+                )
+            ],
+            excludedCount: 0,
+            errorMessage: nil
+        )
+        let formattedRead = readResult.formatForAgent()
+        #expect(formattedRead.contains("[#502 | 2026-12-08 14:20]"))
+        #expect(formattedRead.contains("[transcript: \"Thanks for calling, see you on Sunday!\"]"))
+        #expect(formattedRead.contains("[reactions: 👍 (you), ❤️]"))
+
+        let transcriptResult = PrimaryTelegramQueryResult(
+            ok: true,
+            action: .transcribeVoice,
+            account: nil,
+            dialogs: [],
+            chatTitle: "Mom",
+            chatID: "777",
+            messages: readResult.messages,
+            excludedCount: 0,
+            errorMessage: nil
+        )
+        let formattedTranscript = transcriptResult.formatForAgent()
+        #expect(formattedTranscript.contains("[PRIMARY_TG_VOICE_TRANSCRIPT chat=\"Mom\" id=777 count=1 read_only=true]"))
+        #expect(formattedTranscript.contains("\"Thanks for calling, see you on Sunday!\""))
     }
 
     @Test("PersonalConnectorsPlugin config, registry entry, and chat commands")
