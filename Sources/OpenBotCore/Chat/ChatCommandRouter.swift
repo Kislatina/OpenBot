@@ -344,7 +344,7 @@ public enum ChatCommandRouter {
         ),
         ChatCommandDescriptor(
             id: "voice",
-            usage: "/voice [status|stt <tinyasr|parakeet|whisper>|call <realtime|pipeline>|tts <macos|openai|mlx> [voice]|fallback <on|off>]",
+            usage: "/voice [status|stt <tinyasr|parakeet|whisper>|call <realtime|pipeline>|tts <macos|fish|openai|mlx> [voice]|fallback <on|off>]",
             aliases: ["/stt", "/callmode"],
             summary: "Inspect or switch local STT engine, Parakeet fallback, voice call mode, and TTS backend",
             category: "System"
@@ -575,6 +575,8 @@ public enum ChatCommandRouter {
             switch providerRaw.lowercased() {
             case "macos", "say", "macos_say", "system":
                 return .setTTS(.macOSSay, voice: voice)
+            case "fish", "fish.audio", "fish_audio", "fishaudio":
+                return .setTTS(.fishAudio, voice: voice)
             case "openai", "openai_tts", "api":
                 return .setTTS(.openAICompatible, voice: voice)
             case "mlx", "local", "kokoro", "local_mlx_tts":

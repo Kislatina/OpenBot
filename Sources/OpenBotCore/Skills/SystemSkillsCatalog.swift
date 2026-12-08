@@ -478,7 +478,7 @@ public enum SystemSkillsCatalog {
             2. **Pipeline (`stt_model_tts`)**: Modular **STT → AI Model → TTS** call loop over Telegram VoIP:
                - **STT**: TinyASR live streaming + Silero VAD + end-of-turn (`eou`) detection (with automatic Parakeet fallback on long voiced utterances if TinyASR returns empty/poor output).
                - **AI Model**: Uses OpenBot's configured primary AI model (or a fast voice override model) with voice-friendly concise replies and call tools (`end_call`, `save_to_memory`, `send_telegram_message`).
-               - **TTS**: Supports zero-setup offline **macOS System Speech (`say`)** with automatic Russian/English voice selection, **OpenAI-compatible `/v1/audio/speech`** (OpenAI TTS, local Kokoro-FastAPI, Orpheus, Speaches), or **Local Neural MLX TTS**.
+               - **TTS**: Supports zero-setup offline **macOS System Speech (`say`)** with automatic Russian/English voice selection, **Fish Audio (`api.fish.audio/v1/tts`, models `s3-pro`/`s2-pro`/`s1` + custom `reference_id`)**, **OpenAI-compatible `/v1/audio/speech`** (OpenAI TTS, local Kokoro-FastAPI, Orpheus, Speaches), or **Local Neural MLX TTS**.
                - **Barge-in**: Immediately interrupts outbound agent speech when the owner starts talking.
 
             ## 3. Switching Modes from Chat (`/voice`, `/stt`, `/callmode`)
@@ -486,7 +486,7 @@ public enum SystemSkillsCatalog {
             - `/voice` — show readiness of TinyASR, Parakeet, Whisper, Realtime calls, Pipeline calls, and TTS
             - `/voice stt tinyasr` | `/voice stt parakeet` | `/voice stt whisper` (alias: `/stt <engine>`)
             - `/voice call realtime` | `/voice call pipeline` (alias: `/callmode <mode>`)
-            - `/voice tts macos [voice]` | `/voice tts openai [voice]` | `/voice tts mlx [voice]`
+            - `/voice tts macos [voice]` | `/voice tts fish [reference_id]` | `/voice tts openai [voice]` | `/voice tts mlx [voice]`
             - `/voice fallback on` | `/voice fallback off`
             Switches are safely guarded: OpenBot only switches to a mode that is actually installed/configured and explains what is missing otherwise.
             """,

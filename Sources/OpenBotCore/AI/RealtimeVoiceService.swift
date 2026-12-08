@@ -145,6 +145,24 @@ public final class RealtimeVoiceService: Sendable {
         switch pipe.ttsProvider {
         case .macOSSay:
             break // Built into macOS at /usr/bin/say
+        case .fishAudio:
+            guard let url = URL(string: pipe.ttsEndpointURL),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http" else {
+                return RealtimeValidationResult(
+                    isReady: false,
+                    summary: "Fish Audio TTS endpoint URL must start with https:// or http://.",
+                    warnings: warnings
+                )
+            }
+            let isLocalHost = url.host == "localhost" || url.host == "127.0.0.1"
+            if !isLocalHost && !hasTTSKey {
+                return RealtimeValidationResult(
+                    isReady: false,
+                    summary: "Add your Fish Audio API key in Keychain (TTS API Key) under AI & Calls.",
+                    warnings: warnings
+                )
+            }
         case .openAICompatible, .localMLXTTS:
             guard let url = URL(string: pipe.ttsEndpointURL),
                   let scheme = url.scheme?.lowercased(),

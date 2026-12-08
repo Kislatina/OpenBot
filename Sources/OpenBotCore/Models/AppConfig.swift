@@ -386,6 +386,7 @@ public enum VoiceCallSTTEngine: String, Codable, CaseIterable, Sendable, Identif
 
 public enum VoiceTTSProvider: String, Codable, CaseIterable, Sendable, Identifiable {
     case macOSSay = "macos_say"
+    case fishAudio = "fish_audio"
     case openAICompatible = "openai_tts"
     case localMLXTTS = "local_mlx_tts"
 
@@ -394,6 +395,7 @@ public enum VoiceTTSProvider: String, Codable, CaseIterable, Sendable, Identifia
     public var displayName: String {
         switch self {
         case .macOSSay: "macOS System Speech (Offline · Zero Setup)"
+        case .fishAudio: "Fish Audio (api.fish.audio · Neural TTS)"
         case .openAICompatible: "OpenAI-Compatible TTS (/v1/audio/speech)"
         case .localMLXTTS: "Local Neural TTS (MLX Audio / Kokoro)"
         }
@@ -402,6 +404,7 @@ public enum VoiceTTSProvider: String, Codable, CaseIterable, Sendable, Identifia
     public var defaultEndpoint: String {
         switch self {
         case .macOSSay: ""
+        case .fishAudio: "https://api.fish.audio/v1/tts"
         case .openAICompatible: "https://api.openai.com/v1/audio/speech"
         case .localMLXTTS: "http://127.0.0.1:8880/v1/audio/speech"
         }
@@ -410,6 +413,7 @@ public enum VoiceTTSProvider: String, Codable, CaseIterable, Sendable, Identifia
     public var defaultModel: String {
         switch self {
         case .macOSSay: "system"
+        case .fishAudio: "s3-pro"
         case .openAICompatible: "gpt-4o-mini-tts"
         case .localMLXTTS: "kokoro"
         }
@@ -418,6 +422,7 @@ public enum VoiceTTSProvider: String, Codable, CaseIterable, Sendable, Identifia
     public var defaultVoices: [String] {
         switch self {
         case .macOSSay: ["auto", "Milena", "Yuri", "Samantha", "Alex", "Daniel"]
+        case .fishAudio: ["default"]
         case .openAICompatible: ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer"]
         case .localMLXTTS: ["af_heart", "af_bella", "am_adam", "bf_emma"]
         }

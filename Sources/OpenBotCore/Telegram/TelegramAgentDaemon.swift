@@ -1787,6 +1787,34 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     except OSError:
                         pass
 
+            if provider == "fish_audio":
+                endpoint = str(call_cfg.get("pipeline_tts_endpoint_url") or "https://api.fish.audio/v1/tts").strip()
+                model = str(call_cfg.get("pipeline_tts_model") or "s3-pro").strip() or "s3-pro"
+                api_key = str(call_cfg.get("pipeline_tts_api_key") or "").strip()
+                payload_obj: dict = {
+                    "text": text,
+                    "format": "pcm",
+                    "sample_rate": 24000,
+                    "latency": "balanced",
+                }
+                if voice and voice.lower() not in ("auto", "default"):
+                    payload_obj["reference_id"] = voice
+                headers = {
+                    "Content-Type": "application/json",
+                    "model": model,
+                }
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                req = urllib.request.Request(
+                    endpoint,
+                    data=json.dumps(payload_obj).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                    pcm = resp.read()
+                return pcm, 24000
+
             # OpenAI-compatible /v1/audio/speech (also supports local Kokoro-FastAPI / MLX Audio servers)
             endpoint = str(call_cfg.get("pipeline_tts_endpoint_url") or "https://api.openai.com/v1/audio/speech").strip()
             model = str(call_cfg.get("pipeline_tts_model") or "gpt-4o-mini-tts").strip()
