@@ -122,6 +122,9 @@ public enum ChatCommand: Equatable, Sendable {
     case notes(query: String?)
     case youtube(SocialMediaSubcommand)
     case tiktok(SocialMediaSubcommand)
+    case instagram(SocialMediaSubcommand)
+    case twitter(SocialMediaSubcommand)
+    case threads(SocialMediaSubcommand)
     case vm(VMSubcommand)
     case call(purpose: String?)
     case users(UsersSubcommand)
@@ -250,7 +253,7 @@ public enum ChatCommandRouter {
             category: "Connectors"
         ),
 
-        // Media Intelligence (YouTube & TikTok)
+        // Media Intelligence (YouTube, TikTok, Instagram Reels, X / Twitter, Threads)
         ChatCommandDescriptor(
             id: "youtube",
             usage: "/youtube [comments|transcript|channel|audio|save] <url or @handle>",
@@ -263,6 +266,27 @@ public enum ChatCommandRouter {
             usage: "/tiktok [comments|transcript|channel|audio|save] <url or @handle>",
             aliases: ["/tt"],
             summary: "Analyze TikTok video context, comments, local STT speech transcript, creator profile, or save media",
+            category: "Media"
+        ),
+        ChatCommandDescriptor(
+            id: "instagram",
+            usage: "/instagram [comments|transcript|channel|audio|save] <url or @handle>",
+            aliases: ["/ig", "/reels", "/reel"],
+            summary: "Analyze Instagram Reels and posts: caption, creator, comments, local STT transcript, or save media",
+            category: "Media"
+        ),
+        ChatCommandDescriptor(
+            id: "twitter",
+            usage: "/twitter [comments|transcript|channel|audio|save] <url or @handle>",
+            aliases: ["/x", "/tweet"],
+            summary: "Read X (Twitter) posts, articles, quoted tweets, polls, media alt text, and video STT transcripts",
+            category: "Media"
+        ),
+        ChatCommandDescriptor(
+            id: "threads",
+            usage: "/threads [comments|transcript|channel|audio|save] <url or @handle>",
+            aliases: ["/th"],
+            summary: "Read Meta Threads posts, thread replies, quoted posts, attachments, and video STT transcripts",
             category: "Media"
         ),
         ChatCommandDescriptor(
@@ -392,6 +416,15 @@ public enum ChatCommandRouter {
 
         case "tiktok", "tt":
             return .tiktok(parseSocialMediaSubcommand(rawArgument))
+
+        case "instagram", "ig", "reels", "reel":
+            return .instagram(parseSocialMediaSubcommand(rawArgument))
+
+        case "twitter", "x", "tweet":
+            return .twitter(parseSocialMediaSubcommand(rawArgument))
+
+        case "threads", "th":
+            return .threads(parseSocialMediaSubcommand(rawArgument))
 
         case "call":
             return .call(purpose: rawArgument.isEmpty ? nil : rawArgument)
@@ -651,6 +684,9 @@ public enum ChatCommandRouter {
             "• /notes [query] — list or search Apple Notes",
             "• /youtube [comments|transcript|channel|audio|save] <url|@handle> — YouTube analysis & export (`/yt`)",
             "• /tiktok [comments|transcript|channel|audio|save] <url|@handle> — TikTok analysis, STT & export (`/tt`)",
+            "• /instagram [comments|transcript|channel|audio|save] <url|@handle> — Instagram Reels & posts analysis (`/ig`, `/reels`)",
+            "• /twitter [comments|transcript|channel|audio|save] <url|@handle> — X (Twitter) post, article & video analysis (`/x`)",
+            "• /threads [comments|transcript|channel|audio|save] <url|@handle> — Threads post & replies analysis (`/th`)",
             "• /status — OpenBot status (AI, VM, STT, memory, skills)",
             "• /usage — Prompt Cache hit rate, TTL, cached tokens, and tool-result pruning stats",
             "• /model [id] — show or switch the AI model",
