@@ -206,6 +206,35 @@ public enum OpenBotToolRegistry {
                 )
             ),
             NativeToolDefinition(
+                name: "doc_query",
+                description: "Read, inspect, search, create, edit, merge, split, rotate, render, and convert PDF, Word (.docx/.doc/.rtf/.odt), Markdown/HTML/TXT, and Office (.xlsx/.pptx) documents natively on macOS.",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop(
+                            "string",
+                            description: "Document operation to perform.",
+                            enumValues: ["inspect", "read", "search", "create_pdf", "create_docx", "edit_docx", "convert", "merge_pdf", "split_pdf", "rotate_pdf", "render_pages"]
+                        ),
+                        "file_path": .prop("string", description: "Path to the input document on Mac (for inspect, read, search, edit_docx, convert, split_pdf, rotate_pdf, render_pages)."),
+                        "output_path": .prop("string", description: "Optional destination file path (or folder for render_pages). Defaults to ~/Documents/OpenBotDocuments."),
+                        "input_paths": .stringArrayProp(description: "Ordered list of PDF file paths to combine (for merge_pdf)."),
+                        "target_format": .prop("string", description: "Target format for convert.", enumValues: ["pdf", "docx", "rtf", "html", "md", "txt", "odt"]),
+                        "page_range": .prop("string", description: "Optional 1-based page range, e.g. '1-3' or '1,4,7-9' (for read, split_pdf, rotate_pdf, render_pages)."),
+                        "query": .prop("string", description: "Case-insensitive search query (for search)."),
+                        "title": .prop("string", description: "Document title (for create_pdf or create_docx)."),
+                        "author": .prop("string", description: "Optional document author metadata (for create_pdf or create_docx)."),
+                        "content": .prop("string", description: "Markdown or plain-text body content (for create_pdf or create_docx)."),
+                        "page_size": .prop("string", description: "Page size for create_pdf.", enumValues: ["a4", "letter"]),
+                        "rotation": .prop("integer", description: "Clockwise rotation degrees for rotate_pdf (90, 180, or 270)."),
+                        "append_text": .prop("string", description: "Markdown or plain text to append to an existing .docx (for edit_docx)."),
+                        "find_text": .prop("string", description: "Exact text to find inside an existing .docx (for edit_docx)."),
+                        "replace_text": .prop("string", description: "Replacement text for find_text (for edit_docx)."),
+                        "max_chars": .prop("integer", description: "Optional max characters to return from read (1000..200000).")
+                    ],
+                    required: ["action"]
+                )
+            ),
+            NativeToolDefinition(
                 name: "companion_directive",
                 description: "Create, list, update, delete, dry-run, or record a trigger for Proactive Companion watch directives.",
                 parameters: .objectSchema(

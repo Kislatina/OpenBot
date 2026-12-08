@@ -368,6 +368,62 @@ public enum SystemSkillsCatalog {
             updatedAt: Date()
         ),
         AgentSkill(
+            id: "system-documents-pdf-word",
+            name: "System: PDF & Word Office Document Workbench",
+            description: "End-to-end guide for reading, inspecting, searching, creating, editing, merging, splitting, rotating, rendering, and converting PDF, Word (.docx/.doc/.rtf), and Office (.xlsx/.pptx) documents via doc_query and pre-approved document_office_tools.",
+            instructions: """
+            # System Mechanics: PDF & Word Office Document Workbench
+
+            OpenBot has a native macOS PDF & Word Office Suite (`PDFKit` + `CoreText` + `textutil`, plus an optional isolated Python Office runtime with `python-docx`, `pypdf`, `pdfplumber`, `reportlab`, `openpyxl`, `python-pptx`).
+
+            ## 1. Preferred Path — Native `doc_query` Tool (Zero Confirmation Friction)
+            Use `doc_query` directly for all standard PDF, Word, and Office tasks:
+            - **Inspect metadata & table of contents**:
+              `doc_query(action="inspect", file_path="/path/to/file.pdf")`
+            - **Read / extract text** (supports `.pdf`, `.docx`, `.doc`, `.rtf`, `.odt`, `.html`, `.md`, `.txt`, `.xlsx`, `.pptx`, `.csv`):
+              `doc_query(action="read", file_path="/path/to/file.pdf", page_range="1-5")`
+            - **Search inside a document**:
+              `doc_query(action="search", file_path="/path/to/contract.pdf", query="termination")`
+            - **Create a polished PDF from Markdown**:
+              `doc_query(action="create_pdf", title="Q4 Report", content="# Summary\\n...", page_size="a4", output_path="~/Documents/OpenBotDocuments/q4-report.pdf")`
+            - **Create a Microsoft Word (`.docx`) document from Markdown** (headings, lists, bold/italic, tables):
+              `doc_query(action="create_docx", title="Proposal", content="# Scope\\n...", output_path="~/Documents/OpenBotDocuments/proposal.docx")`
+            - **Edit an existing Word (`.docx`) document** (append sections and/or find-and-replace):
+              `doc_query(action="edit_docx", file_path="/path/to/draft.docx", find_text="2025", replace_text="2026", append_text="## Addendum\\n...")`
+            - **Convert between formats** (`pdf`, `docx`, `rtf`, `html`, `md`, `txt`, `odt`):
+              `doc_query(action="convert", file_path="/path/to/draft.docx", target_format="pdf")`
+            - **PDF page operations**:
+              - Merge: `doc_query(action="merge_pdf", input_paths=["/a.pdf", "/b.pdf"], output_path="~/Documents/OpenBotDocuments/combined.pdf")`
+              - Split / extract pages: `doc_query(action="split_pdf", file_path="/big.pdf", page_range="1-3,8")`
+              - Rotate pages: `doc_query(action="rotate_pdf", file_path="/scan.pdf", rotation=90, page_range="2")`
+              - Render pages to PNG: `doc_query(action="render_pages", file_path="/slides.pdf", page_range="1-3")`
+
+            ## 2. Advanced CLI Processing (Pre-Approved `document_office_tools` Preset)
+            When you need specialized CLI flags outside `doc_query`, OpenBot's **`document_office_tools`** security preset pre-approves single `host_exec` commands (no confirmation prompt when run **without** shell chaining `;`, `&&`, `||`, `$(`, `` ` ``):
+            - `textutil ...` (macOS built-in DOCX/DOC/RTF/HTML/TXT converter & `-info`)
+            - `pdfinfo ...`, `pdftotext ...`, `pdfimages ...` (Poppler PDF tools)
+            - `qpdf ...` (PDF linearization, page manipulation, encryption/decryption)
+            - `pandoc ...` (universal Markdown/DOCX/LaTeX/PDF converter)
+            - `soffice ...` / `libreoffice ...` (LibreOffice headless conversion)
+            - `~/Library/Application Support/OpenBot/plugins/document-office/.venv/bin/python3 ...` (isolated Python Office runtime)
+            - **Important**: Run ONE clean command per `host_exec` call without shell chaining so the security guard approves it automatically.
+
+            ## 3. Delivering High-Value Results
+            - Always report the exact output file path, format, page count (for PDFs), and file size after creating, editing, or converting a document.
+            - For long documents, lead with a structured executive summary + key sections/findings rather than dumping raw pages.
+            """,
+            triggers: ["pdf", "word", "docx", "doc", "rtf", "document", "contract", "report", "merge", "split", "convert", "textutil", "pandoc", "office", "xlsx", "pptx"],
+            tags: ["system-skill", "documents", "pdf", "word", "docx", "office"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-documents-pdf-word"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-documents-pdf-word",
+            updatedAt: Date()
+        ),
+        AgentSkill(
             id: "system-transparency-audit",
             name: "System: Transparency, Audit Logs & Permissions",
             description: "How to inspect structured scan logs (audit_log), explain autonomous decisions, work with permission presets / security-approved action bundles / Approve Always, and propose config updates safely.",
@@ -379,7 +435,7 @@ public enum SystemSkillsCatalog {
             - Use `audit_log(action="recent" | "search" | "stats")` whenever you or the owner need to verify what happened earlier, why an alert fired (or didn't fire), or how much background scans cost.
 
             ## 2. Permission Presets, Security-Approved Action Bundles & "Approve Always"
-            - Sensitive actions (host commands, cron/loop creation, config changes) are governed by OpenBot's **Action Permission Presets**, curated **Security-Approved Action Bundles** (`media_tools`, `readonly_diagnostics`, `git_readonly`, `homebrew_inspect`), and persistent **Approve Always** rules.
+            - Sensitive actions (host commands, cron/loop creation, config changes) are governed by OpenBot's **Action Permission Presets**, curated **Security-Approved Action Bundles** (`media_tools`, `document_office_tools`, `readonly_diagnostics`, `git_readonly`, `homebrew_inspect`), and persistent **Approve Always** rules.
             - Prefix-approved commands run without confirmation ONLY when executed as a single clean command (no shell chaining `;`, `&&`, `||`, `$(`, `` ` ``, `| sh`) and never at `high` or `critical` risk.
             - When an action requires owner approval, explain clearly *what* it does and *why* — the owner can approve once ("yes") or permanently ("always") so routine automations stay frictionless.
             - Never bypass security guards or pretend an unapproved action succeeded.

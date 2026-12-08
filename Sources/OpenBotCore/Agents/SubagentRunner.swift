@@ -197,6 +197,7 @@ public final class SubagentRunner: @unchecked Sendable {
         "PRIMARY_TG",
         "CONNECTOR_QUERY",
         "MEDIA_QUERY",
+        "DOC_QUERY",
         "SESSION_SEARCH",
         "SKILL_READ",
         "VM_EXEC",

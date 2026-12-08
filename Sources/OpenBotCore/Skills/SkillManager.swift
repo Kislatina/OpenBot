@@ -17,7 +17,8 @@ public final class SkillManager: Sendable {
         "personal-chief-of-staff",
         "workflow-orchestrator",
         "telegram-intelligence-triage",
-        "video-download-transcribe"
+        "video-download-transcribe",
+        "pdf-word-documents"
     ]
 
     public static let starterPresets: [SkillPreset] = [
@@ -163,6 +164,37 @@ public final class SkillManager: Sendable {
             ## 3. Response Format
             - Always include the exact saved file path and file size when downloading.
             - For transcripts, give a concise summary + key points first, and offer the full verbatim text or saving a note to Obsidian Vault (`memory_save`).
+            """
+        ),
+        SkillPreset(
+            id: "pdf-word-documents",
+            name: "PDF & Word Document Workbench",
+            description: "Read, search, summarize, create, edit, merge, split, and convert PDF, Word (.docx/.doc/.rtf), and Office (.xlsx/.pptx) files using doc_query and pre-approved document_office_tools.",
+            category: "Documents",
+            iconName: "doc.richtext",
+            triggers: ["pdf", "word", "docx", "doc", "rtf", "document", "report", "contract", "merge", "split", "convert", "office", "xlsx", "pptx"],
+            tags: ["documents", "pdf", "word", "docx", "office", "convert"],
+            instructions: """
+            # PDF & Word Document Workbench
+
+            Use this workflow whenever the owner asks you to read, summarize, search, create, edit, merge, split, or convert PDF, Word (`.docx`, `.doc`, `.rtf`), or Office (`.xlsx`, `.pptx`) documents.
+
+            ## 1. Use `doc_query` First (Fastest & Zero-Friction)
+            - **Inspect metadata / page count / TOC**: `doc_query(action="inspect", file_path="<path>")`
+            - **Read document text** (specify `page_range` like `"1-5"` for large PDFs): `doc_query(action="read", file_path="<path>", page_range="1-5")`
+            - **Search for terms or clauses**: `doc_query(action="search", file_path="<path>", query="<term>")`
+            - **Create a clean PDF from Markdown**: `doc_query(action="create_pdf", title="<title>", content="<markdown>", page_size="a4")`
+            - **Create a Microsoft Word (`.docx`) file from Markdown**: `doc_query(action="create_docx", title="<title>", content="<markdown>")`
+            - **Edit an existing `.docx`** (find/replace and/or append sections): `doc_query(action="edit_docx", file_path="<path>", find_text="...", replace_text="...", append_text="...")`
+            - **Convert formats** (`pdf`, `docx`, `rtf`, `html`, `md`, `txt`, `odt`): `doc_query(action="convert", file_path="<path>", target_format="pdf")`
+            - **Merge / Split / Rotate / Render PDFs**: `merge_pdf`, `split_pdf`, `rotate_pdf`, `render_pages`.
+
+            ## 2. Pre-Approved `document_office_tools` CLI Fallback
+            For custom conversions or batch processing outside `doc_query`, OpenBot's **`document_office_tools`** security bundle pre-approves single clean `host_exec` commands starting with `textutil `, `pdfinfo `, `pdftotext `, `pdfimages `, `qpdf `, `pandoc `, `soffice `, or `libreoffice ` (never chain commands with `;`, `&&`, `||`, or `|`).
+
+            ## 3. Response Quality
+            - Always state the exact saved file path, format, page count (if PDF), and file size.
+            - When reading contracts, reports, or long PDFs, deliver a concise structured summary + key highlights/risks first, and offer to save a note to Obsidian Vault (`memory_save`) or export a polished `.docx`/`.pdf` brief.
             """
         ),
         SkillPreset(
