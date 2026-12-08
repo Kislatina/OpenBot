@@ -365,4 +365,215 @@ struct ProactiveCompanionAndMemoryTests {
         #expect(changes.count == 1)
         #expect(changes[0].chatID == "42")
     }
+
+    // MARK: - Raised Tool Limits, Telegram Read-State, Companion Directives, Loop Update & Manager Skills
+
+    @Test("AIRoutingConfig raises default tool step limits, clamps bounds, and decodes legacy JSON")
+    func aiRoutingToolStepLimits() throws {
+        let defaults = AIRoutingConfig()
+        #expect(defaults.maxToolStepsPerTurn == 50)
+        #expect(defaults.maxSubagentToolSteps == 50)
+
+        let clampedLow = AIRoutingConfig(maxToolStepsPerTurn: 2, maxSubagentToolSteps: 1)
+        #expect(clampedLow.maxToolStepsPerTurn == 10)
+        #expect(clampedLow.maxSubagentToolSteps == 10)
+
+        let clampedHigh = AIRoutingConfig(maxToolStepsPerTurn: 500, maxSubagentToolSteps: 999)
+        #expect(clampedHigh.maxToolStepsPerTurn == 150)
+        #expect(clampedHigh.maxSubagentToolSteps == 150)
+
+        let legacyJSON = Data("{\"primaryModel\": \"openai/gpt-4o\"}".utf8)
+        let decoded = try JSONDecoder().decode(AIRoutingConfig.self, from: legacyJSON)
+        #expect(decoded.maxToolStepsPerTurn == 50)
+        #expect(decoded.maxSubagentToolSteps == 50)
+    }
+
+    @Test("PrimaryTelegramQuery supports unread_only on read/search and formats [READ]/[UNREAD] badges")
+    func primaryTelegramReadUnreadAwareness() {
+        let readUnread = PrimaryTelegramQuery.parse(#"{"action": "read", "chat": "Kyiv News", "unread_only": true, "limit": 15}"#)
+        #expect(readUnread == PrimaryTelegramQuery(action: .read, chat: "Kyiv News", limit: 15, unreadOnly: true))
+
+        let searchUnread = PrimaryTelegramQuery.parse(#"{"action": "search", "query": "Шулявка", "unread_only": true}"#)
+        #expect(searchUnread == PrimaryTelegramQuery(action: .search, query: "Шулявка", unreadOnly: true))
+
+        let dialogsResult = PrimaryTelegramQueryResult(
+            ok: true,
+            action: .dialogs,
+            account: nil,
+            dialogs: [
+                PrimaryTelegramDialogSummary(chatID: "1", title: "Kyiv News", type: "channel", unreadCount: 0, readInboxMaxID: 500),
+                PrimaryTelegramDialogSummary(chatID: "2", title: "Alerts", type: "channel", unreadCount: 2, readInboxMaxID: 498)
+            ],
+            chatTitle: nil,
+            chatID: nil,
+            messages: [],
+            excludedCount: 0,
+            errorMessage: nil
+        )
+        let formattedDialogs = dialogsResult.formatForAgent()
+        #expect(formattedDialogs.contains("Kyiv News (channel) [all read]"))
+        #expect(formattedDialogs.contains("Alerts (channel) [unread: 2]"))
+
+        let readResult = PrimaryTelegramQueryResult(
+            ok: true,
+            action: .read,
+            account: nil,
+            dialogs: [],
+            chatTitle: "Kyiv News",
+            chatID: "-100999",
+            chatUnreadCount: 1,
+            readInboxMaxID: 100,
+            messages: [
+                PrimaryTelegramMessageItem(messageID: 100, chatID: "-100999", chatTitle: "Kyiv News", sender: "Kyiv News", isOutgoing: false, isUnread: false, date: "2026-12-08 16:50", text: "Older read post"),
+                PrimaryTelegramMessageItem(messageID: 101, chatID: "-100999", chatTitle: "Kyiv News", sender: "Kyiv News", isOutgoing: false, isUnread: true, date: "2026-12-08 16:58", text: "Fresh unread alert")
+            ],
+            excludedCount: 0,
+            errorMessage: nil
+        )
+        let formattedRead = readResult.formatForAgent()
+        #expect(formattedRead.contains("unread_in_chat=1 (owner_caught_up=false)"))
+        #expect(formattedRead.contains("[READ] Kyiv News: Older read post"))
+        #expect(formattedRead.contains("[UNREAD] Kyiv News: Fresh unread alert"))
+    }
+
+    @Test("ProactiveCompanionEngine persists CompanionDirectives, expands chat_types, and weaves them into scan prompt")
+    func companionDirectivesLifecycleAndPrompt() {
+        let tmpFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("companion-directives-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpFile) }
+
+        let engine = ProactiveCompanionEngine(storageURL: tmpFile)
+        let created = engine.upsertDirective(
+            title: "Kyiv Zone Alert",
+            instructions: "Check unread channels for alerts near Shuliavka/NAU/Zhuliany. Skip if owner already read the channel.",
+            scope: .allScans,
+            sources: ["telegram_channels", "web"],
+            targetChats: ["Kyiv News"],
+            onlyIfUnread: true,
+            priority: .urgent,
+            bypassQuietHoursAndCooldown: true,
+            cooldownMinutes: 30
+        )
+        #expect(created.id.hasPrefix("dir-"))
+        #expect(engine.hasAnyEnabledDirectives() == true)
+        #expect(engine.hasUrgentBypassDirectives(for: .passiveHarvest) == true)
+
+        // Upserting by same title updates in-place instead of duplicating
+        let upserted = engine.upsertDirective(
+            title: "Kyiv Zone Alert",
+            instructions: "Updated zone instructions including Industrial Bridge.",
+            scope: .allScans,
+            sources: ["telegram_channels", "web"],
+            targetChats: ["Kyiv News", "Air Alerts"],
+            onlyIfUnread: true,
+            priority: .urgent,
+            bypassQuietHoursAndCooldown: true
+        )
+        #expect(upserted.id == created.id)
+        #expect(engine.listDirectives().count == 1)
+
+        // Trigger recording persists across reload
+        _ = engine.recordDirectiveTrigger(id: created.id, outcome: "Alerted on unread channel post")
+        let reloaded = ProactiveCompanionEngine(storageURL: tmpFile)
+        let persisted = reloaded.listDirectives()
+        #expect(persisted.count == 1)
+        #expect(persisted[0].triggerCount == 1)
+        #expect(persisted[0].lastOutcome == "Alerted on unread channel post")
+
+        // Effective chat_types auto-includes "channel" even when global includeChannelsInPassiveScan is false
+        let baseConfig = ProactiveCompanionConfig(includeGroupsInPassiveScan: false, includeChannelsInPassiveScan: false)
+        let allowedTypes = ProactiveCompanionEngine.effectiveAllowedChatTypes(baseConfig: baseConfig, directives: persisted)
+        #expect(allowedTypes.contains("private"))
+        #expect(allowedTypes.contains("channel"))
+        #expect(!allowedTypes.contains("group"))
+
+        // Companion prompt includes custom directives, read-state awareness, and urgent silent-mode bypass
+        let prompt = ProactiveCompanionEngine.buildCompanionPrompt(
+            trigger: .passiveHarvest,
+            presence: .idle,
+            openTasksSummary: nil,
+            canNudgeOwner: false,
+            config: baseConfig,
+            hasPrimaryTelegram: true,
+            hasPersonalConnectors: false,
+            directives: persisted
+        )
+        #expect(prompt.contains("CUSTOM OWNER WATCH DIRECTIVES"))
+        #expect(prompt.contains("Kyiv Zone Alert"))
+        #expect(prompt.contains("only_if_unread=true"))
+        #expect(prompt.contains("bypass_silent_mode=true"))
+        #expect(prompt.contains("READ-STATE AWARENESS RULE"))
+        #expect(prompt.contains("WITH URGENT DIRECTIVE BYPASS"))
+
+        // Pause & delete
+        let paused = reloaded.updateDirective(id: created.id, enabled: false)
+        #expect(paused?.enabled == false)
+        #expect(reloaded.activeDirectives(for: .passiveHarvest).isEmpty)
+        let deleted = reloaded.deleteDirective(id: created.id)
+        #expect(deleted?.id == created.id)
+        #expect(reloaded.listDirectives().isEmpty)
+    }
+
+    @Test("ProactiveLoopScheduler updates existing loop fields in place")
+    func proactiveLoopUpdateInPlace() throws {
+        let tmpFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("loops-update-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpFile) }
+
+        let scheduler = ProactiveLoopScheduler(storageURL: tmpFile)
+        let loop = try scheduler.createLoop(
+            from: ProactiveLoopCreateRequest(
+                name: "Evening Check",
+                prompt: "Original prompt",
+                schedule: .daily(hour: 21, minute: 0, weekdays: nil)
+            ),
+            ownerChatID: "12345"
+        )
+
+        let updated = try scheduler.updateLoop(
+            id: loop.id,
+            name: "Evening Triage",
+            prompt: "Updated prompt with read-state check",
+            respectQuietHours: false,
+            allowCallEscalation: true,
+            preCheckCommand: .some("echo changed")
+        )
+        #expect(updated.id == loop.id)
+        #expect(updated.name == "Evening Triage")
+        #expect(updated.prompt == "Updated prompt with read-state check")
+        #expect(updated.respectQuietHours == false)
+        #expect(updated.allowCallEscalation == true)
+        #expect(updated.preCheckCommand == "echo changed")
+    }
+
+    @Test("SkillManager auto-seeds core manager skills without overwriting user customizations")
+    func coreManagerSkillsAutoSeeding() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("skills-core-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let manager = SkillManager()
+        let firstRun = manager.ensureCoreManagerSkillsInstalled(inDirectory: tmpDir.path)
+        #expect(firstRun.count == 3)
+        #expect(firstRun.contains("personal-chief-of-staff"))
+        #expect(firstRun.contains("workflow-orchestrator"))
+        #expect(firstRun.contains("telegram-intelligence-triage"))
+
+        let loaded = try manager.loadSkills(at: tmpDir.path)
+        let chief = loaded.first(where: { $0.id == "personal-chief-of-staff" })
+        #expect(chief != nil)
+        #expect(chief?.alwaysActive == true)
+
+        // Customize one skill on disk and confirm a second seed does NOT overwrite it
+        if var edited = chief {
+            edited.instructions = "# Custom Owner Override\nKeep my edits."
+            _ = try manager.updateSkill(edited)
+        }
+        let secondRun = manager.ensureCoreManagerSkillsInstalled(inDirectory: tmpDir.path)
+        #expect(secondRun.isEmpty)
+
+        let reloaded = try manager.loadSkills(at: tmpDir.path)
+        let chiefAfter = reloaded.first(where: { $0.id == "personal-chief-of-staff" })
+        #expect(chiefAfter?.instructions.contains("Custom Owner Override") == true)
+    }
 }
