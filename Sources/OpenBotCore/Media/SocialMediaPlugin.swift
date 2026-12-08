@@ -1,10 +1,12 @@
 import Foundation
 
-/// Unified media intelligence engine powering the modular YouTube and TikTok plugins.
+/// Unified media intelligence engine powering the modular YouTube, TikTok,
+/// Instagram Reels, X (Twitter), and Threads plugins.
 ///
 /// Capabilities:
-/// - Video metadata, descriptions, chapters, tags, and engagement statistics
-/// - Top comments extraction (with author, likes, pinned/favorited badges)
+/// - Video metadata, descriptions, chapters, tags, and engagement statistics (YouTube, TikTok, Instagram Reels)
+/// - Rich post, thread, X Article, quoted post, poll, and image alt-text extraction (X / Twitter, Threads, Instagram)
+/// - Top comments & replies extraction (with author, likes, pinned/favorited badges)
 /// - Channel / creator profile inspection with recent uploads
 /// - Subtitle extraction (WebVTT / SRT) with automatic fallback to offline LocalVoiceSTTPlugin
 /// - Audio track export (m4a / mp3 / wav) and optional video saving (mp4)
@@ -123,14 +125,15 @@ public final class SocialMediaPlugin: Sendable {
             )
         }
 
-        onLog?("yt-dlp runtime is ready for YouTube and TikTok.")
+        onLog?("yt-dlp runtime is ready for YouTube, TikTok, Instagram Reels, X (Twitter), and Threads.")
         return inspectEnvironment()
     }
 
     // MARK: - Core Operations
 
-    /// Full media context pipeline: metadata, description, creator/channel, comments,
-    /// and transcript (subtitles first, with automatic Local STT fallback on exported audio).
+    /// Full media & post context pipeline: metadata, post text / description, creator/channel,
+    /// quoted posts, attachments, comments/replies, and transcript (subtitles first, with automatic
+    /// Local STT fallback on spoken audio).
     public func analyzeVideo(
         url rawURL: String,
         includeComments: Bool? = nil,
@@ -139,19 +142,135 @@ public final class SocialMediaPlugin: Sendable {
         forceSTT: Bool = false,
         youtubeConfig: YouTubePluginConfig,
         tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig = InstagramPluginConfig(),
+        twitterConfig: TwitterPluginConfig = TwitterPluginConfig(),
+        threadsConfig: ThreadsPluginConfig = ThreadsPluginConfig(),
         sttConfig: LocalVoiceSTTPluginConfig
     ) async throws -> MediaVideoContext {
         let normalizedURL = normalizeMediaURL(rawURL)
         guard let platform = SocialMediaPlatform.detect(from: normalizedURL) else {
             throw SocialMediaPluginError.unsupportedURL(rawURL)
         }
-        try ensureEnabled(platform: platform, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig)
+        try ensureEnabled(
+            platform: platform,
+            youtubeConfig: youtubeConfig,
+            tiktokConfig: tiktokConfig,
+            instagramConfig: instagramConfig,
+            twitterConfig: twitterConfig,
+            threadsConfig: threadsConfig
+        )
 
         let env = inspectEnvironment()
-        guard let ytdlp = env.activeYtdlpPath else {
-            throw SocialMediaPluginError.missingYtdlp
+
+        // Native post-first pipeline for X (Twitter) and Threads (works even for text/image posts without yt-dlp)
+        if platform == .twitter || platform == .threads {
+            let wantReplies: Bool
+            let replyLimit: Int
+            let wantAutoSTT: Bool
+            let cookies: BrowserCookiesSource
+
+            if platform == .twitter {
+                wantReplies = includeComments ?? twitterConfig.fetchRepliesByDefault
+                replyLimit = max(1, min(100, maxComments ?? twitterConfig.maxReplies))
+                wantAutoSTT = twitterConfig.autoTranscribeVideoAudio
+                cookies = twitterConfig.browserCookiesSource
+            } else {
+                wantReplies = includeComments ?? threadsConfig.fetchRepliesByDefault
+                replyLimit = max(1, min(100, maxComments ?? threadsConfig.maxReplies))
+                wantAutoSTT = threadsConfig.autoTranscribeVideoAudio
+                cookies = threadsConfig.browserCookiesSource
+            }
+
+            let baseContext: MediaVideoContext
+            if platform == .twitter {
+                baseContext = try await SocialPostExtractors.fetchTwitterPost(url: normalizedURL)
+            } else {
+                baseContext = try await SocialPostExtractors.fetchThreadsPost(
+                    url: normalizedURL,
+                    includeReplies: wantReplies,
+                    maxReplies: replyLimit
+                )
+            }
+
+            var warnings = baseContext.warnings
+            var transcriptText: String?
+            var transcriptSource: MediaTranscriptSource = .none
+
+            let videoAttachmentURL = baseContext.mediaAttachments.first(where: { $0.kind == "video" })?.url
+            let hasVideo = videoAttachmentURL != nil
+
+            if transcribe && (hasVideo || forceSTT) && (forceSTT || wantAutoSTT) {
+                if sttConfig.enabled, let ffmpeg = env.ffmpegPath {
+                    let sttEnv = localSTT.inspectEnvironment(config: sttConfig)
+                    if sttEnv.isReadyToTranscribe {
+                        do {
+                            let tempAudio: URL
+                            if let directVideoURL = videoAttachmentURL {
+                                tempAudio = try await extractAudioFromDirectURLForSTT(
+                                    videoURL: directVideoURL,
+                                    ffmpegPath: ffmpeg
+                                )
+                            } else if let ytdlp = env.activeYtdlpPath {
+                                tempAudio = try await exportTempAudioForSTT(
+                                    url: normalizedURL,
+                                    cookies: cookies,
+                                    ytdlpPath: ytdlp,
+                                    ffmpegPath: ffmpeg
+                                )
+                            } else {
+                                throw SocialMediaPluginError.missingYtdlp
+                            }
+                            defer {
+                                try? FileManager.default.removeItem(at: tempAudio.deletingLastPathComponent())
+                            }
+                            let sttResult = try await localSTT.transcribeAudio(at: tempAudio, config: sttConfig)
+                            let cleaned = sttResult.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !cleaned.isEmpty {
+                                transcriptText = cleaned
+                                transcriptSource = .localSTT
+                            }
+                        } catch {
+                            warnings.append("Video audio STT transcription failed: \(error.localizedDescription)")
+                        }
+                    } else if hasVideo {
+                        warnings.append("Post contains video; install Local Voice STT in Voice (STT) to transcribe spoken audio offline.")
+                    }
+                } else if hasVideo && env.ffmpegPath == nil {
+                    warnings.append("Post contains video, but ffmpeg is missing for audio transcription.")
+                }
+            }
+
+            return MediaVideoContext(
+                id: baseContext.id,
+                platform: baseContext.platform,
+                postKind: baseContext.postKind,
+                url: baseContext.url,
+                title: baseContext.title,
+                description: baseContext.description,
+                uploadDate: baseContext.uploadDate,
+                durationSeconds: baseContext.durationSeconds,
+                viewCount: baseContext.viewCount,
+                likeCount: baseContext.likeCount,
+                commentCount: baseContext.commentCount,
+                repostCount: baseContext.repostCount,
+                bookmarkCount: baseContext.bookmarkCount,
+                language: baseContext.language,
+                tags: baseContext.tags,
+                chapters: baseContext.chapters,
+                channel: baseContext.channel,
+                quotedPost: baseContext.quotedPost,
+                mediaAttachments: baseContext.mediaAttachments,
+                comments: wantReplies ? Array(baseContext.comments.prefix(replyLimit)) : [],
+                transcript: transcriptText,
+                transcriptSource: transcriptSource,
+                savedVideoPath: baseContext.savedVideoPath,
+                exportedAudioPath: baseContext.exportedAudioPath,
+                warnings: warnings,
+                fetchedAt: Date()
+            )
         }
 
+        // Video-first pipeline (YouTube, TikTok, Instagram Reels)
         let wantComments: Bool
         let commentLimit: Int
         let cookies: BrowserCookiesSource
@@ -171,6 +290,22 @@ public final class SocialMediaPlugin: Sendable {
             cookies = tiktokConfig.browserCookiesSource
             wantAutoSTT = tiktokConfig.autoTranscribeAudio
             subLangs = ["en", "ru"]
+        case .instagram:
+            wantComments = includeComments ?? instagramConfig.fetchCommentsByDefault
+            commentLimit = max(1, min(200, maxComments ?? instagramConfig.maxComments))
+            cookies = instagramConfig.browserCookiesSource
+            wantAutoSTT = instagramConfig.autoTranscribeAudio
+            subLangs = ["en", "ru"]
+        case .twitter, .threads:
+            // Handled above
+            fatalError("Unreachable")
+        }
+
+        guard let ytdlp = env.activeYtdlpPath else {
+            if platform == .instagram, let fallback = try? await SocialPostExtractors.fetchInstagramFallback(url: normalizedURL) {
+                return fallback
+            }
+            throw SocialMediaPluginError.missingYtdlp
         }
 
         var args: [String] = [
@@ -188,11 +323,20 @@ public final class SocialMediaPlugin: Sendable {
         }
         args.append(normalizedURL)
 
-        let rawJSON = try await runProcess(
-            executable: ytdlp,
-            arguments: args,
-            extraPathDirs: env.ffmpegPath.map { [URL(fileURLWithPath: $0).deletingLastPathComponent().path] } ?? []
-        )
+        let rawJSON: String
+        do {
+            rawJSON = try await runProcess(
+                executable: ytdlp,
+                arguments: args,
+                extraPathDirs: env.ffmpegPath.map { [URL(fileURLWithPath: $0).deletingLastPathComponent().path] } ?? []
+            )
+        } catch {
+            // Instagram photo / carousel posts have no video stream; gracefully fall back to OpenGraph metadata
+            if platform == .instagram, let fallback = try? await SocialPostExtractors.fetchInstagramFallback(url: normalizedURL) {
+                return fallback
+            }
+            throw error
+        }
 
         var context = try Self.parseYtdlpVideoJSON(
             extractJSONPayload(from: rawJSON),
@@ -256,6 +400,7 @@ public final class SocialMediaPlugin: Sendable {
         context = MediaVideoContext(
             id: context.id,
             platform: context.platform,
+            postKind: context.postKind,
             url: context.url,
             title: context.title,
             description: context.description,
@@ -264,10 +409,14 @@ public final class SocialMediaPlugin: Sendable {
             viewCount: context.viewCount,
             likeCount: context.likeCount,
             commentCount: context.commentCount,
+            repostCount: context.repostCount,
+            bookmarkCount: context.bookmarkCount,
             language: context.language,
             tags: context.tags,
             chapters: context.chapters,
             channel: context.channel,
+            quotedPost: context.quotedPost,
+            mediaAttachments: context.mediaAttachments,
             comments: context.comments,
             transcript: transcriptText,
             transcriptSource: transcriptSource,
@@ -285,18 +434,35 @@ public final class SocialMediaPlugin: Sendable {
         platformHint: SocialMediaPlatform? = nil,
         limit: Int = 10,
         youtubeConfig: YouTubePluginConfig,
-        tiktokConfig: TikTokPluginConfig
+        tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig = InstagramPluginConfig(),
+        twitterConfig: TwitterPluginConfig = TwitterPluginConfig(),
+        threadsConfig: ThreadsPluginConfig = ThreadsPluginConfig()
     ) async throws -> MediaChannelInfo {
         let clampedLimit = max(1, min(30, limit))
         let resolved = try Self.resolveChannelURL(target: rawTarget, platformHint: platformHint)
-        try ensureEnabled(platform: resolved.platform, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig)
+        try ensureEnabled(
+            platform: resolved.platform,
+            youtubeConfig: youtubeConfig,
+            tiktokConfig: tiktokConfig,
+            instagramConfig: instagramConfig,
+            twitterConfig: twitterConfig,
+            threadsConfig: threadsConfig
+        )
 
         let env = inspectEnvironment()
         guard let ytdlp = env.activeYtdlpPath else {
             throw SocialMediaPluginError.missingYtdlp
         }
 
-        let cookies = resolved.platform == .youtube ? youtubeConfig.browserCookiesSource : tiktokConfig.browserCookiesSource
+        let cookies = browserCookies(
+            for: resolved.platform,
+            youtubeConfig: youtubeConfig,
+            tiktokConfig: tiktokConfig,
+            instagramConfig: instagramConfig,
+            twitterConfig: twitterConfig,
+            threadsConfig: threadsConfig
+        )
         var args: [String] = [
             "--dump-single-json",
             "--flat-playlist",
@@ -319,20 +485,54 @@ public final class SocialMediaPlugin: Sendable {
         )
     }
 
-    /// Exports the audio track of a YouTube or TikTok video to disk.
+    /// Exports the audio track of a supported social video/reel/post to disk.
     public func exportAudio(
         url rawURL: String,
         formatOverride: MediaAudioFormat? = nil,
         youtubeConfig: YouTubePluginConfig,
-        tiktokConfig: TikTokPluginConfig
+        tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig = InstagramPluginConfig(),
+        twitterConfig: TwitterPluginConfig = TwitterPluginConfig(),
+        threadsConfig: ThreadsPluginConfig = ThreadsPluginConfig()
     ) async throws -> MediaFileExportResult {
         let normalizedURL = normalizeMediaURL(rawURL)
         guard let platform = SocialMediaPlatform.detect(from: normalizedURL) else {
             throw SocialMediaPluginError.unsupportedURL(rawURL)
         }
-        try ensureEnabled(platform: platform, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig)
+        try ensureEnabled(
+            platform: platform,
+            youtubeConfig: youtubeConfig,
+            tiktokConfig: tiktokConfig,
+            instagramConfig: instagramConfig,
+            twitterConfig: twitterConfig,
+            threadsConfig: threadsConfig
+        )
 
-        let allowAudio = platform == .youtube ? youtubeConfig.allowAudioExport : tiktokConfig.allowAudioExport
+        let allowAudio: Bool
+        let defaultFormat: MediaAudioFormat
+        let baseDir: String
+        switch platform {
+        case .youtube:
+            allowAudio = youtubeConfig.allowAudioExport
+            defaultFormat = youtubeConfig.audioFormat
+            baseDir = youtubeConfig.saveDirectoryPath
+        case .tiktok:
+            allowAudio = tiktokConfig.allowAudioExport
+            defaultFormat = tiktokConfig.audioFormat
+            baseDir = tiktokConfig.saveDirectoryPath
+        case .instagram:
+            allowAudio = instagramConfig.allowAudioExport
+            defaultFormat = instagramConfig.audioFormat
+            baseDir = instagramConfig.saveDirectoryPath
+        case .twitter:
+            allowAudio = twitterConfig.allowAudioExport
+            defaultFormat = twitterConfig.audioFormat
+            baseDir = twitterConfig.saveDirectoryPath
+        case .threads:
+            allowAudio = threadsConfig.allowAudioExport
+            defaultFormat = threadsConfig.audioFormat
+            baseDir = threadsConfig.saveDirectoryPath
+        }
         guard allowAudio else {
             throw SocialMediaPluginError.audioExportDisabled(platform)
         }
@@ -341,9 +541,15 @@ public final class SocialMediaPlugin: Sendable {
         guard let ytdlp = env.activeYtdlpPath else { throw SocialMediaPluginError.missingYtdlp }
         guard let ffmpeg = env.ffmpegPath else { throw SocialMediaPluginError.missingFFmpeg }
 
-        let format = formatOverride ?? (platform == .youtube ? youtubeConfig.audioFormat : tiktokConfig.audioFormat)
-        let cookies = platform == .youtube ? youtubeConfig.browserCookiesSource : tiktokConfig.browserCookiesSource
-        let baseDir = platform == .youtube ? youtubeConfig.saveDirectoryPath : tiktokConfig.saveDirectoryPath
+        let format = formatOverride ?? defaultFormat
+        let cookies = browserCookies(
+            for: platform,
+            youtubeConfig: youtubeConfig,
+            tiktokConfig: tiktokConfig,
+            instagramConfig: instagramConfig,
+            twitterConfig: twitterConfig,
+            threadsConfig: threadsConfig
+        )
         let outputDir = URL(fileURLWithPath: baseDir, isDirectory: true).appendingPathComponent("Audio", isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
@@ -384,20 +590,54 @@ public final class SocialMediaPlugin: Sendable {
         )
     }
 
-    /// Saves a YouTube or TikTok video to disk when requested.
+    /// Saves a supported social video/reel to disk when requested.
     public func downloadVideo(
         url rawURL: String,
         qualityOverride: MediaVideoQuality? = nil,
         youtubeConfig: YouTubePluginConfig,
-        tiktokConfig: TikTokPluginConfig
+        tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig = InstagramPluginConfig(),
+        twitterConfig: TwitterPluginConfig = TwitterPluginConfig(),
+        threadsConfig: ThreadsPluginConfig = ThreadsPluginConfig()
     ) async throws -> MediaFileExportResult {
         let normalizedURL = normalizeMediaURL(rawURL)
         guard let platform = SocialMediaPlatform.detect(from: normalizedURL) else {
             throw SocialMediaPluginError.unsupportedURL(rawURL)
         }
-        try ensureEnabled(platform: platform, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig)
+        try ensureEnabled(
+            platform: platform,
+            youtubeConfig: youtubeConfig,
+            tiktokConfig: tiktokConfig,
+            instagramConfig: instagramConfig,
+            twitterConfig: twitterConfig,
+            threadsConfig: threadsConfig
+        )
 
-        let allowVideo = platform == .youtube ? youtubeConfig.allowVideoDownloads : tiktokConfig.allowVideoDownloads
+        let allowVideo: Bool
+        let defaultQuality: MediaVideoQuality
+        let baseDir: String
+        switch platform {
+        case .youtube:
+            allowVideo = youtubeConfig.allowVideoDownloads
+            defaultQuality = youtubeConfig.maxVideoQuality
+            baseDir = youtubeConfig.saveDirectoryPath
+        case .tiktok:
+            allowVideo = tiktokConfig.allowVideoDownloads
+            defaultQuality = tiktokConfig.maxVideoQuality
+            baseDir = tiktokConfig.saveDirectoryPath
+        case .instagram:
+            allowVideo = instagramConfig.allowVideoDownloads
+            defaultQuality = instagramConfig.maxVideoQuality
+            baseDir = instagramConfig.saveDirectoryPath
+        case .twitter:
+            allowVideo = twitterConfig.allowVideoDownloads
+            defaultQuality = twitterConfig.maxVideoQuality
+            baseDir = twitterConfig.saveDirectoryPath
+        case .threads:
+            allowVideo = threadsConfig.allowVideoDownloads
+            defaultQuality = threadsConfig.maxVideoQuality
+            baseDir = threadsConfig.saveDirectoryPath
+        }
         guard allowVideo else {
             throw SocialMediaPluginError.downloadsDisabled(platform)
         }
@@ -405,9 +645,15 @@ public final class SocialMediaPlugin: Sendable {
         let env = inspectEnvironment()
         guard let ytdlp = env.activeYtdlpPath else { throw SocialMediaPluginError.missingYtdlp }
 
-        let quality = qualityOverride ?? (platform == .youtube ? youtubeConfig.maxVideoQuality : tiktokConfig.maxVideoQuality)
-        let cookies = platform == .youtube ? youtubeConfig.browserCookiesSource : tiktokConfig.browserCookiesSource
-        let baseDir = platform == .youtube ? youtubeConfig.saveDirectoryPath : tiktokConfig.saveDirectoryPath
+        let quality = qualityOverride ?? defaultQuality
+        let cookies = browserCookies(
+            for: platform,
+            youtubeConfig: youtubeConfig,
+            tiktokConfig: tiktokConfig,
+            instagramConfig: instagramConfig,
+            twitterConfig: twitterConfig,
+            threadsConfig: threadsConfig
+        )
         let outputDir = URL(fileURLWithPath: baseDir, isDirectory: true).appendingPathComponent("Videos", isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
@@ -507,12 +753,19 @@ public final class SocialMediaPlugin: Sendable {
             var platformHint: SocialMediaPlatform? = SocialMediaPlatform.detect(from: target)
             var limit = 10
             if let opt = option {
+                let lowerOpt = opt.lowercased()
                 if let n = Int(opt) {
                     limit = max(1, min(30, n))
-                } else if opt.lowercased() == "youtube" || opt.lowercased() == "yt" {
+                } else if lowerOpt == "youtube" || lowerOpt == "yt" {
                     platformHint = .youtube
-                } else if opt.lowercased() == "tiktok" || opt.lowercased() == "tt" {
+                } else if lowerOpt == "tiktok" || lowerOpt == "tt" {
                     platformHint = .tiktok
+                } else if lowerOpt == "instagram" || lowerOpt == "ig" || lowerOpt == "reels" || lowerOpt == "reel" {
+                    platformHint = .instagram
+                } else if lowerOpt == "twitter" || lowerOpt == "x" {
+                    platformHint = .twitter
+                } else if lowerOpt == "threads" || lowerOpt == "th" {
+                    platformHint = .threads
                 }
             }
             return .channel(target: target, platformHint: platformHint, limit: limit)
@@ -536,6 +789,9 @@ public final class SocialMediaPlugin: Sendable {
         _ rawBlock: String,
         youtubeConfig: YouTubePluginConfig,
         tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig = InstagramPluginConfig(),
+        twitterConfig: TwitterPluginConfig = TwitterPluginConfig(),
+        threadsConfig: ThreadsPluginConfig = ThreadsPluginConfig(),
         sttConfig: LocalVoiceSTTPluginConfig
     ) async -> String {
         do {
@@ -549,6 +805,9 @@ public final class SocialMediaPlugin: Sendable {
                     transcribe: transcribe,
                     youtubeConfig: youtubeConfig,
                     tiktokConfig: tiktokConfig,
+                    instagramConfig: instagramConfig,
+                    twitterConfig: twitterConfig,
+                    threadsConfig: threadsConfig,
                     sttConfig: sttConfig
                 )
                 return Self.formatVideoContext(ctx)
@@ -561,6 +820,9 @@ public final class SocialMediaPlugin: Sendable {
                     transcribe: false,
                     youtubeConfig: youtubeConfig,
                     tiktokConfig: tiktokConfig,
+                    instagramConfig: instagramConfig,
+                    twitterConfig: twitterConfig,
+                    threadsConfig: threadsConfig,
                     sttConfig: sttConfig
                 )
                 return Self.formatVideoContext(ctx)
@@ -573,6 +835,9 @@ public final class SocialMediaPlugin: Sendable {
                     transcribe: false,
                     youtubeConfig: youtubeConfig,
                     tiktokConfig: tiktokConfig,
+                    instagramConfig: instagramConfig,
+                    twitterConfig: twitterConfig,
+                    threadsConfig: threadsConfig,
                     sttConfig: sttConfig
                 )
                 return Self.formatCommentsOnly(ctx)
@@ -586,6 +851,9 @@ public final class SocialMediaPlugin: Sendable {
                     forceSTT: forceSTT,
                     youtubeConfig: youtubeConfig,
                     tiktokConfig: tiktokConfig,
+                    instagramConfig: instagramConfig,
+                    twitterConfig: twitterConfig,
+                    threadsConfig: threadsConfig,
                     sttConfig: sttConfig
                 )
                 return Self.formatTranscriptOnly(ctx)
@@ -596,7 +864,10 @@ public final class SocialMediaPlugin: Sendable {
                     platformHint: platformHint,
                     limit: limit,
                     youtubeConfig: youtubeConfig,
-                    tiktokConfig: tiktokConfig
+                    tiktokConfig: tiktokConfig,
+                    instagramConfig: instagramConfig,
+                    twitterConfig: twitterConfig,
+                    threadsConfig: threadsConfig
                 )
                 return Self.formatChannelInfo(channel)
 
@@ -605,7 +876,10 @@ public final class SocialMediaPlugin: Sendable {
                     url: url,
                     formatOverride: format,
                     youtubeConfig: youtubeConfig,
-                    tiktokConfig: tiktokConfig
+                    tiktokConfig: tiktokConfig,
+                    instagramConfig: instagramConfig,
+                    twitterConfig: twitterConfig,
+                    threadsConfig: threadsConfig
                 )
                 return Self.formatFileExport(result, kind: "Audio")
 
@@ -614,7 +888,10 @@ public final class SocialMediaPlugin: Sendable {
                     url: url,
                     qualityOverride: quality,
                     youtubeConfig: youtubeConfig,
-                    tiktokConfig: tiktokConfig
+                    tiktokConfig: tiktokConfig,
+                    instagramConfig: instagramConfig,
+                    twitterConfig: twitterConfig,
+                    threadsConfig: threadsConfig
                 )
                 return Self.formatFileExport(result, kind: "Video")
             }
@@ -627,7 +904,10 @@ public final class SocialMediaPlugin: Sendable {
 
     public static func buildPromptSection(
         youtubeConfig: YouTubePluginConfig,
-        tiktokConfig: TikTokPluginConfig
+        tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig = InstagramPluginConfig(),
+        twitterConfig: TwitterPluginConfig = TwitterPluginConfig(),
+        threadsConfig: ThreadsPluginConfig = ThreadsPluginConfig()
     ) -> String {
         var enabledPlatforms: [String] = []
         if youtubeConfig.enabled && youtubeConfig.injectContextIntoAgent {
@@ -636,23 +916,33 @@ public final class SocialMediaPlugin: Sendable {
         if tiktokConfig.enabled && tiktokConfig.injectContextIntoAgent {
             enabledPlatforms.append("TikTok")
         }
+        if instagramConfig.enabled && instagramConfig.injectContextIntoAgent {
+            enabledPlatforms.append("Instagram Reels")
+        }
+        if twitterConfig.enabled && twitterConfig.injectContextIntoAgent {
+            enabledPlatforms.append("X (Twitter)")
+        }
+        if threadsConfig.enabled && threadsConfig.injectContextIntoAgent {
+            enabledPlatforms.append("Threads")
+        }
         guard !enabledPlatforms.isEmpty else { return "" }
 
+        let platformList = enabledPlatforms.joined(separator: ", ")
         let lines: [String] = [
-            "You HAVE access to the \(enabledPlatforms.joined(separator: " and ")) Media Intelligence plugin(s).",
-            "When the user shares a \(enabledPlatforms.joined(separator: " or ")) link or asks about a video, comments, transcript, creator channel, audio export, or saving a video, output ONLY the block:",
+            "You HAVE access to the Social Media Intelligence plugin(s) for: \(platformList).",
+            "When the user shares a link from \(platformList) or asks about a video, Reel, post, thread, quoted post, comments/replies, transcript, creator profile, audio export, or saving media, output ONLY the block:",
             "[[MEDIA_QUERY]]",
             "<action> | <url_or_handle> [| <option>]",
             "[[/MEDIA_QUERY]]",
             "Supported actions:",
-            "- `analyze | <url>` — full context: metadata, description, creator/channel info, captions or local STT audio transcript, and top comments.",
-            "- `info | <url>` — fast metadata, description, stats, chapters, and channel info.",
-            "- `comments | <url> [| <limit>]` — extract top comments with authors and like counts.",
-            "- `transcript | <url> [| stt]` — extract captions or force local STT speech-to-text transcription.",
-            "- `channel | <channel_url_or_@handle> [| youtube|tiktok|<limit>]` — inspect a creator's channel/profile and recent videos.",
+            "- `analyze | <url>` — full context: post text or description, creator/channel info, quoted post, media attachments/polls, captions or local STT audio transcript, and top comments/replies.",
+            "- `info | <url>` — fast metadata, post body, stats, chapters, and creator info.",
+            "- `comments | <url> [| <limit>]` — extract top comments or thread replies with authors and like counts.",
+            "- `transcript | <url> [| stt]` — extract captions or force local STT speech-to-text transcription (for videos and Reels).",
+            "- `channel | <channel_url_or_@handle> [| youtube|tiktok|instagram|twitter|threads|<limit>]` — inspect a creator's channel/profile and recent videos.",
             "- `export_audio | <url> [| m4a|mp3|wav]` — export audio track to disk.",
-            "- `download_video | <url> [| 1080p|720p|480p|best]` — save the video file to disk when requested.",
-            "After receiving [MEDIA_RESULT], synthesize a clear, accurate response using the transcript, description, channel context, and comments."
+            "- `download_video | <url> [| 1080p|720p|480p|best]` — save the video/Reel file to disk when requested.",
+            "After receiving [MEDIA_RESULT], synthesize a clear, accurate response using the post text, transcript, quoted context, attachments, creator info, and comments/replies."
         ]
         return lines.joined(separator: "\n")
     }
@@ -672,25 +962,38 @@ public final class SocialMediaPlugin: Sendable {
             if trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") {
                 return (detected, trimmed)
             }
-            // Strip explicit prefix like `yt:@mkbhd` or `tt:@creator`
+            // Strip explicit prefix like `yt:@mkbhd`, `tt:@creator`, `ig:@user`, `x:@handle`, `th:@user`
             let stripped = trimmed
-                .replacingOccurrences(of: #"^(youtube|yt|tiktok|tt):"#, with: "", options: [.regularExpression, .caseInsensitive])
+                .replacingOccurrences(
+                    of: #"^(youtube|yt|tiktok|tt|instagram|ig|reels|reel|twitter|x|threads|th):"#,
+                    with: "",
+                    options: [.regularExpression, .caseInsensitive]
+                )
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            let handle = stripped.hasPrefix("@") ? stripped : "@\(stripped)"
-            let url = detected == .youtube
-                ? "https://www.youtube.com/\(handle)/videos"
-                : "https://www.tiktok.com/\(handle)"
-            return (detected, url)
+            return (detected, buildProfileURL(platform: detected, rawHandle: stripped))
         }
 
         guard let hint = platformHint else {
             throw SocialMediaPluginError.unsupportedURL(rawTarget)
         }
-        let handle = trimmed.hasPrefix("@") ? trimmed : "@\(trimmed)"
-        let url = hint == .youtube
-            ? "https://www.youtube.com/\(handle)/videos"
-            : "https://www.tiktok.com/\(handle)"
-        return (hint, url)
+        return (hint, buildProfileURL(platform: hint, rawHandle: trimmed))
+    }
+
+    private static func buildProfileURL(platform: SocialMediaPlatform, rawHandle: String) -> String {
+        let bare = rawHandle.hasPrefix("@") ? String(rawHandle.dropFirst()) : rawHandle
+        let atHandle = "@\(bare)"
+        switch platform {
+        case .youtube:
+            return "https://www.youtube.com/\(atHandle)/videos"
+        case .tiktok:
+            return "https://www.tiktok.com/\(atHandle)"
+        case .instagram:
+            return "https://www.instagram.com/\(bare)/reels/"
+        case .twitter:
+            return "https://x.com/\(bare)"
+        case .threads:
+            return "https://www.threads.net/\(atHandle)"
+        }
     }
 
     public static func parseYtdlpVideoJSON(
@@ -784,9 +1087,17 @@ public final class SocialMediaPlugin: Sendable {
             parsedComments = Array(parsedComments.prefix(maxComments))
         }
 
+        let postKind: MediaPostKind
+        if platform == .instagram && (url.lowercased().contains("/reel/") || url.lowercased().contains("/reels/")) {
+            postKind = .reel
+        } else {
+            postKind = .video
+        }
+
         return MediaVideoContext(
             id: id,
             platform: platform,
+            postKind: postKind,
             url: url,
             title: title,
             description: description,
@@ -907,11 +1218,14 @@ public final class SocialMediaPlugin: Sendable {
         }
 
         var metaParts: [String] = []
-        if let date = ctx.uploadDate { metaParts.append("Uploaded: \(date)") }
+        if ctx.postKind != .video { metaParts.append("Type: \(ctx.postKind.displayName)") }
+        if let date = ctx.uploadDate { metaParts.append("Posted: \(date)") }
         if let dur = ctx.durationSeconds { metaParts.append("Duration: \(formatDuration(dur))") }
         if let views = ctx.viewCount { metaParts.append("Views: \(formatCount(views))") }
         if let likes = ctx.likeCount { metaParts.append("Likes: \(formatCount(likes))") }
-        if let cc = ctx.commentCount { metaParts.append("Comments: \(formatCount(cc))") }
+        if let reposts = ctx.repostCount { metaParts.append("Reposts: \(formatCount(reposts))") }
+        if let cc = ctx.commentCount { metaParts.append("Comments/Replies: \(formatCount(cc))") }
+        if let bookmarks = ctx.bookmarkCount { metaParts.append("Bookmarks: \(formatCount(bookmarks))") }
         if !metaParts.isEmpty {
             lines.append(metaParts.joined(separator: " · "))
         }
@@ -922,8 +1236,36 @@ public final class SocialMediaPlugin: Sendable {
 
         if !ctx.description.isEmpty {
             lines.append("")
-            lines.append("Description:")
-            lines.append(String(ctx.description.prefix(1400)))
+            let bodyLabel = (ctx.platform == .twitter || ctx.platform == .threads) ? "Post Content:" : "Description:"
+            lines.append(bodyLabel)
+            lines.append(String(ctx.description.prefix(2400)))
+        }
+
+        if let quoted = ctx.quotedPost {
+            lines.append("")
+            let qHeader = quoted.authorHandle.map { "\(quoted.author) (\($0))" } ?? quoted.author
+            lines.append("Quoted Post (\(qHeader)):")
+            lines.append(String(quoted.text.prefix(800)))
+            if let qURL = quoted.url, !qURL.isEmpty {
+                lines.append("Quoted URL: \(qURL)")
+            }
+        }
+
+        if !ctx.mediaAttachments.isEmpty {
+            lines.append("")
+            lines.append("Attachments (\(ctx.mediaAttachments.count)):")
+            for item in ctx.mediaAttachments.prefix(8) {
+                var detailParts: [String] = [item.kind.capitalized]
+                if let dur = item.durationSeconds {
+                    detailParts.append("(\(formatDuration(dur)))")
+                }
+                if let desc = item.description, !desc.isEmpty {
+                    detailParts.append("— \(desc.prefix(220))")
+                } else if let url = item.url, !url.isEmpty {
+                    detailParts.append("— \(url)")
+                }
+                lines.append("- \(detailParts.joined(separator: " "))")
+            }
         }
 
         if !ctx.chapters.isEmpty {
@@ -1048,8 +1390,24 @@ public final class SocialMediaPlugin: Sendable {
         }
         lines.append("")
         if !ctx.description.isEmpty {
-            lines.append("## Description")
+            let heading = (ctx.platform == .twitter || ctx.platform == .threads) ? "## Post Content" : "## Description"
+            lines.append(heading)
             lines.append(ctx.description)
+            lines.append("")
+        }
+        if let quoted = ctx.quotedPost {
+            let qHeader = quoted.authorHandle.map { "\(quoted.author) (\($0))" } ?? quoted.author
+            lines.append("## Quoted Post — \(qHeader)")
+            lines.append("> \(quoted.text.replacingOccurrences(of: "\n", with: "\n> "))")
+            lines.append("")
+        }
+        if !ctx.mediaAttachments.isEmpty {
+            lines.append("## Attachments")
+            for item in ctx.mediaAttachments {
+                let desc = item.description.map { " — \($0)" } ?? ""
+                let url = item.url.map { " (\($0))" } ?? ""
+                lines.append("- **\(item.kind.capitalized)**\(desc)\(url)")
+            }
             lines.append("")
         }
         if let transcript = ctx.transcript, !transcript.isEmpty {
@@ -1072,13 +1430,39 @@ public final class SocialMediaPlugin: Sendable {
     private func ensureEnabled(
         platform: SocialMediaPlatform,
         youtubeConfig: YouTubePluginConfig,
-        tiktokConfig: TikTokPluginConfig
+        tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig,
+        twitterConfig: TwitterPluginConfig,
+        threadsConfig: ThreadsPluginConfig
     ) throws {
         switch platform {
         case .youtube:
             guard youtubeConfig.enabled else { throw SocialMediaPluginError.pluginDisabled(.youtube) }
         case .tiktok:
             guard tiktokConfig.enabled else { throw SocialMediaPluginError.pluginDisabled(.tiktok) }
+        case .instagram:
+            guard instagramConfig.enabled else { throw SocialMediaPluginError.pluginDisabled(.instagram) }
+        case .twitter:
+            guard twitterConfig.enabled else { throw SocialMediaPluginError.pluginDisabled(.twitter) }
+        case .threads:
+            guard threadsConfig.enabled else { throw SocialMediaPluginError.pluginDisabled(.threads) }
+        }
+    }
+
+    private func browserCookies(
+        for platform: SocialMediaPlatform,
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig,
+        twitterConfig: TwitterPluginConfig,
+        threadsConfig: ThreadsPluginConfig
+    ) -> BrowserCookiesSource {
+        switch platform {
+        case .youtube: youtubeConfig.browserCookiesSource
+        case .tiktok: tiktokConfig.browserCookiesSource
+        case .instagram: instagramConfig.browserCookiesSource
+        case .twitter: twitterConfig.browserCookiesSource
+        case .threads: threadsConfig.browserCookiesSource
         }
     }
 
@@ -1087,7 +1471,15 @@ public final class SocialMediaPlugin: Sendable {
         if trimmed.lowercased().hasPrefix("http://") || trimmed.lowercased().hasPrefix("https://") {
             return trimmed
         }
-        if trimmed.contains("youtube.com") || trimmed.contains("youtu.be") || trimmed.contains("tiktok.com") {
+        let lower = trimmed.lowercased()
+        let knownDomains = [
+            "youtube.com", "youtu.be",
+            "tiktok.com",
+            "instagram.com", "instagr.am",
+            "twitter.com", "x.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com",
+            "threads.net", "threads.com"
+        ]
+        if knownDomains.contains(where: { lower.contains($0) }) {
             return "https://\(trimmed)"
         }
         return trimmed
@@ -1184,6 +1576,34 @@ public final class SocialMediaPlugin: Sendable {
             return first
         }
         throw SocialMediaPluginError.fileNotProduced("temporary audio for STT")
+    }
+
+    /// Extracts audio from a direct video URL (e.g. from X/Twitter or Threads video attachments)
+    /// using ffmpeg so LocalVoiceSTTPlugin can transcribe spoken content without requiring yt-dlp.
+    private func extractAudioFromDirectURLForSTT(
+        videoURL: String,
+        ffmpegPath: String
+    ) async throws -> URL {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("openbot-direct-stt-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let outFile = tempDir.appendingPathComponent("audio.m4a")
+        _ = try await runProcess(
+            executable: ffmpegPath,
+            arguments: [
+                "-y",
+                "-i", videoURL,
+                "-vn",
+                "-acodec", "aac",
+                "-b:a", "96k",
+                outFile.path
+            ]
+        )
+        guard fm.fileExists(atPath: outFile.path) else {
+            throw SocialMediaPluginError.fileNotProduced("direct audio for STT")
+        }
+        return outFile
     }
 
     private func extractJSONPayload(from rawOutput: String) throws -> Data {
