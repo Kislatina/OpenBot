@@ -215,6 +215,53 @@ public enum TelegramAgentDaemonError: Error, LocalizedError, Sendable {
     }
 }
 
+public struct TelegramReactionEvent: Equatable, Sendable {
+    public let chatID: String
+    public let messageID: String
+    public let senderID: Int64
+    public let emoji: String
+    public let isRemoved: Bool
+    public let isOwner: Bool
+    public let messagePreview: String?
+
+    public init(
+        chatID: String,
+        messageID: String,
+        senderID: Int64,
+        emoji: String,
+        isRemoved: Bool = false,
+        isOwner: Bool = true,
+        messagePreview: String? = nil
+    ) {
+        self.chatID = chatID
+        self.messageID = messageID
+        self.senderID = senderID
+        self.emoji = emoji
+        self.isRemoved = isRemoved
+        self.isOwner = isOwner
+        self.messagePreview = messagePreview
+    }
+}
+
+public struct TelegramOwnerPresenceEvent: Equatable, Sendable {
+    public let userID: Int64
+    public let isOnline: Bool
+    public let lastSeen: Date?
+    public let statusKind: String
+
+    public init(
+        userID: Int64,
+        isOnline: Bool,
+        lastSeen: Date? = nil,
+        statusKind: String = "unknown"
+    ) {
+        self.userID = userID
+        self.isOnline = isOnline
+        self.lastSeen = lastSeen
+        self.statusKind = statusKind
+    }
+}
+
 /// Persistent MTProto daemon for the secondary OpenBot Telegram account (Telethon).
 /// Keeps the account online (online heartbeat), listens for incoming messages from the owner,
 /// and implements `TelegramMessagingTransport` (send / edit / delete) for live progress and replies.
@@ -238,6 +285,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
     public var onCallStateChange: (@Sendable (TelegramCallState) -> Void)?
     public var onCallEnded: (@Sendable (TelegramCallSummary) -> Void)?
     public var onCallToolAction: (@Sendable (TelegramCallToolAction) -> Void)?
+    public var onReactionEvent: (@Sendable (TelegramReactionEvent) -> Void)?
+    public var onOwnerPresenceUpdate: (@Sendable (TelegramOwnerPresenceEvent) -> Void)?
 
     public init(baseSessionDirectory: URL? = nil, runtimeDirectory: URL? = nil) {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -507,6 +556,37 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         ])
     }
 
+    public func sendReaction(chatID: String, messageID: String, emoji: String) async throws {
+        _ = try await sendCommand([
+            "cmd": "send_reaction",
+            "chat_id": chatID,
+            "message_id": messageID,
+            "emoji": emoji
+        ])
+    }
+
+    public func fetchOwnerPresence(chatID: String? = nil) async -> TelegramOwnerPresenceEvent? {
+        var payload: [String: Any] = ["cmd": "get_owner_presence"]
+        if let chatID, !chatID.isEmpty {
+            payload["chat_id"] = chatID
+        }
+        guard let resp = try? await sendCommand(payload),
+              (resp["ok"] as? Bool) == true else {
+            return nil
+        }
+        let userID = (resp["user_id"] as? NSNumber)?.int64Value ?? 0
+        let isOnline = (resp["is_online"] as? Bool) ?? false
+        let lastSeenUnix = (resp["last_seen_unix"] as? NSNumber)?.doubleValue
+        let lastSeen = lastSeenUnix.map { Date(timeIntervalSince1970: $0) }
+        let statusKind = (resp["status_kind"] as? String) ?? (isOnline ? "online" : "offline")
+        return TelegramOwnerPresenceEvent(
+            userID: userID,
+            isOnline: isOnline,
+            lastSeen: lastSeen,
+            statusKind: statusKind
+        )
+    }
+
     // MARK: - Voice Calls (Telegram P2P VoIP + Realtime Bridge)
 
     public func startCall(chatID: String? = nil, purpose: String, instructions: String? = nil) async throws {
@@ -759,6 +839,38 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 reason: reason
             ))
 
+        case "message_reaction":
+            let chatID = (obj["chat_id"] as? String) ?? String((obj["chat_id"] as? NSNumber)?.int64Value ?? 0)
+            let messageID = (obj["message_id"] as? String) ?? String((obj["message_id"] as? NSNumber)?.int64Value ?? 0)
+            let senderID = (obj["sender_id"] as? NSNumber)?.int64Value ?? 0
+            let emoji = (obj["emoji"] as? String) ?? ""
+            let isRemoved = (obj["is_removed"] as? Bool) ?? false
+            let isOwner = (obj["is_owner"] as? Bool) ?? false
+            let preview = obj["message_preview"] as? String
+            appendLog("Reaction \(isRemoved ? "removed" : emoji) on msg \(messageID) (owner=\(isOwner))")
+            onReactionEvent?(TelegramReactionEvent(
+                chatID: chatID,
+                messageID: messageID,
+                senderID: senderID,
+                emoji: emoji,
+                isRemoved: isRemoved,
+                isOwner: isOwner,
+                messagePreview: preview
+            ))
+
+        case "owner_presence":
+            let userID = (obj["user_id"] as? NSNumber)?.int64Value ?? 0
+            let isOnline = (obj["is_online"] as? Bool) ?? false
+            let lastSeenUnix = (obj["last_seen_unix"] as? NSNumber)?.doubleValue
+            let lastSeen = lastSeenUnix.map { Date(timeIntervalSince1970: $0) }
+            let statusKind = (obj["status_kind"] as? String) ?? (isOnline ? "online" : "offline")
+            onOwnerPresenceUpdate?(TelegramOwnerPresenceEvent(
+                userID: userID,
+                isOnline: isOnline,
+                lastSeen: lastSeen,
+                statusKind: statusKind
+            ))
+
         case "call_tool_action":
             let chatID = (obj["chat_id"] as? String) ?? String((obj["chat_id"] as? NSNumber)?.int64Value ?? 0)
             let toolName = (obj["tool_name"] as? String) ?? ""
@@ -863,6 +975,20 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             SendMessageTypingAction,
             UpdatePhoneCall,
         )
+
+        try:
+            from telethon.tl.functions.messages import SendReactionRequest
+            from telethon.tl.types import (
+                PeerUser,
+                ReactionEmoji,
+                UpdateMessageReactions,
+                UserStatusOffline,
+                UserStatusOnline,
+                UserStatusRecently,
+            )
+            HAS_REACTIONS_API = True
+        except Exception:
+            HAS_REACTIONS_API = False
 
         try:
             from telethon.tl.functions.account import UpdateBirthdayRequest
@@ -2480,6 +2606,95 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 except Exception as exc:
                     emit({"event": "log", "message": f"Error handling incoming message: {exc}"})
 
+            if HAS_REACTIONS_API:
+                @client.on(events.Raw(types=[UpdateMessageReactions]))
+                async def on_message_reactions(update):
+                    try:
+                        peer = getattr(update, "peer", None)
+                        if not isinstance(peer, PeerUser):
+                            return
+                        peer_user_id = int(peer.user_id)
+                        if not sender_matches_owner(None, peer_user_id, owner_filter):
+                            return
+                        msg_id = int(getattr(update, "msg_id", 0) or 0)
+                        if msg_id <= 0:
+                            return
+                        reactions_obj = getattr(update, "reactions", None)
+                        recent = getattr(reactions_obj, "recent_reactions", None) or []
+                        emoji = ""
+                        is_removed = True
+                        for item in recent:
+                            item_peer = getattr(item, "peer_id", None)
+                            if isinstance(item_peer, PeerUser) and int(item_peer.user_id) == peer_user_id:
+                                r = getattr(item, "reaction", None)
+                                emoticon = getattr(r, "emoticon", None)
+                                if emoticon:
+                                    emoji = str(emoticon)
+                                    is_removed = False
+                                    break
+                        if is_removed:
+                            results = getattr(reactions_obj, "results", None) or []
+                            for res in results:
+                                if getattr(res, "chosen_order", None) is None:
+                                    r = getattr(res, "reaction", None)
+                                    emoticon = getattr(r, "emoticon", None)
+                                    if emoticon:
+                                        emoji = str(emoticon)
+                                        is_removed = False
+                                        break
+                        preview = None
+                        try:
+                            msg_obj = await client.get_messages(peer_user_id, ids=msg_id)
+                            if msg_obj is not None and getattr(msg_obj, "message", None):
+                                preview = str(msg_obj.message)[:240]
+                        except Exception:
+                            pass
+                        emit({
+                            "event": "message_reaction",
+                            "chat_id": str(peer_user_id),
+                            "message_id": str(msg_id),
+                            "sender_id": peer_user_id,
+                            "emoji": emoji,
+                            "is_removed": is_removed,
+                            "is_owner": True,
+                            "message_preview": preview,
+                        })
+                    except Exception as exc:
+                        emit({"event": "log", "message": f"Error handling reaction update: {exc}"})
+
+            @client.on(events.UserUpdate)
+            async def on_user_presence_update(event):
+                try:
+                    uid = int(getattr(event, "user_id", 0) or 0)
+                    if uid <= 0 or not sender_matches_owner(None, uid, owner_filter):
+                        return
+                    status = getattr(event, "status", None)
+                    is_online = bool(getattr(event, "online", False))
+                    last_seen_unix = None
+                    status_kind = "online" if is_online else "offline"
+                    if HAS_REACTIONS_API:
+                        if isinstance(status, UserStatusOnline):
+                            is_online = True
+                            status_kind = "online"
+                        elif isinstance(status, UserStatusOffline):
+                            is_online = False
+                            status_kind = "offline"
+                            was_online = getattr(status, "was_online", None)
+                            if was_online is not None:
+                                last_seen_unix = float(was_online.timestamp())
+                        elif isinstance(status, UserStatusRecently):
+                            is_online = False
+                            status_kind = "recently"
+                    emit({
+                        "event": "owner_presence",
+                        "user_id": uid,
+                        "is_online": is_online,
+                        "last_seen_unix": last_seen_unix,
+                        "status_kind": status_kind,
+                    })
+                except Exception as exc:
+                    emit({"event": "log", "message": f"Error handling user presence update: {exc}"})
+
             async def catch_up_unread_messages() -> None:
                 try:
                     owner_backlog_count = 0
@@ -2768,6 +2983,52 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         online = bool(req.get("online", True))
                         await client(UpdateStatusRequest(offline=not online))
                         emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        return
+
+                    if cmd == "send_reaction":
+                        if not HAS_REACTIONS_API:
+                            raise RuntimeError("Telethon SendReactionRequest is unavailable.")
+                        peer = int(req["chat_id"]) if str(req["chat_id"]).lstrip("-").isdigit() else req["chat_id"]
+                        msg_id = int(req["message_id"])
+                        emoji = str(req.get("emoji") or "").strip()
+                        reaction_list = [ReactionEmoji(emoticon=emoji)] if emoji else []
+                        await client(SendReactionRequest(peer=peer, msg_id=msg_id, reaction=reaction_list))
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                        return
+
+                    if cmd == "get_owner_presence":
+                        target = req.get("chat_id") or last_owner_chat_id or owner_filter
+                        if not target:
+                            emit({"event": "cmd_result", "req_id": req_id, "ok": False, "error": "No owner ID configured"})
+                            return
+                        if isinstance(target, str) and target.strip().lstrip("-").isdigit():
+                            target = int(target.strip())
+                        entity = await client.get_entity(target)
+                        status = getattr(entity, "status", None)
+                        is_online = False
+                        last_seen_unix = None
+                        status_kind = "unknown"
+                        if HAS_REACTIONS_API:
+                            if isinstance(status, UserStatusOnline):
+                                is_online = True
+                                status_kind = "online"
+                            elif isinstance(status, UserStatusOffline):
+                                is_online = False
+                                status_kind = "offline"
+                                was_online = getattr(status, "was_online", None)
+                                if was_online is not None:
+                                    last_seen_unix = float(was_online.timestamp())
+                            elif isinstance(status, UserStatusRecently):
+                                status_kind = "recently"
+                        emit({
+                            "event": "cmd_result",
+                            "req_id": req_id,
+                            "ok": True,
+                            "user_id": int(getattr(entity, "id", 0) or 0),
+                            "is_online": is_online,
+                            "last_seen_unix": last_seen_unix,
+                            "status_kind": status_kind,
+                        })
                         return
 
                     emit({"event": "cmd_result", "req_id": req_id, "ok": False, "error": f"Unknown cmd: {cmd}"})
