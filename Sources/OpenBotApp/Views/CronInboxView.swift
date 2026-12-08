@@ -233,10 +233,52 @@ struct CronInboxView: View {
                         value: state.proactiveCompanionState.typicalWakeUpTimeFormatted ?? "Learning..."
                     )
                     companionStatCard(
+                        title: "Watch Rules",
+                        value: "\(state.proactiveCompanionState.directives.filter(\.enabled).count)"
+                    )
+                    companionStatCard(
                         title: "Last Scan",
                         value: state.proactiveCompanionState.lastPassiveScanAt.map { formatRelativeTime($0) } ?? "Never"
                     )
                 }
+
+                // Programmable Watch Directives Card
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("AGENT WATCH DIRECTIVES (PROACTIVE SCAN RULES)")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                            Text("Custom rules woven directly into Proactive Companion scans with Telegram read-state awareness.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        let enabledCount = state.proactiveCompanionState.directives.filter(\.enabled).count
+                        OBStatusBadge(
+                            text: "\(enabledCount) active",
+                            color: enabledCount > 0 ? .green : .secondary,
+                            isLive: enabledCount > 0
+                        )
+                    }
+
+                    if state.proactiveCompanionState.directives.isEmpty {
+                        Text("No custom watch directives yet. Tell OpenBot in Telegram what to watch for during scans (for example, unread news alerts or missed VIP messages) and it will register a rule here automatically.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 4)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(state.proactiveCompanionState.directives) { directive in
+                                companionDirectiveRow(directive)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(OBColor.border(scheme), lineWidth: 1))
 
                 if let lastSummary = state.proactiveCompanionState.lastScanSummary, !lastSummary.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
@@ -353,6 +395,80 @@ struct CronInboxView: View {
             .padding(18)
             .frame(maxWidth: 820, alignment: .leading)
         }
+    }
+
+    private func companionDirectiveRow(_ directive: CompanionDirective) -> some View {
+        let priorityColor: Color = {
+            switch directive.priority {
+            case .urgent: return .red
+            case .high: return .orange
+            case .normal: return .secondary
+            }
+        }()
+
+        return HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    OBStatusDot(color: directive.enabled ? priorityColor : .secondary, isLive: false, size: 7)
+                    Text(directive.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(directive.enabled ? .primary : .secondary)
+                    OBStatusBadge(text: directive.priority.rawValue.uppercased(), color: priorityColor, isLive: false)
+                    OBStatusBadge(text: directive.scope.displayName, color: .secondary, isLive: false)
+                    if directive.onlyIfUnread {
+                        OBStatusBadge(text: "Unread Only", color: .blue, isLive: false)
+                    }
+                    if directive.bypassQuietHoursAndCooldown {
+                        OBStatusBadge(text: "Bypass Quiet", color: .red, isLive: false)
+                    }
+                }
+
+                Text(directive.instructions)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+
+                HStack(spacing: 10) {
+                    if !directive.sources.isEmpty {
+                        Text("Sources: \(directive.sources.joined(separator: ", "))")
+                    }
+                    if !directive.targetChats.isEmpty {
+                        Text("Chats: \(directive.targetChats.joined(separator: ", "))")
+                    }
+                    if directive.triggerCount > 0, let last = directive.lastTriggeredAt {
+                        Text("Triggered \(directive.triggerCount)× (last \(formatRelativeTime(last)))")
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                Toggle("", isOn: Binding(
+                    get: { directive.enabled },
+                    set: { state.toggleCompanionDirective(id: directive.id, enabled: $0) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                Button {
+                    state.deleteCompanionDirective(id: directive.id)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Delete watch directive")
+            }
+        }
+        .padding(11)
+        .background(OBColor.canvas(scheme), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(OBColor.border(scheme), lineWidth: 1))
     }
 
     private func companionStatCard(title: String, value: String) -> some View {
