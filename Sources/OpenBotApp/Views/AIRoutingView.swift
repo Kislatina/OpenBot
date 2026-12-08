@@ -8,6 +8,7 @@ struct AIRoutingView: View {
     @State private var aiAPIKeyInput: String = ""
     @State private var decisionAPIKeyInput: String = ""
     @State private var realtimeAPIKeyInput: String = ""
+    @State private var ttsAPIKeyInput: String = ""
     @State private var showAdvancedDecision: Bool = false
     @State private var showAdvancedProviderRouting: Bool = false
     @State private var preferredProvidersInput: String = ""
@@ -573,10 +574,10 @@ struct AIRoutingView: View {
             }
         ) {
             OBRow(
-                title: "Enable Realtime Voice Calls",
-                subtitle: "Independent WebSocket provider for low-latency voice conversations"
+                title: "Enable Voice Calls",
+                subtitle: "Realtime WebSocket audio or modular STT → AI Model → TTS pipeline. Switch anytime in chat with /voice call."
             ) {
-                Toggle("Enable Realtime Voice Calls", isOn: $bindable.config.realtimeVoice.enabled)
+                Toggle("Enable Voice Calls", isOn: $bindable.config.realtimeVoice.enabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .onChange(of: state.config.realtimeVoice.enabled) { _, _ in
@@ -585,6 +586,171 @@ struct AIRoutingView: View {
             }
 
             if state.config.realtimeVoice.enabled {
+                OBDivider()
+
+                OBRow(
+                    title: "Call Architecture Mode",
+                    subtitle: "Choose native Realtime audio or the alternative STT → AI → TTS pipeline"
+                ) {
+                    Picker("Call Architecture Mode", selection: $bindable.config.realtimeVoice.callMode) {
+                        ForEach(VoiceCallMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 280)
+                    .onChange(of: state.config.realtimeVoice.callMode) { _, _ in
+                        state.saveConfig()
+                        state.refreshRealtimeValidation()
+                    }
+                }
+
+                if state.config.realtimeVoice.callMode == .sttModelTTS {
+                    OBDivider()
+
+                    OBRow(
+                        title: "Pipeline STT Engine",
+                        subtitle: "TinyASR streams with built-in Silero VAD & end-of-turn detection"
+                    ) {
+                        Picker("Pipeline STT", selection: $bindable.config.realtimeVoice.pipeline.sttEngine) {
+                            ForEach(VoiceCallSTTEngine.allCases) { engine in
+                                Text(engine.displayName).tag(engine)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 280)
+                        .onChange(of: state.config.realtimeVoice.pipeline.sttEngine) { _, _ in
+                            state.refreshRealtimeValidation()
+                        }
+                    }
+
+                    OBDivider()
+
+                    OBFieldGroup(label: "Pipeline AI Model Override (optional — blank uses Primary AI Model)") {
+                        TextField(state.config.ai.primaryModel, text: $bindable.config.realtimeVoice.pipeline.aiModelOverride)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+                    }
+
+                    OBDivider()
+
+                    OBRow(
+                        title: "TTS Provider",
+                        subtitle: "Synthesizes agent replies into 48 kHz Telegram VoIP audio"
+                    ) {
+                        Picker("TTS Provider", selection: $bindable.config.realtimeVoice.pipeline.ttsProvider) {
+                            ForEach(VoiceTTSProvider.allCases) { provider in
+                                Text(provider.displayName).tag(provider)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 280)
+                        .onChange(of: state.config.realtimeVoice.pipeline.ttsProvider) { _, newProvider in
+                            if !newProvider.defaultEndpoint.isEmpty {
+                                state.config.realtimeVoice.pipeline.ttsEndpointURL = newProvider.defaultEndpoint
+                            }
+                            state.config.realtimeVoice.pipeline.ttsModel = newProvider.defaultModel
+                            state.config.realtimeVoice.pipeline.ttsVoice = newProvider.defaultVoices.first ?? "auto"
+                            state.refreshRealtimeValidation()
+                        }
+                    }
+
+                    OBDivider()
+
+                    if state.config.realtimeVoice.pipeline.ttsProvider == .macOSSay {
+                        OBRow(title: "macOS Voice", subtitle: "\"auto\" picks Milena for Russian and Samantha for English") {
+                            Picker("macOS Voice", selection: $bindable.config.realtimeVoice.pipeline.ttsVoice) {
+                                ForEach(VoiceTTSProvider.macOSSay.defaultVoices, id: \.self) { voice in
+                                    Text(voice).tag(voice)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(width: 180)
+                        }
+
+                        OBDivider()
+
+                        OBRow(title: "Speech Rate") {
+                            Stepper(
+                                "\(state.config.realtimeVoice.pipeline.ttsSpeechRate) WPM",
+                                value: $bindable.config.realtimeVoice.pipeline.ttsSpeechRate,
+                                in: 110...280,
+                                step: 10
+                            )
+                            .font(.system(size: 13).monospacedDigit())
+                        }
+                    } else {
+                        HStack(alignment: .top, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("TTS Endpoint URL")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                TextField("https://.../v1/audio/speech", text: $bindable.config.realtimeVoice.pipeline.ttsEndpointURL)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12.5, design: .monospaced))
+                            }
+                            .frame(maxWidth: .infinity)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("TTS Model")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                TextField("gpt-4o-mini-tts", text: $bindable.config.realtimeVoice.pipeline.ttsModel)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12.5, design: .monospaced))
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+
+                        OBDivider()
+
+                        OBFieldGroup(label: "TTS Voice") {
+                            TextField("alloy / af_heart", text: $bindable.config.realtimeVoice.pipeline.ttsVoice)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12.5, design: .monospaced))
+                        }
+
+                        OBDivider()
+
+                        OBFieldGroup(
+                            label: "TTS API Key (optional — macOS Keychain)",
+                            badge: state.hasVoiceTTSKey ? "Saved" : nil,
+                            badgeColor: OBColor.positive
+                        ) {
+                            HStack(spacing: 8) {
+                                SecureField(
+                                    state.hasVoiceTTSKey ? "Dedicated TTS key saved in Keychain" : "Optional (falls back to AI/Realtime key)",
+                                    text: $ttsAPIKeyInput
+                                )
+                                .textFieldStyle(.roundedBorder)
+
+                                Button("Save Key") {
+                                    state.saveSecret(ttsAPIKeyInput, for: .voiceTTSAPIKey)
+                                    ttsAPIKeyInput = ""
+                                }
+                                .buttonStyle(.obSecondary)
+                                .disabled(ttsAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                                if state.hasVoiceTTSKey {
+                                    Button("Remove", role: .destructive) {
+                                        state.deleteSecret(for: .voiceTTSAPIKey)
+                                    }
+                                    .buttonStyle(.obDestructive)
+                                }
+                            }
+                        }
+                    }
+
+                    OBDivider()
+
+                    OBRow(title: "Barge-In (Interrupt Agent Speech)", subtitle: "Stop TTS playback immediately when you start speaking") {
+                        Toggle("Barge-In", isOn: $bindable.config.realtimeVoice.pipeline.bargeInEnabled)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                    }
+                } else {
                 OBDivider()
 
                 OBRow(title: "Call Provider") {
@@ -669,6 +835,7 @@ struct AIRoutingView: View {
                             .buttonStyle(.obDestructive)
                         }
                     }
+                }
                 }
 
                 OBDivider()

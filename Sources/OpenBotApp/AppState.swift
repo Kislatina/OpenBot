@@ -18,6 +18,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case skills
     case connectors
     case socialMedia
+    case documents
     case agentVM
     case security
     case plugins
@@ -35,6 +36,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .skills: "Skills"
         case .connectors: "Connectors"
         case .socialMedia: "Social Media"
+        case .documents: "PDF & Word"
         case .agentVM: "Linux VM"
         case .security: "Security"
         case .plugins: "Plugins"
@@ -52,6 +54,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         case .skills: "wand.and.stars"
         case .connectors: "tray.full"
         case .socialMedia: "play.rectangle.on.rectangle"
+        case .documents: "doc.richtext"
         case .agentVM: "desktopcomputer.and.macbook"
         case .security: "shield.lefthalf.filled"
         case .plugins: "puzzlepiece.extension"
@@ -137,6 +140,7 @@ public final class AppState {
     public var hasAIKey: Bool = false
     public var hasDecisionKey: Bool = false
     public var hasRealtimeKey: Bool = false
+    public var hasVoiceTTSKey: Bool = false
     public var hasSecondaryTGHash: Bool = false
     public var hasPrimaryTGHash: Bool = false
     public var hasGoogleClientSecret: Bool = false
@@ -264,6 +268,8 @@ public final class AppState {
     // Local Voice STT (Parakeet v3 / MLX) state
     public var sttEnvironment: LocalSTTEnvironmentStatus
     public var isInstallingSTT: Bool = false
+    public var isInstallingTinyASR: Bool = false
+    private var lastVoiceAudioByChat: [String: (path: String, engine: String, durationSeconds: Double)] = [:]
     public var sttInstallLogs: String = ""
     public var isTranscribingVoice: Bool = false
     public var latestTranscript: VoiceTranscriptionResult?
@@ -488,6 +494,7 @@ public final class AppState {
         hasAIKey = existing.contains(.aiProviderAPIKey)
         hasDecisionKey = existing.contains(.decisionModelAPIKey)
         hasRealtimeKey = existing.contains(.realtimeVoiceAPIKey)
+        hasVoiceTTSKey = existing.contains(.voiceTTSAPIKey)
         hasSecondaryTGHash = existing.contains(.secondaryTelegramAPIHash)
         hasPrimaryTGHash = existing.contains(.primaryTelegramAPIHash)
         hasGoogleClientSecret = existing.contains(.googleOAuthClientSecret)
@@ -499,7 +506,7 @@ public final class AppState {
             try secretStore.saveSecret(value, for: key)
             refreshSecretFlags()
             refreshRealtimeValidation()
-            if key == .realtimeVoiceAPIKey {
+            if key == .realtimeVoiceAPIKey || key == .voiceTTSAPIKey || key == .aiProviderAPIKey {
                 syncTelegramCallConfig()
             }
             statusBanner = "Secret saved to macOS Keychain"
@@ -513,7 +520,7 @@ public final class AppState {
             try secretStore.deleteSecret(for: key)
             refreshSecretFlags()
             refreshRealtimeValidation()
-            if key == .realtimeVoiceAPIKey {
+            if key == .realtimeVoiceAPIKey || key == .voiceTTSAPIKey || key == .aiProviderAPIKey {
                 syncTelegramCallConfig()
             }
             statusBanner = "Secret deleted from Keychain"
@@ -578,7 +585,11 @@ public final class AppState {
     public func refreshRealtimeValidation() {
         realtimeValidation = realtimeService.validate(
             config: config.realtimeVoice,
-            hasAPIKey: hasRealtimeKey
+            hasAPIKey: hasRealtimeKey,
+            hasAIKey: hasAIKey,
+            hasTTSKey: hasVoiceTTSKey,
+            sttEnvironment: sttEnvironment,
+            aiProvider: config.ai.provider
         )
     }
 
@@ -771,18 +782,61 @@ public final class AppState {
 
     private func buildDaemonCallConfig(chatID: String? = nil) -> TelegramDaemonCallConfig {
         let realtimeKey = try? secretStore.loadSecret(for: .realtimeVoiceAPIKey)
+        let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+        let ttsKey = try? secretStore.loadSecret(for: .voiceTTSAPIKey)
+        let sttCfg = config.localVoiceSTTPlugin
+        let pipe = config.realtimeVoice.pipeline
+
+        let pipelineModel = pipe.aiModelOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? config.ai.primaryModel
+            : pipe.aiModelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let tinyLib = localSTTPlugin.tinyASRLibraryURL(for: sttCfg).path
+        let tinyModel = localSTTPlugin.tinyASRModelURL(for: sttCfg).path
+        let tinyVad = localSTTPlugin.tinyASRVADURL(for: sttCfg).path
+        let tinyPara = sttCfg.tinyASRUseParagrapher ? localSTTPlugin.tinyASRParaURL(for: sttCfg).path : nil
+        let tinyLangs = sttCfg.languageHint == "auto" ? "" : sttCfg.languageHint
+
+        let fallbackPy = sttEnvironment.isParakeetReady ? localSTTPlugin.venvPythonURL(for: sttCfg).path : nil
+        let fallbackRunner = sttEnvironment.isParakeetReady ? localSTTPlugin.runnerScriptURL(for: sttCfg).path : nil
+        let fallbackModelID = sttCfg.modelPreset.isParakeet ? sttCfg.mlxModelID : LocalSTTModelPreset.parakeetTDTv3.rawValue
+
         return TelegramDaemonCallConfig(
             allowIncomingCalls: config.secondaryTelegram.allowIncomingCalls,
             allowOutgoingCalls: config.secondaryTelegram.allowOutgoingCalls,
             restrictCallsToOwnerOnly: config.secondaryTelegram.restrictCallsToOwnerOnly,
             enforceTelegramCallPrivacy: config.secondaryTelegram.enforceTelegramCallPrivacy,
+            callMode: config.realtimeVoice.callMode.rawValue,
             realtimeEnabled: config.realtimeVoice.enabled,
             realtimeProvider: config.realtimeVoice.provider.rawValue,
             realtimeEndpointURL: config.realtimeVoice.endpointURL,
             realtimeModel: config.realtimeVoice.model,
             realtimeVoice: config.realtimeVoice.voice,
             realtimeAPIKey: realtimeKey,
-            baseInstructions: buildVoiceCallInstructions(chatID: chatID, purpose: nil)
+            baseInstructions: buildVoiceCallInstructions(chatID: chatID, purpose: nil),
+            pipelineSTTEngine: pipe.sttEngine.rawValue,
+            tinyASRLibPath: tinyLib,
+            tinyASRModelPath: tinyModel,
+            tinyASRVadPath: tinyVad,
+            tinyASRParaPath: tinyPara,
+            tinyASRLangs: tinyLangs,
+            tinyASRBeam: sttCfg.tinyASRBeamWidth,
+            fallbackSTTPythonPath: fallbackPy,
+            fallbackSTTRunnerPath: fallbackRunner,
+            fallbackSTTModelID: fallbackModelID,
+            fallbackSTTBackend: "parakeet",
+            pipelineAIProvider: config.ai.provider.rawValue,
+            pipelineAIBaseURL: config.ai.baseURL,
+            pipelineAIModel: pipelineModel,
+            pipelineAIAPIKey: aiKey,
+            pipelineTTSProvider: pipe.ttsProvider.rawValue,
+            pipelineTTSEndpointURL: pipe.ttsEndpointURL,
+            pipelineTTSModel: pipe.ttsModel,
+            pipelineTTSVoice: pipe.ttsVoice,
+            pipelineTTSSpeechRate: pipe.ttsSpeechRate,
+            pipelineTTSAPIKey: ttsKey,
+            pipelineBargeInEnabled: pipe.bargeInEnabled,
+            pipelineSilenceCommitMs: pipe.silenceCommitMs
         )
     }
 
@@ -1041,13 +1095,25 @@ public final class AppState {
                         at: URL(fileURLWithPath: mediaPath),
                         config: config.localVoiceSTTPlugin
                     )
+                    lastVoiceAudioByChat[msg.chatID] = (
+                        path: mediaPath,
+                        engine: transcript.engine,
+                        durationSeconds: transcript.durationSeconds
+                    )
                     let decoded = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !decoded.isEmpty {
                         await telegramDaemon.markMessageContentsRead(
                             chatID: msg.chatID,
                             messageID: msg.messageID
                         )
-                        let voiceLine = "[User voice message, transcribed by local STT]: \(decoded)"
+                        let fallbackNote = transcript.usedFallback ? ", auto-fallback from TinyASR" : ""
+                        let canRetranscribeWithParakeet = transcript.engine == LocalSTTEngine.tinyASR.rawValue
+                            && config.localVoiceSTTPlugin.enableParakeetFallback
+                            && sttEnvironment.isParakeetReady
+                        let hint = canRetranscribeWithParakeet
+                            ? " (if speech looks misheard/garbled, you may call [[VOICE_RETRANSCRIBE]]parakeet[[/VOICE_RETRANSCRIBE]])"
+                            : ""
+                        let voiceLine = "[User voice message, transcribed by \(transcript.engine) (\(transcript.modelID)\(fallbackNote))\(hint)]: \(decoded)"
                         userText = userText.isEmpty ? voiceLine : "\(userText)\n\(voiceLine)"
                     } else {
                         sttFailureReason = "Local STT could not recognize speech in the voice message (silence or unintelligible audio)."
@@ -2330,30 +2396,44 @@ public final class AppState {
         - Optional `"message_id"` targets a specific message; omitting it reacts to the owner's latest message. You also receive the owner's reactions to your messages as `[Owner reacted with <emoji> ...]` context notes.
         """)
 
-        // Ability to hear voice messages (Parakeet / MLX STT)
+        // Ability to hear voice messages (TinyASR default + Parakeet/MLX fallback)
         if config.localVoiceSTTPlugin.enabled && sttEnvironment.isReadyToTranscribe {
+            let parakeetFallbackLine = (config.localVoiceSTTPlugin.enableParakeetFallback && sttEnvironment.isParakeetReady)
+                ? """
+                - **High-Accuracy Parakeet Fallback (`[[VOICE_RETRANSCRIBE]]`)**: TinyASR is the fast default engine. If a voice message looks misheard, garbled, nonsensical, or cuts off technical terms/names, immediately re-transcribe it with Parakeet MLX before answering:
+                [[VOICE_RETRANSCRIBE]]
+                parakeet
+                [[/VOICE_RETRANSCRIBE]]
+                (You can also pass JSON `{"engine": "parakeet", "audio_path": "/path/to/file.ogg"}` for a specific audio file.)
+                """
+                : ""
             parts.append("""
-            Incoming Telegram voice messages from the user are automatically transcribed by local STT (Parakeet/MLX) and arrive tagged as `[User voice message, transcribed by local STT]: ...`.
+            Incoming Telegram voice messages from the user are automatically transcribed by local STT (default: \(config.localVoiceSTTPlugin.primaryEngine.shortName), model `\(config.localVoiceSTTPlugin.activeModelID)`) and arrive tagged as `[User voice message, transcribed by ...]: ...`.
             Always treat these as real voice messages that you heard and understood — never claim no voice message was received.
+            \(parakeetFallbackLine)
             """)
         }
 
-        // Ability to place and receive Telegram voice calls (PyTgCalls + Realtime Voice)
+        // Ability to place and receive Telegram voice calls (Realtime Voice OR STT -> AI Model -> TTS Pipeline)
         let realtimeReady = realtimeValidation.isReady
         if config.secondaryTelegram.allowOutgoingCalls && realtimeReady {
+            let callEngineSummary = config.realtimeVoice.callMode == .sttModelTTS
+                ? "STT → AI Model → TTS Pipeline (\(config.realtimeVoice.pipeline.sttEngine == .tinyASRStreaming ? "TinyASR Streaming" : "Local STT") + \(config.realtimeVoice.pipeline.ttsProvider.displayName))"
+                : "\(config.realtimeVoice.provider.displayName), voice \(config.realtimeVoice.voice)"
             parts.append("""
-            You HAVE built-in capability to make and receive real Telegram voice calls (VoIP + \(config.realtimeVoice.provider.displayName), voice \(config.realtimeVoice.voice)).
+            You HAVE built-in capability to make and receive real Telegram voice calls (VoIP + \(callEngineSummary)).
             - When the user asks you to call them ("call me", "ring me", "give me a call") OR when you urgently need to convey important information by voice, output the block:
             [[CALL_OWNER]]
             <brief purpose of the call and what to tell the user>
             [[/CALL_OWNER]]
             - The system will immediately dial the user on Telegram and connect you by voice.
+            - The owner can switch STT/call/TTS modes from chat at any time with `/voice` (e.g. `/voice stt tinyasr`, `/voice stt parakeet`, `/voice call pipeline`, `/voice call realtime`, `/voice tts macos`).
             - Never say you cannot make calls or that Twilio is required.
             """)
         } else if config.secondaryTelegram.allowOutgoingCalls {
             parts.append("""
-            Telegram voice calls are built into OpenBot, but the voice module is not ready yet: \(realtimeValidation.summary)
-            If the user asks you to call — honestly tell them that calls are built into OpenBot, and they just need to enable Realtime Voice and add an API key in the "AI & Calls" tab.
+            Telegram voice calls are built into OpenBot, but the active voice call mode (\(config.realtimeVoice.callMode.shortName)) is not ready yet: \(realtimeValidation.summary)
+            If the user asks you to call — honestly tell them that calls are built into OpenBot, and they can configure either Realtime Voice or the STT → AI → TTS Pipeline in the "AI & Calls" tab (or switch modes with `/voice call pipeline` / `/voice call realtime`).
             """)
         }
 
@@ -3146,21 +3226,50 @@ public final class AppState {
     }
     #endif
 
-    // MARK: - Local Voice STT Plugin (Parakeet v3 / MLX)
+    // MARK: - Local Voice STT Plugin (TinyASR Rust Default + Parakeet v3 / MLX Fallback)
 
     public func refreshSTTEnvironment() {
         sttEnvironment = localSTTPlugin.inspectEnvironment(config: config.localVoiceSTTPlugin)
+        refreshRealtimeValidation()
+    }
+
+    public func installTinyASR() async {
+        guard !isInstallingTinyASR else { return }
+        isInstallingTinyASR = true
+        sttInstallLogs = ""
+        sttStatusMessage = "Building TinyASR (Rust) & downloading \(config.localVoiceSTTPlugin.tinyASRModel.rawValue)..."
+        saveConfig()
+        defer {
+            isInstallingTinyASR = false
+            refreshSTTEnvironment()
+            syncTelegramCallConfig()
+        }
+
+        do {
+            let updated = try await localSTTPlugin.installTinyASR(
+                config: config.localVoiceSTTPlugin
+            ) { [weak self] chunk in
+                Task { @MainActor in
+                    self?.sttInstallLogs += chunk + (chunk.hasSuffix("\n") ? "" : "\n")
+                }
+            }
+            sttEnvironment = updated
+            sttStatusMessage = "Done! TinyASR (\(config.localVoiceSTTPlugin.tinyASRModel.rawValue)) is ready."
+        } catch {
+            sttStatusMessage = "TinyASR installation error: \(error.localizedDescription)"
+        }
     }
 
     public func installLocalSTT(preloadWeights: Bool = true) async {
         guard !isInstallingSTT else { return }
         isInstallingSTT = true
         sttInstallLogs = ""
-        sttStatusMessage = "Installing local environment and model \(config.localVoiceSTTPlugin.activeModelID)..."
+        sttStatusMessage = "Installing local MLX environment and model \(config.localVoiceSTTPlugin.mlxModelID)..."
         saveConfig()
         defer {
             isInstallingSTT = false
             refreshSTTEnvironment()
+            syncTelegramCallConfig()
         }
 
         do {
@@ -3173,7 +3282,7 @@ public final class AppState {
                 }
             }
             sttEnvironment = updated
-            sttStatusMessage = "Done! Local model \(updated.activeModelID) installed."
+            sttStatusMessage = "Done! Local MLX model \(config.localVoiceSTTPlugin.mlxModelID) installed."
         } catch {
             sttStatusMessage = "Installation error: \(error.localizedDescription)"
         }
@@ -3205,6 +3314,228 @@ public final class AppState {
             }
         } catch {
             sttStatusMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Agent Tool: Re-Transcribe Voice with Parakeet / Alternative STT
+
+    private func handleVoiceRetranscribeTool(payload: String, chatID: String) async -> (output: String, succeeded: Bool) {
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        var requestedEngine: LocalSTTEngine = .parakeetMLX
+        var explicitAudioPath: String?
+
+        if trimmed.hasPrefix("{"),
+           let data = trimmed.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let eng = (obj["engine"] as? String)?.lowercased() {
+                if eng.contains("tiny") { requestedEngine = .tinyASR }
+                else if eng.contains("whisper") { requestedEngine = .whisperMLX }
+                else { requestedEngine = .parakeetMLX }
+            }
+            if let path = obj["audio_path"] as? String ?? obj["path"] as? String {
+                let cleanPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleanPath.isEmpty && cleanPath.lowercased() != "last" {
+                    explicitAudioPath = cleanPath
+                }
+            }
+        } else {
+            let lower = trimmed.lowercased()
+            if lower.contains("tiny") { requestedEngine = .tinyASR }
+            else if lower.contains("whisper") { requestedEngine = .whisperMLX }
+            else if lower.hasPrefix("/") || lower.hasPrefix("~") {
+                explicitAudioPath = (trimmed as NSString).expandingTildeInPath
+            }
+        }
+
+        let targetPath: String
+        if let explicitAudioPath {
+            targetPath = explicitAudioPath
+        } else if let last = lastVoiceAudioByChat[chatID] {
+            targetPath = last.path
+        } else {
+            return ("[VOICE_RETRANSCRIBE_ERROR] No recent voice message audio file is cached for this chat.", false)
+        }
+
+        guard FileManager.default.fileExists(atPath: targetPath) else {
+            return ("[VOICE_RETRANSCRIBE_ERROR] Cached voice audio file no longer exists at: \(targetPath)", false)
+        }
+
+        refreshSTTEnvironment()
+        guard sttEnvironment.isReady(for: requestedEngine) else {
+            return ("[VOICE_RETRANSCRIBE_ERROR] \(requestedEngine.displayName) is not installed on this Mac yet. Ask the owner to install it in Voice (STT) settings.", false)
+        }
+
+        do {
+            let result = try await localSTTPlugin.transcribeAudio(
+                at: URL(fileURLWithPath: targetPath),
+                config: config.localVoiceSTTPlugin,
+                engineOverride: requestedEngine
+            )
+            let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty {
+                return ("[VOICE_RETRANSCRIBE_RESULT engine=\(result.engine) model=\(result.modelID)] (empty transcript)", true)
+            }
+            return (
+                "[VOICE_RETRANSCRIBE_RESULT engine=\(result.engine) model=\(result.modelID) time=\(String(format: "%.2f", result.processingSeconds))s]\n\(text)",
+                true
+            )
+        } catch {
+            return ("[VOICE_RETRANSCRIBE_ERROR] \(error.localizedDescription)", false)
+        }
+    }
+
+    // MARK: - Chat Command: /voice (Switch STT / Call / TTS Modes)
+
+    private func handleTelegramVoiceSubcommand(_ sub: VoiceSubcommand, chatID: String) async {
+        refreshSTTEnvironment()
+        refreshRealtimeValidation()
+
+        let realtimeCheck = realtimeService.validateMode(
+            .realtimeNative,
+            config: config.realtimeVoice,
+            hasRealtimeKey: hasRealtimeKey,
+            hasAIKey: hasAIKey,
+            hasTTSKey: hasVoiceTTSKey,
+            sttEnvironment: sttEnvironment,
+            aiProvider: config.ai.provider
+        )
+        let pipelineCheck = realtimeService.validateMode(
+            .sttModelTTS,
+            config: config.realtimeVoice,
+            hasRealtimeKey: hasRealtimeKey,
+            hasAIKey: hasAIKey,
+            hasTTSKey: hasVoiceTTSKey,
+            sttEnvironment: sttEnvironment,
+            aiProvider: config.ai.provider
+        )
+
+        switch sub {
+        case .status:
+            let sttCfg = config.localVoiceSTTPlugin
+            let pipe = config.realtimeVoice.pipeline
+            let msg = """
+            🎙 Voice & Call Modes
+            • Active STT Engine: \(sttCfg.primaryEngine.shortName) (`\(sttCfg.activeModelID)`)
+              - TinyASR: \(sttEnvironment.isTinyASRReady ? "✅ Ready (\(sttCfg.tinyASRModel.rawValue))" : "⚠️ Not installed")
+              - Parakeet MLX: \(sttEnvironment.isParakeetReady ? "✅ Ready" : "⚠️ Not installed")
+              - Whisper MLX: \(sttEnvironment.isWhisperReady ? "✅ Ready" : "⚠️ Not installed")
+              - Parakeet Fallback: \(sttCfg.enableParakeetFallback ? "ON" : "OFF") (auto on low quality: \(sttCfg.autoFallbackToParakeetOnLowQuality ? "ON" : "OFF"))
+
+            • Active Call Mode: \(config.realtimeVoice.callMode.shortName)
+              - Realtime (`realtime`): \(realtimeCheck.isReady ? "✅ Ready (\(config.realtimeVoice.provider.displayName))" : "⚠️ \(realtimeCheck.summary)")
+              - Pipeline (`pipeline`): \(pipelineCheck.isReady ? "✅ Ready (\(pipe.ttsProvider.displayName), voice: \(pipe.ttsVoice))" : "⚠️ \(pipelineCheck.summary)")
+
+            Switch modes (when configured):
+            • `/voice stt tinyasr` | `/voice stt parakeet` | `/voice stt whisper`
+            • `/voice call realtime` | `/voice call pipeline`
+            • `/voice tts macos [voice]` | `/voice tts openai [voice]` | `/voice tts mlx [voice]`
+            • `/voice fallback on` | `/voice fallback off`
+            """
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: msg)
+
+        case .help:
+            let msg = """
+            🎙 `/voice` (aliases: `/stt`, `/callmode`)
+            • `/voice` — show current STT, fallback, call mode, and TTS status
+            • `/voice stt tinyasr|parakeet|whisper` — switch default local STT engine (if installed)
+            • `/voice call realtime|pipeline` — switch Telegram call mode between Realtime WebSocket and STT → AI → TTS pipeline (if configured)
+            • `/voice tts macos|openai|mlx [voice]` — switch TTS backend for pipeline calls
+            • `/voice fallback on|off` — enable/disable Parakeet MLX fallback for TinyASR
+            """
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: msg)
+
+        case .setSTT(let engine):
+            guard sttEnvironment.isReady(for: engine) else {
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "⚠️ Cannot switch STT to \(engine.shortName): it is not installed yet. Install it in OpenBot → Voice (STT) settings first."
+                )
+                return
+            }
+            config.localVoiceSTTPlugin.primaryEngine = engine
+            if engine == .parakeetMLX && !config.localVoiceSTTPlugin.modelPreset.isParakeet {
+                config.localVoiceSTTPlugin.modelPreset = .parakeetTDTv3
+            } else if engine == .whisperMLX && config.localVoiceSTTPlugin.modelPreset.isParakeet {
+                config.localVoiceSTTPlugin.modelPreset = .whisperLargeV3Turbo
+            }
+            saveConfig()
+            refreshSTTEnvironment()
+            syncTelegramCallConfig(chatID: chatID)
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: "✅ Default STT engine switched to **\(engine.shortName)** (`\(config.localVoiceSTTPlugin.activeModelID)`)."
+            )
+
+        case .setCallMode(let mode):
+            let check = (mode == .realtimeNative) ? realtimeCheck : pipelineCheck
+            guard check.isReady else {
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "⚠️ Cannot switch call mode to \(mode.shortName): \(check.summary)"
+                )
+                return
+            }
+            config.realtimeVoice.enabled = true
+            config.realtimeVoice.callMode = mode
+            saveConfig()
+            refreshRealtimeValidation()
+            syncTelegramCallConfig(chatID: chatID)
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: "✅ Voice call mode switched to **\(mode.displayName)**."
+            )
+
+        case .setTTS(let provider, let voice):
+            var candidate = config.realtimeVoice
+            candidate.pipeline.ttsProvider = provider
+            if let voice, !voice.isEmpty {
+                candidate.pipeline.ttsVoice = voice
+            } else if !provider.defaultVoices.contains(candidate.pipeline.ttsVoice) {
+                candidate.pipeline.ttsVoice = provider.defaultVoices.first ?? "auto"
+            }
+            if provider != .macOSSay && candidate.pipeline.ttsEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                candidate.pipeline.ttsEndpointURL = provider.defaultEndpoint
+            }
+            let check = realtimeService.validateMode(
+                .sttModelTTS,
+                config: candidate,
+                hasRealtimeKey: hasRealtimeKey,
+                hasAIKey: hasAIKey,
+                hasTTSKey: hasVoiceTTSKey,
+                sttEnvironment: nil,
+                aiProvider: config.ai.provider
+            )
+            guard check.isReady else {
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "⚠️ Cannot switch TTS to \(provider.displayName): \(check.summary)"
+                )
+                return
+            }
+            config.realtimeVoice.pipeline = candidate.pipeline
+            saveConfig()
+            refreshRealtimeValidation()
+            syncTelegramCallConfig(chatID: chatID)
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: "✅ Pipeline TTS switched to **\(provider.displayName)** (voice: `\(config.realtimeVoice.pipeline.ttsVoice)`)."
+            )
+
+        case .setFallback(let enabled):
+            if enabled && !sttEnvironment.isParakeetReady {
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "⚠️ Parakeet MLX is not installed yet. Enabling the fallback preference anyway — install Parakeet MLX in Voice (STT) settings to activate it."
+                )
+            }
+            config.localVoiceSTTPlugin.enableParakeetFallback = enabled
+            config.localVoiceSTTPlugin.autoFallbackToParakeetOnLowQuality = enabled
+            saveConfig()
+            syncTelegramCallConfig(chatID: chatID)
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: "✅ Parakeet MLX fallback is now **\(enabled ? "ON" : "OFF")**."
+            )
         }
     }
 
@@ -3502,7 +3833,8 @@ public final class AppState {
             • Background model: `\(config.ai.backgroundModel)`
             • Primary Telegram (Context): \(primaryTGStatus)
             • Linux VM: \(vmState.label)
-            • Local STT: \(sttEnvironment.isReadyToTranscribe ? "Ready (\(config.localVoiceSTTPlugin.activeModelID))" : "Not configured")
+            • Local STT: \(sttEnvironment.isReadyToTranscribe ? "Ready (\(config.localVoiceSTTPlugin.primaryEngine.shortName): \(config.localVoiceSTTPlugin.activeModelID)\(config.localVoiceSTTPlugin.enableParakeetFallback && sttEnvironment.isParakeetReady ? " · Parakeet fallback ready" : ""))" : "Not configured")
+            • Voice Calls: \(config.realtimeVoice.enabled ? "\(config.realtimeVoice.callMode.shortName) (\(realtimeValidation.isReady ? "Ready" : "Setup needed"))" : "Disabled")
             • Memory (Obsidian): \(config.memoryVaultPlugin.enabled ? "\(memoryGraph.notes.count) notes, \(memoryGraph.edges.count) links" : "Disabled")
             • Skills: \(enabledSkills.count) enabled / \(skills.count) total\(activeSummary.isEmpty ? "" : " (active: \(activeSummary))")
             • Mac Security: \(config.security.commandRiskCheckEnabled ? "Enabled" : "Disabled")
@@ -3680,6 +4012,9 @@ public final class AppState {
             let finalPurpose = purpose?.isEmpty == false ? purpose! : "Owner-requested call (/call)"
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Calling you on Telegram...")
             await initiateCallToOwner(chatID: chatID, purpose: finalPurpose)
+
+        case .voice(let sub):
+            await handleTelegramVoiceSubcommand(sub, chatID: chatID)
 
         case .users(let sub):
             await handleTelegramUsersSubcommand(sub, chatID: chatID)
@@ -4532,6 +4867,10 @@ public final class AppState {
         isDryRun: Bool
     ) async -> (output: String, succeeded: Bool, pausedForApproval: Bool) {
         switch tag.uppercased() {
+        case "VOICE_RETRANSCRIBE":
+            let result = await handleVoiceRetranscribeTool(payload: payload, chatID: chatID)
+            return (result.output, result.succeeded, false)
+
         case "HOST_EXEC":
             let assessment = await hostCommandExecutor.evaluate(
                 command: payload,

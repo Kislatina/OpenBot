@@ -14,12 +14,16 @@ struct LocalVoiceSTTView: View {
                 subtitle: SidebarSection.localVoice.subtitle
             ) {
                 OBStatusBadge(
-                    text: state.sttEnvironment.isReadyToTranscribe ? "MLX Ready" : "Setup Required",
+                    text: state.sttEnvironment.isReadyToTranscribe
+                        ? "\(state.config.localVoiceSTTPlugin.primaryEngine.shortName) Ready"
+                        : "Setup Required",
                     color: state.sttEnvironment.isReadyToTranscribe ? OBColor.positive : OBColor.warning
                 )
             }
 
             engineSection
+            tinyASRSection
+            parakeetFallbackSection
             pipelineSection
             audioTestSection
 
@@ -68,7 +72,7 @@ struct LocalVoiceSTTView: View {
         @Bindable var bindable = state
         return OBSection(
             "Offline Speech Engine",
-            footer: "Incoming Telegram voice messages (.ogg/.opus) transcribe locally on Apple Silicon via MLX without sending audio to any cloud."
+            footer: "TinyASR (Rust, ~32 MiB) is the fast default engine. When Parakeet MLX fallback is installed, OpenBot can automatically or agent-intelligently re-transcribe unclear speech with Parakeet."
         ) {
             OBRow(
                 title: "Enable Local Voice Processing",
@@ -85,7 +89,160 @@ struct LocalVoiceSTTView: View {
             OBDivider()
 
             OBRow(
-                title: "Local STT Model",
+                title: "Default STT Engine",
+                subtitle: "Switch anytime from Telegram with /voice stt tinyasr|parakeet|whisper"
+            ) {
+                Picker("Default STT Engine", selection: $bindable.config.localVoiceSTTPlugin.primaryEngine) {
+                    ForEach(LocalSTTEngine.allCases) { engine in
+                        Text(engine.displayName).tag(engine)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 280)
+                .onChange(of: state.config.localVoiceSTTPlugin.primaryEngine) { _, _ in
+                    state.saveConfig()
+                    state.refreshSTTEnvironment()
+                }
+            }
+
+            if let status = state.sttStatusMessage, !status.isEmpty {
+                OBDivider()
+                OBInlineNotice(message: status, tone: .info)
+                    .padding(16)
+            }
+        }
+    }
+
+    // MARK: - TinyASR (Rust Default)
+
+    private var tinyASRSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "TinyASR (dkaraush/tinyasr · Fast Default)",
+            footer: "Zero-dependency Rust library with built-in Silero VAD & end-of-turn detection (~46 MB RAM). Also powers live streaming STT in Pipeline voice calls."
+        ) {
+            OBRow(
+                title: "TinyASR Multilingual Model",
+                subtitle: "Stored locally in Application Support (~30–36 MiB)"
+            ) {
+                Picker("TinyASR Model", selection: $bindable.config.localVoiceSTTPlugin.tinyASRModel) {
+                    ForEach(TinyASRModelPreset.allCases) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 280)
+                .onChange(of: state.config.localVoiceSTTPlugin.tinyASRModel) { _, _ in
+                    state.saveConfig()
+                    state.refreshSTTEnvironment()
+                }
+            }
+
+            OBDivider()
+
+            OBRow(title: "Beam Search Width", subtitle: "1 = fastest greedy · 4 = balanced high accuracy") {
+                Stepper(
+                    "Beam \(state.config.localVoiceSTTPlugin.tinyASRBeamWidth)",
+                    value: $bindable.config.localVoiceSTTPlugin.tinyASRBeamWidth,
+                    in: 1...8
+                )
+                .font(.system(size: 13).monospacedDigit())
+            }
+
+            OBDivider()
+
+            OBRow(title: "Smart Paragraph Formatting (tinypar)", subtitle: "Uses 700 KB tinypar model to break long transcripts into paragraphs") {
+                Toggle("Smart paragraph formatting", isOn: $bindable.config.localVoiceSTTPlugin.tinyASRUseParagrapher)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+
+            OBDivider()
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("TinyASR Readiness")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        OBCheckChip(title: "cargo (Rust)", isReady: state.sttEnvironment.cargoPath != nil)
+                        OBCheckChip(title: "clang", isReady: state.sttEnvironment.clangPath != nil)
+                        OBCheckChip(title: "ffmpeg", isReady: state.sttEnvironment.ffmpegPath != nil)
+                        OBCheckChip(title: "libtinyasr.dylib", isReady: state.sttEnvironment.tinyASRLibraryInstalled)
+                        OBCheckChip(title: "Model + VAD", isReady: state.sttEnvironment.tinyASRModelCached && state.sttEnvironment.tinyASRVADCached)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await state.installTinyASR() }
+                    } label: {
+                        if state.isInstallingTinyASR {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Building TinyASR...")
+                            }
+                        } else {
+                            Label(
+                                state.sttEnvironment.isTinyASRReady ? "Rebuild / Download TinyASR Model" : "Install TinyASR (Rust + Model)",
+                                systemImage: "bolt.circle"
+                            )
+                        }
+                    }
+                    .buttonStyle(.obPrimary)
+                    .disabled(state.isInstallingTinyASR || !state.sttEnvironment.canInstallTinyASR)
+
+                    Button("Check Environment") {
+                        state.refreshSTTEnvironment()
+                    }
+                    .buttonStyle(.obSecondary)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    // MARK: - Parakeet / Whisper MLX (High-Accuracy Fallback)
+
+    private var parakeetFallbackSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Parakeet / Whisper MLX (High-Accuracy Fallback)",
+            footer: "When enabled, OpenBot automatically falls back to Parakeet MLX on poor transcripts, and the agent can explicitly invoke VOICE_RETRANSCRIBE if speech looks misheard."
+        ) {
+            OBRow(
+                title: "Enable Parakeet MLX Fallback",
+                subtitle: "Allow automatic and agent-triggered re-transcription with Parakeet"
+            ) {
+                Toggle("Enable Parakeet fallback", isOn: $bindable.config.localVoiceSTTPlugin.enableParakeetFallback)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.localVoiceSTTPlugin.enableParakeetFallback) { _, _ in
+                        state.saveConfig()
+                    }
+            }
+
+            if state.config.localVoiceSTTPlugin.enableParakeetFallback {
+                OBDivider()
+
+                OBRow(
+                    title: "Auto-Fallback on Low-Quality Output",
+                    subtitle: "Automatically re-run with Parakeet if TinyASR returns empty or garbled text"
+                ) {
+                    Toggle("Auto-fallback", isOn: $bindable.config.localVoiceSTTPlugin.autoFallbackToParakeetOnLowQuality)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .onChange(of: state.config.localVoiceSTTPlugin.autoFallbackToParakeetOnLowQuality) { _, _ in
+                            state.saveConfig()
+                        }
+                }
+            }
+
+            OBDivider()
+
+            OBRow(
+                title: "MLX Fallback Model",
                 subtitle: state.config.localVoiceSTTPlugin.modelPreset.estimatedSizeDescription
             ) {
                 Picker("Local STT Model", selection: $bindable.config.localVoiceSTTPlugin.modelPreset) {
@@ -111,7 +268,7 @@ struct LocalVoiceSTTView: View {
             OBDivider()
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("Environment Readiness")
+                Text("MLX Readiness")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
 
@@ -132,26 +289,17 @@ struct LocalVoiceSTTView: View {
                         if state.isInstallingSTT {
                             HStack(spacing: 6) {
                                 ProgressView().controlSize(.small)
-                                Text("Installing Environment")
+                                Text("Installing MLX...")
                             }
                         } else {
                             Label(
-                                state.sttEnvironment.backendInstalled ? "Update Environment & Weights" : "Install Parakeet v3 / MLX",
+                                state.sttEnvironment.backendInstalled ? "Update Parakeet / MLX Weights" : "Install Parakeet v3 / MLX",
                                 systemImage: "arrow.down.circle"
                             )
                         }
                     }
-                    .buttonStyle(.obPrimary)
-                    .disabled(state.isInstallingSTT || !state.sttEnvironment.canInstall)
-
-                    Button("Check Environment") {
-                        state.refreshSTTEnvironment()
-                    }
                     .buttonStyle(.obSecondary)
-                }
-
-                if let status = state.sttStatusMessage, !status.isEmpty {
-                    OBInlineNotice(message: status, tone: .info)
+                    .disabled(state.isInstallingSTT || !state.sttEnvironment.canInstall)
                 }
             }
             .padding(16)
