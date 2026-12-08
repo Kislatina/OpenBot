@@ -433,24 +433,26 @@ struct AIRoutingView: View {
         let snap = state.promptCacheSnapshot
         return OBSection(
             "Prompt Cache & Context Efficiency",
-            footer: "Freezes the static system prefix (identity, tool schemas, USER.md, vault index, skills) per session while isolating volatile timestamps and Task Ledger items into a dynamic suffix. Check live stats anytime in chat with /usage."
+            footer: "Freezes the static system prefix per session, moves volatile timestamps/Task Ledger to the tail, places rolling breakpoints on conversation history (Anthropic, OpenRouter Claude/Gemini) and session cache keys (OpenAI), and uses sorted JSON keys. Check live stats anytime in chat with /usage."
         ) {
             OBRow(
                 title: "Stabilize Prompt Cache (Frozen Prefix)",
-                subtitle: "Keep static prefix byte-identical within TTL (\(state.config.ai.promptCacheTTLSeconds)s) and attach ephemeral cache control on Anthropic/Claude"
+                subtitle: "Keep static prefix byte-identical within TTL (\(state.config.ai.promptCacheTTLSeconds)s), add rolling history cache breakpoints, and pin OpenAI cache keys"
             ) {
                 Toggle("Prompt Cache", isOn: $bindable.config.ai.promptCacheEnabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
+                    .onChange(of: state.config.ai.promptCacheEnabled) { _, _ in state.saveConfig() }
             }
 
             OBRow(
                 title: "Auto-Prune Old Tool Results",
-                subtitle: "Compact heavy older tool outputs (>600 chars) while preserving the last \(state.config.ai.keepRecentToolResults) tool results verbatim"
+                subtitle: "Compact heavy older tool outputs (>600 chars) on cold turns without busting active mid-loop prompt caches"
             ) {
                 Toggle("Tool Pruning", isOn: $bindable.config.ai.toolResultPruningEnabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
+                    .onChange(of: state.config.ai.toolResultPruningEnabled) { _, _ in state.saveConfig() }
             }
 
             OBRow(
@@ -501,7 +503,12 @@ struct AIRoutingView: View {
 
             OBRow(
                 title: "Live Session Efficiency",
-                subtitle: "Hits: \(snap.cacheHits) · Misses: \(snap.cacheMisses) (\(String(format: "%.0f", snap.hitRatePercent))%) · Cached tokens: \(snap.providerCachedTokens) · Pruned tool outputs: \(snap.prunedToolMessagesCount) (~\(snap.estimatedPrunedTokensSaved) tokens saved)"
+                subtitle: {
+                    let providerPct = snap.providerPromptTokens > 0
+                        ? "Provider cache hit: \(String(format: "%.1f", snap.providerTokenHitRatePercent))% (\(snap.providerCachedTokens)/\(snap.providerPromptTokens) tok)"
+                        : "Cached tokens: \(snap.providerCachedTokens)"
+                    return "Prefix hits: \(snap.cacheHits)/\(snap.cacheHits + snap.cacheMisses) (\(String(format: "%.0f", snap.hitRatePercent))%) · \(providerPct) · Pruned: \(snap.prunedToolMessagesCount)"
+                }()
             ) {
                 Button("Reset Prefix") {
                     state.invalidatePromptCache()
