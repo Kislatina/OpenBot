@@ -1858,6 +1858,91 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Bidirectional Telegram Media Exchange & Library Config
+
+public struct MediaExchangeConfig: Codable, Equatable, Sendable {
+    /// Enable receiving, understanding (vision/keyframes/STT), saving, and sending photos/videos/files via Telegram.
+    public var enabled: Bool
+    /// Ephemeral inbox directory for incoming Telegram media used as conversational context.
+    public var inboxDirectoryPath: String
+    /// Permanent media library root directory for items the owner asks OpenBot to save.
+    public var savedLibraryDirectoryPath: String
+    /// Maximum file size in MB to auto-download from incoming owner Telegram messages (1..2000).
+    public var maxIncomingDownloadMB: Int
+    /// Maximum file size in MB allowed when sending outgoing media to the owner via Telegram (1..2000).
+    public var maxOutgoingUploadMB: Int
+    /// Days to retain unsaved ephemeral inbox files before automatic cleanup (1..90).
+    public var inboxRetentionDays: Int
+    /// Maximum pixel dimension (longest edge) when encoding images for LLM vision context (512..2048).
+    public var visionMaxImageDimension: Int
+    /// Maximum evenly-spaced keyframes extracted from a video/video_note/animation for LLM vision (1..8).
+    public var maxVideoKeyframes: Int
+    /// Automatically transcribe spoken audio inside incoming videos and video notes using Local Voice STT.
+    public var autoTranscribeVideoAudio: Bool
+    /// Coalescing window in milliseconds for grouping multi-photo Telegram albums into one agent turn (200..3000).
+    public var albumCoalesceWindowMs: Int
+
+    public static var defaultInboxDirectoryPath: String {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        return appSupport.appendingPathComponent("OpenBot/MediaInbox", isDirectory: true).path
+    }
+
+    public static var defaultSavedLibraryDirectoryPath: String {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        return docs.appendingPathComponent("OpenBotMedia", isDirectory: true).path
+    }
+
+    public init(
+        enabled: Bool = true,
+        inboxDirectoryPath: String = MediaExchangeConfig.defaultInboxDirectoryPath,
+        savedLibraryDirectoryPath: String = MediaExchangeConfig.defaultSavedLibraryDirectoryPath,
+        maxIncomingDownloadMB: Int = 100,
+        maxOutgoingUploadMB: Int = 500,
+        inboxRetentionDays: Int = 7,
+        visionMaxImageDimension: Int = 1568,
+        maxVideoKeyframes: Int = 4,
+        autoTranscribeVideoAudio: Bool = true,
+        albumCoalesceWindowMs: Int = 850
+    ) {
+        self.enabled = enabled
+        self.inboxDirectoryPath = inboxDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.defaultInboxDirectoryPath
+            : inboxDirectoryPath
+        self.savedLibraryDirectoryPath = savedLibraryDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.defaultSavedLibraryDirectoryPath
+            : savedLibraryDirectoryPath
+        self.maxIncomingDownloadMB = min(max(maxIncomingDownloadMB, 1), 2000)
+        self.maxOutgoingUploadMB = min(max(maxOutgoingUploadMB, 1), 2000)
+        self.inboxRetentionDays = min(max(inboxRetentionDays, 1), 90)
+        self.visionMaxImageDimension = min(max(visionMaxImageDimension, 512), 2048)
+        self.maxVideoKeyframes = min(max(maxVideoKeyframes, 1), 8)
+        self.autoTranscribeVideoAudio = autoTranscribeVideoAudio
+        self.albumCoalesceWindowMs = min(max(albumCoalesceWindowMs, 200), 3000)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        let inbox = try c.decodeIfPresent(String.self, forKey: .inboxDirectoryPath) ?? Self.defaultInboxDirectoryPath
+        self.inboxDirectoryPath = inbox.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.defaultInboxDirectoryPath
+            : inbox
+        let saved = try c.decodeIfPresent(String.self, forKey: .savedLibraryDirectoryPath) ?? Self.defaultSavedLibraryDirectoryPath
+        self.savedLibraryDirectoryPath = saved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? Self.defaultSavedLibraryDirectoryPath
+            : saved
+        self.maxIncomingDownloadMB = min(max(try c.decodeIfPresent(Int.self, forKey: .maxIncomingDownloadMB) ?? 100, 1), 2000)
+        self.maxOutgoingUploadMB = min(max(try c.decodeIfPresent(Int.self, forKey: .maxOutgoingUploadMB) ?? 500, 1), 2000)
+        self.inboxRetentionDays = min(max(try c.decodeIfPresent(Int.self, forKey: .inboxRetentionDays) ?? 7, 1), 90)
+        self.visionMaxImageDimension = min(max(try c.decodeIfPresent(Int.self, forKey: .visionMaxImageDimension) ?? 1568, 512), 2048)
+        self.maxVideoKeyframes = min(max(try c.decodeIfPresent(Int.self, forKey: .maxVideoKeyframes) ?? 4, 1), 8)
+        self.autoTranscribeVideoAudio = try c.decodeIfPresent(Bool.self, forKey: .autoTranscribeVideoAudio) ?? true
+        self.albumCoalesceWindowMs = min(max(try c.decodeIfPresent(Int.self, forKey: .albumCoalesceWindowMs) ?? 850, 200), 3000)
+    }
+}
+
 // MARK: - Root Application Config
 
 public struct AppConfig: Codable, Equatable, Sendable {
@@ -1881,6 +1966,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var guestAccess: GuestAccessConfig
     public var security: CoreSecurityConfig
     public var proactiveCompanion: ProactiveCompanionConfig
+    public var mediaExchange: MediaExchangeConfig
 
     public init(
         schemaVersion: Int = 2,
@@ -1902,7 +1988,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         documentOfficePlugin: DocumentOfficePluginConfig = DocumentOfficePluginConfig(),
         guestAccess: GuestAccessConfig = GuestAccessConfig(),
         security: CoreSecurityConfig = CoreSecurityConfig(),
-        proactiveCompanion: ProactiveCompanionConfig = ProactiveCompanionConfig()
+        proactiveCompanion: ProactiveCompanionConfig = ProactiveCompanionConfig(),
+        mediaExchange: MediaExchangeConfig = MediaExchangeConfig()
     ) {
         self.schemaVersion = schemaVersion
         self.ai = ai
@@ -1924,6 +2011,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.guestAccess = guestAccess
         self.security = security
         self.proactiveCompanion = proactiveCompanion
+        self.mediaExchange = mediaExchange
     }
 
     public init(from decoder: Decoder) throws {
@@ -1948,5 +2036,6 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.guestAccess = try container.decodeIfPresent(GuestAccessConfig.self, forKey: .guestAccess) ?? GuestAccessConfig()
         self.security = try container.decodeIfPresent(CoreSecurityConfig.self, forKey: .security) ?? CoreSecurityConfig()
         self.proactiveCompanion = try container.decodeIfPresent(ProactiveCompanionConfig.self, forKey: .proactiveCompanion) ?? ProactiveCompanionConfig()
+        self.mediaExchange = try container.decodeIfPresent(MediaExchangeConfig.self, forKey: .mediaExchange) ?? MediaExchangeConfig()
     }
 }
