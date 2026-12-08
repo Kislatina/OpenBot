@@ -215,4 +215,60 @@ struct TelegramAgentDaemonTests {
         #expect(proc.terminationStatus == 0, "Python DSP test failed: \(stderrStr)")
         #expect(stdoutStr.contains("ALL_DSP_ASSERTIONS_PASSED"))
     }
+
+    @Test("TelegramEphemeralMessageDeleter deletes scheduled confirmation messages after delay")
+    func ephemeralMessageDeleterDeletesAfterDelay() async throws {
+        let transport = InMemoryTelegramTransport()
+        let promptID = try await transport.sendMessage(chatID: "42", text: "🛡 Security Check (Mac)")
+        let replyID = try await transport.sendMessage(chatID: "42", text: "yes")
+        let ackID = try await transport.sendMessage(chatID: "42", text: "Confirmed — running on Mac...")
+        let finalID = try await transport.sendMessage(chatID: "42", text: "Done, event added to Calendar.")
+
+        let deleter = TelegramEphemeralMessageDeleter(transport: transport, defaultDelaySeconds: 0.05)
+        let taskID = await deleter.scheduleDeletion(
+            chatID: "42",
+            messageIDs: [promptID, replyID, ackID, nil, "  ", promptID]
+        )
+        #expect(taskID != nil)
+
+        // Immediately after scheduling, messages are still visible
+        let visibleBefore = await transport.visibleMessages()
+        #expect(visibleBefore.count == 4)
+
+        try await Task.sleep(nanoseconds: 150_000_000)
+
+        let visibleAfter = await transport.visibleMessages()
+        #expect(visibleAfter.map(\.id) == [finalID])
+        #expect(await deleter.pendingCount() == 0)
+    }
+
+    @Test("TelegramEphemeralMessageDeleter cancels pending deletions on cancelAll")
+    func ephemeralMessageDeleterCancelsPendingDeletions() async throws {
+        let transport = InMemoryTelegramTransport()
+        let promptID = try await transport.sendMessage(chatID: "42", text: "🛡 Security Check (Mac)")
+
+        let deleter = TelegramEphemeralMessageDeleter(transport: transport, defaultDelaySeconds: 0.2)
+        let taskID = await deleter.scheduleDeletion(chatID: "42", messageIDs: [promptID])
+        #expect(taskID != nil)
+        #expect(await deleter.pendingCount() == 1)
+
+        await deleter.cancelAll()
+        #expect(await deleter.pendingCount() == 0)
+
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let visible = await transport.visibleMessages()
+        #expect(visible.map(\.id) == [promptID])
+    }
+
+    @Test("TelegramEphemeralMessageDeleter skips empty inputs and uses 5-10s default delay")
+    func ephemeralMessageDeleterValidatesInputsAndDefaultDelay() async {
+        let transport = InMemoryTelegramTransport()
+        let deleter = TelegramEphemeralMessageDeleter(transport: transport)
+
+        #expect(TelegramEphemeralMessageDeleter.defaultDelaySeconds >= 5.0)
+        #expect(TelegramEphemeralMessageDeleter.defaultDelaySeconds <= 10.0)
+        #expect(await deleter.scheduleDeletion(chatID: "  ", messageIDs: ["1"]) == nil)
+        #expect(await deleter.scheduleDeletion(chatID: "42", messageIDs: [nil, "", "   "]) == nil)
+        #expect(await deleter.pendingCount() == 0)
+    }
 }
