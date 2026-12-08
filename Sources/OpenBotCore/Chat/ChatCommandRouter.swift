@@ -77,6 +77,19 @@ public enum SubagentsSubcommand: Equatable, Sendable {
     case cancelAll
 }
 
+public enum TasksSubcommand: Equatable, Sendable {
+    case list(includeCompleted: Bool)
+    case add(title: String)
+    case done(id: String)
+    case cancel(id: String)
+    case delete(id: String)
+}
+
+public enum ProfileSubcommand: Equatable, Sendable {
+    case show
+    case refresh
+}
+
 public enum SocialMediaSubcommand: Equatable, Sendable {
     case help
     case analyze(url: String)
@@ -114,6 +127,9 @@ public enum ChatCommand: Equatable, Sendable {
     case users(UsersSubcommand)
     case loops(LoopsSubcommand)
     case subagents(SubagentsSubcommand)
+    case tasks(TasksSubcommand)
+    case profile(ProfileSubcommand)
+    case usage
     case unknown(command: String)
 }
 
@@ -196,6 +212,20 @@ public enum ChatCommandRouter {
             summary: "Full-text search across past chat sessions and proactive runs (SQLite FTS5)",
             category: "Memory"
         ),
+        ChatCommandDescriptor(
+            id: "profile",
+            usage: "/profile [show|refresh]",
+            aliases: ["/user"],
+            summary: "View or refresh the owner's dialectical USER.md profile and working rhythms",
+            category: "Memory"
+        ),
+        ChatCommandDescriptor(
+            id: "tasks",
+            usage: "/tasks [list|all|add <title>|done <id>|cancel <id>]",
+            aliases: ["/todo", "/ledger"],
+            summary: "Manage active tasks, promises, and follow-ups in the SQLite Task Ledger",
+            category: "Memory"
+        ),
 
         // Personal Connectors
         ChatCommandDescriptor(
@@ -240,6 +270,13 @@ public enum ChatCommandRouter {
             usage: "/status",
             aliases: [],
             summary: "OpenBot status summary: AI model, VM, STT, memory, skills, and context",
+            category: "System"
+        ),
+        ChatCommandDescriptor(
+            id: "usage",
+            usage: "/usage",
+            aliases: ["/cache"],
+            summary: "Show Prompt Cache hit rate, TTL, cached tokens, and tool-result pruning savings",
             category: "System"
         ),
         ChatCommandDescriptor(
@@ -367,6 +404,19 @@ public enum ChatCommandRouter {
 
         case "agents", "subagents", "workers":
             return .subagents(parseSubagentsSubcommand(rawArgument))
+
+        case "tasks", "task", "todo", "ledger":
+            return .tasks(parseTasksSubcommand(rawArgument))
+
+        case "profile", "user":
+            let sub = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if sub == "refresh" || sub == "update" || sub == "sync" {
+                return .profile(.refresh)
+            }
+            return .profile(.show)
+
+        case "usage", "cache":
+            return .usage
 
         case "vm":
             let sub = rawArgument.split(separator: " ", maxSplits: 1).first.map { String($0).lowercased() } ?? "status"
@@ -537,6 +587,29 @@ public enum ChatCommandRouter {
         }
     }
 
+    private static func parseTasksSubcommand(_ rawArgument: String) -> TasksSubcommand {
+        let trimmed = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .list(includeCompleted: false) }
+        let (sub, rest) = splitFirstToken(trimmed)
+        switch sub.lowercased() {
+        case "list", "ls", "open", "active":
+            return .list(includeCompleted: false)
+        case "all", "history":
+            return .list(includeCompleted: true)
+        case "add", "new", "create":
+            return rest.isEmpty ? .list(includeCompleted: false) : .add(title: rest)
+        case "done", "complete", "finish":
+            return rest.isEmpty ? .list(includeCompleted: false) : .done(id: rest)
+        case "cancel":
+            return rest.isEmpty ? .list(includeCompleted: false) : .cancel(id: rest)
+        case "delete", "rm", "remove":
+            return rest.isEmpty ? .list(includeCompleted: false) : .delete(id: rest)
+        default:
+            // Shorthand: `/tasks Follow up with Alice` creates a task directly
+            return .add(title: trimmed)
+        }
+    }
+
     private static func splitFirstToken(_ text: String) -> (first: String, rest: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let spaceIdx = trimmed.firstIndex(where: { $0.isWhitespace }) else {
@@ -570,6 +643,8 @@ public enum ChatCommandRouter {
             "Memory & System:",
             "• /memory [query] — overview or search in Obsidian Vault",
             "• /remember <text> — quickly save a note to memory",
+            "• /profile [show|refresh] — view or refresh your dialectical USER.md profile",
+            "• /tasks [list|all|add <title>|done <id>|cancel <id>] — manage active tasks & promises in Task Ledger",
             "• /history <query> — full-text search across past sessions (SQLite FTS5, alias `/search`)",
             "• /mail [query] — recent or searched emails (Apple Mail + Gmail)",
             "• /calendar [days] — upcoming events (Apple Calendar + Google Calendar)",
@@ -577,6 +652,7 @@ public enum ChatCommandRouter {
             "• /youtube [comments|transcript|channel|audio|save] <url|@handle> — YouTube analysis & export (`/yt`)",
             "• /tiktok [comments|transcript|channel|audio|save] <url|@handle> — TikTok analysis, STT & export (`/tt`)",
             "• /status — OpenBot status (AI, VM, STT, memory, skills)",
+            "• /usage — Prompt Cache hit rate, TTL, cached tokens, and tool-result pruning stats",
             "• /model [id] — show or switch the AI model",
             "• /vm [status|start|pause|resume|stop] — control the Linux VM",
             "• /call [purpose] — call you via Telegram voice",
