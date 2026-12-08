@@ -29,6 +29,128 @@ public enum AIProviderKind: String, Codable, CaseIterable, Sendable, Identifiabl
     }
 }
 
+/// OpenRouter upstream provider routing strategy (Balanced, Nitro/Fastest, Low Latency, Floor/Cheapest).
+public enum OpenRouterRoutingMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case balanced = "balanced"
+    case nitro = "nitro"
+    case fastestThroughput = "throughput"
+    case lowestLatency = "latency"
+    case floor = "floor"
+    case cheapestPrice = "price"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .balanced: "Balanced (Default · Any)"
+        case .nitro: "Nitro (Fastest + Priority)"
+        case .fastestThroughput: "Fastest (Throughput)"
+        case .lowestLatency: "Lowest Latency (TTFT)"
+        case .floor: "Floor (Cheapest + Flex)"
+        case .cheapestPrice: "Cheapest (Price)"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .balanced:
+            "OpenRouter default load balancing across price, speed, and uptime"
+        case .nitro:
+            "Appends :nitro to prioritize highest throughput including priority-tier providers"
+        case .fastestThroughput:
+            "Sorts standard providers by highest output tokens/sec (provider.sort = throughput)"
+        case .lowestLatency:
+            "Sorts standard providers by lowest time-to-first-token (provider.sort = latency)"
+        case .floor:
+            "Appends :floor to prioritize lowest cost including flex-tier providers"
+        case .cheapestPrice:
+            "Sorts standard providers by lowest token price (provider.sort = price)"
+        }
+    }
+}
+
+/// Optional OpenRouter upstream provider routing preferences attached to `/chat/completions`.
+public struct OpenRouterProviderPreferences: Codable, Equatable, Sendable {
+    /// High-level routing mode: balanced, nitro, throughput, latency, floor, or price.
+    public var routingMode: OpenRouterRoutingMode
+    /// Optional ordered list of preferred provider slugs (e.g. ["DeepInfra", "Fireworks"]).
+    public var preferredProviders: [String]
+    /// Optional allowlist of provider slugs (`provider.only`).
+    public var onlyProviders: [String]
+    /// Optional blocklist of provider slugs (`provider.ignore`).
+    public var ignoredProviders: [String]
+    /// Allow OpenRouter to fall back to other providers if preferred ones fail or rate-limit.
+    public var allowFallbacks: Bool
+    /// Restrict routing to providers that do not collect/log prompt data (`data_collection: "deny"`).
+    public var denyDataCollection: Bool
+
+    public init(
+        routingMode: OpenRouterRoutingMode = .balanced,
+        preferredProviders: [String] = [],
+        onlyProviders: [String] = [],
+        ignoredProviders: [String] = [],
+        allowFallbacks: Bool = true,
+        denyDataCollection: Bool = false
+    ) {
+        self.routingMode = routingMode
+        self.preferredProviders = Self.normalizeProviderList(preferredProviders)
+        self.onlyProviders = Self.normalizeProviderList(onlyProviders)
+        self.ignoredProviders = Self.normalizeProviderList(ignoredProviders)
+        self.allowFallbacks = allowFallbacks
+        self.denyDataCollection = denyDataCollection
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.routingMode = try c.decodeIfPresent(OpenRouterRoutingMode.self, forKey: .routingMode) ?? .balanced
+        self.preferredProviders = Self.normalizeProviderList(
+            try c.decodeIfPresent([String].self, forKey: .preferredProviders) ?? []
+        )
+        self.onlyProviders = Self.normalizeProviderList(
+            try c.decodeIfPresent([String].self, forKey: .onlyProviders) ?? []
+        )
+        self.ignoredProviders = Self.normalizeProviderList(
+            try c.decodeIfPresent([String].self, forKey: .ignoredProviders) ?? []
+        )
+        self.allowFallbacks = try c.decodeIfPresent(Bool.self, forKey: .allowFallbacks) ?? true
+        self.denyDataCollection = try c.decodeIfPresent(Bool.self, forKey: .denyDataCollection) ?? false
+    }
+
+    /// True when all fields are at their default values (no routing override needed).
+    public var isDefault: Bool {
+        routingMode == .balanced
+            && preferredProviders.isEmpty
+            && onlyProviders.isEmpty
+            && ignoredProviders.isEmpty
+            && allowFallbacks
+            && !denyDataCollection
+    }
+
+    /// Parses a comma-separated string of provider names/slugs into a clean, deduplicated array.
+    public static func parseProviderList(_ raw: String) -> [String] {
+        normalizeProviderList(raw.split(separator: ",").map(String.init))
+    }
+
+    /// Formats a provider list as a comma-separated string for text fields.
+    public static func formatProviderList(_ providers: [String]) -> String {
+        normalizeProviderList(providers).joined(separator: ", ")
+    }
+
+    public static func normalizeProviderList(_ providers: [String]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in providers {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+}
+
 public struct AIRoutingConfig: Codable, Equatable, Sendable {
     public var provider: AIProviderKind
     public var baseURL: String
@@ -40,6 +162,8 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
     public var riskEvaluatorModel: String
     public var temperature: Double
     public var siteName: String
+    /// OpenRouter upstream provider routing preferences (Balanced, Nitro, Throughput, Latency, Floor, Price, provider filters)
+    public var openRouterRouting: OpenRouterProviderPreferences
     /// Stabilize static system prefix (USER.md + MEMORY + tools) per session for provider prompt caching
     public var promptCacheEnabled: Bool
     /// TTL in seconds for frozen prompt cache prefix (default 300s / 5m)
@@ -71,6 +195,7 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         riskEvaluatorModel: String = "liquid/d1.3-ultra",
         temperature: Double = 0.7,
         siteName: String = "OpenBot",
+        openRouterRouting: OpenRouterProviderPreferences = OpenRouterProviderPreferences(),
         promptCacheEnabled: Bool = true,
         promptCacheTTLSeconds: Int = 300,
         toolResultPruningEnabled: Bool = true,
@@ -90,6 +215,7 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.riskEvaluatorModel = riskEvaluatorModel
         self.temperature = temperature
         self.siteName = siteName
+        self.openRouterRouting = openRouterRouting
         self.promptCacheEnabled = promptCacheEnabled
         self.promptCacheTTLSeconds = max(30, promptCacheTTLSeconds)
         self.toolResultPruningEnabled = toolResultPruningEnabled
@@ -112,6 +238,8 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.riskEvaluatorModel = try c.decodeIfPresent(String.self, forKey: .riskEvaluatorModel) ?? "liquid/d1.3-ultra"
         self.temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
         self.siteName = try c.decodeIfPresent(String.self, forKey: .siteName) ?? "OpenBot"
+        self.openRouterRouting = try c.decodeIfPresent(OpenRouterProviderPreferences.self, forKey: .openRouterRouting)
+            ?? OpenRouterProviderPreferences()
         self.promptCacheEnabled = try c.decodeIfPresent(Bool.self, forKey: .promptCacheEnabled) ?? true
         self.promptCacheTTLSeconds = max(30, try c.decodeIfPresent(Int.self, forKey: .promptCacheTTLSeconds) ?? 300)
         self.toolResultPruningEnabled = try c.decodeIfPresent(Bool.self, forKey: .toolResultPruningEnabled) ?? true
