@@ -9,6 +9,10 @@ struct AIRoutingView: View {
     @State private var decisionAPIKeyInput: String = ""
     @State private var realtimeAPIKeyInput: String = ""
     @State private var showAdvancedDecision: Bool = false
+    @State private var showAdvancedProviderRouting: Bool = false
+    @State private var preferredProvidersInput: String = ""
+    @State private var onlyProvidersInput: String = ""
+    @State private var ignoredProvidersInput: String = ""
 
     var body: some View {
         OBPageContainer {
@@ -127,6 +131,138 @@ struct AIRoutingView: View {
                     }
                     .labelsHidden()
                     .frame(width: 280)
+                }
+            }
+
+            if state.config.ai.provider == .openRouter {
+                OBDivider()
+
+                OBRow(
+                    title: "OpenRouter Provider Routing",
+                    subtitle: state.config.ai.openRouterRouting.routingMode.subtitle
+                ) {
+                    Picker("OpenRouter Provider Routing", selection: $bindable.config.ai.openRouterRouting.routingMode) {
+                        ForEach(OpenRouterRoutingMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 240)
+                    .onChange(of: state.config.ai.openRouterRouting.routingMode) { _, _ in
+                        state.saveConfig()
+                    }
+                }
+
+                OBDivider()
+
+                DisclosureGroup("Provider Filters & Fallbacks (Optional)", isExpanded: $showAdvancedProviderRouting) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Preferred Providers Order (comma-separated slugs)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            TextField("e.g. DeepInfra, Fireworks, Together", text: $preferredProvidersInput)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .onChange(of: preferredProvidersInput) { _, newValue in
+                                    state.config.ai.openRouterRouting.preferredProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
+                                    state.saveConfig()
+                                }
+                        }
+
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Only Allow Providers")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                TextField("e.g. Anthropic, DeepInfra", text: $onlyProvidersInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12.5, design: .monospaced))
+                                    .onChange(of: onlyProvidersInput) { _, newValue in
+                                        state.config.ai.openRouterRouting.onlyProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
+                                        state.saveConfig()
+                                    }
+                            }
+                            .frame(maxWidth: .infinity)
+
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Ignore Providers")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                TextField("e.g. Azure, Novita", text: $ignoredProvidersInput)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.system(size: 12.5, design: .monospaced))
+                                    .onChange(of: ignoredProvidersInput) { _, newValue in
+                                        state.config.ai.openRouterRouting.ignoredProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
+                                        state.saveConfig()
+                                    }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Allow Provider Fallbacks")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text("Automatically try other providers if preferred ones fail or rate-limit")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("Allow Provider Fallbacks", isOn: $bindable.config.ai.openRouterRouting.allowFallbacks)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .onChange(of: state.config.ai.openRouterRouting.allowFallbacks) { _, _ in
+                                    state.saveConfig()
+                                }
+                        }
+
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Deny Data Collection (Zero Retention)")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text("Restrict routing to providers that do not retain or train on prompt data")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("Deny Data Collection", isOn: $bindable.config.ai.openRouterRouting.denyDataCollection)
+                                .toggleStyle(.switch)
+                                .labelsHidden()
+                                .onChange(of: state.config.ai.openRouterRouting.denyDataCollection) { _, _ in
+                                    state.saveConfig()
+                                }
+                        }
+
+                        if !state.config.ai.openRouterRouting.isDefault {
+                            HStack {
+                                Spacer()
+                                Button("Reset Routing to Default") {
+                                    state.config.ai.openRouterRouting = OpenRouterProviderPreferences()
+                                    preferredProvidersInput = ""
+                                    onlyProvidersInput = ""
+                                    ignoredProvidersInput = ""
+                                    state.saveConfig()
+                                }
+                                .buttonStyle(.obSecondary(compact: true))
+                            }
+                        }
+                    }
+                    .padding(.top, 10)
+                }
+                .font(.system(size: 12.5, weight: .medium))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .onAppear {
+                    preferredProvidersInput = OpenRouterProviderPreferences.formatProviderList(
+                        state.config.ai.openRouterRouting.preferredProviders
+                    )
+                    onlyProvidersInput = OpenRouterProviderPreferences.formatProviderList(
+                        state.config.ai.openRouterRouting.onlyProviders
+                    )
+                    ignoredProvidersInput = OpenRouterProviderPreferences.formatProviderList(
+                        state.config.ai.openRouterRouting.ignoredProviders
+                    )
                 }
             }
 
