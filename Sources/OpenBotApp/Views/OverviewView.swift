@@ -6,346 +6,332 @@ struct OverviewView: View {
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
-
     var body: some View {
         OBPageContainer {
-            headerRow
-            readinessStrip
-            subsystemsGrid
-            serverCompanionNote
+            heroCard
+            statusSection
+            sandboxCard
         }
     }
 
-    // MARK: - Header
+    // MARK: - Hero Card
 
-    private var headerRow: some View {
-        HStack(alignment: .center, spacing: 14) {
-            OBBrandMark(size: 42, radius: 10)
+    private var heroCard: some View {
+        let isOnline = state.telegramAgentState.isRunning
+        let isLinked = state.secondaryTGState.isConnected
+        let statusColor: Color = isOnline ? OBColor.positive : (isLinked ? OBColor.warning : .secondary)
 
-            VStack(alignment: .leading, spacing: 3) {
+        return HStack(alignment: .center, spacing: 18) {
+            OBBrandMark(size: 54, radius: 13)
+
+            VStack(alignment: .leading, spacing: 7) {
                 Text("OpenBot")
-                    .font(.system(size: 21, weight: .semibold))
-                    .tracking(-0.35)
-                Text("Local proactive AI agent for macOS. Credentials stay in macOS Keychain.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 23, weight: .semibold))
+                    .tracking(-0.4)
+                    .foregroundStyle(.primary)
+
+                HStack(spacing: 6) {
+                    OBStatusDot(color: statusColor, isLive: isOnline, size: 6.5)
+
+                    Text(heroStatusText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(OBColor.surfaceSubtle(scheme))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+                )
             }
 
             Spacer(minLength: 16)
 
             HStack(spacing: 8) {
-                Button {
-                    Task { await state.verifyAIConnection() }
-                } label: {
-                    if state.isCheckingAI {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Checking AI")
-                        }
-                    } else {
-                        Text("Check AI")
+                if isOnline {
+                    Button("Stop") {
+                        state.stopTelegramAgent()
                     }
-                }
-                .buttonStyle(.obSecondary)
-                .disabled(state.isCheckingAI)
-
-                if state.secondaryTGState.isConnected && !state.telegramAgentState.isRunning {
+                    .buttonStyle(.obSecondary)
+                } else if isLinked {
                     Button("Start Agent") {
                         state.startTelegramAgent()
                     }
                     .buttonStyle(.obPrimary)
                 } else {
-                    Button("Configure Telegram") {
+                    Button("Connect Telegram") {
                         state.selectedSection = .telegram
                     }
                     .buttonStyle(.obPrimary)
                 }
+
+                Menu {
+                    Button {
+                        Task { await state.verifyAIConnection() }
+                    } label: {
+                        Label(
+                            state.isCheckingAI ? "Checking AI…" : "Check AI Connection",
+                            systemImage: "network"
+                        )
+                    }
+                    .disabled(state.isCheckingAI)
+
+                    Button {
+                        state.saveConfig()
+                    } label: {
+                        Label("Save Configuration", systemImage: "checkmark.circle")
+                    }
+
+                    Divider()
+
+                    Button {
+                        state.selectedSection = .telegram
+                    } label: {
+                        Label("Telegram Settings", systemImage: "paperplane")
+                    }
+
+                    Button {
+                        state.selectedSection = .memory
+                    } label: {
+                        Label("Open Memory Vault", systemImage: "brain.head.profile")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            Circle()
+                                .fill(OBColor.surfaceSubtle(scheme))
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                        )
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 32, height: 32)
+                .help("More actions")
             }
         }
-    }
-
-    // MARK: - System Readiness Summary Strip
-
-    private var readinessStrip: some View {
-        HStack(spacing: 0) {
-            summaryMetric(
-                label: "AI Provider",
-                value: state.config.ai.provider.displayName,
-                detail: (state.hasAIKey || state.config.ai.provider == .ollama) ? "Key ready" : "Key required",
-                dotColor: (state.hasAIKey || state.config.ai.provider == .ollama) ? OBColor.positive : OBColor.warning
-            )
-
-            verticalHairline
-
-            summaryMetric(
-                label: "Telegram Agent",
-                value: state.telegramAgentState.isRunning ? "Online" : (state.secondaryTGState.isConnected ? "Standby" : "Unlinked"),
-                detail: state.secondaryTGState.isConnected ? state.telegramAgentState.label : "Connect account",
-                dotColor: state.telegramAgentState.isRunning ? OBColor.positive : (state.secondaryTGState.isConnected ? OBColor.warning : .secondary),
-                isLive: state.telegramAgentState.isRunning
-            )
-
-            verticalHairline
-
-            summaryMetric(
-                label: "Memory Vault",
-                value: "\(state.memoryGraph.notes.count) notes",
-                detail: "\(state.memoryGraph.edges.count) wikilinks",
-                dotColor: state.memoryGraph.notes.isEmpty ? .secondary : OBColor.positive
-            )
-
-            verticalHairline
-
-            summaryMetric(
-                label: "Linux Sandbox",
-                value: state.vmState.isRunning ? "Running" : (state.vmState.isPaused ? "Paused" : (state.vmReadiness.readyToBoot ? "Ready" : "Not set up")),
-                detail: "\(state.config.agentVMPlugin.cpuCount) vCPU · \(state.config.agentVMPlugin.memoryGB) GB",
-                dotColor: state.vmState.isRunning ? OBColor.positive : (state.vmState.isPaused ? OBColor.info : .secondary),
-                isLive: state.vmState.isRunning
-            )
-        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
         .background(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+            RoundedRectangle(cornerRadius: OBRadius.hero, style: .continuous)
                 .fill(OBColor.surface(scheme))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+            RoundedRectangle(cornerRadius: OBRadius.hero, style: .continuous)
                 .strokeBorder(OBColor.border(scheme), lineWidth: 1)
         )
     }
 
-    private func summaryMetric(
-        label: String,
-        value: String,
-        detail: String,
-        dotColor: Color,
-        isLive: Bool = false
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                OBStatusDot(color: dotColor, isLive: isLive, size: 6)
-                Text(label)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+    private var heroStatusText: String {
+        if state.telegramAgentState.isRunning {
+            return state.telegramAgentState.label
+        }
+        if state.secondaryTGState.isConnected {
+            return "Standby · Telegram linked"
+        }
+        return "Standby · Connect Telegram to start"
+    }
+
+    // MARK: - Unified Status List
+
+    private var statusSection: some View {
+        OBSection(
+            "Status",
+            footer: "OpenBot runs locally on your Mac. Provider API keys and Telegram sessions are stored in macOS Keychain."
+        ) {
+            OBNavigationRow(
+                icon: "paperplane.fill",
+                title: "Telegram",
+                value: telegramStatusValue,
+                valueColor: state.telegramAgentState.isRunning ? .primary : .secondary,
+                statusDot: telegramStatusDot,
+                isLive: state.telegramAgentState.isRunning
+            ) {
+                state.selectedSection = .telegram
             }
 
-            Text(value)
-                .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
+            OBDivider(inset: 54)
 
-            Text(detail)
-                .font(.system(size: 11.5).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-    }
+            OBNavigationRow(
+                icon: "cpu",
+                title: state.config.ai.provider.displayName,
+                value: state.config.ai.primaryModel,
+                statusDot: (state.hasAIKey || state.config.ai.provider == .ollama) ? OBColor.positive : OBColor.warning
+            ) {
+                state.selectedSection = .aiAndCalls
+            }
 
-    private var verticalHairline: some View {
-        Rectangle()
-            .fill(OBColor.divider(scheme))
-            .frame(width: 1)
-            .padding(.vertical, 12)
-    }
+            OBDivider(inset: 54)
 
-    // MARK: - Subsystems Grid (Balanced 2 × 5)
+            OBNavigationRow(
+                icon: "waveform",
+                title: "Voice & Calls",
+                value: voiceStatusValue,
+                statusDot: (state.realtimeValidation.isReady || state.sttEnvironment.isReadyToTranscribe) ? OBColor.positive : nil
+            ) {
+                state.selectedSection = .localVoice
+            }
 
-    private var subsystemsGrid: some View {
-        VStack(alignment: .leading, spacing: OBSpace.sm) {
-            Text("Subsystems")
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-                .tracking(0.5)
-                .padding(.horizontal, 2)
+            OBDivider(inset: 54)
 
-            LazyVGrid(columns: columns, spacing: 12) {
-                subsystemCard(
-                    title: "AI Brain",
-                    subtitle: state.config.ai.provider.displayName,
-                    detail: state.config.ai.primaryModel,
-                    icon: "cpu",
-                    isReady: state.hasAIKey || state.config.ai.provider == .ollama,
-                    section: .aiAndCalls
-                )
+            OBNavigationRow(
+                icon: "brain.head.profile",
+                title: "Memory",
+                value: "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links"
+            ) {
+                state.selectedSection = .memory
+            }
 
-                subsystemCard(
-                    title: "Decision Model",
-                    subtitle: state.config.decisionModel.provider.displayName,
-                    detail: state.config.decisionModel.enabled ? state.config.decisionModel.model : "Disabled (single pass)",
-                    icon: "dial.high",
-                    isReady: state.config.decisionModel.enabled && (state.hasDecisionKey || state.config.decisionModel.provider == .customDecisionAPI),
-                    section: .aiAndCalls
-                )
+            OBDivider(inset: 54)
 
-                subsystemCard(
-                    title: "Secondary Telegram",
-                    subtitle: state.telegramAgentState.isRunning ? "Agent Online" : "Dedicated agent channel",
-                    detail: state.secondaryTGState.isConnected ? state.telegramAgentState.label : state.secondaryTGState.label,
-                    icon: "paperplane",
-                    isReady: state.secondaryTGState.isConnected && state.telegramAgentState.isRunning,
-                    isLive: state.telegramAgentState.isRunning,
-                    section: .telegram
-                )
+            OBNavigationRow(
+                icon: "wand.and.stars",
+                title: "Skills",
+                value: skillsStatusValue
+            ) {
+                state.selectedSection = .skills
+            }
 
-                subsystemCard(
-                    title: "Primary Telegram",
-                    subtitle: "Context plugin (read-only)",
-                    detail: state.config.primaryTelegramPlugin.enabled ? state.primaryTGState.label : "Plugin disabled",
-                    icon: "person.crop.circle",
-                    isReady: state.config.primaryTelegramPlugin.enabled && state.primaryTGState.isConnected,
-                    section: .telegram
-                )
+            OBDivider(inset: 54)
 
-                subsystemCard(
-                    title: "Realtime Calls",
-                    subtitle: state.config.realtimeVoice.provider.displayName,
-                    detail: state.realtimeValidation.isReady ? "Voice: \(state.config.realtimeVoice.voice)" : "Setup required",
-                    icon: "phone.badge.waveform",
-                    isReady: state.realtimeValidation.isReady,
-                    section: .aiAndCalls
-                )
+            OBNavigationRow(
+                icon: "puzzlepiece.extension.fill",
+                title: "Extensions",
+                value: extensionsStatusValue
+            ) {
+                state.selectedSection = .extensions
+            }
 
-                subsystemCard(
-                    title: "Local Voice STT",
-                    subtitle: "Parakeet v3 / MLX offline",
-                    detail: state.sttEnvironment.isReadyToTranscribe ? "Ready: \(state.config.localVoiceSTTPlugin.activeModelID)" : "Environment setup required",
-                    icon: "waveform.badge.mic",
-                    isReady: state.sttEnvironment.isReadyToTranscribe,
-                    section: .localVoice
-                )
+            OBDivider(inset: 54)
 
-                subsystemCard(
-                    title: "Memory (Obsidian)",
-                    subtitle: "Long-term Markdown graph",
-                    detail: "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links",
-                    icon: "brain.head.profile",
-                    isReady: !state.memoryGraph.notes.isEmpty,
-                    section: .memory
-                )
-
-                subsystemCard(
-                    title: "Skills & Commands",
-                    subtitle: "Modular SKILL.md instructions",
-                    detail: state.skills.isEmpty ? "Catalog ready · /help in chat" : "\(state.skills.filter(\.isEnabled).count) active of \(state.skills.count)",
-                    icon: "wand.and.stars",
-                    isReady: state.config.skillsPlugin.enabled && !state.skills.filter(\.isEnabled).isEmpty,
-                    section: .skills
-                )
-
-                subsystemCard(
-                    title: "Agent Linux VM",
-                    subtitle: "Apple Virtualization.framework",
-                    detail: state.vmState.label,
-                    icon: "desktopcomputer.and.macbook",
-                    isReady: state.vmState.isRunning || state.vmReadiness.readyToBoot,
-                    isLive: state.vmState.isRunning,
-                    section: .agentVM
-                )
-
-                subsystemCard(
-                    title: "Terminal Security",
-                    subtitle: "Built-in core guard",
-                    detail: state.config.security.commandRiskCheckEnabled ? "Risk evaluation active" : "Check disabled",
-                    icon: "shield.lefthalf.filled",
-                    isReady: state.config.security.commandRiskCheckEnabled,
-                    isWarning: !state.config.security.commandRiskCheckEnabled,
-                    section: .security
-                )
+            OBNavigationRow(
+                icon: "shield.lefthalf.filled",
+                title: "Security",
+                value: state.config.security.commandRiskCheckEnabled ? "Risk guard active" : "Guard disabled",
+                valueColor: state.config.security.commandRiskCheckEnabled ? .secondary : OBColor.critical,
+                statusDot: state.config.security.commandRiskCheckEnabled ? OBColor.positive : OBColor.critical
+            ) {
+                state.selectedSection = .security
             }
         }
     }
 
-    private func subsystemCard(
-        title: String,
-        subtitle: String,
-        detail: String,
-        icon: String,
-        isReady: Bool,
-        isLive: Bool = false,
-        isWarning: Bool = false,
-        section: SidebarSection
-    ) -> some View {
-        let dotColor: Color = isWarning ? OBColor.critical : (isReady ? OBColor.positive : OBColor.warning)
+    private var telegramStatusValue: String {
+        if state.telegramAgentState.isRunning {
+            return state.telegramAgentState.label
+        }
+        if state.secondaryTGState.isConnected {
+            return "Connected (Standby)"
+        }
+        return "Not connected"
+    }
+
+    private var telegramStatusDot: Color {
+        if state.telegramAgentState.isRunning { return OBColor.positive }
+        if state.secondaryTGState.isConnected { return OBColor.warning }
+        return .secondary
+    }
+
+    private var voiceStatusValue: String {
+        let sttReady = state.sttEnvironment.isReadyToTranscribe
+        let callsReady = state.realtimeValidation.isReady
+        switch (callsReady, sttReady) {
+        case (true, true):
+            return "Realtime (\(state.config.realtimeVoice.voice)) · Local STT ready"
+        case (true, false):
+            return "Realtime (\(state.config.realtimeVoice.voice))"
+        case (false, true):
+            return "Local STT ready"
+        case (false, false):
+            return "Setup required"
+        }
+    }
+
+    private var skillsStatusValue: String {
+        let enabled = state.skills.filter(\.isEnabled).count
+        if state.skills.isEmpty {
+            return "Catalog ready"
+        }
+        return "\(enabled) of \(state.skills.count) active"
+    }
+
+    private var extensionsStatusValue: String {
+        let active = state.pluginsCatalog.filter { $0.status == .active }.count
+        return "\(active) of \(state.pluginsCatalog.count) active"
+    }
+
+    // MARK: - Linux Sandbox Spotlight Card
+
+    private var sandboxCard: some View {
+        let isRunning = state.vmState.isRunning
+        let dotColor: Color = isRunning ? OBColor.positive : (state.vmState.isPaused ? OBColor.info : .secondary)
 
         return Button {
-            state.selectedSection = section
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: icon)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 20, alignment: .leading)
-                        .accessibilityHidden(true)
-
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-
-                    Spacer()
-
-                    OBStatusDot(color: dotColor, isLive: isLive, size: 6.5)
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-
-                    Text(detail)
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.primary.opacity(0.84))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+            if isRunning {
+                state.openVMDisplayWindow()
+            } else {
+                state.selectedSection = .agentVM
             }
+        } label: {
+            HStack(spacing: 18) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                        .fill(OBColor.consoleBackground)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                .strokeBorder(OBColor.consoleBorder, lineWidth: 1)
+                        )
+
+                    VStack(spacing: 6) {
+                        Image(systemName: "desktopcomputer")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(isRunning ? OBColor.consoleText : OBColor.consoleMuted)
+
+                        HStack(spacing: 5) {
+                            OBStatusDot(color: dotColor, isLive: isRunning, size: 5.5)
+                            Text(state.vmState.label)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(OBColor.consoleMuted)
+                        }
+                    }
+                }
+                .frame(width: 148, height: 84)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Agent Linux Sandbox")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+
+                    Text(
+                        isRunning
+                            ? "Ubuntu ARM64 desktop is live (\(state.config.agentVMPlugin.cpuCount) vCPU · \(state.config.agentVMPlugin.memoryGB) GB). Click to view or take control."
+                            : "Isolated Ubuntu ARM64 environment (\(state.config.agentVMPlugin.cpuCount) vCPU · \(state.config.agentVMPlugin.memoryGB) GB) powered by Apple Virtualization."
+                    )
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 13)
         }
         .buttonStyle(OBInteractiveCardStyle())
-        .accessibilityLabel("\(title), \(subtitle), \(detail)")
-    }
-
-    // MARK: - Roadmap Note
-
-    private var serverCompanionNote: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "cloud")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("24/7 Server Companion — Planned")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Text("AI routing, Realtime calls, secondary Telegram, and Obsidian Vault are structured for future server sync. See OPENBOT_PLAN.nn.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-        }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .fill(OBColor.surfaceSubtle(scheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-        )
     }
 }
