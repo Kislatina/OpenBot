@@ -2953,6 +2953,9 @@ public final class AppState {
 
     public func reloadSkills() {
         do {
+            if config.skillsPlugin.enabled {
+                _ = skillManager.ensureCoreManagerSkillsInstalled(inDirectory: config.skillsPlugin.skillsDirectoryPath)
+            }
             let loaded = try skillManager.loadSkills(
                 at: config.skillsPlugin.skillsDirectoryPath,
                 disabledIDs: Set(config.skillsPlugin.disabledSkillIDs),
