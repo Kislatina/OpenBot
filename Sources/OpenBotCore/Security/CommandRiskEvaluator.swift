@@ -170,7 +170,17 @@ public final class CommandRiskEvaluator: Sendable {
         // Strictly safe read-only commands
         if reasons.isEmpty {
             let safePrefixes = ["ls", "pwd", "whoami", "date", "uname", "sw_vers", "git status", "git log", "cat ", "head ", "tail ", "echo "]
-            let hasShellChaining = lower.contains(";") || lower.contains("&&") || lower.contains("||") || lower.contains(">") || lower.contains("`") || lower.contains("$(")
+            // Strip harmless stderr suppression (e.g. `2>/dev/null`, `2>&1`) before checking for output redirection
+            let withoutHarmlessStderr = lower
+                .replacingOccurrences(of: "2>/dev/null", with: "")
+                .replacingOccurrences(of: "2> /dev/null", with: "")
+                .replacingOccurrences(of: "2>&1", with: "")
+            let hasShellChaining = withoutHarmlessStderr.contains(";")
+                || withoutHarmlessStderr.contains("&&")
+                || withoutHarmlessStderr.contains("||")
+                || withoutHarmlessStderr.contains(">")
+                || withoutHarmlessStderr.contains("`")
+                || withoutHarmlessStderr.contains("$(")
             if !hasShellChaining, safePrefixes.contains(where: { lower == $0 || lower.hasPrefix($0 + " ") || lower.hasPrefix($0) }) {
                 level = .safe
                 reasons.append("Read-only command without redirection or shell chaining")
@@ -318,13 +328,19 @@ public final class CommandRiskEvaluator: Sendable {
                     let confidence = riskAnswer?.confidence ?? verdictAnswer?.confidence ?? 0
                     let lowConfidence = confidence < effectiveConfig.confidenceThreshold
                     let modelWantsApproval = (approvalAnswer?.noul ?? 0.5) >= 0.5
+                    let highSecretsOrIrreversible = (secretsAnswer?.noul ?? 0) >= 0.35
+                        || (irrevAnswer?.noul ?? 0) >= 0.35
                     if lowConfidence && finalVerdict == .allow {
                         finalVerdict = .requireConfirmation
                     }
 
-                    let requiresConfirm = finalVerdict != .allow
-                        || modelWantsApproval
-                        || !(finalLevel == .safe && securityConfig.autoApproveSafeReadOnly)
+                    let decisionAutoApproved = securityConfig.autoApproveSafeReadOnly
+                        && finalVerdict == .allow
+                        && !lowConfidence
+                        && !modelWantsApproval
+                        && !highSecretsOrIrreversible
+                        && (finalLevel == .safe || finalLevel == .low)
+                    let requiresConfirm = !decisionAutoApproved
 
                     let ms = response.latencyMs ?? 0
                     let confPct = Int((confidence * 100).rounded())
