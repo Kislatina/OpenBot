@@ -685,19 +685,25 @@ struct AIRoutingView: View {
                                 Text("TTS Endpoint URL")
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
-                                TextField("https://.../v1/audio/speech", text: $bindable.config.realtimeVoice.pipeline.ttsEndpointURL)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 12.5, design: .monospaced))
+                                TextField(
+                                    state.config.realtimeVoice.pipeline.ttsProvider.defaultEndpoint,
+                                    text: $bindable.config.realtimeVoice.pipeline.ttsEndpointURL
+                                )
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12.5, design: .monospaced))
                             }
                             .frame(maxWidth: .infinity)
 
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("TTS Model")
+                                Text(state.config.realtimeVoice.pipeline.ttsProvider == .fishAudio ? "Fish Audio Model (header)" : "TTS Model")
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(.secondary)
-                                TextField("gpt-4o-mini-tts", text: $bindable.config.realtimeVoice.pipeline.ttsModel)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(size: 12.5, design: .monospaced))
+                                TextField(
+                                    state.config.realtimeVoice.pipeline.ttsProvider.defaultModel,
+                                    text: $bindable.config.realtimeVoice.pipeline.ttsModel
+                                )
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12.5, design: .monospaced))
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -706,22 +712,37 @@ struct AIRoutingView: View {
 
                         OBDivider()
 
-                        OBFieldGroup(label: "TTS Voice") {
-                            TextField("alloy / af_heart", text: $bindable.config.realtimeVoice.pipeline.ttsVoice)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.system(size: 12.5, design: .monospaced))
+                        OBFieldGroup(
+                            label: state.config.realtimeVoice.pipeline.ttsProvider == .fishAudio
+                                ? "Fish Audio Reference ID (optional voice model ID)"
+                                : "TTS Voice"
+                        ) {
+                            TextField(
+                                state.config.realtimeVoice.pipeline.ttsProvider == .fishAudio
+                                    ? "Leave \"default\" or paste a Fish Audio reference_id"
+                                    : "alloy / af_heart",
+                                text: $bindable.config.realtimeVoice.pipeline.ttsVoice
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
                         }
 
                         OBDivider()
 
                         OBFieldGroup(
-                            label: "TTS API Key (optional — macOS Keychain)",
+                            label: state.config.realtimeVoice.pipeline.ttsProvider == .fishAudio
+                                ? "Fish Audio API Key (macOS Keychain)"
+                                : "TTS API Key (optional — macOS Keychain)",
                             badge: state.hasVoiceTTSKey ? "Saved" : nil,
                             badgeColor: OBColor.positive
                         ) {
                             HStack(spacing: 8) {
                                 SecureField(
-                                    state.hasVoiceTTSKey ? "Dedicated TTS key saved in Keychain" : "Optional (falls back to AI/Realtime key)",
+                                    state.hasVoiceTTSKey
+                                        ? "Dedicated TTS key saved in Keychain"
+                                        : (state.config.realtimeVoice.pipeline.ttsProvider == .fishAudio
+                                            ? "Paste your Fish Audio API key (fish.audio)"
+                                            : "Optional (falls back to AI/Realtime key)"),
                                     text: $ttsAPIKeyInput
                                 )
                                 .textFieldStyle(.roundedBorder)

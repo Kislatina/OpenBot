@@ -3470,7 +3470,7 @@ public final class AppState {
             Switch modes (when configured):
             • `/voice stt tinyasr` | `/voice stt parakeet` | `/voice stt whisper`
             • `/voice call realtime` | `/voice call pipeline`
-            • `/voice tts macos [voice]` | `/voice tts openai [voice]` | `/voice tts mlx [voice]`
+            • `/voice tts macos [voice]` | `/voice tts fish [reference_id]` | `/voice tts openai [voice]` | `/voice tts mlx [voice]`
             • `/voice fallback on` | `/voice fallback off`
             """
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: msg)
@@ -3481,7 +3481,7 @@ public final class AppState {
             • `/voice` — show current STT, fallback, call mode, and TTS status
             • `/voice stt tinyasr|parakeet|whisper` — switch default local STT engine (if installed)
             • `/voice call realtime|pipeline` — switch Telegram call mode between Realtime WebSocket and STT → AI → TTS pipeline (if configured)
-            • `/voice tts macos|openai|mlx [voice]` — switch TTS backend for pipeline calls
+            • `/voice tts macos|fish|openai|mlx [voice]` — switch TTS backend for pipeline calls
             • `/voice fallback on|off` — enable/disable Parakeet MLX fallback for TinyASR
             """
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: msg)
@@ -3529,14 +3529,16 @@ public final class AppState {
 
         case .setTTS(let provider, let voice):
             var candidate = config.realtimeVoice
+            let switchedProvider = candidate.pipeline.ttsProvider != provider
             candidate.pipeline.ttsProvider = provider
             if let voice, !voice.isEmpty {
                 candidate.pipeline.ttsVoice = voice
-            } else if !provider.defaultVoices.contains(candidate.pipeline.ttsVoice) {
+            } else if switchedProvider || !provider.defaultVoices.contains(candidate.pipeline.ttsVoice) {
                 candidate.pipeline.ttsVoice = provider.defaultVoices.first ?? "auto"
             }
-            if provider != .macOSSay && candidate.pipeline.ttsEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if provider != .macOSSay && (switchedProvider || candidate.pipeline.ttsEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                 candidate.pipeline.ttsEndpointURL = provider.defaultEndpoint
+                candidate.pipeline.ttsModel = provider.defaultModel
             }
             let check = realtimeService.validateMode(
                 .sttModelTTS,
