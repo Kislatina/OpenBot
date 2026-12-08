@@ -319,6 +319,33 @@ public enum CompanionDirectivePriority: String, Codable, CaseIterable, Equatable
     }
 }
 
+public enum CompanionDirectiveModelTier: String, Codable, CaseIterable, Equatable, Sendable, Identifiable {
+    case auto
+    case fast
+    case primary
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .auto: "Auto (Triage -> Primary)"
+        case .fast: "Fast / Background"
+        case .primary: "Primary Model"
+        }
+    }
+
+    public static func parse(_ raw: String?) -> CompanionDirectiveModelTier {
+        switch (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "fast", "background", "cheap", "flash", "haiku":
+            return .fast
+        case "primary", "smart", "pro", "sonnet", "opus":
+            return .primary
+        default:
+            return .auto
+        }
+    }
+}
+
 /// An agent-managed or user-managed watch rule / custom workflow woven directly into
 /// Proactive Companion scans (e.g., unread-aware channel monitoring, missed-DM rescue,
 /// location/topic alerts, or custom morning checks).
@@ -331,15 +358,25 @@ public struct CompanionDirective: Codable, Equatable, Sendable, Identifiable {
     public var sources: [String]
     /// Optional specific chats, channels, @usernames, or folders to inspect for this directive.
     public var targetChats: [String]
+    /// Optional keywords/phrases for zero-token real-time pre-filtering via EventTriggerBus.
+    public var keywords: [String]
     /// When true, do NOT alert the owner if they have already read the matching chat/channel/message (`[READ]` / `[all read]`).
     public var onlyIfUnread: Bool
     public var priority: CompanionDirectivePriority
+    /// Preferred LLM tier for evaluating this directive.
+    public var modelTier: CompanionDirectiveModelTier
+    /// Ignore unread messages older than this many minutes (0 = no recency limit).
+    public var recencyMinutes: Int
     /// When true (for urgent/safety directives), allows notifying the owner even during quiet hours or nudge cooldown.
     public var bypassQuietHoursAndCooldown: Bool
     /// When true, allows escalating to `[[CALL_OWNER]]` on critical matches.
     public var allowCallEscalation: Bool
     /// Minimum minutes between repeated notifications for this same directive (deduplication guardrail).
     public var cooldownMinutes: Int
+    /// Per-chat watermark of the highest message_id already alerted to the owner (prevents duplicate alerts after cooldown).
+    public var lastNotifiedMessageIDByChat: [String: Int]
+    public var positiveFeedbackCount: Int
+    public var negativeFeedbackCount: Int
     public var enabled: Bool
     public var createdAt: Date
     public var updatedAt: Date
@@ -354,11 +391,17 @@ public struct CompanionDirective: Codable, Equatable, Sendable, Identifiable {
         scope: CompanionDirectiveScope = .allScans,
         sources: [String] = [],
         targetChats: [String] = [],
+        keywords: [String] = [],
         onlyIfUnread: Bool = true,
         priority: CompanionDirectivePriority = .normal,
+        modelTier: CompanionDirectiveModelTier = .auto,
+        recencyMinutes: Int = 0,
         bypassQuietHoursAndCooldown: Bool = false,
         allowCallEscalation: Bool = false,
         cooldownMinutes: Int = 30,
+        lastNotifiedMessageIDByChat: [String: Int] = [:],
+        positiveFeedbackCount: Int = 0,
+        negativeFeedbackCount: Int = 0,
         enabled: Bool = true,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
@@ -372,11 +415,17 @@ public struct CompanionDirective: Codable, Equatable, Sendable, Identifiable {
         self.scope = scope
         self.sources = sources
         self.targetChats = targetChats
+        self.keywords = keywords
         self.onlyIfUnread = onlyIfUnread
         self.priority = priority
+        self.modelTier = modelTier
+        self.recencyMinutes = max(0, min(10080, recencyMinutes))
         self.bypassQuietHoursAndCooldown = bypassQuietHoursAndCooldown
         self.allowCallEscalation = allowCallEscalation
         self.cooldownMinutes = max(0, min(1440, cooldownMinutes))
+        self.lastNotifiedMessageIDByChat = lastNotifiedMessageIDByChat
+        self.positiveFeedbackCount = max(0, positiveFeedbackCount)
+        self.negativeFeedbackCount = max(0, negativeFeedbackCount)
         self.enabled = enabled
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -393,17 +442,38 @@ public struct CompanionDirective: Codable, Equatable, Sendable, Identifiable {
         self.scope = try c.decodeIfPresent(CompanionDirectiveScope.self, forKey: .scope) ?? .allScans
         self.sources = try c.decodeIfPresent([String].self, forKey: .sources) ?? []
         self.targetChats = try c.decodeIfPresent([String].self, forKey: .targetChats) ?? []
+        self.keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? []
         self.onlyIfUnread = try c.decodeIfPresent(Bool.self, forKey: .onlyIfUnread) ?? true
         self.priority = try c.decodeIfPresent(CompanionDirectivePriority.self, forKey: .priority) ?? .normal
+        self.modelTier = try c.decodeIfPresent(CompanionDirectiveModelTier.self, forKey: .modelTier) ?? .auto
+        self.recencyMinutes = max(0, min(10080, try c.decodeIfPresent(Int.self, forKey: .recencyMinutes) ?? 0))
         self.bypassQuietHoursAndCooldown = try c.decodeIfPresent(Bool.self, forKey: .bypassQuietHoursAndCooldown) ?? false
         self.allowCallEscalation = try c.decodeIfPresent(Bool.self, forKey: .allowCallEscalation) ?? false
         self.cooldownMinutes = max(0, min(1440, try c.decodeIfPresent(Int.self, forKey: .cooldownMinutes) ?? 30))
+        self.lastNotifiedMessageIDByChat = try c.decodeIfPresent([String: Int].self, forKey: .lastNotifiedMessageIDByChat) ?? [:]
+        self.positiveFeedbackCount = max(0, try c.decodeIfPresent(Int.self, forKey: .positiveFeedbackCount) ?? 0)
+        self.negativeFeedbackCount = max(0, try c.decodeIfPresent(Int.self, forKey: .negativeFeedbackCount) ?? 0)
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         self.createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
         self.updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? self.createdAt
         self.lastTriggeredAt = try c.decodeIfPresent(Date.self, forKey: .lastTriggeredAt)
         self.triggerCount = max(0, try c.decodeIfPresent(Int.self, forKey: .triggerCount) ?? 0)
         self.lastOutcome = try c.decodeIfPresent(String.self, forKey: .lastOutcome)
+    }
+
+    /// Evaluates watermark + cooldown deduplication:
+    /// - If `messageID` was already alerted (`<= watermark`), returns `false` forever.
+    /// - If `messageID` is strictly newer (`> watermark`), allows immediate alert even inside cooldown!
+    /// - Otherwise falls back to `cooldownMinutes`.
+    public func shouldAlert(chatID: String?, messageID: Int?, now: Date = Date()) -> Bool {
+        if let chatID, !chatID.isEmpty, let messageID, messageID > 0 {
+            if let watermark = lastNotifiedMessageIDByChat[chatID] {
+                return messageID > watermark
+            }
+            return true
+        }
+        guard let last = lastTriggeredAt, cooldownMinutes > 0 else { return true }
+        return now.timeIntervalSince(last) >= TimeInterval(cooldownMinutes * 60)
     }
 }
 
@@ -445,6 +515,8 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
     public var wakeUpMinutesHistory: [Int]
     public var onlineHourHistogram: [Int: Int]
     public var directives: [CompanionDirective]
+    /// Maps sent Telegram alert message IDs to the directive ID that produced them (for reaction learning & reply binding).
+    public var sentAlertDirectiveByMessageID: [String: String]
 
     public init(
         lastPassiveScanAt: Date? = nil,
@@ -461,7 +533,8 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         lastWakeUpRecordedDayKey: String? = nil,
         wakeUpMinutesHistory: [Int] = [],
         onlineHourHistogram: [Int: Int] = [:],
-        directives: [CompanionDirective] = []
+        directives: [CompanionDirective] = [],
+        sentAlertDirectiveByMessageID: [String: String] = [:]
     ) {
         self.lastPassiveScanAt = lastPassiveScanAt
         self.lastReturnCatchUpAt = lastReturnCatchUpAt
@@ -478,6 +551,7 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         self.wakeUpMinutesHistory = wakeUpMinutesHistory
         self.onlineHourHistogram = onlineHourHistogram
         self.directives = directives
+        self.sentAlertDirectiveByMessageID = sentAlertDirectiveByMessageID
     }
 
     public init(from decoder: Decoder) throws {
@@ -497,6 +571,7 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         self.wakeUpMinutesHistory = try c.decodeIfPresent([Int].self, forKey: .wakeUpMinutesHistory) ?? []
         self.onlineHourHistogram = try c.decodeIfPresent([Int: Int].self, forKey: .onlineHourHistogram) ?? [:]
         self.directives = try c.decodeIfPresent([CompanionDirective].self, forKey: .directives) ?? []
+        self.sentAlertDirectiveByMessageID = try c.decodeIfPresent([String: String].self, forKey: .sentAlertDirectiveByMessageID) ?? [:]
     }
 
     /// Learned typical wake-up time (average of first-online-of-day samples), formatted as HH:mm.
@@ -600,8 +675,11 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         scope: CompanionDirectiveScope = .allScans,
         sources: [String] = [],
         targetChats: [String] = [],
+        keywords: [String] = [],
         onlyIfUnread: Bool = true,
         priority: CompanionDirectivePriority = .normal,
+        modelTier: CompanionDirectiveModelTier = .auto,
+        recencyMinutes: Int = 0,
         bypassQuietHoursAndCooldown: Bool = false,
         allowCallEscalation: Bool = false,
         cooldownMinutes: Int = 30,
@@ -626,8 +704,11 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             state.directives[idx].scope = scope
             state.directives[idx].sources = sources
             state.directives[idx].targetChats = targetChats
+            state.directives[idx].keywords = keywords
             state.directives[idx].onlyIfUnread = onlyIfUnread
             state.directives[idx].priority = priority
+            state.directives[idx].modelTier = modelTier
+            state.directives[idx].recencyMinutes = max(0, min(10080, recencyMinutes))
             state.directives[idx].bypassQuietHoursAndCooldown = bypassQuietHoursAndCooldown
             state.directives[idx].allowCallEscalation = allowCallEscalation
             state.directives[idx].cooldownMinutes = max(0, min(1440, cooldownMinutes))
@@ -644,8 +725,11 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             scope: scope,
             sources: sources,
             targetChats: targetChats,
+            keywords: keywords,
             onlyIfUnread: onlyIfUnread,
             priority: priority,
+            modelTier: modelTier,
+            recencyMinutes: recencyMinutes,
             bypassQuietHoursAndCooldown: bypassQuietHoursAndCooldown,
             allowCallEscalation: allowCallEscalation,
             cooldownMinutes: cooldownMinutes,
@@ -666,8 +750,11 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         scope: CompanionDirectiveScope? = nil,
         sources: [String]? = nil,
         targetChats: [String]? = nil,
+        keywords: [String]? = nil,
         onlyIfUnread: Bool? = nil,
         priority: CompanionDirectivePriority? = nil,
+        modelTier: CompanionDirectiveModelTier? = nil,
+        recencyMinutes: Int? = nil,
         bypassQuietHoursAndCooldown: Bool? = nil,
         allowCallEscalation: Bool? = nil,
         cooldownMinutes: Int? = nil,
@@ -691,8 +778,11 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         if let scope { state.directives[idx].scope = scope }
         if let sources { state.directives[idx].sources = sources }
         if let targetChats { state.directives[idx].targetChats = targetChats }
+        if let keywords { state.directives[idx].keywords = keywords }
         if let onlyIfUnread { state.directives[idx].onlyIfUnread = onlyIfUnread }
         if let priority { state.directives[idx].priority = priority }
+        if let modelTier { state.directives[idx].modelTier = modelTier }
+        if let recencyMinutes { state.directives[idx].recencyMinutes = max(0, min(10080, recencyMinutes)) }
         if let bypassQuietHoursAndCooldown { state.directives[idx].bypassQuietHoursAndCooldown = bypassQuietHoursAndCooldown }
         if let allowCallEscalation { state.directives[idx].allowCallEscalation = allowCallEscalation }
         if let cooldownMinutes { state.directives[idx].cooldownMinutes = max(0, min(1440, cooldownMinutes)) }
@@ -719,7 +809,13 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
     }
 
     @discardableResult
-    public func recordDirectiveTrigger(id: String, outcome: String, now: Date = Date()) -> CompanionDirective? {
+    public func recordDirectiveTrigger(
+        id: String,
+        outcome: String,
+        chatID: String? = nil,
+        messageID: Int? = nil,
+        now: Date = Date()
+    ) -> CompanionDirective? {
         lock.lock()
         defer { lock.unlock() }
 
@@ -730,10 +826,78 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         state.directives[idx].lastTriggeredAt = now
         state.directives[idx].triggerCount += 1
         state.directives[idx].lastOutcome = String(outcome.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240))
+        if let chatID, !chatID.isEmpty, let messageID, messageID > 0 {
+            let prev = state.directives[idx].lastNotifiedMessageIDByChat[chatID] ?? 0
+            state.directives[idx].lastNotifiedMessageIDByChat[chatID] = max(prev, messageID)
+        }
         state.directives[idx].updatedAt = now
         let updated = state.directives[idx]
         persistLocked()
         return updated
+    }
+
+    /// Records 1-click owner feedback (`👍`/`❤️` vs `👎`/`🔇`) on a directive alert.
+    /// Negative feedback automatically increases cooldown to reduce noise.
+    @discardableResult
+    public func recordDirectiveFeedback(id: String, positive: Bool, now: Date = Date()) -> CompanionDirective? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let needle = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let idx = state.directives.firstIndex(where: { $0.id.lowercased() == needle }) else {
+            return nil
+        }
+        if positive {
+            state.directives[idx].positiveFeedbackCount += 1
+        } else {
+            state.directives[idx].negativeFeedbackCount += 1
+            state.directives[idx].cooldownMinutes = min(240, state.directives[idx].cooldownMinutes + 30)
+        }
+        state.directives[idx].updatedAt = now
+        let updated = state.directives[idx]
+        persistLocked()
+        return updated
+    }
+
+    /// Converts active directives with target chats or keywords into zero-token EventTriggerBus rules.
+    public func buildEventTriggerRules(defaultBufferDelaySeconds: Int = 60) -> [EventTriggerRule] {
+        listDirectives(includeDisabled: false).compactMap { d in
+            guard !d.keywords.isEmpty || !d.targetChats.isEmpty else { return nil }
+            let buffer = d.priority == .urgent ? min(defaultBufferDelaySeconds, 45) : defaultBufferDelaySeconds
+            return EventTriggerRule(
+                id: "rule-\(d.id)",
+                directiveID: d.id,
+                name: d.title,
+                sources: d.sources,
+                targetChannels: d.targetChats,
+                keywords: d.keywords,
+                bufferDelaySeconds: d.onlyIfUnread ? buffer : 0,
+                onlyIfUnread: d.onlyIfUnread,
+                enabled: d.enabled
+            )
+        }
+    }
+
+    public func registerSentAlert(messageID: String, directiveID: String) {
+        let cleanMsg = messageID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanDir = directiveID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanMsg.isEmpty, !cleanDir.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        state.sentAlertDirectiveByMessageID[cleanMsg] = cleanDir
+        if state.sentAlertDirectiveByMessageID.count > 100 {
+            let overflow = state.sentAlertDirectiveByMessageID.count - 100
+            for k in state.sentAlertDirectiveByMessageID.keys.sorted().prefix(overflow) {
+                state.sentAlertDirectiveByMessageID.removeValue(forKey: k)
+            }
+        }
+        persistLocked()
+    }
+
+    public func directiveID(forAlertMessageID messageID: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.sentAlertDirectiveByMessageID[messageID.trimmingCharacters(in: .whitespacesAndNewlines)]
     }
 
     /// Formats a concise summary of active Companion Directives for the main agent's dynamic system prompt.
@@ -741,11 +905,15 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         let active = listDirectives(includeDisabled: false).prefix(limit)
         guard !active.isEmpty else { return "" }
         let lines = active.map { d -> String in
-            var flags: [String] = [d.priority.rawValue, d.scope.rawValue]
+            var flags: [String] = [d.priority.rawValue, d.scope.rawValue, "tier:\(d.modelTier.rawValue)"]
             if d.onlyIfUnread { flags.append("unread_only") }
+            if d.recencyMinutes > 0 { flags.append("recency:\(d.recencyMinutes)m") }
             if d.bypassQuietHoursAndCooldown { flags.append("bypass_quiet") }
             let targets = d.targetChats.isEmpty ? "" : " | chats: \(d.targetChats.joined(separator: ", "))"
-            return "- [\(d.id)] \(d.title) (\(flags.joined(separator: ", ")))\(targets): \(String(d.instructions.prefix(160)))"
+            let watermarks = d.lastNotifiedMessageIDByChat.isEmpty
+                ? ""
+                : " | watermarks: " + d.lastNotifiedMessageIDByChat.map { "\($0.key)=#\($0.value)" }.sorted().joined(separator: ",")
+            return "- [\(d.id)] \(d.title) (\(flags.joined(separator: ", ")))\(targets)\(watermarks): \(String(d.instructions.prefix(160)))"
         }
         return lines.joined(separator: "\n")
     }
@@ -1000,10 +1168,12 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         hasPersonalConnectors: Bool,
         dmEventContext: String? = nil,
         directives: [CompanionDirective] = [],
+        isDryRun: Bool = false,
+        wakeFromSleepGapSeconds: TimeInterval? = nil,
         now: Date = Date()
     ) -> String {
         let activeDirectives = directives
-            .filter { $0.enabled && $0.scope.matches(trigger: trigger) }
+            .filter { $0.enabled && (isDryRun || $0.scope.matches(trigger: trigger)) }
             .sorted { lhs, rhs in
                 if lhs.priority.sortRank != rhs.priority.sortRank { return lhs.priority.sortRank > rhs.priority.sortRank }
                 return lhs.updatedAt > rhs.updatedAt
@@ -1014,7 +1184,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
 
         var sources: [String] = []
         if hasPrimaryTelegram && (config.scanPrimaryTelegram || activeDirectives.contains(where: { !$0.targetChats.isEmpty || $0.sources.contains(where: { $0.lowercased().contains("telegram") || $0.lowercased().contains("channel") || $0.lowercased().contains("group") }) })) {
-            sources.append("Personal Telegram (`[[PRIMARY_TG]]` — strictly read-only; pass `\"chat_types\": [\(chatTypesJSON)]` to `dialogs`, or target specific chats/channels required by an active directive below. You can pass `\"unread_only\": true` to `dialogs`, `read`, or `search` to inspect only messages the owner has NOT read yet!)")
+            sources.append("Personal Telegram (`primary_tg` / `[[PRIMARY_TG]]` — strictly read-only; prefer `action: \"read_batch\"` with `chats: [...]` to read multiple channels/chats in one fast call; pass `\"chat_types\": [\(chatTypesJSON)]` to `dialogs` and `\"unread_only\": true` when checking for unseen updates)")
         }
         if hasPersonalConnectors && config.scanPersonalConnectors {
             sources.append("Personal Connectors (`[[CONNECTOR_QUERY]]` — upcoming calendar events, recent mail/notes)")
@@ -1047,6 +1217,11 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
                 if d.allowCallEscalation { meta.append("allow_call=true") }
                 if !d.sources.isEmpty { meta.append("sources=[\(d.sources.joined(separator: ", "))]") }
                 if !d.targetChats.isEmpty { meta.append("target_chats=[\(d.targetChats.joined(separator: ", "))]") }
+                if d.recencyMinutes > 0 { meta.append("recency_limit=\(d.recencyMinutes)m") }
+                if !d.lastNotifiedMessageIDByChat.isEmpty {
+                    let wm = d.lastNotifiedMessageIDByChat.map { "\($0.key)=#\($0.value)" }.sorted().joined(separator: ", ")
+                    meta.append("already_alerted_watermarks=[\(wm)]")
+                }
                 if let last = d.lastTriggeredAt {
                     let minsAgo = Int(max(0, now.timeIntervalSince(last) / 60))
                     let inCooldown = d.cooldownMinutes > 0 && minsAgo < d.cooldownMinutes
@@ -1061,8 +1236,9 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
 
             CUSTOM OWNER WATCH DIRECTIVES (WIRED INTO THIS SCAN — EVALUATE EVERY ACTIVE DIRECTIVE):
             \(formatted)
-            - Whenever a directive genuinely matches and you notify the owner, ALSO call `[[COMPANION_DIRECTIVE]] {"action": "record_trigger", "id": "<directive-id>", "outcome": "<short summary>"} [[/COMPANION_DIRECTIVE]]` so you track deduplication and do not repeat the same alert on the next scan!
-            - If a directive is marked `[IN COOLDOWN]`, skip re-alerting for the same event unless a brand-new escalation occurred.
+            - DEDUPLICATION BY MESSAGE ID: Never re-alert on a message whose `message_id <= already_alerted_watermarks[chat_id]`. Conversely, a genuinely NEW message (`message_id > watermark`) CAN alert immediately even inside cooldown!
+            - RECENCY GUARD: If a directive specifies `recency_limit=Nm`, NEVER alert on a post older than N minutes even if it is still `[UNREAD]`.
+            - Whenever a directive genuinely matches and you notify the owner, ALSO call `companion_directive` with `{"action": "record_trigger", "id": "<directive-id>", "outcome": "<short summary>", "chat_id": "<chat_id>", "message_id": <highest_message_id>}`!
             """
         }()
 
@@ -1128,10 +1304,20 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             }
         }
 
+        let dryRunHeader = isDryRun
+            ? "\n[DRY-RUN TEST MODE — DO NOT SEND ANY REAL ALERT OR MUTATE WATERMARKS]\nEvaluate the directive(s) above against live data and output a crisp diagnostic verdict: which chats/sources were checked, which were skipped due to `[all read]` or watermarks/recency, and whether a real alert WOULD have fired.\n"
+            : ""
+
+        let sleepWakeHeader: String = {
+            guard let gap = wakeFromSleepGapSeconds, gap >= 60 else { return "" }
+            let mins = Int(gap / 60)
+            return "\n[WAKE_FROM_SLEEP] macOS just woke up after ~\(mins) minutes of sleep. Evaluate what is STILL relevant right now vs what already expired while asleep — never fire stale alerts for old passed events.\n"
+        }()
+
         return """
         [BUILT-IN PROACTIVE COMPANION CYCLE: \(trigger.displayName)]
         Owner presence on Mac: \(presence.displayName).
-        \(eventBlock)
+        \(dryRunHeader)\(sleepWakeHeader)\(eventBlock)
         Your role is the owner's proactive Chief of Staff & Personal Manager — you execute every Custom Watch Directive the owner asked for, catch what they missed or haven't read yet, auto-close commitments they already fulfilled, track who owes them a reply, and prepare helpful follow-through ahead of time.
 
         SOURCES TO INSPECT:
@@ -1139,10 +1325,10 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         \(directivesBlock)
         \(existingTasksBlock)
 
-        READ-STATE AWARENESS RULE (CRITICAL — ZERO FALSE ALARMS):
-        - `[[PRIMARY_TG]]` dialogs show `[all read]` vs `[unread: N]`, and messages show `[READ]` vs `[UNREAD]`.
-        - If a news channel or chat is `[all read]` (or the relevant message is `[READ]`), the owner has ALREADY seen it themselves! For any directive with `only_if_unread=true` (and for general news/updates), assume the owner already knows and do NOT alarm or re-notify them.
-        - Focus alerts on `[UNREAD]` messages the owner hasn't seen yet, or on obligations/promises they haven't acted on yet.
+        READ-STATE & IMPORTANCE NUANCE RULE (CRITICAL — ZERO FALSE ALARMS):
+        - `primary_tg` dialogs show `[all read]` vs `[unread: N]`, and messages show `[READ]` vs `[UNREAD]`.
+        - **News & Channels (`only_if_unread=true`)**: If the owner already read a channel (`[all read]` / `[READ]`), they already know — stay silent!
+        - **DM Commitments & Deadlines**: Reading a DM does NOT always mean the owner replied (people often glance at a chat or clear badges in the morning). For important DMs or open Task Ledger promises, check whether the last message is incoming (`is_outgoing=false`) AND unanswered for hours — a missed deadline or direct question can still merit a gentle nudge even if `[READ]`.
 
         WHAT TO DO:
         1. Evaluate every Custom Owner Watch Directive listed above (if any), using the allowed sources, target chats, and read-state rules.
