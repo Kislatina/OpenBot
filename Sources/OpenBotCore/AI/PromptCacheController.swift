@@ -149,7 +149,8 @@ public enum ToolResultPruner {
     ]
 
     public static func isToolResultMessage(_ message: ChatMessage) -> Bool {
-        guard message.role == "user" || message.role == "tool" else { return false }
+        if message.role == "tool" { return true }
+        guard message.role == "user" else { return false }
         let trimmed = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
         return toolResultPrefixes.contains { trimmed.hasPrefix($0) }
     }
@@ -195,7 +196,13 @@ public enum ToolResultPruner {
             if compacted.count < original.count {
                 savedChars += (original.count - compacted.count)
                 prunedCount += 1
-                updated[idx] = ChatMessage(role: updated[idx].role, content: compacted)
+                updated[idx] = ChatMessage(
+                    role: updated[idx].role,
+                    content: compacted,
+                    toolCalls: updated[idx].toolCalls,
+                    toolCallID: updated[idx].toolCallID,
+                    toolName: updated[idx].toolName
+                )
             }
         }
 

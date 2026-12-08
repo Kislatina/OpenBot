@@ -52,6 +52,16 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
     public var maxToolStepsPerTurn: Int
     /// Maximum tool-execution steps allowed for an isolated background subagent
     public var maxSubagentToolSteps: Int
+    /// Use native JSON Schema provider Tool Calling API (OpenRouter / OpenAI / Anthropic) with parallel tool_calls
+    public var nativeToolCallingEnabled: Bool
+    /// Use fast low-cost `backgroundModel` for initial Proactive Companion triage scans before escalating to `primaryModel`
+    public var useBackgroundModelForCompanionTriage: Bool
+    /// Soft USD spend ceiling per single background Companion scan (0 = disabled)
+    public var backgroundScanMaxCostUSD: Double
+    /// Soft token ceiling per single background Companion scan (0 = disabled)
+    public var backgroundScanMaxTokens: Int
+    /// Allow the agent to propose AI/routing config changes (requires owner approval before applying)
+    public var allowAgentConfigProposals: Bool
 
     public init(
         provider: AIProviderKind = .openRouter,
@@ -66,7 +76,12 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         toolResultPruningEnabled: Bool = true,
         keepRecentToolResults: Int = 4,
         maxToolStepsPerTurn: Int = 50,
-        maxSubagentToolSteps: Int = 50
+        maxSubagentToolSteps: Int = 50,
+        nativeToolCallingEnabled: Bool = true,
+        useBackgroundModelForCompanionTriage: Bool = true,
+        backgroundScanMaxCostUSD: Double = 0.15,
+        backgroundScanMaxTokens: Int = 60_000,
+        allowAgentConfigProposals: Bool = true
     ) {
         self.provider = provider
         self.baseURL = baseURL
@@ -81,6 +96,11 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.keepRecentToolResults = max(1, keepRecentToolResults)
         self.maxToolStepsPerTurn = min(max(maxToolStepsPerTurn, 10), 150)
         self.maxSubagentToolSteps = min(max(maxSubagentToolSteps, 10), 150)
+        self.nativeToolCallingEnabled = nativeToolCallingEnabled
+        self.useBackgroundModelForCompanionTriage = useBackgroundModelForCompanionTriage
+        self.backgroundScanMaxCostUSD = max(0.0, min(5.0, backgroundScanMaxCostUSD))
+        self.backgroundScanMaxTokens = max(0, min(500_000, backgroundScanMaxTokens))
+        self.allowAgentConfigProposals = allowAgentConfigProposals
     }
 
     public init(from decoder: Decoder) throws {
@@ -100,6 +120,13 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.maxToolStepsPerTurn = min(max(decodedTurnSteps, 10), 150)
         let decodedSubagentSteps = try c.decodeIfPresent(Int.self, forKey: .maxSubagentToolSteps) ?? 50
         self.maxSubagentToolSteps = min(max(decodedSubagentSteps, 10), 150)
+        self.nativeToolCallingEnabled = try c.decodeIfPresent(Bool.self, forKey: .nativeToolCallingEnabled) ?? true
+        self.useBackgroundModelForCompanionTriage = try c.decodeIfPresent(Bool.self, forKey: .useBackgroundModelForCompanionTriage) ?? true
+        let decodedCost = try c.decodeIfPresent(Double.self, forKey: .backgroundScanMaxCostUSD) ?? 0.15
+        self.backgroundScanMaxCostUSD = max(0.0, min(5.0, decodedCost))
+        let decodedTokens = try c.decodeIfPresent(Int.self, forKey: .backgroundScanMaxTokens) ?? 60_000
+        self.backgroundScanMaxTokens = max(0, min(500_000, decodedTokens))
+        self.allowAgentConfigProposals = try c.decodeIfPresent(Bool.self, forKey: .allowAgentConfigProposals) ?? true
     }
 }
 

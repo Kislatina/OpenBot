@@ -40,10 +40,26 @@ public struct OpenRouterModelInfo: Codable, Equatable, Sendable, Identifiable {
 public struct ChatMessage: Codable, Equatable, Sendable {
     public let role: String
     public let content: String
+    public let toolCalls: [NativeToolCall]?
+    public let toolCallID: String?
+    public let toolName: String?
 
-    public init(role: String, content: String) {
+    public init(
+        role: String,
+        content: String,
+        toolCalls: [NativeToolCall]? = nil,
+        toolCallID: String? = nil,
+        toolName: String? = nil
+    ) {
         self.role = role
         self.content = content
+        self.toolCalls = toolCalls
+        self.toolCallID = toolCallID
+        self.toolName = toolName
+    }
+
+    public static func toolResult(callID: String, name: String, content: String) -> ChatMessage {
+        ChatMessage(role: "tool", content: content, toolCalls: nil, toolCallID: callID, toolName: name)
     }
 }
 
@@ -130,10 +146,12 @@ public struct TokenUsage: Codable, Equatable, Sendable {
 public struct ChatCompletionResult: Equatable, Sendable {
     public let text: String
     public let usage: TokenUsage
+    public let toolCalls: [NativeToolCall]
 
-    public init(text: String, usage: TokenUsage) {
+    public init(text: String, usage: TokenUsage, toolCalls: [NativeToolCall] = []) {
         self.text = text
         self.usage = usage
+        self.toolCalls = toolCalls
     }
 }
 
@@ -279,7 +297,7 @@ public final class OpenRouterClient: Sendable {
         return result.text
     }
 
-    /// Sends a chat completion request and returns both the reply text and exact/estimated token & USD usage.
+    /// Sends a chat completion request and returns reply text, native tool calls, and exact/estimated token & USD usage.
     public func completeChatWithUsage(
         config: AIRoutingConfig,
         apiKey: String?,
@@ -287,7 +305,8 @@ public final class OpenRouterClient: Sendable {
         messages: [ChatMessage],
         temperature: Double? = nil,
         maxTokens: Int? = 512,
-        enablePromptCache: Bool = false
+        enablePromptCache: Bool = false,
+        tools: [NativeToolDefinition]? = nil
     ) async throws -> ChatCompletionResult {
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
@@ -305,7 +324,8 @@ public final class OpenRouterClient: Sendable {
                 messages: messages,
                 temperature: temperature ?? config.temperature,
                 maxTokens: maxTokens ?? 512,
-                enablePromptCache: enablePromptCache
+                enablePromptCache: enablePromptCache,
+                tools: tools
             )
         }
 
@@ -331,6 +351,7 @@ public final class OpenRouterClient: Sendable {
         enum OutgoingContent: Encodable {
             case text(String)
             case parts([ContentPart])
+            case null
 
             func encode(to encoder: Encoder) throws {
                 var container = encoder.singleValueContainer()
@@ -339,13 +360,40 @@ public final class OpenRouterClient: Sendable {
                     try container.encode(str)
                 case .parts(let parts):
                     try container.encode(parts)
+                case .null:
+                    try container.encodeNil()
                 }
             }
         }
 
+        struct OutgoingFunctionCall: Encodable {
+            let name: String
+            let arguments: String
+        }
+
+        struct OutgoingToolCall: Encodable {
+            let id: String
+            let type: String
+            let function: OutgoingFunctionCall
+        }
+
         struct OutgoingMessage: Encodable {
             let role: String
-            let content: OutgoingContent
+            let content: OutgoingContent?
+            let tool_calls: [OutgoingToolCall]?
+            let tool_call_id: String?
+            let name: String?
+        }
+
+        struct OpenAIToolFunction: Encodable {
+            let name: String
+            let description: String
+            let parameters: JSONSchemaValue
+        }
+
+        struct OpenAIToolSpec: Encodable {
+            let type: String
+            let function: OpenAIToolFunction
         }
 
         struct ChatRequest: Encodable {
@@ -354,12 +402,24 @@ public final class OpenRouterClient: Sendable {
             let temperature: Double
             let max_tokens: Int?
             let usage: UsageOption?
+            let tools: [OpenAIToolSpec]?
+            let parallel_tool_calls: Bool?
         }
 
         struct ChatResponse: Decodable {
             struct Choice: Decodable {
+                struct ToolCallItem: Decodable {
+                    struct FunctionPayload: Decodable {
+                        let name: String?
+                        let arguments: String?
+                    }
+                    let id: String?
+                    let type: String?
+                    let function: FunctionPayload?
+                }
                 struct Message: Decodable {
                     let content: String?
+                    let tool_calls: [ToolCallItem]?
                 }
                 let message: Message
             }
@@ -391,6 +451,31 @@ public final class OpenRouterClient: Sendable {
 
         var cachedFirstSystem = false
         let outgoingMessages: [OutgoingMessage] = messages.map { msg in
+            if msg.role == "tool" {
+                return OutgoingMessage(
+                    role: "tool",
+                    content: .text(msg.content),
+                    tool_calls: nil,
+                    tool_call_id: msg.toolCallID ?? "call_unknown",
+                    name: msg.toolName
+                )
+            }
+            if let tcs = msg.toolCalls, !tcs.isEmpty {
+                let mapped = tcs.map { tc in
+                    OutgoingToolCall(
+                        id: tc.id,
+                        type: "function",
+                        function: OutgoingFunctionCall(name: tc.name, arguments: tc.argumentsJSON)
+                    )
+                }
+                return OutgoingMessage(
+                    role: msg.role,
+                    content: msg.content.isEmpty ? .null : .text(msg.content),
+                    tool_calls: mapped,
+                    tool_call_id: nil,
+                    name: nil
+                )
+            }
             if attachOpenRouterCacheControl && !cachedFirstSystem && msg.role == "system" {
                 cachedFirstSystem = true
                 return OutgoingMessage(
@@ -401,18 +486,42 @@ public final class OpenRouterClient: Sendable {
                             text: msg.content,
                             cache_control: CacheControl(type: "ephemeral")
                         )
-                    ])
+                    ]),
+                    tool_calls: nil,
+                    tool_call_id: nil,
+                    name: nil
                 )
             }
-            return OutgoingMessage(role: msg.role, content: .text(msg.content))
+            return OutgoingMessage(
+                role: msg.role,
+                content: .text(msg.content),
+                tool_calls: nil,
+                tool_call_id: nil,
+                name: nil
+            )
         }
+
+        let outgoingTools: [OpenAIToolSpec]? = (tools?.isEmpty == false)
+            ? tools!.map { t in
+                OpenAIToolSpec(
+                    type: "function",
+                    function: OpenAIToolFunction(
+                        name: t.name,
+                        description: t.description,
+                        parameters: t.parameters
+                    )
+                )
+            }
+            : nil
 
         let payload = ChatRequest(
             model: resolvedModel,
             messages: outgoingMessages,
             temperature: temperature ?? config.temperature,
             max_tokens: maxTokens,
-            usage: config.provider == .openRouter ? UsageOption(include: true) : nil
+            usage: config.provider == .openRouter ? UsageOption(include: true) : nil,
+            tools: outgoingTools,
+            parallel_tool_calls: (outgoingTools != nil && config.provider != .ollama) ? true : nil
         )
         request.httpBody = try JSONEncoder().encode(payload)
 
@@ -426,7 +535,16 @@ public final class OpenRouterClient: Sendable {
         }
 
         let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
-        let text = decoded.choices.first?.message.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let firstMsg = decoded.choices.first?.message
+        let text = firstMsg?.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let nativeToolCalls: [NativeToolCall] = (firstMsg?.tool_calls ?? []).compactMap { tc in
+            guard let name = tc.function?.name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            let callID = (tc.id?.isEmpty == false) ? tc.id! : "call_\(UUID().uuidString.prefix(8))"
+            let args = tc.function?.arguments ?? "{}"
+            return NativeToolCall(id: callID, name: name, argumentsJSON: args)
+        }
         let usage: TokenUsage
         if let u = decoded.usage, (u.prompt_tokens != nil || u.completion_tokens != nil) {
             let pTokens = u.prompt_tokens ?? 0
@@ -456,7 +574,7 @@ public final class OpenRouterClient: Sendable {
                 provider: config.provider
             )
         }
-        return ChatCompletionResult(text: text, usage: usage)
+        return ChatCompletionResult(text: text, usage: usage, toolCalls: nativeToolCalls)
     }
 
     // MARK: - Private Provider Helpers
@@ -493,7 +611,8 @@ public final class OpenRouterClient: Sendable {
         messages: [ChatMessage],
         temperature: Double,
         maxTokens: Int,
-        enablePromptCache: Bool = false
+        enablePromptCache: Bool = false,
+        tools: [NativeToolDefinition]? = nil
     ) async throws -> ChatCompletionResult {
         let normalizedBase = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: "\(normalizedBase)/messages") else {
@@ -513,18 +632,61 @@ public final class OpenRouterClient: Sendable {
             let cache_control: AnthropicCacheControl?
         }
 
+        struct AnthropicToolSpec: Encodable {
+            let name: String
+            let description: String
+            let input_schema: JSONSchemaValue
+        }
+
+        enum AnthropicOutgoingBlock: Encodable {
+            case text(String)
+            case toolUse(id: String, name: String, input: JSONSchemaValue)
+            case toolResult(toolUseID: String, content: String)
+
+            enum CodingKeys: String, CodingKey {
+                case type, text, id, name, input, tool_use_id, content
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                switch self {
+                case .text(let t):
+                    try c.encode("text", forKey: .type)
+                    try c.encode(t, forKey: .text)
+                case .toolUse(let id, let name, let input):
+                    try c.encode("tool_use", forKey: .type)
+                    try c.encode(id, forKey: .id)
+                    try c.encode(name, forKey: .name)
+                    try c.encode(input, forKey: .input)
+                case .toolResult(let toolUseID, let content):
+                    try c.encode("tool_result", forKey: .type)
+                    try c.encode(toolUseID, forKey: .tool_use_id)
+                    try c.encode(content, forKey: .content)
+                }
+            }
+        }
+
+        struct AnthropicOutgoingMessage: Encodable {
+            let role: String
+            let content: [AnthropicOutgoingBlock]
+        }
+
         struct AnthropicRequest: Encodable {
             let model: String
             let max_tokens: Int
             let temperature: Double
             let system: [AnthropicSystemBlock]?
-            let messages: [ChatMessage]
+            let messages: [AnthropicOutgoingMessage]
+            let tools: [AnthropicToolSpec]?
         }
 
         struct AnthropicResponse: Decodable {
             struct Block: Decodable {
                 let type: String
                 let text: String?
+                let id: String?
+                let name: String?
+                let input: JSONSchemaValue?
             }
             struct AnthropicUsage: Decodable {
                 let input_tokens: Int?
@@ -552,12 +714,48 @@ public final class OpenRouterClient: Sendable {
                 )
             }
 
+        var anthropicMessages: [AnthropicOutgoingMessage] = []
+        for msg in nonSystemMessages {
+            if msg.role == "tool" {
+                let block = AnthropicOutgoingBlock.toolResult(
+                    toolUseID: msg.toolCallID ?? "call_unknown",
+                    content: msg.content
+                )
+                if let last = anthropicMessages.last, last.role == "user" {
+                    let merged = last.content + [block]
+                    anthropicMessages[anthropicMessages.count - 1] = AnthropicOutgoingMessage(role: "user", content: merged)
+                } else {
+                    anthropicMessages.append(AnthropicOutgoingMessage(role: "user", content: [block]))
+                }
+            } else if let tcs = msg.toolCalls, !tcs.isEmpty {
+                var blocks: [AnthropicOutgoingBlock] = []
+                if !msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    blocks.append(.text(msg.content))
+                }
+                for tc in tcs {
+                    let parsedInput = (try? JSONDecoder().decode(JSONSchemaValue.self, from: Data(tc.argumentsJSON.utf8))) ?? .object([:])
+                    blocks.append(.toolUse(id: tc.id, name: tc.name, input: parsedInput))
+                }
+                anthropicMessages.append(AnthropicOutgoingMessage(role: "assistant", content: blocks))
+            } else {
+                anthropicMessages.append(AnthropicOutgoingMessage(role: msg.role, content: [.text(msg.content)]))
+            }
+        }
+        if anthropicMessages.isEmpty {
+            anthropicMessages = [AnthropicOutgoingMessage(role: "user", content: [.text("Hello")])]
+        }
+
+        let anthropicTools: [AnthropicToolSpec]? = (tools?.isEmpty == false)
+            ? tools!.map { AnthropicToolSpec(name: $0.name, description: $0.description, input_schema: $0.parameters) }
+            : nil
+
         let payload = AnthropicRequest(
             model: model,
             max_tokens: maxTokens,
             temperature: temperature,
             system: systemBlocks,
-            messages: nonSystemMessages.isEmpty ? [ChatMessage(role: "user", content: "Hello")] : nonSystemMessages
+            messages: anthropicMessages,
+            tools: anthropicTools
         )
         request.httpBody = try JSONEncoder().encode(payload)
 
@@ -572,9 +770,27 @@ public final class OpenRouterClient: Sendable {
 
         let decoded = try JSONDecoder().decode(AnthropicResponse.self, from: data)
         let text = decoded.content
+            .filter { $0.type == "text" }
             .compactMap(\.text)
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let nativeToolCalls: [NativeToolCall] = decoded.content
+            .filter { $0.type == "tool_use" }
+            .compactMap { block in
+                guard let name = block.name, !name.isEmpty else { return nil }
+                let callID = block.id ?? "toolu_\(UUID().uuidString.prefix(8))"
+                let argsJSON: String
+                if let input = block.input,
+                   let encoded = try? JSONEncoder().encode(input),
+                   let str = String(data: encoded, encoding: .utf8) {
+                    argsJSON = str
+                } else {
+                    argsJSON = "{}"
+                }
+                return NativeToolCall(id: callID, name: name, argumentsJSON: argsJSON)
+            }
+
         let usage: TokenUsage
         if let u = decoded.usage, (u.input_tokens != nil || u.output_tokens != nil) {
             let pTokens = u.input_tokens ?? 0
@@ -598,6 +814,6 @@ public final class OpenRouterClient: Sendable {
         } else {
             usage = TokenUsage.fallbackEstimate(messages: messages, outputText: text, model: model, provider: .anthropic)
         }
-        return ChatCompletionResult(text: text, usage: usage)
+        return ChatCompletionResult(text: text, usage: usage, toolCalls: nativeToolCalls)
     }
 }

@@ -1,5 +1,18 @@
 import Foundation
 
+/// Represents a single extracted prompt-based tool call with its source order.
+public struct ExtractedToolCall: Equatable, Sendable {
+    public let tag: String
+    public let payload: String
+    public let location: Int
+
+    public init(tag: String, payload: String, location: Int = 0) {
+        self.tag = tag
+        self.payload = payload
+        self.location = location
+    }
+}
+
 /// Unified parser and sanitizer for OpenBot prompt-based tool blocks (`[[TAG]]...[[/TAG]]`)
 /// with fallback support for leaked native model tool-call formats such as DeepSeek DSML
 /// (`< | DSML | invoke name="...">`, `<｜DSML｜invoke name="...">`), Anthropic/XML `<invoke>`,
@@ -26,6 +39,82 @@ public enum ToolBlockParser {
     ]
 
     // MARK: - Extraction
+
+    /// Extracts ALL occurrences of any known tool tag from `text` in their original order.
+    /// Prevents silently dropping a 2nd or 3rd tool block when the model emits multiple tools in one turn.
+    public static func extractAll(from text: String, knownTags: [String]) -> [ExtractedToolCall] {
+        var found: [ExtractedToolCall] = []
+        let nsText = text as NSString
+        let fullLength = nsText.length
+
+        for tag in knownTags {
+            let upperTag = tag.uppercased()
+            // 1. All [[TAG]]...[[/TAG]] occurrences
+            let openToken = "[[\(tag)]]"
+            let closeToken = "[[/\(tag)]]"
+            var searchStart = text.startIndex
+            var matchedBracket = false
+            while searchStart < text.endIndex,
+                  let startRange = text.range(of: openToken, range: searchStart..<text.endIndex),
+                  let endRange = text.range(of: closeToken, range: startRange.upperBound..<text.endIndex) {
+                let body = String(text[startRange.upperBound..<endRange.lowerBound])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let loc = NSRange(startRange, in: text).location
+                if !body.isEmpty || upperTag == "LOOP_LIST" || upperTag == "NO_ACTION" {
+                    found.append(ExtractedToolCall(tag: upperTag, payload: body, location: loc))
+                    matchedBracket = true
+                }
+                searchStart = endRange.upperBound
+            }
+            if matchedBracket { continue }
+
+            // 2. All DSML / XML <invoke name="TAG"> occurrences
+            let escapedTag = NSRegularExpression.escapedPattern(for: tag)
+            let invokePattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?invoke\b[^>]*\bname\s*=\s*["']"# + escapedTag + #"["'][^>]*>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?invoke\s*>"#
+            if let invokeRegex = try? NSRegularExpression(pattern: invokePattern, options: [.caseInsensitive]) {
+                let matches = invokeRegex.matches(in: text, options: [], range: NSRange(location: 0, length: fullLength))
+                var matchedInvoke = false
+                for match in matches where match.numberOfRanges >= 2 {
+                    let innerBody = nsText.substring(with: match.range(at: 1))
+                    if let payload = parseInvokeParameters(innerBody: innerBody, toolTag: tag) {
+                        found.append(ExtractedToolCall(tag: upperTag, payload: payload, location: match.range.location))
+                        matchedInvoke = true
+                    }
+                }
+                if matchedInvoke { continue }
+            }
+
+            // 3. All <tool_call>{"name": "TAG", ...}</tool_call> occurrences
+            if let jsonPattern = try? NSRegularExpression(pattern: #"<tool_call\b[^>]*>([\s\S]*?)</tool_call\s*>"#, options: [.caseInsensitive]) {
+                let matches = jsonPattern.matches(in: text, options: [], range: NSRange(location: 0, length: fullLength))
+                for match in matches where match.numberOfRanges >= 2 {
+                    let rawJSON = nsText.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let data = rawJSON.data(using: .utf8),
+                          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let name = obj["name"] as? String,
+                          name.caseInsensitiveCompare(tag) == .orderedSame else {
+                        continue
+                    }
+                    if let argsDict = obj["arguments"] as? [String: Any] {
+                        var stringValues: [String: String] = [:]
+                        for (k, v) in argsDict {
+                            if let s = v as? String { stringValues[k] = s }
+                        }
+                        if let formatted = formatParameters(argsDict, stringValues: stringValues, for: tag) {
+                            found.append(ExtractedToolCall(tag: upperTag, payload: formatted, location: match.range.location))
+                        }
+                    } else if let argsString = obj["arguments"] as? String {
+                        let trimmed = argsString.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            found.append(ExtractedToolCall(tag: upperTag, payload: trimmed, location: match.range.location))
+                        }
+                    }
+                }
+            }
+        }
+
+        return found.sorted { $0.location < $1.location }
+    }
 
     /// Extracts the payload for `tag` from `text`.
     /// Checks in order:

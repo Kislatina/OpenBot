@@ -1,0 +1,590 @@
+import Foundation
+import CryptoKit
+
+// MARK: - Native JSON Schema Tool Definitions (OpenAI / OpenRouter / Anthropic)
+
+/// Represents a JSON Schema value for tool parameter definitions.
+public indirect enum JSONSchemaValue: Codable, Equatable, Sendable {
+    case string(String)
+    case int(Int)
+    case double(Double)
+    case bool(Bool)
+    case array([JSONSchemaValue])
+    case object([String: JSONSchemaValue])
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let b = try? container.decode(Bool.self) {
+            self = .bool(b)
+        } else if let i = try? container.decode(Int.self) {
+            self = .int(i)
+        } else if let d = try? container.decode(Double.self) {
+            self = .double(d)
+        } else if let s = try? container.decode(String.self) {
+            self = .string(s)
+        } else if let arr = try? container.decode([JSONSchemaValue].self) {
+            self = .array(arr)
+        } else if let obj = try? container.decode([String: JSONSchemaValue].self) {
+            self = .object(obj)
+        } else {
+            self = .null
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let v): try container.encode(v)
+        case .int(let v): try container.encode(v)
+        case .double(let v): try container.encode(v)
+        case .bool(let v): try container.encode(v)
+        case .array(let v): try container.encode(v)
+        case .object(let v): try container.encode(v)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    public static func prop(_ type: String, description: String, enumValues: [String]? = nil) -> JSONSchemaValue {
+        var dict: [String: JSONSchemaValue] = [
+            "type": .string(type),
+            "description": .string(description)
+        ]
+        if let enumValues, !enumValues.isEmpty {
+            dict["enum"] = .array(enumValues.map { .string($0) })
+        }
+        return .object(dict)
+    }
+
+    public static func stringArrayProp(description: String) -> JSONSchemaValue {
+        .object([
+            "type": .string("array"),
+            "description": .string(description),
+            "items": .object(["type": .string("string")])
+        ])
+    }
+
+    public static func objectSchema(
+        properties: [String: JSONSchemaValue],
+        required: [String] = []
+    ) -> JSONSchemaValue {
+        var dict: [String: JSONSchemaValue] = [
+            "type": .string("object"),
+            "properties": .object(properties)
+        ]
+        if !required.isEmpty {
+            dict["required"] = .array(required.map { .string($0) })
+        }
+        return .object(dict)
+    }
+}
+
+/// Provider-agnostic native tool definition (maps cleanly to OpenAI/OpenRouter `tools` and Anthropic `tools`).
+public struct NativeToolDefinition: Codable, Equatable, Sendable {
+    public let name: String
+    public let description: String
+    public let parameters: JSONSchemaValue
+
+    public init(name: String, description: String, parameters: JSONSchemaValue) {
+        self.name = name
+        self.description = description
+        self.parameters = parameters
+    }
+}
+
+/// A native tool call emitted by an LLM (OpenAI/OpenRouter `tool_calls` or Anthropic `tool_use`).
+public struct NativeToolCall: Codable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let argumentsJSON: String
+
+    public init(id: String, name: String, argumentsJSON: String) {
+        self.id = id
+        self.name = name
+        self.argumentsJSON = argumentsJSON
+    }
+
+    /// Maps a native function name (e.g. `primary_tg` or `PRIMARY_TG`) to the canonical OpenBot tool tag.
+    public var canonicalTagName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    }
+
+    /// Extracts a single plain-text parameter for tools that expect a bare string (e.g. `HOST_EXEC`, `VM_EXEC`, `SKILL_READ`, `CALL_OWNER`).
+    public func extractPlainTextPayload(preferredKeys: [String]) -> String {
+        let trimmed = argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return trimmed
+        }
+        for key in preferredKeys {
+            if let value = obj[key] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return value.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        if obj.count == 1, let onlyString = obj.values.first as? String {
+            return onlyString.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+}
+
+// MARK: - OpenBot Native Tool Registry
+
+public enum OpenBotToolRegistry {
+    /// Returns the complete JSON Schema tool catalog for native provider tool calling.
+    public static func buildTools(
+        vmAvailable: Bool,
+        allowOutgoingCall: Bool,
+        skillsEnabled: Bool,
+        allowSelfCreateSkills: Bool = true
+    ) -> [NativeToolDefinition] {
+        var tools: [NativeToolDefinition] = [
+            NativeToolDefinition(
+                name: "host_exec",
+                description: "Execute a shell command on the owner's macOS host. Subject to built-in security & permission checks.",
+                parameters: .objectSchema(
+                    properties: [
+                        "command": .prop("string", description: "The macOS zsh command to run.")
+                    ],
+                    required: ["command"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "primary_tg",
+                description: "Strictly read-only access to the owner's personal Telegram account. Supports dialogs, read, read_batch (multiple chats in one call), search, and status. Returns [READ]/[UNREAD] badges and read_inbox_max_id.",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop("string", description: "Action to perform.", enumValues: ["status", "dialogs", "read", "read_batch", "search"]),
+                        "chat": .prop("string", description: "Chat ID, @username, or title (for 'read' or scoped 'search')."),
+                        "chats": .stringArrayProp(description: "List of chat IDs, @usernames, or titles for 'read_batch'."),
+                        "query": .prop("string", description: "Search query or dialog title filter."),
+                        "limit": .prop("integer", description: "Max dialogs or messages to return."),
+                        "unread_only": .prop("boolean", description: "When true, return only unread chats/messages."),
+                        "chat_types": .stringArrayProp(description: "Filter by chat types: private, group, channel, bot.")
+                    ],
+                    required: ["action"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "connector_query",
+                description: "Query connected personal sources (Apple Mail, Apple Calendar, Apple Notes, Gmail, Google Calendar).",
+                parameters: .objectSchema(
+                    properties: [
+                        "source": .prop("string", description: "Connector source.", enumValues: ["all", "apple_mail", "apple_calendar", "apple_notes", "gmail", "google_calendar"]),
+                        "action": .prop("string", description: "Action to perform.", enumValues: ["list", "search", "upcoming", "read"]),
+                        "query": .prop("string", description: "Optional search keyword."),
+                        "limit": .prop("integer", description: "Max items to return.")
+                    ],
+                    required: ["source", "action"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "media_query",
+                description: "Inspect, transcribe, or analyze social media links (YouTube, TikTok, Instagram Reels, X/Twitter, Threads).",
+                parameters: .objectSchema(
+                    properties: [
+                        "url": .prop("string", description: "Full media post/video URL."),
+                        "action": .prop("string", description: "Action to perform.", enumValues: ["analyze", "transcript", "comments", "download_audio", "download_video"])
+                    ],
+                    required: ["url"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "companion_directive",
+                description: "Create, list, update, delete, dry-run, or record a trigger for Proactive Companion watch directives.",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop("string", description: "CRUD or trigger action.", enumValues: ["list", "create", "update", "delete", "record_trigger"]),
+                        "id": .prop("string", description: "Directive ID (for update/delete/record_trigger)."),
+                        "title": .prop("string", description: "Short directive title."),
+                        "instructions": .prop("string", description: "What Companion should watch for and how to act."),
+                        "scope": .prop("string", description: "When to evaluate.", enumValues: ["all_scans", "passive_only", "morning_briefing", "welcome_back", "dm_event"]),
+                        "sources": .stringArrayProp(description: "Relevant sources: telegram_dms, telegram_groups, telegram_channels, web, calendar, mail, notes."),
+                        "target_chats": .stringArrayProp(description: "Specific chats, channels, or @usernames."),
+                        "keywords": .stringArrayProp(description: "Optional zero-token real-time trigger keywords."),
+                        "only_if_unread": .prop("boolean", description: "If true, stay silent when owner already read the message/channel."),
+                        "priority": .prop("string", description: "Priority level.", enumValues: ["normal", "high", "urgent"]),
+                        "model_tier": .prop("string", description: "Preferred model tier.", enumValues: ["auto", "fast", "primary"]),
+                        "recency_minutes": .prop("integer", description: "Ignore unread posts older than this many minutes (0 = no limit)."),
+                        "bypass_quiet_hours": .prop("boolean", description: "Allow urgent notifications during quiet hours."),
+                        "allow_call_escalation": .prop("boolean", description: "Allow voice call escalation on critical matches."),
+                        "cooldown_minutes": .prop("integer", description: "Minimum minutes between repeated alerts."),
+                        "enabled": .prop("boolean", description: "Enable or disable the directive."),
+                        "outcome": .prop("string", description: "Summary outcome for record_trigger."),
+                        "chat_id": .prop("string", description: "Chat ID for message_id watermark deduplication."),
+                        "message_id": .prop("integer", description: "Latest alerted message_id for watermark deduplication.")
+                    ],
+                    required: ["action"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "companion_config",
+                description: "Inspect or update Proactive Companion settings (scan interval, channel/group inclusion, nudge caps, morning briefing, model tiering).",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop("string", description: "Get or update config.", enumValues: ["get", "update"]),
+                        "passive_scan_interval_minutes": .prop("integer", description: "Minutes between passive scans (15..360)."),
+                        "include_channels_in_passive_scan": .prop("boolean", description: "Include channels in passive scans."),
+                        "include_groups_in_passive_scan": .prop("boolean", description: "Include groups in passive scans."),
+                        "morning_wakeup_briefing_enabled": .prop("boolean", description: "Enable morning briefing."),
+                        "max_proactive_nudges_per_day": .prop("integer", description: "Daily nudge cap."),
+                        "min_minutes_between_nudges": .prop("integer", description: "Cooldown between nudges.")
+                    ],
+                    required: ["action"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "loop_create",
+                description: "Create a scheduled proactive loop (interval, daily, one_shot, on_first_online, or webhook).",
+                parameters: .objectSchema(
+                    properties: [
+                        "name": .prop("string", description: "Loop name."),
+                        "prompt": .prop("string", description: "Instructions executed when the loop fires."),
+                        "schedule_type": .prop("string", description: "Schedule type.", enumValues: ["interval", "daily", "one_shot", "on_first_online", "webhook"]),
+                        "interval_seconds": .prop("integer", description: "Interval in seconds (for interval)."),
+                        "hour": .prop("integer", description: "Hour 0-23 (for daily or on_first_online)."),
+                        "minute": .prop("integer", description: "Minute 0-59 (for daily)."),
+                        "run_at": .prop("string", description: "ISO-8601 timestamp (for one_shot)."),
+                        "webhook_slug": .prop("string", description: "Webhook slug (for webhook)."),
+                        "pre_check_command": .prop("string", description: "Optional safe read-only shell command for zero-token gating."),
+                        "respect_quiet_hours": .prop("boolean", description: "Respect quiet hours."),
+                        "allow_call_escalation": .prop("boolean", description: "Allow voice call escalation.")
+                    ],
+                    required: ["name", "prompt", "schedule_type"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "loop_list",
+                description: "List all active and paused proactive loops.",
+                parameters: .objectSchema(properties: [:])
+            ),
+            NativeToolDefinition(
+                name: "loop_update",
+                description: "Update an existing proactive loop in place.",
+                parameters: .objectSchema(
+                    properties: [
+                        "id": .prop("string", description: "Loop ID to update."),
+                        "name": .prop("string", description: "New name."),
+                        "prompt": .prop("string", description: "New prompt."),
+                        "enabled": .prop("boolean", description: "Enable or pause the loop.")
+                    ],
+                    required: ["id"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "loop_delete",
+                description: "Delete a proactive loop by ID.",
+                parameters: .objectSchema(
+                    properties: [
+                        "id": .prop("string", description: "Loop ID to delete.")
+                    ],
+                    required: ["id"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "task_ledger",
+                description: "Track, list, complete, or update promises, commitments, deadlines, and waiting-on-others items.",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop("string", description: "Action to perform.", enumValues: ["list", "add", "complete", "update", "delete"]),
+                        "id": .prop("string", description: "Task ID."),
+                        "title": .prop("string", description: "Task or promise title."),
+                        "kind": .prop("string", description: "Commitment type.", enumValues: ["promise_by_owner", "waiting_on_other", "reminder", "follow_up"]),
+                        "counterparty": .prop("string", description: "Person or chat involved."),
+                        "due_at": .prop("string", description: "Optional ISO-8601 due date."),
+                        "notes": .prop("string", description: "Additional context.")
+                    ],
+                    required: ["action"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "memory_search",
+                description: "Search long-term Obsidian Vault notes using hybrid lexical + semantic search.",
+                parameters: .objectSchema(
+                    properties: [
+                        "query": .prop("string", description: "Search query."),
+                        "limit": .prop("integer", description: "Max results (default 8).")
+                    ],
+                    required: ["query"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "memory_read",
+                description: "Read a specific Obsidian Vault note by title or relative path.",
+                parameters: .objectSchema(
+                    properties: [
+                        "title": .prop("string", description: "Note title or relative path.")
+                    ],
+                    required: ["title"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "memory_save",
+                description: "Save or append a durable or temporary fact/note to Obsidian Vault. Supports kind ('durable' or 'temporary') and expires_at (ISO-8601 or TTL days) for automatic memory hygiene.",
+                parameters: .objectSchema(
+                    properties: [
+                        "title": .prop("string", description: "Note title."),
+                        "folder": .prop("string", description: "Optional folder (People, Projects, Events, Preferences)."),
+                        "content": .prop("string", description: "Markdown content to save or append."),
+                        "mode": .prop("string", description: "append (default) or overwrite.", enumValues: ["append", "overwrite"]),
+                        "tags": .stringArrayProp(description: "Optional tags."),
+                        "links": .stringArrayProp(description: "Optional [[wikilinks]]."),
+                        "kind": .prop("string", description: "Memory durability.", enumValues: ["durable", "temporary"]),
+                        "expires_at": .prop("string", description: "Optional ISO-8601 expiration date for temporary facts."),
+                        "ttl_days": .prop("integer", description: "Optional TTL in days for temporary facts.")
+                    ],
+                    required: ["title", "content"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "user_profile_update",
+                description: "Update the owner's persistent profile (USER.md) with learned preferences, habits, tone, or boundaries.",
+                parameters: .objectSchema(
+                    properties: [
+                        "section": .prop("string", description: "Profile section to update."),
+                        "entry": .prop("string", description: "Concise fact or preference to record.")
+                    ],
+                    required: ["entry"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "session_search",
+                description: "Search past conversation transcripts in SQLite FTS5 session memory.",
+                parameters: .objectSchema(
+                    properties: [
+                        "query": .prop("string", description: "Full-text search query."),
+                        "limit": .prop("integer", description: "Max matching snippets.")
+                    ],
+                    required: ["query"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "web_search",
+                description: "Search the public web for up-to-date facts, news, or documentation.",
+                parameters: .objectSchema(
+                    properties: [
+                        "query": .prop("string", description: "Search query."),
+                        "max_results": .prop("integer", description: "Max results (default 5).")
+                    ],
+                    required: ["query"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "web_fetch",
+                description: "Fetch and extract clean text from a specific web URL.",
+                parameters: .objectSchema(
+                    properties: [
+                        "url": .prop("string", description: "URL to fetch.")
+                    ],
+                    required: ["url"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "delegate_task",
+                description: "Spawn an isolated background subagent for deep research, multi-chat audits, or long multi-step work.",
+                parameters: .objectSchema(
+                    properties: [
+                        "role": .prop("string", description: "Short role title (e.g. 'Research Analyst')."),
+                        "task": .prop("string", description: "Detailed task specification for the subagent.")
+                    ],
+                    required: ["role", "task"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "tg_react",
+                description: "React to the owner's latest Telegram message with a single emoji instead of (or in addition to) a verbose reply.",
+                parameters: .objectSchema(
+                    properties: [
+                        "emoji": .prop("string", description: "Single Telegram reaction emoji (e.g. 👍, ❤️, 🔥, 👀, 👌).")
+                    ],
+                    required: ["emoji"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "doctor",
+                description: "Run self-diagnostics or auto-repair on OpenBot subsystems (Telegram daemon, Primary TG worker, Linux VM, Connectors, Memory Vault, Event Trigger Bus).",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop("string", description: "Diagnose or repair.", enumValues: ["diagnose", "repair", "status"]),
+                        "target": .prop("string", description: "Subsystem to target.", enumValues: ["all", "telegram_daemon", "primary_tg", "vm", "connectors", "memory", "event_bus"])
+                    ],
+                    required: ["action"]
+                )
+            ),
+            NativeToolDefinition(
+                name: "audit_log",
+                description: "Inspect structured Proactive Companion scan logs, directive verdicts, costs, and recent autonomous actions.",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop("string", description: "Log query action.", enumValues: ["recent", "search", "stats"]),
+                        "query": .prop("string", description: "Optional filter keyword or directive ID."),
+                        "limit": .prop("integer", description: "Max entries (default 15).")
+                    ],
+                    required: ["action"]
+                )
+            )
+        ]
+
+        if vmAvailable {
+            tools.append(NativeToolDefinition(
+                name: "vm_exec",
+                description: "Execute a bash command inside the isolated Linux Agent VM (/workspace).",
+                parameters: .objectSchema(
+                    properties: [
+                        "command": .prop("string", description: "Shell command to run inside the Linux VM.")
+                    ],
+                    required: ["command"]
+                )
+            ))
+        }
+
+        if allowOutgoingCall {
+            tools.append(NativeToolDefinition(
+                name: "call_owner",
+                description: "Initiate an outgoing Telegram voice call to the owner for urgent or requested matters.",
+                parameters: .objectSchema(
+                    properties: [
+                        "purpose": .prop("string", description: "Concise reason and talking points for the call.")
+                    ],
+                    required: ["purpose"]
+                )
+            ))
+        }
+
+        if skillsEnabled {
+            tools.append(NativeToolDefinition(
+                name: "skill_read",
+                description: "Read the full SKILL.md instructions for an installed user skill or built-in system skill by slug.",
+                parameters: .objectSchema(
+                    properties: [
+                        "slug": .prop("string", description: "Skill ID / slug (e.g. 'system-telegram-readstate', 'system-doctor').")
+                    ],
+                    required: ["slug"]
+                )
+            ))
+            if allowSelfCreateSkills {
+                tools.append(NativeToolDefinition(
+                    name: "skill_create",
+                    description: "Create or update a reusable SKILL.md procedure in the owner's skills directory.",
+                    parameters: .objectSchema(
+                        properties: [
+                            "spec": .prop("string", description: "Full SKILL.md markdown with YAML frontmatter.")
+                        ],
+                        required: ["spec"]
+                    )
+                ))
+            }
+        }
+
+        return tools
+    }
+}
+
+// MARK: - Loop Breaker & Cost/Token Ceiling Guard
+
+public enum AgentLoopGuardVerdict: Equatable, Sendable {
+    case proceed
+    case breakLoop(reason: String, injectionMessage: String)
+    case budgetExceeded(reason: String, injectionMessage: String)
+}
+
+/// Guards an agent turn against infinite identical tool-call loops, consecutive tool errors,
+/// and runaway background-scan token/USD spend.
+public struct AgentLoopGuard: Sendable {
+    public let repeatCallThreshold: Int
+    public let consecutiveErrorThreshold: Int
+    public let maxCostUSD: Double?
+    public let maxTokens: Int?
+
+    private var recentCallHashes: [String] = []
+    private var consecutiveErrorTool: String?
+    private var consecutiveErrorCount: Int = 0
+    public private(set) var cumulativeTokens: Int = 0
+    public private(set) var cumulativeCostUSD: Double = 0.0
+
+    public init(
+        repeatCallThreshold: Int = 3,
+        consecutiveErrorThreshold: Int = 3,
+        maxCostUSD: Double? = nil,
+        maxTokens: Int? = nil
+    ) {
+        self.repeatCallThreshold = max(2, repeatCallThreshold)
+        self.consecutiveErrorThreshold = max(2, consecutiveErrorThreshold)
+        self.maxCostUSD = maxCostUSD
+        self.maxTokens = maxTokens
+    }
+
+    public mutating func recordUsage(_ usage: TokenUsage) -> AgentLoopGuardVerdict {
+        cumulativeTokens += usage.totalTokens
+        cumulativeCostUSD += usage.costUSD
+
+        if let maxCostUSD, maxCostUSD > 0, cumulativeCostUSD >= maxCostUSD {
+            let formatted = String(format: "$%.4f", cumulativeCostUSD)
+            let cap = String(format: "$%.2f", maxCostUSD)
+            return .budgetExceeded(
+                reason: "Background scan cost ceiling reached (\(formatted) >= \(cap)).",
+                injectionMessage: "[COST_GUARD_TRIGGERED] Turn spend (\(formatted)) reached the configured safety ceiling (\(cap)). Do NOT call any more tools. Wrap up immediately with a concise summary or [[NO_ACTION]][[/NO_ACTION]]."
+            )
+        }
+
+        if let maxTokens, maxTokens > 0, cumulativeTokens >= maxTokens {
+            return .budgetExceeded(
+                reason: "Background scan token ceiling reached (\(cumulativeTokens) >= \(maxTokens)).",
+                injectionMessage: "[TOKEN_GUARD_TRIGGERED] Turn tokens (\(cumulativeTokens)) reached the safety ceiling (\(maxTokens)). Do NOT call any more tools. Wrap up immediately."
+            )
+        }
+
+        return .proceed
+    }
+
+    public mutating func recordToolCall(
+        toolName: String,
+        payload: String,
+        succeeded: Bool
+    ) -> AgentLoopGuardVerdict {
+        let normalizedTool = toolName.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let normalizedPayload = payload
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+
+        let digest = SHA256.hash(data: Data("\(normalizedTool)|\(normalizedPayload)".utf8))
+        let hash = digest.compactMap { String(format: "%02x", $0) }.joined()
+        recentCallHashes.append(hash)
+        if recentCallHashes.count > 12 {
+            recentCallHashes.removeFirst(recentCallHashes.count - 12)
+        }
+
+        // 1. Check repeated identical call in recent window
+        let sameCallCount = recentCallHashes.suffix(6).filter { $0 == hash }.count
+        if sameCallCount >= repeatCallThreshold {
+            return .breakLoop(
+                reason: "Repeated identical tool call \(normalizedTool) \(sameCallCount) times.",
+                injectionMessage: "[LOOP_BREAKER] You repeated the exact same \(normalizedTool) call \(sameCallCount) times. Stop retrying the same arguments. Change your strategy, run doctor(action=\"diagnose\") if a subsystem seems broken, or report the blocker clearly to the owner."
+            )
+        }
+
+        // 2. Check consecutive errors on the same tool
+        if !succeeded {
+            if consecutiveErrorTool == normalizedTool {
+                consecutiveErrorCount += 1
+            } else {
+                consecutiveErrorTool = normalizedTool
+                consecutiveErrorCount = 1
+            }
+            if consecutiveErrorCount >= consecutiveErrorThreshold {
+                return .breakLoop(
+                    reason: "\(normalizedTool) failed \(consecutiveErrorCount) times in a row.",
+                    injectionMessage: "[LOOP_BREAKER] \(normalizedTool) failed \(consecutiveErrorCount) times consecutively. Do not keep retrying blindly — run doctor(action=\"diagnose\") to inspect/repair the failing subsystem or inform the owner."
+                )
+            }
+        } else {
+            consecutiveErrorTool = nil
+            consecutiveErrorCount = 0
+        }
+
+        return .proceed
+    }
+}
