@@ -28,6 +28,8 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
     public let messageIDs: [Int]?
     /// When true on `read` / `read_batch`, automatically downloads & transcribes recent voice/video_note messages via local Parakeet/MLX STT.
     public let transcribeVoice: Bool
+    /// Optional lookback window in days (can narrow within, never widen past, the user's configured `contextPeriod`).
+    public let sinceDays: Int?
 
     public init(
         action: PrimaryTelegramAction,
@@ -39,7 +41,8 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
         chatTypes: [String]? = nil,
         messageID: Int? = nil,
         messageIDs: [Int]? = nil,
-        transcribeVoice: Bool = false
+        transcribeVoice: Bool = false,
+        sinceDays: Int? = nil
     ) {
         self.action = action
         self.chat = chat
@@ -51,6 +54,7 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
         self.messageID = messageID
         self.messageIDs = messageIDs
         self.transcribeVoice = transcribeVoice
+        self.sinceDays = sinceDays
     }
 
     public static func normalizeChatTypes(_ rawList: [String]) -> [String] {
@@ -203,6 +207,20 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
                 return false
             }()
 
+            let sinceDaysVal: Int? = {
+                let keys = ["since_days", "sinceDays", "period_days", "periodDays", "days"]
+                for key in keys {
+                    if let i = obj[key] as? Int, i > 0 { return i }
+                    if let n = obj[key] as? NSNumber, n.intValue > 0 { return n.intValue }
+                    if let s = obj[key] as? String,
+                       let i = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)),
+                       i > 0 {
+                        return i
+                    }
+                }
+                return nil
+            }()
+
             switch rawAction {
             case "status", "check", "whoami", "info", "me":
                 return PrimaryTelegramQuery(action: .status)
@@ -211,27 +229,27 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
             case "unread", "unread_chats", "unread_messages":
                 return PrimaryTelegramQuery(action: .dialogs, query: nonEmptyQuery, limit: limitVal, unreadOnly: true, chatTypes: chatTypesVal)
             case "calls", "call_history", "call_log", "phone_calls":
-                return PrimaryTelegramQuery(action: .calls, chat: chatVal, limit: limitVal)
+                return PrimaryTelegramQuery(action: .calls, chat: chatVal, limit: limitVal, sinceDays: sinceDaysVal)
             case "transcribe_voice", "transcribe", "voice_transcript", "transcribe_audio":
                 return PrimaryTelegramQuery(action: .transcribeVoice, chat: chatVal, limit: limitVal, messageID: messageIDVal, messageIDs: messageIDsVal, transcribeVoice: true)
             case "read_batch", "batch_read", "read_many", "read_multiple":
-                return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
+                return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal, sinceDays: sinceDaysVal)
             case "read", "read_chat", "read_messages", "messages", "history", "get_messages":
                 if let chatsVal, !chatsVal.isEmpty {
-                    return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
+                    return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal, sinceDays: sinceDaysVal)
                 }
-                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
+                return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal, sinceDays: sinceDaysVal)
             case "search", "search_messages", "find":
-                return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
+                return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, sinceDays: sinceDaysVal)
             default:
                 if let chatsVal, !chatsVal.isEmpty {
-                    return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
+                    return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal, sinceDays: sinceDaysVal)
                 }
                 if chatVal != nil {
-                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal)
+                    return PrimaryTelegramQuery(action: .read, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal, sinceDays: sinceDaysVal)
                 }
                 if nonEmptyQuery != nil {
-                    return PrimaryTelegramQuery(action: .search, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
+                    return PrimaryTelegramQuery(action: .search, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, sinceDays: sinceDaysVal)
                 }
                 return PrimaryTelegramQuery(action: .dialogs, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal)
             }
@@ -694,9 +712,125 @@ private struct PrimaryTelegramRealtimeEventPayload: Decodable {
     }
 }
 
+/// Effective message-count and time-period bounds resolved from the user's
+/// `PrimaryTelegramPluginConfig` policy and an individual `PrimaryTelegramQuery`.
+public struct PrimaryTelegramResolvedScope: Equatable, Sendable {
+    public static let hardUnlimitedReadCap = 5_000
+    public static let hardUnlimitedBatchCap = 1_000
+    public static let hardUnlimitedSearchCap = 500
+    public static let hardUnlimitedCallsCap = 500
+
+    public let effectiveLimit: Int
+    public let maxMessagesPerChat: Int
+    public let unlimitedMessages: Bool
+    public let effectivePeriodDays: Int?
+    public let cutoffUnixTimestamp: Int?
+
+    public static func resolve(
+        query: PrimaryTelegramQuery,
+        config: PrimaryTelegramPluginConfig,
+        now: Date = Date()
+    ) -> PrimaryTelegramResolvedScope {
+        let policyDays = config.effectiveContextPeriodDays
+        let queryDays = query.sinceDays.flatMap { $0 > 0 ? $0 : nil }
+        // User's configured period is a hard upper bound; agent queries may only narrow it.
+        let effectiveDays: Int? = {
+            switch (policyDays, queryDays) {
+            case let (p?, q?): return min(p, q)
+            case let (p?, nil): return p
+            case let (nil, q?): return q
+            case (nil, nil): return nil
+            }
+        }()
+
+        let cutoffUnix: Int? = effectiveDays.map { days in
+            Int(now.addingTimeInterval(-Double(days) * 86_400).timeIntervalSince1970)
+        }
+
+        let unlimited = config.unlimitedContextMessages
+        let configuredMax = min(
+            max(config.maxContextMessagesPerChat, PrimaryTelegramPluginConfig.minContextMessagesPerChat),
+            PrimaryTelegramPluginConfig.maxConfigurableMessagesPerChat
+        )
+
+        let effectiveLimit: Int = {
+            switch query.action {
+            case .status:
+                return 25
+            case .dialogs:
+                return max(1, min(100, query.limit ?? 25))
+            case .transcribeVoice:
+                return max(1, min(5, query.limit ?? 3))
+            case .calls:
+                if unlimited {
+                    if let qLim = query.limit, qLim > 0 {
+                        return min(Self.hardUnlimitedCallsCap, qLim)
+                    }
+                    return (effectiveDays != nil || query.limit == 0) ? Self.hardUnlimitedCallsCap : 100
+                }
+                return max(1, min(100, query.limit ?? 25))
+            case .read:
+                if unlimited {
+                    if let qLim = query.limit, qLim > 0 {
+                        return min(Self.hardUnlimitedReadCap, qLim)
+                    }
+                    return (effectiveDays != nil || query.limit == 0) ? Self.hardUnlimitedReadCap : 200
+                }
+                if let qLim = query.limit, qLim > 0 {
+                    return min(configuredMax, qLim)
+                }
+                if query.limit == 0 || effectiveDays != nil {
+                    return configuredMax
+                }
+                return min(20, configuredMax)
+            case .readBatch:
+                if unlimited {
+                    if let qLim = query.limit, qLim > 0 {
+                        return min(Self.hardUnlimitedBatchCap, qLim)
+                    }
+                    return (effectiveDays != nil || query.limit == 0) ? Self.hardUnlimitedBatchCap : 100
+                }
+                let batchMax = min(configuredMax, Self.hardUnlimitedBatchCap)
+                if let qLim = query.limit, qLim > 0 {
+                    return min(batchMax, qLim)
+                }
+                if query.limit == 0 || effectiveDays != nil {
+                    return batchMax
+                }
+                return min(20, batchMax)
+            case .search:
+                if unlimited {
+                    if let qLim = query.limit, qLim > 0 {
+                        return min(Self.hardUnlimitedSearchCap, qLim)
+                    }
+                    return (effectiveDays != nil || query.limit == 0) ? Self.hardUnlimitedSearchCap : 100
+                }
+                let searchMax = min(configuredMax, Self.hardUnlimitedSearchCap)
+                if let qLim = query.limit, qLim > 0 {
+                    return min(searchMax, qLim)
+                }
+                if query.limit == 0 || effectiveDays != nil {
+                    return searchMax
+                }
+                return min(20, searchMax)
+            }
+        }()
+
+        let maxPerChat = unlimited ? Self.hardUnlimitedReadCap : configuredMax
+        return PrimaryTelegramResolvedScope(
+            effectiveLimit: effectiveLimit,
+            maxMessagesPerChat: maxPerChat,
+            unlimitedMessages: unlimited,
+            effectivePeriodDays: effectiveDays,
+            cutoffUnixTimestamp: cutoffUnix
+        )
+    }
+}
+
 /// Strictly read-only MTProto context reader for the user's primary Telegram account.
 /// Reuses the Telethon session created by `TelegramAccountManager` and enforces
-/// `excludedChatFilters`, `allowedChatFilters`, and `maxContextMessagesPerChat`.
+/// `excludedChatFilters`, `allowedChatFilters`, `maxContextMessagesPerChat`,
+/// `unlimitedContextMessages`, and `contextPeriod`.
 /// Never sends, edits, deletes, or marks messages as read.
 public actor TelegramPrimaryContextClient {
     private let baseSessionDirectory: URL
@@ -1025,21 +1159,7 @@ public actor TelegramPrimaryContextClient {
             )
         }
 
-        let maxMessages = max(1, min(300, config.maxContextMessagesPerChat))
-        let effectiveLimit: Int = {
-            switch query.action {
-            case .status:
-                return 25
-            case .dialogs:
-                return max(1, min(100, query.limit ?? 25))
-            case .calls:
-                return max(1, min(100, query.limit ?? 25))
-            case .transcribeVoice:
-                return max(1, min(5, query.limit ?? 3))
-            case .read, .readBatch, .search:
-                return max(1, min(maxMessages, query.limit ?? min(20, maxMessages)))
-            }
-        }()
+        let scope = PrimaryTelegramResolvedScope.resolve(query: query, config: config)
 
         let wantsVoiceDownload = query.action == .transcribeVoice || query.transcribeVoice
         if wantsVoiceDownload {
@@ -1051,13 +1171,17 @@ public actor TelegramPrimaryContextClient {
             "api_id": numericAPIID,
             "api_hash": trimmedHash,
             "session_path": telethonSessionBasePath(for: config.sessionDirectoryName),
-            "limit": effectiveLimit,
-            "max_messages_per_chat": maxMessages,
+            "limit": scope.effectiveLimit,
+            "max_messages_per_chat": scope.maxMessagesPerChat,
+            "unlimited_messages": scope.unlimitedMessages,
             "unread_only": query.unreadOnly,
             "allowed_filters": config.allowedChatFilters,
             "excluded_filters": config.excludedChatFilters,
             "read_only_enforced": true
         ]
+        if let cutoff = scope.cutoffUnixTimestamp {
+            payload["cutoff_timestamp"] = cutoff
+        }
         if let chatTypes = query.chatTypes, !chatTypes.isEmpty {
             payload["chat_types"] = chatTypes
         }
@@ -1083,7 +1207,7 @@ public actor TelegramPrimaryContextClient {
 
         // Fast path: reuse persistent warm read-only Telethon worker (with 60s dialog cache & zero cold boot)
         if (try? ensureWorkerStarted(apiID: numericAPIID, apiHash: trimmedHash, config: config)) == true {
-            let workerTimeout: UInt64 = wantsVoiceDownload ? 60 : 25
+            let workerTimeout: UInt64 = (wantsVoiceDownload || scope.effectiveLimit > 200 || scope.unlimitedMessages) ? 60 : 25
             if let decoded = try? await sendWorkerRequest(payload, timeoutSeconds: workerTimeout) {
                 let rawResult = buildResult(from: decoded, action: query.action)
                 return await enrichWithLocalSTT(rawResult, sttConfig: sttConfig, sttPlugin: sttPlugin)
@@ -1283,7 +1407,7 @@ public actor TelegramPrimaryContextClient {
         import os
         import sys
         import time
-        from datetime import timezone
+        from datetime import datetime, timezone
         from telethon import TelegramClient, utils
         try:
             from telethon import events
@@ -1328,6 +1452,54 @@ public actor TelegramPrimaryContextClient {
         EVENT_PREFIX = "OPENBOT_PRIMARY_TG_EVENT:"
         SAVED_ALIASES = {"saved messages", "saved", "избранное", "збережене", "self", "me"}
         MAX_VOICE_DOWNLOAD_BYTES = 25 * 1024 * 1024
+        HARD_UNLIMITED_READ_CAP = 5000
+        HARD_UNLIMITED_BATCH_CAP = 1000
+        HARD_UNLIMITED_SEARCH_CAP = 500
+        HARD_UNLIMITED_CALLS_CAP = 500
+
+
+        def parse_cutoff_dt(raw_ts) -> datetime | None:
+            if raw_ts is None:
+                return None
+            try:
+                ts = float(raw_ts)
+                if ts <= 0:
+                    return None
+                return datetime.fromtimestamp(ts, tz=timezone.utc)
+            except Exception:
+                return None
+
+
+        def is_message_before_cutoff(msg, cutoff_dt: datetime | None) -> bool:
+            if cutoff_dt is None:
+                return False
+            msg_dt = getattr(msg, "date", None)
+            if msg_dt is None:
+                return False
+            if msg_dt.tzinfo is None:
+                msg_dt = msg_dt.replace(tzinfo=timezone.utc)
+            else:
+                msg_dt = msg_dt.astimezone(timezone.utc)
+            return msg_dt < cutoff_dt
+
+
+        def resolve_python_limits(req: dict) -> tuple[int, int, bool, datetime | None]:
+            unlimited = bool(req.get("unlimited_messages", False))
+            cutoff_dt = parse_cutoff_dt(req.get("cutoff_timestamp"))
+            ceiling = HARD_UNLIMITED_READ_CAP
+            raw_limit = req.get("limit")
+            raw_max = req.get("max_messages_per_chat")
+            try:
+                limit_val = int(raw_limit) if raw_limit is not None else 25
+            except Exception:
+                limit_val = 25
+            try:
+                max_val = int(raw_max) if raw_max is not None else (ceiling if unlimited else 50)
+            except Exception:
+                max_val = ceiling if unlimited else 50
+            limit = max(1, min(ceiling, limit_val))
+            max_per_chat = ceiling if unlimited else max(1, min(ceiling, max_val))
+            return limit, max_per_chat, unlimited, cutoff_dt
 
 
         def emit(obj: dict, req_id: str | None = None) -> None:
@@ -1821,8 +1993,7 @@ public actor TelegramPrimaryContextClient {
             cache: dict | None = None,
         ) -> dict:
             action = str(req.get("action") or "dialogs").strip().lower()
-            limit = max(1, min(300, int(req.get("limit") or 25)))
-            max_per_chat = max(1, min(300, int(req.get("max_messages_per_chat") or 50)))
+            limit, max_per_chat, unlimited_messages, cutoff_dt = resolve_python_limits(req)
             unread_only = bool(req.get("unread_only", False))
             chat_query = str(req.get("chat") or "").strip()
             chats_list = [str(x).strip() for x in (req.get("chats") or []) if str(x).strip()]
@@ -1946,6 +2117,8 @@ public actor TelegramPrimaryContextClient {
                     if unread_only and read_max_id > 0:
                         iter_kwargs["min_id"] = read_max_id
                     async for m in client.iter_messages(target_dialog.entity, **iter_kwargs):
+                        if is_message_before_cutoff(m, cutoff_dt):
+                            break
                         raw_msgs.append(m)
 
                 raw_msgs.reverse()
@@ -1988,7 +2161,7 @@ public actor TelegramPrimaryContextClient {
                         "status": "error",
                         "message": "Specify `chats` (array of chat IDs, @usernames, or titles) for read_batch.",
                     }
-                read_limit = min(limit, max_per_chat)
+                read_limit = min(limit, HARD_UNLIMITED_BATCH_CAP if unlimited_messages else min(max_per_chat, HARD_UNLIMITED_BATCH_CAP))
                 batch_results = []
                 for q_item in targets[:15]:
                     status_kind, target = resolve_target(q_item)
@@ -2065,7 +2238,7 @@ public actor TelegramPrimaryContextClient {
                         "message": "Specify a search query (`query`) to search messages.",
                     }
 
-                search_limit = min(limit, max_per_chat)
+                search_limit = min(limit, HARD_UNLIMITED_SEARCH_CAP if unlimited_messages else min(max_per_chat, HARD_UNLIMITED_SEARCH_CAP))
                 items = []
                 if chat_query:
                     status_kind, target = resolve_target(chat_query)
@@ -2085,12 +2258,16 @@ public actor TelegramPrimaryContextClient {
                     chat_id_str = str(target_dialog.id)
                     chat_title_str = (target_dialog.name or chat_id_str).strip()
                     async for m in client.iter_messages(target_dialog.entity, limit=search_limit, search=text_query):
+                        if is_message_before_cutoff(m, cutoff_dt):
+                            break
                         msg_unread = is_message_unread(m, read_max_id, dialog_unread)
                         if unread_only and not msg_unread:
                             continue
                         items.append(serialize_message(m, chat_id=chat_id_str, chat_title=chat_title_str, msg_unread=msg_unread))
                 else:
                     async for m in client.iter_messages(None, limit=max(search_limit * 3, 60), search=text_query):
+                        if is_message_before_cutoff(m, cutoff_dt):
+                            break
                         cid = getattr(m, "chat_id", None)
                         if cid not in allowed_by_id:
                             continue
@@ -2117,7 +2294,7 @@ public actor TelegramPrimaryContextClient {
                 }
 
             if action == "calls":
-                call_limit = max(1, min(100, limit))
+                call_limit = max(1, min(HARD_UNLIMITED_CALLS_CAP if unlimited_messages else 100, limit))
                 items = []
                 if chat_query:
                     status_kind, target = resolve_target(chat_query)
@@ -2139,6 +2316,8 @@ public actor TelegramPrimaryContextClient {
                         limit=call_limit,
                         filter=InputMessagesFilterPhoneCalls(),
                     ):
+                        if is_message_before_cutoff(m, cutoff_dt):
+                            break
                         items.append(serialize_message(m, chat_id=chat_id_str, chat_title=chat_title_str, msg_unread=False))
                     return {
                         "status": "ok",
@@ -2154,6 +2333,8 @@ public actor TelegramPrimaryContextClient {
                         limit=max(call_limit * 3, 60),
                         filter=InputMessagesFilterPhoneCalls(),
                     ):
+                        if is_message_before_cutoff(m, cutoff_dt):
+                            break
                         cid = getattr(m, "chat_id", None)
                         if cid not in allowed_by_id:
                             continue
