@@ -280,7 +280,7 @@ public actor EventTriggerBus {
                         if rule.onlyIfUnread, let revalidator {
                             let stillUnread = await revalidator(event)
                             guard stillUnread else {
-                                await self.recordPostBufferSkip(ruleName: rule.name, event: event)
+                                self.recordPostBufferSkip(ruleName: rule.name, event: event)
                                 return
                             }
                         }
