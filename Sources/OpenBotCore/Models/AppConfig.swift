@@ -1207,6 +1207,9 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
     public var awayThresholdMinutes: Int
     public var autoPrepareCommitments: Bool
     public var scanPrimaryTelegram: Bool
+    public var includeGroupsInPassiveScan: Bool
+    public var includeChannelsInPassiveScan: Bool
+    public var realtimePrimaryTelegramWatcher: Bool
     public var scanPersonalConnectors: Bool
     public var trackTelegramPresence: Bool
     public var morningWakeUpBriefingEnabled: Bool
@@ -1221,9 +1224,12 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
         awayThresholdMinutes: Int = 45,
         autoPrepareCommitments: Bool = true,
         scanPrimaryTelegram: Bool = true,
+        includeGroupsInPassiveScan: Bool = false,
+        includeChannelsInPassiveScan: Bool = false,
+        realtimePrimaryTelegramWatcher: Bool = true,
         scanPersonalConnectors: Bool = true,
         trackTelegramPresence: Bool = true,
-        morningWakeUpBriefingEnabled: Bool = true,
+        morningWakeUpBriefingEnabled: Bool = false,
         wakeUpEarliestHour: Int = 7,
         maxProactiveNudgesPerDay: Int = 6,
         minMinutesBetweenNudges: Int = 60
@@ -1234,6 +1240,9 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
         self.awayThresholdMinutes = min(max(awayThresholdMinutes, 10), 240)
         self.autoPrepareCommitments = autoPrepareCommitments
         self.scanPrimaryTelegram = scanPrimaryTelegram
+        self.includeGroupsInPassiveScan = includeGroupsInPassiveScan
+        self.includeChannelsInPassiveScan = includeChannelsInPassiveScan
+        self.realtimePrimaryTelegramWatcher = realtimePrimaryTelegramWatcher
         self.scanPersonalConnectors = scanPersonalConnectors
         self.trackTelegramPresence = trackTelegramPresence
         self.morningWakeUpBriefingEnabled = morningWakeUpBriefingEnabled
@@ -1252,9 +1261,12 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
         self.awayThresholdMinutes = min(max(away, 10), 240)
         self.autoPrepareCommitments = try c.decodeIfPresent(Bool.self, forKey: .autoPrepareCommitments) ?? true
         self.scanPrimaryTelegram = try c.decodeIfPresent(Bool.self, forKey: .scanPrimaryTelegram) ?? true
+        self.includeGroupsInPassiveScan = try c.decodeIfPresent(Bool.self, forKey: .includeGroupsInPassiveScan) ?? false
+        self.includeChannelsInPassiveScan = try c.decodeIfPresent(Bool.self, forKey: .includeChannelsInPassiveScan) ?? false
+        self.realtimePrimaryTelegramWatcher = try c.decodeIfPresent(Bool.self, forKey: .realtimePrimaryTelegramWatcher) ?? true
         self.scanPersonalConnectors = try c.decodeIfPresent(Bool.self, forKey: .scanPersonalConnectors) ?? true
         self.trackTelegramPresence = try c.decodeIfPresent(Bool.self, forKey: .trackTelegramPresence) ?? true
-        self.morningWakeUpBriefingEnabled = try c.decodeIfPresent(Bool.self, forKey: .morningWakeUpBriefingEnabled) ?? true
+        self.morningWakeUpBriefingEnabled = try c.decodeIfPresent(Bool.self, forKey: .morningWakeUpBriefingEnabled) ?? false
         let wakeHour = try c.decodeIfPresent(Int.self, forKey: .wakeUpEarliestHour) ?? 7
         self.wakeUpEarliestHour = min(max(wakeHour, 4), 12)
         let maxNudges = try c.decodeIfPresent(Int.self, forKey: .maxProactiveNudgesPerDay) ?? 6

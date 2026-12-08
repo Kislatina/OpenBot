@@ -233,7 +233,7 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
                     loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
                 case .oneShot, .daily:
                     loops[idx].nextRunAt = nextQuietHoursEnd(after: now, endHour: quietHours.endHour, calendar: calendar)
-                case .webhook:
+                case .webhook, .onFirstOnline:
                     break
                 }
                 loops[idx].lastStatus = "Deferred (quiet hours)"
@@ -253,6 +253,65 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
 
     /// Claims all enabled webhook loops matching `slug` for immediate event-driven execution.
     /// Enforces owner ID verification, concurrency cap, daily run cap, and quiet hours.
+    /// Claims enabled `.onFirstOnline(afterHour:)` loops once per local day when the owner is online
+    /// at or after `afterHour`. Allows any open-source user to compose custom wake-up routines.
+    public func claimFirstOnlineLoops(
+        now: Date = Date(),
+        quietHours: QuietHoursConfig = QuietHoursConfig(),
+        verifiedOwnerID: Int64? = nil,
+        calendar: Calendar = .current
+    ) -> [ProactiveLoop] {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let todayUTC = GuestDailyUsage.currentUTCDayKey(for: now)
+        if dailyRunDayKey != todayUTC {
+            dailyRunDayKey = todayUTC
+            dailyRunCount = 0
+        }
+
+        let currentHour = calendar.component(.hour, from: now)
+        let isQuietNow = quietHours.isQuiet(atHour: currentHour)
+        var matched: [ProactiveLoop] = []
+        var mutated = false
+
+        for idx in loops.indices {
+            guard inFlightIDs.count < Self.maxConcurrentRuns else { break }
+            guard (dailyRunCount + inFlightIDs.count) < Self.maxDailyRuns else { break }
+            guard loops[idx].enabled else { continue }
+            guard !inFlightIDs.contains(loops[idx].id) else { continue }
+
+            guard case .onFirstOnline(let afterHour) = loops[idx].schedule else { continue }
+            guard currentHour >= afterHour else { continue }
+
+            if let lastRun = loops[idx].lastRunAt, calendar.isDate(lastRun, inSameDayAs: now) {
+                continue
+            }
+
+            if let verifiedOwnerID, loops[idx].ownerChatID != String(verifiedOwnerID) {
+                loops[idx].enabled = false
+                loops[idx].lastStatus = "Disabled (ownerChatID mismatch)"
+                mutated = true
+                continue
+            }
+
+            let bypassQuiet = loops[idx].allowCallEscalation && quietHours.allowCriticalCalls
+            if isQuietNow && loops[idx].respectQuietHours && !bypassQuiet {
+                continue
+            }
+
+            inFlightIDs.insert(loops[idx].id)
+            loops[idx].lastStatus = "Running (first online)"
+            mutated = true
+            matched.append(loops[idx])
+        }
+
+        if mutated {
+            persistLocked()
+        }
+        return matched
+    }
+
     public func claimForWebhook(
         slug rawSlug: String,
         now: Date = Date(),

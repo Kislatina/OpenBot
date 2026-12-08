@@ -10,6 +10,8 @@ public enum ProactiveLoopSchedule: Codable, Equatable, Sendable {
     case daily(hour: Int, minute: Int, weekdays: [Int]?)
     /// Event-driven trigger fired immediately by an incoming local HTTP POST `/webhooks/<slug>`.
     case webhook(slug: String)
+    /// Event-driven trigger fired once per local day when the owner first comes online (Telegram or Mac) at or after `afterHour` (0...23).
+    case onFirstOnline(afterHour: Int)
 
     public var summary: String {
         switch self {
@@ -36,6 +38,8 @@ public enum ProactiveLoopSchedule: Codable, Equatable, Sendable {
             return "daily at \(hh):\(mm)"
         case .webhook(let slug):
             return "webhook /webhooks/\(slug)"
+        case .onFirstOnline(let afterHour):
+            return String(format: "first online after %02d:00", afterHour)
         }
     }
 
@@ -172,7 +176,7 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
             }
             return nil
 
-        case .webhook:
+        case .webhook, .onFirstOnline:
             // Event-driven triggers do not fire on a timer schedule
             return nil
         }
@@ -299,8 +303,15 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
             }
             schedule = .webhook(slug: slug)
 
+        case "on_first_online", "first_online", "wake_up", "wakeup":
+            let afterHour = intValue(json["after_hour"] ?? json["hour"]) ?? 7
+            guard (0...23).contains(afterHour) else {
+                return .failure(.invalidSchedule("on_first_online requires 'after_hour' between 0 and 23."))
+            }
+            schedule = .onFirstOnline(afterHour: afterHour)
+
         default:
-            return .failure(.invalidSchedule("Unsupported schedule_type '\(scheduleType)'. Use 'one_shot', 'interval', 'daily', or 'webhook'."))
+            return .failure(.invalidSchedule("Unsupported schedule_type '\(scheduleType)'. Use 'one_shot', 'interval', 'daily', 'webhook', or 'on_first_online'."))
         }
 
         let rawMode = (json["action_mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "agent_turn"
