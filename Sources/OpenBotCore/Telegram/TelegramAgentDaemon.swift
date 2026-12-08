@@ -144,6 +144,7 @@ public struct TelegramDaemonCallConfig: Equatable, Sendable {
     public let allowOutgoingCalls: Bool
     public let restrictCallsToOwnerOnly: Bool
     public let enforceTelegramCallPrivacy: Bool
+    public let callMode: String
     public let realtimeEnabled: Bool
     public let realtimeProvider: String
     public let realtimeEndpointURL: String
@@ -151,24 +152,73 @@ public struct TelegramDaemonCallConfig: Equatable, Sendable {
     public let realtimeVoice: String
     public let realtimeAPIKey: String?
     public let baseInstructions: String
+    // Pipeline (STT -> AI Model -> TTS) fields
+    public let pipelineSTTEngine: String
+    public let tinyASRLibPath: String?
+    public let tinyASRModelPath: String?
+    public let tinyASRVadPath: String?
+    public let tinyASRParaPath: String?
+    public let tinyASRLangs: String
+    public let tinyASRBeam: Int
+    public let fallbackSTTPythonPath: String?
+    public let fallbackSTTRunnerPath: String?
+    public let fallbackSTTModelID: String?
+    public let fallbackSTTBackend: String?
+    public let pipelineAIProvider: String
+    public let pipelineAIBaseURL: String
+    public let pipelineAIModel: String
+    public let pipelineAIAPIKey: String?
+    public let pipelineTTSProvider: String
+    public let pipelineTTSEndpointURL: String
+    public let pipelineTTSModel: String
+    public let pipelineTTSVoice: String
+    public let pipelineTTSSpeechRate: Int
+    public let pipelineTTSAPIKey: String?
+    public let pipelineBargeInEnabled: Bool
+    public let pipelineSilenceCommitMs: Int
 
     public init(
         allowIncomingCalls: Bool = true,
         allowOutgoingCalls: Bool = true,
         restrictCallsToOwnerOnly: Bool = true,
         enforceTelegramCallPrivacy: Bool = true,
+        callMode: String = "realtime_native",
         realtimeEnabled: Bool = false,
         realtimeProvider: String = "xai_grok_realtime",
         realtimeEndpointURL: String = "wss://api.x.ai/v1/realtime",
         realtimeModel: String = "grok-2-realtime",
         realtimeVoice: String = "Ara",
         realtimeAPIKey: String? = nil,
-        baseInstructions: String = ""
+        baseInstructions: String = "",
+        pipelineSTTEngine: String = "tinyasr_streaming",
+        tinyASRLibPath: String? = nil,
+        tinyASRModelPath: String? = nil,
+        tinyASRVadPath: String? = nil,
+        tinyASRParaPath: String? = nil,
+        tinyASRLangs: String = "",
+        tinyASRBeam: Int = 4,
+        fallbackSTTPythonPath: String? = nil,
+        fallbackSTTRunnerPath: String? = nil,
+        fallbackSTTModelID: String? = nil,
+        fallbackSTTBackend: String? = nil,
+        pipelineAIProvider: String = "openrouter",
+        pipelineAIBaseURL: String = "https://openrouter.ai/api/v1",
+        pipelineAIModel: String = "anthropic/claude-sonnet-4",
+        pipelineAIAPIKey: String? = nil,
+        pipelineTTSProvider: String = "macos_say",
+        pipelineTTSEndpointURL: String = "https://api.openai.com/v1/audio/speech",
+        pipelineTTSModel: String = "gpt-4o-mini-tts",
+        pipelineTTSVoice: String = "auto",
+        pipelineTTSSpeechRate: Int = 185,
+        pipelineTTSAPIKey: String? = nil,
+        pipelineBargeInEnabled: Bool = true,
+        pipelineSilenceCommitMs: Int = 700
     ) {
         self.allowIncomingCalls = allowIncomingCalls
         self.allowOutgoingCalls = allowOutgoingCalls
         self.restrictCallsToOwnerOnly = restrictCallsToOwnerOnly
         self.enforceTelegramCallPrivacy = enforceTelegramCallPrivacy
+        self.callMode = callMode
         self.realtimeEnabled = realtimeEnabled
         self.realtimeProvider = realtimeProvider
         self.realtimeEndpointURL = realtimeEndpointURL
@@ -176,6 +226,29 @@ public struct TelegramDaemonCallConfig: Equatable, Sendable {
         self.realtimeVoice = realtimeVoice
         self.realtimeAPIKey = realtimeAPIKey
         self.baseInstructions = baseInstructions
+        self.pipelineSTTEngine = pipelineSTTEngine
+        self.tinyASRLibPath = tinyASRLibPath
+        self.tinyASRModelPath = tinyASRModelPath
+        self.tinyASRVadPath = tinyASRVadPath
+        self.tinyASRParaPath = tinyASRParaPath
+        self.tinyASRLangs = tinyASRLangs
+        self.tinyASRBeam = tinyASRBeam
+        self.fallbackSTTPythonPath = fallbackSTTPythonPath
+        self.fallbackSTTRunnerPath = fallbackSTTRunnerPath
+        self.fallbackSTTModelID = fallbackSTTModelID
+        self.fallbackSTTBackend = fallbackSTTBackend
+        self.pipelineAIProvider = pipelineAIProvider
+        self.pipelineAIBaseURL = pipelineAIBaseURL
+        self.pipelineAIModel = pipelineAIModel
+        self.pipelineAIAPIKey = pipelineAIAPIKey
+        self.pipelineTTSProvider = pipelineTTSProvider
+        self.pipelineTTSEndpointURL = pipelineTTSEndpointURL
+        self.pipelineTTSModel = pipelineTTSModel
+        self.pipelineTTSVoice = pipelineTTSVoice
+        self.pipelineTTSSpeechRate = pipelineTTSSpeechRate
+        self.pipelineTTSAPIKey = pipelineTTSAPIKey
+        self.pipelineBargeInEnabled = pipelineBargeInEnabled
+        self.pipelineSilenceCommitMs = pipelineSilenceCommitMs
     }
 
     func toDictionary() -> [String: Any] {
@@ -184,13 +257,37 @@ public struct TelegramDaemonCallConfig: Equatable, Sendable {
             "allow_outgoing_calls": allowOutgoingCalls,
             "restrict_calls_to_owner_only": restrictCallsToOwnerOnly,
             "enforce_telegram_call_privacy": enforceTelegramCallPrivacy,
+            "call_mode": callMode,
             "realtime_enabled": realtimeEnabled,
             "realtime_provider": realtimeProvider,
             "realtime_endpoint_url": realtimeEndpointURL,
             "realtime_model": realtimeModel,
             "realtime_voice": realtimeVoice,
             "realtime_api_key": realtimeAPIKey ?? "",
-            "base_instructions": baseInstructions
+            "base_instructions": baseInstructions,
+            "pipeline_stt_engine": pipelineSTTEngine,
+            "tinyasr_lib_path": tinyASRLibPath ?? "",
+            "tinyasr_model_path": tinyASRModelPath ?? "",
+            "tinyasr_vad_path": tinyASRVadPath ?? "",
+            "tinyasr_para_path": tinyASRParaPath ?? "",
+            "tinyasr_langs": tinyASRLangs,
+            "tinyasr_beam": tinyASRBeam,
+            "fallback_stt_python_path": fallbackSTTPythonPath ?? "",
+            "fallback_stt_runner_path": fallbackSTTRunnerPath ?? "",
+            "fallback_stt_model_id": fallbackSTTModelID ?? "",
+            "fallback_stt_backend": fallbackSTTBackend ?? "",
+            "pipeline_ai_provider": pipelineAIProvider,
+            "pipeline_ai_base_url": pipelineAIBaseURL,
+            "pipeline_ai_model": pipelineAIModel,
+            "pipeline_ai_api_key": pipelineAIAPIKey ?? "",
+            "pipeline_tts_provider": pipelineTTSProvider,
+            "pipeline_tts_endpoint_url": pipelineTTSEndpointURL,
+            "pipeline_tts_model": pipelineTTSModel,
+            "pipeline_tts_voice": pipelineTTSVoice,
+            "pipeline_tts_speech_rate": pipelineTTSSpeechRate,
+            "pipeline_tts_api_key": pipelineTTSAPIKey ?? "",
+            "pipeline_barge_in_enabled": pipelineBargeInEnabled,
+            "pipeline_silence_commit_ms": pipelineSilenceCommitMs
         ]
     }
 }
@@ -935,16 +1032,21 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         import asyncio
         import base64
         from collections import deque
+        import ctypes
         import datetime
         import json
         import math
         import os
+        import re
         import signal
         import socket
+        import subprocess
         import sys
         import tempfile
         import time
+        import urllib.request
         import warnings
+        import wave
         from urllib.parse import urlencode, urlparse, urlunparse, parse_qsl
         try:
             with warnings.catch_warnings():
@@ -1504,6 +1606,278 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         ]
 
 
+        class TinyASRStreamingBridge:
+            \"\"\"Lightweight ctypes bridge to dkaraush/tinyasr for real-time streaming STT + Silero VAD + EOU.\"\"\"
+
+            def __init__(self, lib_path: str, model_path: str, vad_path: str, para_path: str = "", langs: str = "", beam: int = 4):
+                self.lib = ctypes.CDLL(lib_path)
+                self.lib.tinyasr_load.argtypes = [
+                    ctypes.c_char_p, ctypes.c_size_t,
+                    ctypes.c_char_p, ctypes.c_size_t,
+                    ctypes.c_char_p, ctypes.c_size_t,
+                ]
+                self.lib.tinyasr_load.restype = ctypes.c_void_p
+                self.lib.tinyasr_set_para.argtypes = [
+                    ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t,
+                    ctypes.c_char_p, ctypes.c_size_t,
+                ]
+                self.lib.tinyasr_set_para.restype = ctypes.c_int
+                self.lib.tinyasr_set_threads.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+                self.lib.tinyasr_set_threads.restype = None
+                self.lib.tinyasr_free.argtypes = [ctypes.c_void_p]
+                self.lib.tinyasr_free.restype = None
+
+                self.lib.tinyasr_session_new.argtypes = [
+                    ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p,
+                    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int,
+                ]
+                self.lib.tinyasr_session_new.restype = ctypes.c_void_p
+                self.lib.tinyasr_session_push.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_size_t]
+                self.lib.tinyasr_session_push.restype = ctypes.c_char_p
+                self.lib.tinyasr_session_finish.argtypes = [ctypes.c_void_p]
+                self.lib.tinyasr_session_finish.restype = ctypes.c_char_p
+                self.lib.tinyasr_session_free.argtypes = [ctypes.c_void_p]
+                self.lib.tinyasr_session_free.restype = None
+
+                with open(model_path, "rb") as fh:
+                    asr_bytes = fh.read()
+                with open(vad_path, "rb") as fh:
+                    vad_bytes = fh.read()
+                err_buf = ctypes.create_string_buffer(512)
+                self.models = self.lib.tinyasr_load(asr_bytes, len(asr_bytes), vad_bytes, len(vad_bytes), err_buf, len(err_buf))
+                if not self.models:
+                    raise RuntimeError(f"tinyasr_load failed: {err_buf.value.decode('utf-8', errors='replace')}")
+                if para_path and os.path.exists(para_path):
+                    with open(para_path, "rb") as fh:
+                        para_bytes = fh.read()
+                    self.lib.tinyasr_set_para(self.models, para_bytes, len(para_bytes), err_buf, len(err_buf))
+                self.lib.tinyasr_set_threads(self.models, max(1, min(os.cpu_count() or 4, 6)))
+                self.langs_bytes = langs.encode("utf-8") if langs else None
+                self.beam = max(0, int(beam))
+                self.session = None
+                self.reset_session()
+
+            def reset_session(self) -> None:
+                if self.session:
+                    self.lib.tinyasr_session_free(self.session)
+                    self.session = None
+                self.session = self.lib.tinyasr_session_new(self.models, self.langs_bytes, None, None, self.beam, 0)
+
+            def push_pcm16(self, pcm16_16k: bytes) -> list[dict]:
+                if not self.session or not pcm16_16k:
+                    return []
+                samples_i16 = array.array("h")
+                samples_i16.frombytes(pcm16_16k[: (len(pcm16_16k) // 2) * 2])
+                if not samples_i16:
+                    return []
+                n = len(samples_i16)
+                buf = (ctypes.c_float * n)(*(s / 32768.0 for s in samples_i16))
+                raw_ptr = self.lib.tinyasr_session_push(self.session, buf, n)
+                if not raw_ptr:
+                    return []
+                try:
+                    parsed = json.loads(raw_ptr.decode("utf-8", errors="replace"))
+                    return parsed if isinstance(parsed, list) else []
+                except Exception:
+                    return []
+
+            def finish(self) -> list[dict]:
+                if not self.session:
+                    return []
+                raw_ptr = self.lib.tinyasr_session_finish(self.session)
+                events = []
+                if raw_ptr:
+                    try:
+                        parsed = json.loads(raw_ptr.decode("utf-8", errors="replace"))
+                        if isinstance(parsed, list):
+                            events = parsed
+                    except Exception:
+                        pass
+                self.reset_session()
+                return events
+
+            def close(self) -> None:
+                if self.session:
+                    self.lib.tinyasr_session_free(self.session)
+                    self.session = None
+                if self.models:
+                    self.lib.tinyasr_free(self.models)
+                    self.models = None
+
+
+        def _join_tinyasr_tokens(words: list[dict]) -> str:
+            parts: list[str] = []
+            for w in words:
+                tok = str(w.get("text") or "")
+                if not tok:
+                    continue
+                if tok in ("\\n", "\\n\\n"):
+                    parts.append(" ")
+                    continue
+                if w.get("join") or not parts or parts[-1].endswith(" "):
+                    parts.append(tok)
+                else:
+                    parts.append(" " + tok)
+            return "".join(parts).strip()
+
+
+        def split_speakable_sentences(text: str) -> list[str]:
+            clean = re.sub(r"[`*#_~]+", "", text or "").strip()
+            clean = re.sub(r"\\s+", " ", clean)
+            if not clean:
+                return []
+            parts = re.split(r"(?<=[.!?…])\\s+", clean)
+            out: list[str] = []
+            for p in parts:
+                s = p.strip()
+                if s:
+                    out.append(s)
+            return out or [clean]
+
+
+        def _pick_macos_voice(text: str, configured_voice: str) -> str:
+            voice = (configured_voice or "auto").strip()
+            if voice and voice.lower() != "auto":
+                return voice
+            has_cyrillic = any("\\u0400" <= ch <= "\\u04FF" for ch in text)
+            return "Milena" if has_cyrillic else "Samantha"
+
+
+        def synthesize_tts_pcm(text: str, call_cfg: dict) -> tuple[bytes, int]:
+            \"\"\"Synthesizes `text` into raw mono s16le PCM bytes and returns `(pcm_bytes, sample_rate)`.\"\"\"
+            provider = str(call_cfg.get("pipeline_tts_provider") or "macos_say").strip()
+            voice = str(call_cfg.get("pipeline_tts_voice") or "auto").strip()
+            rate_wpm = int(call_cfg.get("pipeline_tts_speech_rate") or 185)
+
+            if provider == "macos_say":
+                chosen_voice = _pick_macos_voice(text, voice)
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                    wav_path = tf.name
+                try:
+                    cmd = [
+                        "/usr/bin/say",
+                        "-v", chosen_voice,
+                        "-r", str(max(110, min(280, rate_wpm))),
+                        "-o", wav_path,
+                        "--data-format=LEI16@48000",
+                        text,
+                    ]
+                    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+                    if proc.returncode != 0:
+                        # Fallback to default system voice if chosen voice is unavailable on this Mac
+                        cmd_fallback = [
+                            "/usr/bin/say",
+                            "-r", str(max(110, min(280, rate_wpm))),
+                            "-o", wav_path,
+                            "--data-format=LEI16@48000",
+                            text,
+                        ]
+                        proc2 = subprocess.run(cmd_fallback, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+                        if proc2.returncode != 0:
+                            return b"", TG_SAMPLE_RATE
+                    with wave.open(wav_path, "rb") as wf:
+                        pcm = wf.readframes(wf.getnframes())
+                        sr = wf.getframerate() or TG_SAMPLE_RATE
+                        if wf.getnchannels() == 2 and HAS_AUDIOOP:
+                            pcm = audioop.tomono(pcm, 2, 0.5, 0.5)
+                        return pcm, sr
+                finally:
+                    try:
+                        os.unlink(wav_path)
+                    except OSError:
+                        pass
+
+            # OpenAI-compatible /v1/audio/speech (also supports local Kokoro-FastAPI / MLX Audio servers)
+            endpoint = str(call_cfg.get("pipeline_tts_endpoint_url") or "https://api.openai.com/v1/audio/speech").strip()
+            model = str(call_cfg.get("pipeline_tts_model") or "gpt-4o-mini-tts").strip()
+            api_key = str(
+                call_cfg.get("pipeline_tts_api_key")
+                or call_cfg.get("realtime_api_key")
+                or call_cfg.get("pipeline_ai_api_key")
+                or ""
+            ).strip()
+            req_voice = voice if (voice and voice.lower() != "auto") else "alloy"
+            body = json.dumps({
+                "model": model,
+                "input": text,
+                "voice": req_voice,
+                "response_format": "pcm",
+            }).encode("utf-8")
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                pcm = resp.read()
+            return pcm, 24000
+
+
+        def run_pipeline_ai_completion(messages: list[dict], call_cfg: dict) -> tuple[str, list[dict]]:
+            \"\"\"Calls the configured AI model (OpenRouter / OpenAI / Anthropic / Ollama) and returns `(text, tool_calls)`.\"\"\"
+            ai_provider = str(call_cfg.get("pipeline_ai_provider") or "openrouter").strip()
+            base_url = str(call_cfg.get("pipeline_ai_base_url") or "https://openrouter.ai/api/v1").rstrip("/")
+            model = str(call_cfg.get("pipeline_ai_model") or "anthropic/claude-sonnet-4").strip()
+            api_key = str(call_cfg.get("pipeline_ai_api_key") or "").strip()
+
+            openai_tools = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t["name"],
+                        "description": t["description"],
+                        "parameters": t["parameters"],
+                    },
+                }
+                for t in VOICE_TOOLS_SPEC
+            ]
+
+            if ai_provider == "anthropic":
+                sys_prompt = ""
+                anth_msgs = []
+                for m in messages:
+                    if m["role"] == "system":
+                        sys_prompt += (m["content"] + "\\n")
+                    else:
+                        anth_msgs.append({"role": m["role"], "content": m["content"]})
+                payload = {
+                    "model": model,
+                    "max_tokens": 320,
+                    "system": sys_prompt.strip(),
+                    "messages": anth_msgs,
+                }
+                headers = {
+                    "Content-Type": "application/json",
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                }
+                req = urllib.request.Request(f"{base_url}/messages", data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                text_parts = [b.get("text", "") for b in (data.get("content") or []) if b.get("type") == "text"]
+                return " ".join(text_parts).strip(), []
+
+            payload = {
+                "model": model,
+                "messages": messages,
+                "temperature": 0.6,
+                "max_tokens": 320,
+                "tools": openai_tools,
+            }
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            if ai_provider == "openrouter":
+                headers["X-Title"] = "OpenBot Voice Pipeline"
+            req = urllib.request.Request(f"{base_url}/chat/completions", data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            choice = (data.get("choices") or [{}])[0]
+            msg = choice.get("message") or {}
+            text = str(msg.get("content") or "").strip()
+            tool_calls = msg.get("tool_calls") or []
+            return text, tool_calls
+
+
         class ActiveVoiceCall:
             def __init__(
                 self,
@@ -1551,10 +1925,16 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 self._tasks: list[asyncio.Task] = []
 
             @property
+            def call_mode(self) -> str:
+                return str(self.call_cfg.get("call_mode") or "realtime_native").strip()
+
+            @property
             def provider(self) -> str:
                 return str(self.call_cfg.get("realtime_provider") or "xai_grok_realtime")
 
             def _default_provider_rates(self) -> tuple[int, int]:
+                if self.call_mode == "stt_model_tts":
+                    return 16000, TG_SAMPLE_RATE
                 p = self.provider
                 if p == "xai_grok_realtime":
                     return TG_SAMPLE_RATE, TG_SAMPLE_RATE
@@ -1620,7 +2000,239 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
             def start_loops(self) -> None:
                 self._tasks.append(asyncio.create_task(self._audio_sender_loop()))
-                self._tasks.append(asyncio.create_task(self._realtime_ws_loop()))
+                if self.call_mode == "stt_model_tts":
+                    self._tasks.append(asyncio.create_task(self._pipeline_call_loop()))
+                else:
+                    self._tasks.append(asyncio.create_task(self._realtime_ws_loop()))
+
+            async def _pipeline_fallback_transcribe(self, pcm16_16k: bytes) -> str:
+                py_path = str(self.call_cfg.get("fallback_stt_python_path") or "").strip()
+                runner_path = str(self.call_cfg.get("fallback_stt_runner_path") or "").strip()
+                model_id = str(self.call_cfg.get("fallback_stt_model_id") or "").strip()
+                backend = str(self.call_cfg.get("fallback_stt_backend") or "parakeet").strip()
+                if not (py_path and runner_path and model_id and os.path.exists(py_path) and os.path.exists(runner_path)):
+                    return ""
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                    wav_path = tf.name
+                try:
+                    with wave.open(wav_path, "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(16000)
+                        wf.writeframes(pcm16_16k)
+                    proc = await asyncio.to_thread(
+                        subprocess.run,
+                        [py_path, runner_path, "--backend", backend, "--model", model_id, "--audio", wav_path],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        timeout=30,
+                    )
+                    out = proc.stdout.decode("utf-8", errors="replace")
+                    for line in reversed(out.splitlines()):
+                        if line.startswith("OPENBOT_STT_JSON:"):
+                            obj = json.loads(line[len("OPENBOT_STT_JSON:"):])
+                            return str(obj.get("text") or "").strip()
+                except Exception as exc:
+                    emit({"event": "log", "message": f"Pipeline fallback STT error: {exc}"})
+                finally:
+                    try:
+                        os.unlink(wav_path)
+                    except OSError:
+                        pass
+                return ""
+
+            async def _pipeline_speak_text(self, text: str, generation_id: int) -> None:
+                sentences = split_speakable_sentences(text)
+                for sentence in sentences:
+                    if self.closed or generation_id != getattr(self, "_pipeline_gen", 0):
+                        return
+                    try:
+                        pcm, sr = await asyncio.to_thread(synthesize_tts_pcm, sentence, self.call_cfg)
+                        if self.closed or generation_id != getattr(self, "_pipeline_gen", 0):
+                            return
+                        if pcm:
+                            self.enqueue_outbound_audio(pcm, source_rate=sr)
+                    except Exception as exc:
+                        emit({"event": "log", "message": f"Pipeline TTS error: {exc}"})
+
+            async def _pipeline_execute_tool(self, name: str, raw_args: str) -> None:
+                try:
+                    args = json.loads(raw_args) if isinstance(raw_args, str) and raw_args.strip() else {}
+                    if not isinstance(args, dict):
+                        args = {}
+                except Exception:
+                    args = {}
+                if name == "end_call":
+                    reason = str(args.get("reason") or "Agent ended the call").strip()
+                    asyncio.create_task(self._schedule_graceful_hangup(reason))
+                elif name == "save_to_memory":
+                    summary = str(args.get("summary") or "").strip()
+                    tags = [str(t).strip() for t in (args.get("tags") or []) if str(t).strip()]
+                    if summary:
+                        emit({
+                            "event": "call_tool_action",
+                            "chat_id": str(self.chat_id),
+                            "tool_name": "save_to_memory",
+                            "arguments": summary,
+                            "tags": tags,
+                            "notify_in_chat": bool(args.get("notify_in_chat", False)),
+                        })
+                elif name == "send_telegram_message":
+                    msg_text = str(args.get("text") or "").strip()
+                    if msg_text:
+                        try:
+                            await self.tg_client.send_message(self.chat_id, msg_text)
+                        except Exception as exc:
+                            emit({"event": "log", "message": f"Pipeline voice tool send_telegram_message failed: {exc}"})
+
+            async def _pipeline_call_loop(self) -> None:
+                self._pipeline_gen = 0
+                voice_system = (
+                    (self.instructions or "")
+                    + "\\n\\nVOICE CALL MODE (STT → AI → TTS): Reply concisely in 1–3 natural spoken sentences. "
+                    + "Do NOT use markdown, bullet points, or code blocks. Match the user's language."
+                ).strip()
+                history: list[dict] = [{"role": "system", "content": voice_system}]
+
+                tiny_bridge = None
+                lib_path = str(self.call_cfg.get("tinyasr_lib_path") or "").strip()
+                model_path = str(self.call_cfg.get("tinyasr_model_path") or "").strip()
+                vad_path = str(self.call_cfg.get("tinyasr_vad_path") or "").strip()
+                para_path = str(self.call_cfg.get("tinyasr_para_path") or "").strip()
+                langs = str(self.call_cfg.get("tinyasr_langs") or "").strip()
+                beam = int(self.call_cfg.get("tinyasr_beam") or 4)
+                use_tiny_stream = str(self.call_cfg.get("pipeline_stt_engine") or "tinyasr_streaming") == "tinyasr_streaming"
+
+                if use_tiny_stream and lib_path and model_path and vad_path and os.path.exists(lib_path) and os.path.exists(model_path) and os.path.exists(vad_path):
+                    try:
+                        tiny_bridge = await asyncio.to_thread(
+                            TinyASRStreamingBridge, lib_path, model_path, vad_path, para_path, langs, beam
+                        )
+                        emit({"event": "log", "message": f"Pipeline Voice Call started with TinyASR streaming + {self.call_cfg.get('pipeline_tts_provider', 'macos_say')} TTS."})
+                    except Exception as exc:
+                        emit({"event": "log", "message": f"TinyASR streaming init failed ({exc}); using VAD + fallback STT."})
+                else:
+                    emit({"event": "log", "message": f"Pipeline Voice Call started (VAD + local STT → AI → {self.call_cfg.get('pipeline_tts_provider', 'macos_say')} TTS)."})
+
+                self.ws_ready.set()
+                barge_in = bool(self.call_cfg.get("pipeline_barge_in_enabled", True))
+                silence_commit_s = max(0.35, int(self.call_cfg.get("pipeline_silence_commit_ms") or 700) / 1000.0)
+
+                async def run_ai_turn(user_utterance: str, is_greeting: bool = False) -> None:
+                    self._pipeline_gen += 1
+                    gen = self._pipeline_gen
+                    if not is_greeting:
+                        self.transcript_lines.append(f"User: {user_utterance}")
+                    history.append({"role": "user", "content": user_utterance})
+                    try:
+                        reply_text, tool_calls = await asyncio.to_thread(run_pipeline_ai_completion, history[-16:], self.call_cfg)
+                    except Exception as exc:
+                        emit({"event": "log", "message": f"Pipeline AI completion failed: {exc}"})
+                        return
+                    for tc in tool_calls:
+                        fn = tc.get("function") or {}
+                        await self._pipeline_execute_tool(str(fn.get("name") or ""), str(fn.get("arguments") or "{}"))
+                    if reply_text:
+                        history.append({"role": "assistant", "content": reply_text})
+                        self.transcript_lines.append(f"Agent: {reply_text}")
+                        await self._pipeline_speak_text(reply_text, gen)
+
+                opening_prompt = (
+                    f"The user just answered your outgoing call. Call purpose: {self.purpose}. Greet them briefly and get straight to the point."
+                    if self.is_outgoing
+                    else "The user called you on Telegram and you just picked up. Greet them briefly and ask how you can help."
+                )
+                speaking_task: asyncio.Task | None = asyncio.create_task(run_ai_turn(opening_prompt, is_greeting=True))
+
+                committed_words: list[dict] = []
+                partial_words: list[dict] = []
+                utterance_pcm = bytearray()
+                speech_active = False
+                last_voice_ts = 0.0
+                chunk_buf = bytearray()
+
+                try:
+                    while not self.closed:
+                        try:
+                            pcm48 = await asyncio.wait_for(self.inbound_queue.get(), timeout=0.08)
+                            chunk_buf.extend(pcm48)
+                        except asyncio.TimeoutError:
+                            pass
+
+                        now = time.monotonic()
+                        eou_triggered = False
+
+                        if len(chunk_buf) >= 3840:  # 40 ms @ 48 kHz mono s16le
+                            raw48 = bytes(chunk_buf)
+                            chunk_buf.clear()
+                            pcm16 = self.in_resampler.process(raw48)
+                            rms = audioop.rms(pcm16, 2) if (HAS_AUDIOOP and pcm16) else 0
+                            is_voiced = rms >= 420
+
+                            if is_voiced:
+                                if not speech_active:
+                                    speech_active = True
+                                    if barge_in and (self.outbound.is_playing or self.outbound.buffered_bytes > 0):
+                                        self._pipeline_gen += 1
+                                        self.clear_outbound_audio()
+                                last_voice_ts = now
+
+                            if speech_active:
+                                utterance_pcm.extend(pcm16)
+
+                            if tiny_bridge is not None and pcm16:
+                                events = await asyncio.to_thread(tiny_bridge.push_pcm16, pcm16)
+                                for ev in events:
+                                    et = ev.get("type")
+                                    if et == "commit":
+                                        committed_words.extend(ev.get("words") or [])
+                                        partial_words.clear()
+                                        speech_active = True
+                                        last_voice_ts = now
+                                    elif et == "partial":
+                                        partial_words = (ev.get("open") or []) + (ev.get("tail") or [])
+                                        if partial_words:
+                                            speech_active = True
+                                            last_voice_ts = now
+                                    elif et == "eou":
+                                        if float(ev.get("p") or 0.0) > 0.5 and (committed_words or partial_words):
+                                            eou_triggered = True
+
+                        if speech_active and (eou_triggered or (last_voice_ts > 0 and (now - last_voice_ts) >= silence_commit_s)):
+                            speech_active = False
+                            raw_utterance = bytes(utterance_pcm)
+                            utterance_pcm.clear()
+                            utterance_dur_s = len(raw_utterance) / (16000.0 * 2.0)
+
+                            text = ""
+                            if tiny_bridge is not None:
+                                fin_events = await asyncio.to_thread(tiny_bridge.finish)
+                                for ev in fin_events:
+                                    if ev.get("type") == "replace":
+                                        committed_words = list(ev.get("words") or [])
+                                    elif ev.get("type") == "commit":
+                                        committed_words.extend(ev.get("words") or [])
+                                text = _join_tinyasr_tokens(committed_words or partial_words)
+                            committed_words.clear()
+                            partial_words.clear()
+
+                            # Automatic Parakeet fallback on long voiced utterances with empty/poor TinyASR output
+                            if (not text or (utterance_dur_s >= 2.0 and len(text) < 5)) and utterance_dur_s >= 0.6:
+                                fb_text = await self._pipeline_fallback_transcribe(raw_utterance)
+                                if fb_text:
+                                    text = fb_text
+
+                            if text:
+                                if speaking_task and not speaking_task.done():
+                                    speaking_task.cancel()
+                                speaking_task = asyncio.create_task(run_ai_turn(text, is_greeting=False))
+                except asyncio.CancelledError:
+                    pass
+                finally:
+                    if speaking_task and not speaking_task.done():
+                        speaking_task.cancel()
+                    if tiny_bridge is not None:
+                        tiny_bridge.close()
 
             async def _push_frame_fast(self, chunk: bytes) -> None:
                 binding = getattr(self.calls_client, "_binding", None)
