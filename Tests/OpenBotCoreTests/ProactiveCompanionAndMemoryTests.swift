@@ -554,10 +554,11 @@ struct ProactiveCompanionAndMemoryTests {
 
         let manager = SkillManager()
         let firstRun = manager.ensureCoreManagerSkillsInstalled(inDirectory: tmpDir.path)
-        #expect(firstRun.count == 3)
+        #expect(firstRun.count == 4)
         #expect(firstRun.contains("personal-chief-of-staff"))
         #expect(firstRun.contains("workflow-orchestrator"))
         #expect(firstRun.contains("telegram-intelligence-triage"))
+        #expect(firstRun.contains("video-download-transcribe"))
 
         let loaded = try manager.loadSkills(at: tmpDir.path)
         let chief = loaded.first(where: { $0.id == "personal-chief-of-staff" })

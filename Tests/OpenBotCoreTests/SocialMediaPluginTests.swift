@@ -69,6 +69,43 @@ struct SocialMediaPluginTests {
 
         let a7 = try SocialMediaPlugin.parseAgentQuery("download_video | https://youtu.be/abc123 | 720p")
         #expect(a7 == .downloadVideo(url: "https://youtu.be/abc123", quality: .p720))
+
+        let a8 = try SocialMediaPlugin.parseAgentQuery("download_audio | https://youtu.be/abc123 | wav")
+        #expect(a8 == .exportAudio(url: "https://youtu.be/abc123", format: .wav))
+
+        let a9 = try SocialMediaPlugin.parseAgentQuery("transcribe_file | ~/Downloads/clip.mp4")
+        #expect(a9 == .transcribeFile(path: "~/Downloads/clip.mp4"))
+    }
+
+    @Test("SocialMediaPlugin parses native JSON tool-call payloads for all media_query actions")
+    func testNativeJSONMediaQueryParser() throws {
+        let j1 = try SocialMediaPlugin.parseAgentQuery(#"{"action":"download_video","url":"https://youtu.be/abc123","quality":"1080p"}"#)
+        #expect(j1 == .downloadVideo(url: "https://youtu.be/abc123", quality: .p1080))
+
+        let j2 = try SocialMediaPlugin.parseAgentQuery(#"{"action":"download_audio","url":"https://youtu.be/abc123","audio_format":"mp3"}"#)
+        #expect(j2 == .exportAudio(url: "https://youtu.be/abc123", format: .mp3))
+
+        let j3 = try SocialMediaPlugin.parseAgentQuery(#"{"action":"transcript","url":"https://vm.tiktok.com/xyz","force_stt":true}"#)
+        #expect(j3 == .transcript(url: "https://vm.tiktok.com/xyz", forceSTT: true))
+
+        let j4 = try SocialMediaPlugin.parseAgentQuery(#"{"action":"transcribe_file","file_path":"/tmp/sample.mp4"}"#)
+        #expect(j4 == .transcribeFile(path: "/tmp/sample.mp4"))
+
+        let j5 = try SocialMediaPlugin.parseAgentQuery(#"{"action":"analyze","url":"https://youtu.be/abc123","max_comments":15}"#)
+        #expect(j5 == .analyze(url: "https://youtu.be/abc123", includeComments: true, maxComments: 15, transcribe: true))
+
+        let j6 = try SocialMediaPlugin.parseAgentQuery(#"{"action":"channel","url":"@mkbhd","platform":"youtube","limit":5}"#)
+        #expect(j6 == .channel(target: "@mkbhd", platformHint: .youtube, limit: 5))
+
+        let tools = OpenBotToolRegistry.buildTools(vmAvailable: false, allowOutgoingCall: false, skillsEnabled: true)
+        let mediaTool = tools.first(where: { $0.name == "media_query" })
+        #expect(mediaTool != nil)
+        let encoded = String(data: try JSONEncoder().encode(mediaTool!), encoding: .utf8) ?? ""
+        #expect(encoded.contains("transcribe_file"))
+        #expect(encoded.contains("download_video"))
+        #expect(encoded.contains("download_audio"))
+        #expect(encoded.contains("file_path"))
+        #expect(encoded.contains("force_stt"))
     }
 
     @Test("Channel resolver normalizes handles and URLs across all 5 platforms")
