@@ -132,6 +132,7 @@ public enum ChatCommand: Equatable, Sendable {
     case subagents(SubagentsSubcommand)
     case tasks(TasksSubcommand)
     case profile(ProfileSubcommand)
+    case btw(question: String)
     case usage
     case unknown(command: String)
 }
@@ -167,6 +168,13 @@ public enum ChatCommandRouter {
             usage: "/cancel",
             aliases: [],
             summary: "Cancel a pending Mac command approval",
+            category: "Conversation"
+        ),
+        ChatCommandDescriptor(
+            id: "btw",
+            usage: "/btw <question>",
+            aliases: [],
+            summary: "Ask a quick one-off side question without interrupting the active conversation or running tasks (saved separately)",
             category: "Conversation"
         ),
 
@@ -450,6 +458,9 @@ public enum ChatCommandRouter {
 
         case "usage", "cache":
             return .usage
+
+        case "btw":
+            return .btw(question: rawArgument.trimmingCharacters(in: .whitespacesAndNewlines))
 
         case "vm":
             let sub = rawArgument.split(separator: " ", maxSplits: 1).first.map { String($0).lowercased() } ?? "status"
