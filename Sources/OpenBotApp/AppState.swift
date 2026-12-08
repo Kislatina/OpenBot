@@ -89,6 +89,7 @@ public final class AppState {
     private let ownerPresenceMonitor: OwnerPresenceMonitor
     private let primaryTGDMChangeDetector: PrimaryTelegramDMChangeDetector
     private let webResearchService: WebResearchService
+    private let webMonitorService: WebMonitorService
     private let preCheckEvaluator: ProactivePreCheckEvaluator
     private let webhookReceiver: WebhookReceiver
     private let sessionMemoryStore: SessionMemoryStore?
@@ -186,8 +187,9 @@ public final class AppState {
     private var lastPrimaryTGDMCheckAt: Date?
     private var appWillTerminateObserver: NSObjectProtocol?
 
-    // Proactive Loops, Proactive Companion, Cron Inbox, Task Ledger, External Guest Access & Profile Identity state
+    // Proactive Loops, Website Monitors, Proactive Companion, Cron Inbox, Task Ledger, External Guest Access & Profile Identity state
     public var proactiveLoops: [ProactiveLoop] = []
+    public var webMonitors: [WebMonitorRule] = []
     public var proactiveRunHistory: [ProactiveRunRecord] = []
     public var taskLedgerItems: [TaskLedgerItem] = []
     public var ownerPresenceState: OwnerPresenceState = .active
@@ -308,6 +310,7 @@ public final class AppState {
         agentVMPlugin: AgentVMPlugin = AgentVMPlugin(),
         localSTTPlugin: LocalVoiceSTTPlugin = LocalVoiceSTTPlugin(),
         proactiveLoopScheduler: ProactiveLoopScheduler = ProactiveLoopScheduler(),
+        webMonitorService: WebMonitorService = WebMonitorService(),
         proactiveCompanionEngine: ProactiveCompanionEngine = ProactiveCompanionEngine(),
         ownerPresenceMonitor: OwnerPresenceMonitor = OwnerPresenceMonitor(),
         guestAccessStore: GuestAccessStore = GuestAccessStore()
@@ -333,6 +336,7 @@ public final class AppState {
         self.ownerPresenceMonitor = ownerPresenceMonitor
         self.primaryTGDMChangeDetector = PrimaryTelegramDMChangeDetector()
         self.webResearchService = WebResearchService()
+        self.webMonitorService = webMonitorService
         self.guestAccessStore = guestAccessStore
         self.guestSecurityGuard = GuestSecurityGuard(decisionClient: decisionClient)
         let evaluator = CommandRiskEvaluator(openRouterClient: openRouterClient, decisionClient: decisionClient)
@@ -354,6 +358,7 @@ public final class AppState {
         let loadedConfig = configStore.load()
         self.config = loadedConfig
         self.proactiveLoops = proactiveLoopScheduler.allLoops()
+        self.webMonitors = webMonitorService.allMonitors()
         self.proactiveCompanionState = proactiveCompanionEngine.currentState()
         self.recentAuditLogs = companionAuditLogStore.recent(limit: 30)
         self.actionPermissionState = actionPermissionStore.currentState()
@@ -1396,7 +1401,7 @@ public final class AppState {
             "SKILL_READ", "SKILL_CREATE", "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE",
             "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "DELEGATE_TASK",
             "TASK_LEDGER", "USER_PROFILE_UPDATE", "MEMORY_READ", "MEMORY_SEARCH", "MEMORY_SAVE",
-            "TG_REACT", "WEB_SEARCH", "WEB_FETCH", "DOCTOR", "AUDIT_LOG"
+            "TG_REACT", "WEB_SEARCH", "WEB_FETCH", "WEB_WATCH", "DOCTOR", "AUDIT_LOG"
         ]
 
         do {
@@ -2181,6 +2186,20 @@ public final class AppState {
                     continue
                 }
 
+                // 18. Proactive Website Monitor (`[[WEB_WATCH]]`)
+                if let rawWebWatch = extractBlock(named: "WEB_WATCH", from: reply), step < effectiveMaxToolSteps {
+                    let watchFeedback = await handleWebWatchPayload(rawWebWatch)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "WEB_WATCH",
+                        inputSummary: rawWebWatch,
+                        outputSummary: watchFeedback,
+                        succeeded: !watchFeedback.hasPrefix("[WEB_WATCH_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: watchFeedback))
+                    continue
+                }
+
                 let explicitSilent = ToolBlockParser.isExplicitSilentReply(reply)
 
                 let cleaned = ToolBlockParser.stripToolBlocks(
@@ -2393,7 +2412,7 @@ public final class AppState {
         [[/TASK_LEDGER]]
         Supported actions: `"create"` (optional `"direction"`: `"owner_commitment"` | `"waiting_on_other"`, optional `"counterparty"`), `"update"` (`status`: `open|in_progress|waiting|done|cancelled`), `"complete"`, `"cancel"`, `"list"` (`include_completed`: bool), `"delete"`. Whenever you see proof that a tracked promise was fulfilled, close it with `"complete"`.
 
-        NATIVE WEB RESEARCH (`[[WEB_SEARCH]]` / `[[WEB_FETCH]]`):
+        NATIVE WEB RESEARCH (`[[WEB_SEARCH]]` / `[[WEB_FETCH]]`) & PROACTIVE WEBSITE MONITORING (`[[WEB_WATCH]]`):
         Search the public web or read a web page directly (no terminal or VM needed) — ideal for autonomous preparation, shipping rates, schedules, documentation, or quick facts:
         [[WEB_SEARCH]]
         {"query": "search query", "limit": 6}
@@ -2401,6 +2420,11 @@ public final class AppState {
         [[WEB_FETCH]]
         {"url": "https://example.com/article"}
         [[/WEB_FETCH]]
+        Watch any public website in the background at ZERO token cost (supports `keyword_appears`, `keyword_disappears`, `content_changed`, `regex_match` with optional `numeric_below`/`numeric_above`, and `status_change`, plus optional `css_element_id`, `scope_marker_start`/`scope_marker_end`, `notify_once`, and `analyze_with_agent`):
+        [[WEB_WATCH]]
+        {"action": "create", "name": "Ticket release", "url": "https://example.com/tickets", "condition": "keyword_appears", "keywords": ["Available", "Buy now"], "interval_minutes": 10, "notify_once": true}
+        [[/WEB_WATCH]]
+        Supported `WEB_WATCH` actions: `"list"`, `"create"`, `"check"` (`id`), `"pause"` (`id`), `"resume"` (`id`), `"delete"` (`id`). Always prefer `WEB_WATCH` over `LOOP_CREATE` whenever the owner asks to watch a website for a specific word, price drop, availability, or page change.
 
         CROSS-SESSION MEMORY SEARCH (SQLite FTS5):
         All owner conversations, proactive runs, and subagent reports are persisted locally in SQLite with FTS5 full-text indexing (even across restarts and `/clear`).
@@ -4066,6 +4090,9 @@ public final class AppState {
         case .loops(let sub):
             await handleTelegramLoopsSubcommand(sub, chatID: chatID)
 
+        case .webWatch(let sub):
+            await handleTelegramWebWatchSubcommand(sub, chatID: chatID)
+
         case .sessionSearch(let query):
             guard let store = sessionMemoryStore else {
                 _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Local SQLite session store is unavailable.")
@@ -4460,6 +4487,7 @@ public final class AppState {
                 try? await Task.sleep(for: .seconds(15))
                 guard let self, !Task.isCancelled else { break }
                 await self.evaluateDueProactiveLoops()
+                await self.evaluateDueWebMonitors()
                 await self.evaluateProactiveCompanionTick()
             }
         }
@@ -4606,6 +4634,12 @@ public final class AppState {
             if let m = json["max_chars"] as? Int { maxChars = m }
         }
         return await webResearchService.fetchPage(urlString: urlStr, maxCharacters: maxChars)
+    }
+
+    private func handleWebWatchPayload(_ raw: String) async -> String {
+        let feedback = await webMonitorService.handleToolPayload(raw)
+        webMonitors = webMonitorService.allMonitors()
+        return feedback
     }
 
     private func handleTelegramReactPayload(_ raw: String, chatID: String) async -> String {
@@ -5148,6 +5182,10 @@ public final class AppState {
             let res = await handleWebFetchPayload(payload)
             return (res, !res.hasPrefix("[WEB_FETCH_ERROR]"), false)
 
+        case "WEB_WATCH":
+            let res = await handleWebWatchPayload(payload)
+            return (res, !res.hasPrefix("[WEB_WATCH_ERROR]"), false)
+
         case "DOCTOR":
             let res = await handleDoctorToolPayload(payload)
             return (res, !res.contains("[BROKEN]"), false)
@@ -5538,6 +5576,242 @@ public final class AppState {
         }
     }
 
+    // MARK: - Website Monitors (Background Polling & UI Actions)
+
+    private func evaluateDueWebMonitors() async {
+        guard config.secondaryTelegram.allowProactiveMessages,
+              telegramAgentState.isRunning,
+              let verifiedOwnerID = OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID) else {
+            return
+        }
+        let targetChatID = String(verifiedOwnerID)
+        let dueMonitors = webMonitorService.claimDueMonitors(
+            now: Date(),
+            quietHours: config.realtimeVoice.quietHours
+        )
+        guard !dueMonitors.isEmpty else { return }
+
+        for monitor in dueMonitors {
+            let result = await webMonitorService.executeClaimedMonitor(monitor)
+            webMonitors = webMonitorService.allMonitors()
+            if result.triggered {
+                await deliverWebMonitorAlert(result, targetChatID: targetChatID)
+            }
+        }
+    }
+
+    private func deliverWebMonitorAlert(_ result: WebMonitorCheckResult, targetChatID: String) async {
+        let startedAt = Date()
+        let monitor = result.monitor
+
+        // Emit into EventTriggerBus for observability / cross-rule pipelines
+        let triggerEvent = NormalizedTriggerEvent(
+            source: .webMonitor,
+            channelID: monitor.id,
+            channelTitle: monitor.name,
+            channelType: monitor.condition.rawValue,
+            sender: monitor.url,
+            title: result.reason,
+            body: [result.matchedSnippet, result.diffSummary].compactMap { $0 }.joined(separator: "\n"),
+            isUnread: true,
+            metadata: ["url": monitor.url, "condition": monitor.condition.rawValue]
+        )
+        await eventTriggerBus.ingest(triggerEvent)
+
+        if monitor.analyzeWithAgent {
+            var sections: [String] = [
+                "[WEBSITE MONITOR TRIGGERED: \(monitor.name) (id=\(monitor.id))]",
+                "URL: \(monitor.url)",
+                "Condition: \(monitor.conditionSummary)",
+                "Reason: \(result.reason)"
+            ]
+            if let snippet = result.matchedSnippet, !snippet.isEmpty {
+                sections.append("Matched snippet:\n\(snippet)")
+            }
+            if let diff = result.diffSummary, !diff.isEmpty {
+                sections.append("Diff summary:\n\(diff)")
+            }
+            if let custom = monitor.agentInstructions, !custom.isEmpty {
+                sections.append("Owner instructions: \(custom)")
+            }
+            sections.append("Summarize what changed clearly and concisely for the owner in Telegram.")
+            await executeMainAgentTurn(
+                chatID: targetChatID,
+                userMessage: sections.joined(separator: "\n"),
+                allowOutgoingCall: false
+            )
+            sessionMemoryStore?.recordProactiveRun(
+                loopID: monitor.id,
+                loopName: "Web Watch: \(monitor.name)",
+                triggerType: "web_monitor",
+                status: "Triggered (AI analysis)",
+                resultPreview: String(result.reason.prefix(300)),
+                startedAt: startedAt
+            )
+        } else {
+            let alertBody = result.formatAlertMessage()
+            do {
+                _ = try await telegramDaemon.sendMessage(chatID: targetChatID, text: alertBody)
+                sessionMemoryStore?.recordProactiveRun(
+                    loopID: monitor.id,
+                    loopName: "Web Watch: \(monitor.name)",
+                    triggerType: "web_monitor",
+                    status: "Alert sent (0 tokens)",
+                    resultPreview: String(result.reason.prefix(300)),
+                    startedAt: startedAt
+                )
+            } catch {
+                sessionMemoryStore?.recordProactiveRun(
+                    loopID: monitor.id,
+                    loopName: "Web Watch: \(monitor.name)",
+                    triggerType: "web_monitor",
+                    status: "Alert send failed",
+                    error: error.localizedDescription,
+                    startedAt: startedAt
+                )
+            }
+        }
+        reloadCronInboxAndLedger()
+    }
+
+    public func refreshWebMonitors() {
+        webMonitors = webMonitorService.allMonitors()
+    }
+
+    public func createWebMonitor(from request: WebMonitorCreateRequest) {
+        do {
+            let created = try webMonitorService.createMonitor(from: request)
+            webMonitors = webMonitorService.allMonitors()
+            statusBanner = "Website monitor '\(created.name)' created. Running initial baseline check…"
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let result = try? await self.webMonitorService.checkMonitor(id: created.id)
+                self.webMonitors = self.webMonitorService.allMonitors()
+                if let result {
+                    self.statusBanner = "Baseline checked for '\(created.name)': \(result.reason)"
+                    if result.triggered, let targetChatID = self.resolveOwnerChatID(), !targetChatID.isEmpty, self.telegramAgentState.isRunning {
+                        await self.deliverWebMonitorAlert(result, targetChatID: targetChatID)
+                    }
+                }
+            }
+        } catch {
+            statusBanner = "Failed to create website monitor: \(error.localizedDescription)"
+        }
+    }
+
+    public func checkWebMonitorNow(id: String) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.webMonitorService.checkMonitor(id: id, bypassCooldown: true)
+                self.webMonitors = self.webMonitorService.allMonitors()
+                self.statusBanner = result.triggered
+                    ? "Triggered '\(result.monitor.name)': \(result.reason)"
+                    : "Checked '\(result.monitor.name)': \(result.reason)"
+                if result.triggered, let targetChatID = self.resolveOwnerChatID(), !targetChatID.isEmpty, self.telegramAgentState.isRunning {
+                    await self.deliverWebMonitorAlert(result, targetChatID: targetChatID)
+                }
+            } catch {
+                self.statusBanner = "Check failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    public func toggleWebMonitor(id: String, enabled: Bool) {
+        do {
+            let updated = try webMonitorService.setEnabled(id: id, enabled: enabled)
+            webMonitors = webMonitorService.allMonitors()
+            statusBanner = enabled ? "Resumed monitor '\(updated.name)'." : "Paused monitor '\(updated.name)'."
+        } catch {
+            statusBanner = error.localizedDescription
+        }
+    }
+
+    public func deleteWebMonitor(id: String) {
+        do {
+            let removed = try webMonitorService.deleteMonitor(id: id)
+            webMonitors = webMonitorService.allMonitors()
+            statusBanner = "Deleted website monitor '\(removed.name)'."
+        } catch {
+            statusBanner = error.localizedDescription
+        }
+    }
+
+    private func handleTelegramWebWatchSubcommand(_ sub: WebWatchSubcommand, chatID: String) async {
+        switch sub {
+        case .list:
+            let text = "🌐 **Website Monitors**\n\n" + webMonitorService.formatMonitorList(includeDisabled: true)
+                + "\n\nCommands: `/watch add <url> [keyword]`, `/watch check <id>`, `/watch pause <id>`, `/watch resume <id>`, `/watch delete <id>`"
+            _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: text)
+
+        case .add(let url, let keyword):
+            let condition: WebMonitorCondition = (keyword != nil) ? .keywordAppears : .contentChanged
+            let keywords = keyword.map { [$0] } ?? []
+            let req = WebMonitorCreateRequest(
+                name: URL(string: url)?.host ?? url,
+                url: url,
+                condition: condition,
+                keywords: keywords,
+                intervalSeconds: 900
+            )
+            do {
+                let created = try webMonitorService.createMonitor(from: req)
+                webMonitors = webMonitorService.allMonitors()
+                let initial = try? await webMonitorService.checkMonitor(id: created.id)
+                webMonitors = webMonitorService.allMonitors()
+                let initialNote = initial.map { "\nInitial check: \($0.reason)" } ?? ""
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "🌐 Created website monitor `\(created.id)`\nURL: \(created.url)\nCondition: \(created.conditionSummary)\nSchedule: \(created.intervalSummary)\(initialNote)"
+                )
+                if let initial, initial.triggered {
+                    await deliverWebMonitorAlert(initial, targetChatID: chatID)
+                }
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Could not create monitor: \(error.localizedDescription)")
+            }
+
+        case .check(let id):
+            do {
+                let result = try await webMonitorService.checkMonitor(id: id, bypassCooldown: true)
+                webMonitors = webMonitorService.allMonitors()
+                let msg = result.triggered
+                    ? result.formatAlertMessage()
+                    : "🌐 Checked `\(result.monitor.id)` (\(result.monitor.name)): \(result.reason)"
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: msg)
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+
+        case .pause(let id):
+            do {
+                let updated = try webMonitorService.setEnabled(id: id, enabled: false)
+                webMonitors = webMonitorService.allMonitors()
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "⏸ Paused website monitor `\(updated.id)` (\(updated.name)).")
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+
+        case .resume(let id):
+            do {
+                let updated = try webMonitorService.setEnabled(id: id, enabled: true)
+                webMonitors = webMonitorService.allMonitors()
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "🟢 Resumed website monitor `\(updated.id)` (\(updated.name)).")
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+
+        case .delete(let id):
+            do {
+                let removed = try webMonitorService.deleteMonitor(id: id)
+                webMonitors = webMonitorService.allMonitors()
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "🗑 Deleted website monitor `\(removed.id)` (\(removed.name)).")
+            } catch {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: error.localizedDescription)
+            }
+        }
+    }
+
     private func startWebhookReceiver() {
         Task { [weak self] in
             guard let self else { return }
@@ -5881,14 +6155,17 @@ public final class AppState {
         }
 
         toolParts.append("""
-        NATIVE WEB RESEARCH (`[[WEB_SEARCH]]` / `[[WEB_FETCH]]`):
-        Search the public web or read a web page directly:
+        NATIVE WEB RESEARCH (`[[WEB_SEARCH]]` / `[[WEB_FETCH]]`) & WEBSITE MONITORING (`[[WEB_WATCH]]`):
+        Search the public web, read a web page, or create/manage zero-token background website monitors (`keyword_appears`, `keyword_disappears`, `content_changed`, `regex_match`, `status_change`):
         [[WEB_SEARCH]]
         {"query": "search query", "limit": 6}
         [[/WEB_SEARCH]]
         [[WEB_FETCH]]
         {"url": "https://example.com/page"}
         [[/WEB_FETCH]]
+        [[WEB_WATCH]]
+        {"action": "create", "name": "Monitor name", "url": "https://example.com", "condition": "keyword_appears", "keywords": ["word"], "interval_minutes": 15}
+        [[/WEB_WATCH]]
         """)
 
         toolParts.append("""
@@ -6122,6 +6399,11 @@ public final class AppState {
                                         urlStr = ((obj["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                                     }
                                     return await webResearch.fetchPage(urlString: urlStr)
+                                }
+                                if let rawWebWatch = SubagentRunner.extractToolBlock(named: "WEB_WATCH", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self
+                                    }?.handleWebWatchPayload(rawWebWatch) ?? "[WEB_WATCH_ERROR] App state unavailable."
                                 }
 
                                 // 9. Safe / auto-approved macOS Host execution (non-blocking)

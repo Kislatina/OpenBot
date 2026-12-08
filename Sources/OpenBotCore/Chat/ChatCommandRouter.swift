@@ -71,6 +71,15 @@ public enum LoopsSubcommand: Equatable, Sendable {
     case clear
 }
 
+public enum WebWatchSubcommand: Equatable, Sendable {
+    case list
+    case add(url: String, keyword: String?)
+    case check(id: String)
+    case pause(id: String)
+    case resume(id: String)
+    case delete(id: String)
+}
+
 public enum SubagentsSubcommand: Equatable, Sendable {
     case list
     case cancel(id: String)
@@ -139,6 +148,7 @@ public enum ChatCommand: Equatable, Sendable {
     case voice(VoiceSubcommand)
     case users(UsersSubcommand)
     case loops(LoopsSubcommand)
+    case webWatch(WebWatchSubcommand)
     case subagents(SubagentsSubcommand)
     case tasks(TasksSubcommand)
     case profile(ProfileSubcommand)
@@ -357,6 +367,13 @@ public enum ChatCommandRouter {
             category: "System"
         ),
         ChatCommandDescriptor(
+            id: "watch",
+            usage: "/watch [list|add <url> [keyword]|check <id>|pause <id>|resume <id>|delete <id>]",
+            aliases: ["/monitor", "/webwatch"],
+            summary: "Watch websites for keyword appearance/disappearance, content changes, regex/price alerts, or HTTP status shifts",
+            category: "System"
+        ),
+        ChatCommandDescriptor(
             id: "agents",
             usage: "/agents [list|cancel <id>|cancelall]",
             aliases: ["/subagents"],
@@ -474,6 +491,9 @@ public enum ChatCommandRouter {
 
         case "loops", "loop", "schedule":
             return .loops(parseLoopsSubcommand(rawArgument))
+
+        case "watch", "monitor", "webwatch":
+            return .webWatch(parseWebWatchSubcommand(rawArgument))
 
         case "agents", "subagents", "workers":
             return .subagents(parseSubagentsSubcommand(rawArgument))
@@ -723,6 +743,34 @@ public enum ChatCommandRouter {
         case "clear", "prune":
             return .clear
         default:
+            return .list
+        }
+    }
+
+    private static func parseWebWatchSubcommand(_ rawArgument: String) -> WebWatchSubcommand {
+        let trimmed = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .list }
+        let (sub, rest) = splitFirstToken(trimmed)
+        switch sub.lowercased() {
+        case "list", "ls", "status":
+            return .list
+        case "add", "create", "new", "watch":
+            let (url, keyword) = splitFirstToken(rest)
+            guard !url.isEmpty else { return .list }
+            return .add(url: url, keyword: keyword.isEmpty ? nil : keyword)
+        case "check", "run", "now", "test":
+            return rest.isEmpty ? .list : .check(id: rest)
+        case "pause", "disable", "stop":
+            return rest.isEmpty ? .list : .pause(id: rest)
+        case "resume", "enable", "start":
+            return rest.isEmpty ? .list : .resume(id: rest)
+        case "delete", "rm", "remove":
+            return rest.isEmpty ? .list : .delete(id: rest)
+        default:
+            // Shorthand: `/watch https://example.com [keyword]`
+            if sub.lowercased().hasPrefix("http://") || sub.lowercased().hasPrefix("https://") || sub.contains(".") {
+                return .add(url: sub, keyword: rest.isEmpty ? nil : rest)
+            }
             return .list
         }
     }

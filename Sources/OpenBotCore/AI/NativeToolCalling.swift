@@ -430,6 +430,36 @@ public enum OpenBotToolRegistry {
                 )
             ),
             NativeToolDefinition(
+                name: "web_watch",
+                description: "Create, list, check, pause, resume, or delete proactive website monitors. Watches public URLs at zero token cost for keyword appearance/disappearance, any content diff, regex/price thresholds, or HTTP status changes.",
+                parameters: .objectSchema(
+                    properties: [
+                        "action": .prop("string", description: "Operation to perform.", enumValues: ["list", "create", "check", "pause", "resume", "delete"]),
+                        "id": .prop("string", description: "Monitor ID (for check, pause, resume, delete)."),
+                        "name": .prop("string", description: "Short human-readable monitor name (for create)."),
+                        "url": .prop("string", description: "Public http/https URL to monitor (for create)."),
+                        "condition": .prop("string", description: "Trigger condition.", enumValues: ["keyword_appears", "keyword_disappears", "content_changed", "regex_match", "status_change"]),
+                        "keywords": .stringArrayProp(description: "Target words or phrases to watch for (for keyword_appears / keyword_disappears)."),
+                        "match_all_keywords": .prop("boolean", description: "When true, require all keywords to match instead of any."),
+                        "case_sensitive": .prop("boolean", description: "When true, match keywords/regex case-sensitively."),
+                        "regex_pattern": .prop("string", description: "Regular expression pattern for regex_match (e.g. price or version capture)."),
+                        "css_element_id": .prop("string", description: "Optional HTML element id attribute to narrow monitoring to one block."),
+                        "scope_marker_start": .prop("string", description: "Optional start text marker to narrow monitoring scope."),
+                        "scope_marker_end": .prop("string", description: "Optional end text marker to narrow monitoring scope."),
+                        "numeric_below": .prop("number", description: "Optional upper threshold: alert when captured regex number is below this value."),
+                        "numeric_above": .prop("number", description: "Optional lower threshold: alert when captured regex number is above this value."),
+                        "interval_minutes": .prop("integer", description: "Check frequency in minutes (default 15, min 1)."),
+                        "cooldown_minutes": .prop("integer", description: "Minimum minutes between repeated alerts (default 60)."),
+                        "notify_once": .prop("boolean", description: "If true, automatically pause the monitor after alerting once."),
+                        "analyze_with_agent": .prop("boolean", description: "If true, wake the agent LLM to analyze changes; if false, send a direct zero-token alert."),
+                        "agent_instructions": .prop("string", description: "Optional instructions for the agent when analyze_with_agent is true."),
+                        "respect_quiet_hours": .prop("boolean", description: "Skip checks during quiet hours (default true)."),
+                        "check_now": .prop("boolean", description: "Run an immediate baseline check on creation (default true).")
+                    ],
+                    required: ["action"]
+                )
+            ),
+            NativeToolDefinition(
                 name: "delegate_task",
                 description: "Spawn an isolated background subagent for deep research, multi-chat audits, or long multi-step work.",
                 parameters: .objectSchema(
