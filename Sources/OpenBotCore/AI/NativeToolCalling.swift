@@ -189,13 +189,20 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "media_query",
-                description: "Inspect, transcribe, or analyze social media links (YouTube, TikTok, Instagram Reels, X/Twitter, Threads).",
+                description: "Inspect, download, export audio, or transcribe videos and social posts (YouTube, TikTok, Instagram Reels, X/Twitter, Threads) or transcribe any local audio/video file on Mac using offline Local Voice STT.",
                 parameters: .objectSchema(
                     properties: [
-                        "url": .prop("string", description: "Full media post/video URL."),
-                        "action": .prop("string", description: "Action to perform.", enumValues: ["analyze", "transcript", "comments", "download_audio", "download_video"])
+                        "action": .prop("string", description: "Action to perform.", enumValues: ["analyze", "info", "transcript", "comments", "channel", "download_audio", "download_video", "transcribe_file"]),
+                        "url": .prop("string", description: "Full media post/video URL or creator @handle (for URL/channel actions)."),
+                        "file_path": .prop("string", description: "Local audio or video file path on Mac (for action='transcribe_file')."),
+                        "quality": .prop("string", description: "Video quality for download_video.", enumValues: ["best", "1080p", "720p", "480p"]),
+                        "audio_format": .prop("string", description: "Audio format for download_audio.", enumValues: ["m4a", "mp3", "wav"]),
+                        "force_stt": .prop("boolean", description: "When true on transcript, skip platform captions and run offline Local Voice STT."),
+                        "max_comments": .prop("integer", description: "Max comments/replies to fetch for analyze or comments."),
+                        "platform": .prop("string", description: "Platform hint for channel action.", enumValues: ["youtube", "tiktok", "instagram", "twitter", "threads"]),
+                        "limit": .prop("integer", description: "Max recent uploads for channel action (1..30).")
                     ],
-                    required: ["url"]
+                    required: ["action"]
                 )
             ),
             NativeToolDefinition(

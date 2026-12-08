@@ -693,12 +693,65 @@ public final class SocialMediaPlugin: Sendable {
         )
     }
 
+    /// Transcribes a local audio or video file on disk using offline LocalVoiceSTTPlugin (Parakeet / Whisper MLX).
+    /// Automatically extracts a clean 16 kHz mono WAV track via ffmpeg when given a video container.
+    public func transcribeLocalFile(
+        at rawPath: String,
+        sttConfig: LocalVoiceSTTPluginConfig
+    ) async throws -> VoiceTranscriptionResult {
+        let expandedPath = NSString(string: rawPath.trimmingCharacters(in: .whitespacesAndNewlines)).expandingTildeInPath
+        let fileURL = URL(fileURLWithPath: expandedPath)
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            throw LocalSTTError.audioFileNotFound(fileURL.path)
+        }
+
+        let ext = fileURL.pathExtension.lowercased()
+        let videoExtensions: Set<String> = ["mp4", "mov", "mkv", "webm", "m4v", "avi", "flv", "ts", "wmv"]
+        if videoExtensions.contains(ext) {
+            let env = inspectEnvironment()
+            guard let ffmpeg = env.ffmpegPath else {
+                throw SocialMediaPluginError.missingFFmpeg
+            }
+            let fm = FileManager.default
+            let tempDir = fm.temporaryDirectory.appendingPathComponent("openbot-local-file-stt-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: tempDir) }
+
+            let tempWav = tempDir.appendingPathComponent("audio.wav")
+            _ = try await runProcess(
+                executable: ffmpeg,
+                arguments: [
+                    "-y",
+                    "-i", fileURL.path,
+                    "-vn",
+                    "-acodec", "pcm_s16le",
+                    "-ar", "16000",
+                    "-ac", "1",
+                    tempWav.path
+                ]
+            )
+            guard fm.fileExists(atPath: tempWav.path) else {
+                throw SocialMediaPluginError.fileNotProduced("extracted audio wav for local transcription")
+            }
+            return try await localSTT.transcribeAudio(at: tempWav, config: sttConfig)
+        }
+
+        return try await localSTT.transcribeAudio(at: fileURL, config: sttConfig)
+    }
+
     // MARK: - Agent [[MEDIA_QUERY]] Parsing & Execution
 
     public static func parseAgentQuery(_ raw: String) throws -> SocialMediaQueryAction {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw SocialMediaPluginError.invalidQuery("Empty media query.")
+        }
+
+        // 1. Support JSON payloads from native JSON Schema tool calling
+        if trimmed.hasPrefix("{"),
+           let data = trimmed.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return try parseJSONAgentQuery(obj)
         }
 
         let firstLine = trimmed.components(separatedBy: .newlines).first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? trimmed
@@ -730,7 +783,7 @@ public final class SocialMediaPlugin: Sendable {
         let option = parts.count >= 3 && !parts[2].isEmpty ? parts[2] : nil
 
         guard !target.isEmpty else {
-            throw SocialMediaPluginError.invalidQuery("Missing URL or channel handle for '\(verb)'.")
+            throw SocialMediaPluginError.invalidQuery("Missing URL, handle, or file path for '\(verb)'.")
         }
 
         switch verb {
@@ -748,6 +801,9 @@ public final class SocialMediaPlugin: Sendable {
         case "transcript", "transcribe", "stt", "captions":
             let forceSTT = option?.lowercased() == "stt" || option?.lowercased() == "force_stt"
             return .transcript(url: target, forceSTT: forceSTT)
+
+        case "transcribe_file", "transcribe_local", "local_stt":
+            return .transcribeFile(path: target)
 
         case "channel", "profile", "creator":
             var platformHint: SocialMediaPlatform? = SocialMediaPlatform.detect(from: target)
@@ -770,7 +826,7 @@ public final class SocialMediaPlugin: Sendable {
             }
             return .channel(target: target, platformHint: platformHint, limit: limit)
 
-        case "export_audio", "audio":
+        case "export_audio", "download_audio", "extract_audio", "audio":
             let fmt = option.flatMap { MediaAudioFormat(rawValue: $0.lowercased()) }
             return .exportAudio(url: target, format: fmt)
 
@@ -780,7 +836,95 @@ public final class SocialMediaPlugin: Sendable {
 
         default:
             throw SocialMediaPluginError.invalidQuery(
-                "Unsupported action '\(verb)'. Use analyze, info, comments, transcript, channel, export_audio, or download_video."
+                "Unsupported action '\(verb)'. Use analyze, info, comments, transcript, transcribe_file, channel, download_audio/export_audio, or download_video."
+            )
+        }
+    }
+
+    private static func parseJSONAgentQuery(_ obj: [String: Any]) throws -> SocialMediaQueryAction {
+        let rawAction = (obj["action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "analyze"
+        let url = (obj["url"] as? String ?? obj["target"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let filePath = (obj["file_path"] as? String ?? obj["path"] as? String ?? obj["file"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        switch rawAction {
+        case "transcribe_file", "transcribe_local", "local_stt":
+            let resolvedPath = !filePath.isEmpty ? filePath : url
+            guard !resolvedPath.isEmpty else {
+                throw SocialMediaPluginError.invalidQuery("Missing 'file_path' for '\(rawAction)'.")
+            }
+            return .transcribeFile(path: resolvedPath)
+
+        case "analyze", "context", "full":
+            guard !url.isEmpty else {
+                throw SocialMediaPluginError.invalidQuery("Missing 'url' for '\(rawAction)'.")
+            }
+            let maxC = obj["max_comments"] as? Int ?? obj["limit"] as? Int
+            let includeComments = (obj["include_comments"] as? Bool) ?? true
+            let transcribe = (obj["transcribe"] as? Bool) ?? true
+            return .analyze(url: url, includeComments: includeComments, maxComments: maxC, transcribe: transcribe)
+
+        case "info", "meta", "metadata":
+            guard !url.isEmpty else {
+                throw SocialMediaPluginError.invalidQuery("Missing 'url' for '\(rawAction)'.")
+            }
+            return .info(url: url)
+
+        case "comments", "comment":
+            guard !url.isEmpty else {
+                throw SocialMediaPluginError.invalidQuery("Missing 'url' for '\(rawAction)'.")
+            }
+            let limit = obj["max_comments"] as? Int ?? obj["limit"] as? Int
+            return .comments(url: url, limit: limit)
+
+        case "transcript", "transcribe", "stt", "captions":
+            if url.isEmpty && !filePath.isEmpty {
+                return .transcribeFile(path: filePath)
+            }
+            guard !url.isEmpty else {
+                throw SocialMediaPluginError.invalidQuery("Missing 'url' for '\(rawAction)'.")
+            }
+            let forceSTT = (obj["force_stt"] as? Bool) ?? false
+            return .transcript(url: url, forceSTT: forceSTT)
+
+        case "channel", "profile", "creator":
+            guard !url.isEmpty else {
+                throw SocialMediaPluginError.invalidQuery("Missing 'url' or handle for 'channel'.")
+            }
+            var platformHint = SocialMediaPlatform.detect(from: url)
+            if let platStr = (obj["platform"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                switch platStr {
+                case "youtube", "yt": platformHint = .youtube
+                case "tiktok", "tt": platformHint = .tiktok
+                case "instagram", "ig", "reels", "reel": platformHint = .instagram
+                case "twitter", "x": platformHint = .twitter
+                case "threads", "th": platformHint = .threads
+                default: break
+                }
+            }
+            let limit = max(1, min(30, obj["limit"] as? Int ?? 10))
+            return .channel(target: url, platformHint: platformHint, limit: limit)
+
+        case "export_audio", "download_audio", "extract_audio", "audio":
+            guard !url.isEmpty else {
+                throw SocialMediaPluginError.invalidQuery("Missing 'url' for '\(rawAction)'.")
+            }
+            let fmtStr = (obj["audio_format"] as? String ?? obj["format"] as? String)?.lowercased()
+            let fmt = fmtStr.flatMap { MediaAudioFormat(rawValue: $0) }
+            return .exportAudio(url: url, format: fmt)
+
+        case "download_video", "download", "save", "save_video":
+            guard !url.isEmpty else {
+                throw SocialMediaPluginError.invalidQuery("Missing 'url' for '\(rawAction)'.")
+            }
+            let qStr = (obj["quality"] as? String)?.lowercased()
+            let quality = qStr.flatMap { MediaVideoQuality(rawValue: $0) }
+            return .downloadVideo(url: url, quality: quality)
+
+        default:
+            throw SocialMediaPluginError.invalidQuery(
+                "Unsupported action '\(rawAction)'. Use analyze, info, comments, transcript, transcribe_file, channel, download_audio, or download_video."
             )
         }
     }
@@ -894,6 +1038,20 @@ public final class SocialMediaPlugin: Sendable {
                     threadsConfig: threadsConfig
                 )
                 return Self.formatFileExport(result, kind: "Video")
+
+            case .transcribeFile(let path):
+                let stt = try await transcribeLocalFile(at: path, sttConfig: sttConfig)
+                let fileName = URL(fileURLWithPath: NSString(string: path).expandingTildeInPath).lastPathComponent
+                let durationStr = stt.durationSeconds > 0 ? Self.formatDuration(stt.durationSeconds) : "unknown"
+                let text = stt.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return """
+                [Local Media Transcript] \(fileName)
+                Path: \(NSString(string: path).expandingTildeInPath)
+                Model: \(stt.modelID) (offline Local Voice STT)
+                Duration: \(durationStr) · Processed in \(String(format: "%.1fs", stt.processingSeconds))
+
+                \(text.isEmpty ? "(No speech detected)" : text)
+                """
             }
         } catch {
             return "Media plugin error: \(error.localizedDescription)"
@@ -942,6 +1100,7 @@ public final class SocialMediaPlugin: Sendable {
             "- `channel | <channel_url_or_@handle> [| youtube|tiktok|instagram|twitter|threads|<limit>]` — inspect a creator's channel/profile and recent videos.",
             "- `export_audio | <url> [| m4a|mp3|wav]` — export audio track to disk.",
             "- `download_video | <url> [| 1080p|720p|480p|best]` — save the video/Reel file to disk when requested.",
+            "- `transcribe_file | <local_audio_or_video_path>` — transcribe any local audio/video file on Mac offline via Local Voice STT.",
             "After receiving [MEDIA_RESULT], synthesize a clear, accurate response using the post text, transcript, quoted context, attachments, creator info, and comments/replies."
         ]
         return lines.joined(separator: "\n")

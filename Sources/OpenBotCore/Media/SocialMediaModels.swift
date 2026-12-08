@@ -488,6 +488,7 @@ public enum SocialMediaQueryAction: Equatable, Sendable {
     case channel(target: String, platformHint: SocialMediaPlatform?, limit: Int)
     case exportAudio(url: String, format: MediaAudioFormat?)
     case downloadVideo(url: String, quality: MediaVideoQuality?)
+    case transcribeFile(path: String)
 }
 
 // MARK: - Errors
