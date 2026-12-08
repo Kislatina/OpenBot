@@ -23,7 +23,8 @@ struct TelegramView: View {
         OBPageContainer {
             OBPageHeader(
                 title: "Telegram",
-                subtitle: SidebarSection.telegram.subtitle
+                subtitle: SidebarSection.telegram.subtitle,
+                icon: "paperplane.fill"
             ) {
                 OBStatusBadge(
                     text: state.telegramAgentState.isRunning ? "Daemon Online" : state.secondaryTGState.label,

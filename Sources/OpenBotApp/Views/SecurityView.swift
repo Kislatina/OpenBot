@@ -10,7 +10,8 @@ struct SecurityView: View {
         OBPageContainer {
             OBPageHeader(
                 title: "Security",
-                subtitle: SidebarSection.security.subtitle
+                subtitle: SidebarSection.security.subtitle,
+                icon: "shield.lefthalf.filled"
             ) {
                 OBStatusBadge(
                     text: state.config.security.commandRiskCheckEnabled ? "Guard Active" : "Guard Disabled",

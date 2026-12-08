@@ -18,8 +18,9 @@ struct AIRoutingView: View {
     var body: some View {
         OBPageContainer {
             OBPageHeader(
-                title: "AI & Calls",
-                subtitle: SidebarSection.aiAndCalls.subtitle
+                title: "Models & Calls",
+                subtitle: SidebarSection.aiAndCalls.subtitle,
+                icon: "cpu"
             ) {
                 OBStatusBadge(
                     text: (state.hasAIKey || state.config.ai.provider == .ollama) ? state.config.ai.provider.displayName : "API Key Required",

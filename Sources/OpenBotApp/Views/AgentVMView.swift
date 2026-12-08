@@ -17,8 +17,9 @@ struct AgentVMView: View {
     var body: some View {
         OBPageContainer {
             OBPageHeader(
-                title: "Ubuntu Desktop VM",
-                subtitle: "Native Apple Virtualization Ubuntu 24.04 ARM64 desktop with Firefox browser"
+                title: "Linux VM",
+                subtitle: "Native Apple Virtualization Ubuntu 24.04 ARM64 desktop with Firefox browser",
+                icon: "desktopcomputer"
             ) {
                 OBStatusBadge(
                     text: headerStatusText,

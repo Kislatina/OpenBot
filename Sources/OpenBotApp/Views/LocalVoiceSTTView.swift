@@ -10,8 +10,9 @@ struct LocalVoiceSTTView: View {
     var body: some View {
         OBPageContainer {
             OBPageHeader(
-                title: "Voice (STT)",
-                subtitle: SidebarSection.localVoice.subtitle
+                title: "Voice",
+                subtitle: SidebarSection.localVoice.subtitle,
+                icon: "waveform"
             ) {
                 OBStatusBadge(
                     text: state.sttEnvironment.isReadyToTranscribe

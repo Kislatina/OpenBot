@@ -34,9 +34,6 @@ struct MemoryVaultView: View {
 
         VStack(spacing: 0) {
             vaultHeaderBar
-            Rectangle()
-                .fill(OBColor.border(scheme))
-                .frame(height: 1)
 
             if state.memoryGraph.notes.isEmpty {
                 emptyVaultState
@@ -70,39 +67,16 @@ struct MemoryVaultView: View {
     private var vaultHeaderBar: some View {
         @Bindable var bindable = state
 
-        return HStack(spacing: 14) {
-            OBIconBadge(
-                systemImage: "brain.head.profile",
-                size: 32,
-                iconSize: 14,
-                tint: state.config.memoryVaultPlugin.enabled ? OBColor.positive : nil
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text("Obsidian Vault")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .lineLimit(1)
-
-                    OBTag(
-                        text: "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links",
-                        monospaced: true
-                    )
-
-                    if !state.config.memoryVaultPlugin.enabled {
-                        OBTag(text: "Paused", tint: OBColor.warning)
-                    }
-                }
-
-                Text(state.config.memoryVaultPlugin.vaultPath)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: 12)
-
+        return OBWorkspaceHeader(
+            icon: "brain.head.profile",
+            iconTint: state.config.memoryVaultPlugin.enabled ? OBColor.positive : nil,
+            title: "Obsidian Vault",
+            badge: state.config.memoryVaultPlugin.enabled
+                ? "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links"
+                : "Paused",
+            badgeTint: state.config.memoryVaultPlugin.enabled ? nil : OBColor.warning,
+            subtitle: state.config.memoryVaultPlugin.vaultPath
+        ) {
             Picker("View Mode", selection: $showGraphMode) {
                 Text("Notes").tag(false)
                 Text("Graph").tag(true)
@@ -111,78 +85,73 @@ struct MemoryVaultView: View {
             .labelsHidden()
             .frame(width: 148)
 
-            HStack(spacing: 8) {
-                Button {
-                    state.selectedNoteID = "USER"
-                    showGraphMode = false
-                } label: {
-                    Label("USER.md", systemImage: "person.text.rectangle")
-                }
-                .buttonStyle(.obSecondary(compact: true))
-                .help("Open owner dialectical profile (USER.md)")
-
-                Button {
-                    showNewNoteSheet = true
-                } label: {
-                    Label("New Note", systemImage: "plus")
-                }
-                .buttonStyle(.obPrimary(compact: true))
-
-                Menu {
-                    Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
-
-                    Divider()
-
-                    Button {
-                        Task {
-                            let added = await state.refreshDialecticalUserProfile()
-                            state.statusBanner = added > 0
-                                ? "Updated USER.md with \(added) new observation(s)."
-                                : "USER.md is already up to date."
-                        }
-                    } label: {
-                        Label(
-                            state.isRefreshingUserProfile ? "Refreshing USER.md…" : "Refresh USER.md from Chats",
-                            systemImage: "sparkles"
-                        )
-                    }
-                    .disabled(state.isRefreshingUserProfile)
-
-                    Button {
-                        state.initializeMemoryVault()
-                    } label: {
-                        Label("Reload Vault from Disk", systemImage: "arrow.clockwise")
-                    }
-
-                    Button {
-                        let expanded = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
-                        NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
-                    } label: {
-                        Label("Reveal in Finder", systemImage: "folder")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                                .fill(OBColor.surfaceSubtle(scheme))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-                        )
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 28, height: 28)
-                .help("Vault actions")
+            Button {
+                state.selectedNoteID = "USER"
+                showGraphMode = false
+            } label: {
+                Label("USER.md", systemImage: "person.text.rectangle")
             }
+            .buttonStyle(.obSecondary(compact: true))
+            .help("Open owner dialectical profile (USER.md)")
+
+            Button {
+                showNewNoteSheet = true
+            } label: {
+                Label("New Note", systemImage: "plus")
+            }
+            .buttonStyle(.obPrimary(compact: true))
+
+            Menu {
+                Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
+
+                Divider()
+
+                Button {
+                    Task {
+                        let added = await state.refreshDialecticalUserProfile()
+                        state.statusBanner = added > 0
+                            ? "Updated USER.md with \(added) new observation(s)."
+                            : "USER.md is already up to date."
+                    }
+                } label: {
+                    Label(
+                        state.isRefreshingUserProfile ? "Refreshing USER.md…" : "Refresh USER.md from Chats",
+                        systemImage: "sparkles"
+                    )
+                }
+                .disabled(state.isRefreshingUserProfile)
+
+                Button {
+                    state.initializeMemoryVault()
+                } label: {
+                    Label("Reload Vault from Disk", systemImage: "arrow.clockwise")
+                }
+
+                Button {
+                    let expanded = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
+                    NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
+                } label: {
+                    Label("Reveal in Finder", systemImage: "folder")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .fill(OBColor.surfaceSubtle(scheme))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                    )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 28, height: 28)
+            .help("Vault actions")
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 11)
-        .background(OBColor.surface(scheme))
     }
 
     // MARK: - Empty State
@@ -220,31 +189,9 @@ struct MemoryVaultView: View {
         @Bindable var bindable = state
 
         return VStack(spacing: 0) {
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-
-                TextField("Search notes and #tags", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(OBColor.surface(scheme))
+            OBSearchField(placeholder: "Search notes and #tags…", text: $searchText)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 10)
 
             Rectangle()
                 .fill(OBColor.divider(scheme))

@@ -7,33 +7,25 @@ struct ExtensionsHubView: View {
 
     var body: some View {
         @Bindable var bindableState = state
+        let activeCount = state.pluginsCatalog.filter { $0.status == .active }.count
 
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
+        return VStack(spacing: 0) {
+            OBWorkspaceHeader(
+                icon: "puzzlepiece.extension.fill",
+                iconTint: activeCount > 0 ? OBColor.positive : nil,
+                title: "Extensions",
+                badge: "\(activeCount)/\(state.pluginsCatalog.count) active",
+                subtitle: "Connectors, Social Media, PDF & Word Office, and modular plugins"
+            ) {
                 Picker("Extensions Section", selection: $bindableState.selectedExtensionTab) {
                     ForEach(ExtensionTab.allCases) { tab in
-                        Label(tab.title, systemImage: tab.systemImage).tag(tab)
+                        Text(tab.title).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 460)
-
-                Spacer()
-
-                let activeCount = state.pluginsCatalog.filter { $0.status == .active }.count
-                OBStatusBadge(
-                    text: "\(activeCount) of \(state.pluginsCatalog.count) Active",
-                    color: activeCount > 0 ? OBColor.positive : .secondary
-                )
+                .frame(width: 340)
             }
-            .padding(.horizontal, OBSpace.pagePadding)
-            .padding(.vertical, 12)
-            .background(OBColor.surface(scheme))
-
-            Rectangle()
-                .fill(OBColor.border(scheme))
-                .frame(height: 1)
 
             Group {
                 switch state.selectedExtensionTab {
