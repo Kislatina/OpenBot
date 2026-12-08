@@ -239,7 +239,7 @@ public enum TaskLedgerToolAction: Equatable, Sendable {
 
 // MARK: - Store Errors
 
-public enum TaskLedgerStoreError: Error, LocalizedError, Sendable {
+public enum TaskLedgerStoreError: Error, LocalizedError, Equatable, Sendable {
     case openFailed(String)
     case executeFailed(String)
     case notFound(String)

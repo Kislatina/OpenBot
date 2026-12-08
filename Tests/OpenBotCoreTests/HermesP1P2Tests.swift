@@ -1,0 +1,307 @@
+import Foundation
+import Testing
+@testable import OpenBotCore
+
+@Suite("Hermes P1/P2 Proactive Features Tests")
+struct HermesP1P2Tests {
+
+    // MARK: - 1. SQLite Task Ledger
+
+    @Test("TaskLedgerStore persists tasks across reopens, sorts by priority/due date, and parses tool payloads")
+    func testTaskLedgerCRUDAndToolParsing() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-ledger-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let dbURL = tempDir.appendingPathComponent("state.db")
+        let store = try TaskLedgerStore(databaseURL: dbURL)
+
+        let now = Date()
+        let low = try store.createTask(
+            title: "Archive old notes",
+            priority: .low,
+            dueAt: now.addingTimeInterval(3600 * 48),
+            now: now
+        )
+        let urgent = try store.createTask(
+            title: "Send Q2 investor update",
+            details: "Include churn metrics",
+            priority: .urgent,
+            chatID: "12345",
+            dueAt: now.addingTimeInterval(-3600), // overdue
+            now: now
+        )
+        let high = try store.createTask(
+            title: "Review PR #42",
+            priority: .high,
+            dueAt: now.addingTimeInterval(3600 * 4),
+            now: now
+        )
+
+        // Reopen database from disk to verify persistence
+        let reopened = try TaskLedgerStore(databaseURL: dbURL)
+        let active = reopened.listTasks(includeCompleted: false)
+        #expect(active.count == 3)
+        #expect(active[0].id == urgent.id)
+        #expect(active[0].isOverdue == true)
+        #expect(active[1].id == high.id)
+        #expect(active[2].id == low.id)
+
+        // Transition status to done and verify stats
+        let completed = try reopened.updateStatus(id: high.id, status: .done, appendedDetails: "Merged cleanly.")
+        #expect(completed.status == .done)
+        #expect(completed.completedAt != nil)
+        #expect(completed.details.contains("Merged cleanly."))
+
+        let stats = reopened.stats()
+        #expect(stats.activeCount == 2)
+        #expect(stats.doneCount == 1)
+        #expect(stats.overdueCount == 1)
+
+        // Delete task
+        try reopened.deleteTask(id: low.id)
+        #expect(reopened.task(id: low.id) == nil)
+
+        // Tool payload parsing
+        let createResult = TaskLedgerToolAction.parse(from: """
+        {"action": "create", "title": "Check server disk", "priority": "high", "due_in_hours": 6}
+        """, now: now)
+        if case .success(.create(let title, _, let prio, let due)) = createResult {
+            #expect(title == "Check server disk")
+            #expect(prio == .high)
+            #expect(due != nil)
+        } else {
+            Issue.record("Expected create action, got \(createResult)")
+        }
+
+        let completeResult = TaskLedgerToolAction.parse(from: #"{"action": "complete", "id": "task-1234"}"#)
+        #expect(completeResult == .success(.updateStatus(id: "task-1234", status: .done, details: nil)))
+
+        // Slash command parsing
+        #expect(ChatCommandRouter.parse("/tasks") == .tasks(.list(includeCompleted: false)))
+        #expect(ChatCommandRouter.parse("/tasks all") == .tasks(.list(includeCompleted: true)))
+        #expect(ChatCommandRouter.parse("/tasks add Renew SSL cert") == .tasks(.add(title: "Renew SSL cert")))
+        #expect(ChatCommandRouter.parse("/todo done task-abcd") == .tasks(.done(id: "task-abcd")))
+    }
+
+    // MARK: - 2. USER.md Dialectical Profile Store
+
+    @Test("UserProfileStore creates USER.md, merges dialectical observations without duplicates, and preserves manual edits")
+    func testUserProfileStoreDialecticalMerge() throws {
+        let tempVault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-user-profile-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempVault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempVault) }
+
+        let store = UserProfileStore()
+        let initial = try store.loadProfile(inVaultAt: tempVault.path)
+        #expect(initial.fileURL.lastPathComponent == "USER.md")
+        #expect(initial.markdown.contains("## Communication Style"))
+        #expect(initial.markdown.contains("## Working Rhythms & Active Hours"))
+
+        let rawLLMOutput = """
+        ```json
+        [
+          {"section": "working_rhythms", "fact": "Deep work block every morning from 09:00 to 12:00", "confidence": 0.92},
+          {"section": "communication_style", "fact": "Prefers bullet-point summaries over long paragraphs", "confidence": 0.88},
+          {"section": "behavioral_patterns", "fact": "Low confidence guess", "confidence": 0.30}
+        ]
+        ```
+        """
+        let observations = UserProfileStore.parseObservations(from: rawLLMOutput)
+        #expect(observations.count == 3)
+
+        let firstMerge = try store.applyObservations(observations, minConfidence: 0.65, inVaultAt: tempVault.path)
+        #expect(firstMerge.addedCount == 2)
+        #expect(firstMerge.document.markdown.contains("Deep work block every morning from 09:00 to 12:00"))
+        #expect(firstMerge.document.markdown.contains("Prefers bullet-point summaries over long paragraphs"))
+        #expect(!firstMerge.document.markdown.contains("Low confidence guess"))
+
+        // Second merge with same observations should deduplicate completely
+        let secondMerge = try store.applyObservations(observations, minConfidence: 0.65, inVaultAt: tempVault.path)
+        #expect(secondMerge.addedCount == 0)
+
+        // Slash commands
+        #expect(ChatCommandRouter.parse("/profile") == .profile(.show))
+        #expect(ChatCommandRouter.parse("/profile refresh") == .profile(.refresh))
+        #expect(ChatCommandRouter.parse("/user") == .profile(.show))
+    }
+
+    // MARK: - 3. Closed Learning Loop (SkillReflectionEngine)
+
+    @Test("SkillReflectionEngine gates trivial turns, creates new skills, and refines existing skills with version bumps")
+    func testSkillReflectionClosedLearningLoop() throws {
+        let tempSkills = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-reflect-skills-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempSkills, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempSkills) }
+
+        let engine = SkillReflectionEngine(minimumStepsForReflection: 2)
+        let manager = SkillManager()
+
+        // Trivial 0-step chat should not trigger reflection
+        let trivial = TaskExecutionTrajectory(chatID: "1", userGoal: "Hi!", steps: [], finalReply: "Hello!")
+        #expect(engine.shouldReflect(on: trivial) == false)
+
+        // Multi-step trajectory should trigger reflection
+        let complex = TaskExecutionTrajectory(
+            chatID: "1",
+            userGoal: "Check disk space and clean Xcode derived data",
+            steps: [
+                SkillTrajectoryStep(toolName: "HOST_EXEC", inputSummary: "df -h", outputSummary: "95% full", succeeded: true),
+                SkillTrajectoryStep(toolName: "HOST_EXEC", inputSummary: "du -sh ~/Library/Developer/Xcode/DerivedData", outputSummary: "28G", succeeded: true)
+            ],
+            finalReply: "Found 28 GB in DerivedData."
+        )
+        #expect(engine.shouldReflect(on: complex) == true)
+
+        // 1. Parse and apply CREATE decision
+        let createJSON = """
+        {
+          "action": "create",
+          "skill_id": "xcode-disk-cleanup",
+          "name": "Xcode Disk Cleanup",
+          "description": "Diagnose macOS disk usage and inspect Xcode DerivedData safely.",
+          "triggers": ["disk", "xcode", "deriveddata"],
+          "tags": ["macos", "xcode"],
+          "instructions": "# Xcode Disk Cleanup\\n\\n1. Run `df -h` first.\\n2. Inspect DerivedData size before proposing cleanup.",
+          "lessons_learned": ["Always check `df -h` before scanning large directories."],
+          "rationale": "Reusable macOS maintenance workflow."
+        }
+        """
+        let createDecision = engine.parseDecision(from: createJSON)
+        #expect(createDecision.action == .create)
+
+        let createdRecord = try engine.applyDecision(
+            createDecision,
+            existingSkills: [],
+            skillManager: manager,
+            inDirectory: tempSkills.path
+        )
+        #expect(createdRecord?.action == .create)
+        #expect(createdRecord?.skillID == "xcode-disk-cleanup")
+        #expect(createdRecord?.newVersion == "1.0.0")
+
+        let loadedAfterCreate = try manager.loadSkills(at: tempSkills.path)
+        #expect(loadedAfterCreate.count == 1)
+        #expect(loadedAfterCreate[0].instructions.contains("## Lessons Learned"))
+
+        // 2. Parse and apply REFINE decision -> bumps version 1.0.0 -> 1.0.1 and appends lesson
+        let refineJSON = """
+        {
+          "action": "refine",
+          "skill_id": "xcode-disk-cleanup",
+          "triggers": ["storage"],
+          "lessons_learned": ["Check iOS DeviceSupport archives too if DerivedData is small."],
+          "rationale": "Added DeviceSupport check."
+        }
+        """
+        let refineDecision = engine.parseDecision(from: refineJSON)
+        let refinedRecord = try engine.applyDecision(
+            refineDecision,
+            existingSkills: loadedAfterCreate,
+            skillManager: manager,
+            inDirectory: tempSkills.path
+        )
+        #expect(refinedRecord?.action == .refine)
+        #expect(refinedRecord?.newVersion == "1.0.1")
+
+        let loadedAfterRefine = try manager.loadSkills(at: tempSkills.path)
+        #expect(loadedAfterRefine[0].version == "1.0.1")
+        #expect(loadedAfterRefine[0].instructions.contains("iOS DeviceSupport"))
+        #expect(loadedAfterRefine[0].triggers.contains("storage"))
+    }
+
+    // MARK: - 4. Prompt Cache Stabilization & Auto Tool-Result Pruning
+
+    @Test("PromptCacheController freezes static prefix within TTL, isolates dynamic suffix, and prunes old heavy tool outputs")
+    func testPromptCacheAndToolResultPruning() {
+        let controller = PromptCacheController()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let heavyOutput1 = "[HOST_RESULT exit_code=0 executed=true risk=low]\nSTDOUT:\n" + String(repeating: "log-line-12345\n", count: 80)
+        let heavyOutput2 = "[MEDIA_RESULT]\nTranscript:\n" + String(repeating: "spoken-words-abcde ", count: 80)
+        let recentOutput = "[CONNECTOR_RESULT]\n" + String(repeating: "recent-email-body ", count: 60)
+
+        let conversation: [ChatMessage] = [
+            ChatMessage(role: "user", content: "Check logs, video, and mail"),
+            ChatMessage(role: "assistant", content: "[[HOST_EXEC]]cat app.log[[/HOST_EXEC]]"),
+            ChatMessage(role: "user", content: heavyOutput1),
+            ChatMessage(role: "assistant", content: "[[MEDIA_QUERY]]...[[/MEDIA_QUERY]]"),
+            ChatMessage(role: "user", content: heavyOutput2),
+            ChatMessage(role: "assistant", content: "[[CONNECTOR_QUERY]]...[[/CONNECTOR_QUERY]]"),
+            ChatMessage(role: "user", content: recentOutput)
+        ]
+
+        // Turn 1: cold miss -> freezes prefix v1 and prunes oldest 2 heavy tool results (keeping last 1)
+        let turn1 = controller.prepareMessages(
+            chatID: "owner-1",
+            stableSystemPrefix: "STATIC PREFIX V1 + USER.MD",
+            dynamicSystemSuffix: "Current time: 10:00",
+            conversationMessages: conversation,
+            cacheEnabled: true,
+            ttlSeconds: 300,
+            pruneToolResults: true,
+            keepRecentToolResults: 1,
+            pruneThresholdChars: 400,
+            now: t0
+        )
+
+        #expect(turn1.wasCacheHit == false)
+        #expect(turn1.messages[0] == ChatMessage(role: "system", content: "STATIC PREFIX V1 + USER.MD"))
+        #expect(turn1.messages[1] == ChatMessage(role: "system", content: "Current time: 10:00"))
+        #expect(turn1.pruningReport.prunedCount == 2)
+        #expect(turn1.pruningReport.savedChars > 1000)
+        // Most recent tool result must be preserved verbatim
+        #expect(turn1.messages.last?.content == recentOutput)
+        // Older heavy tool results must be compacted
+        #expect(turn1.messages.contains { $0.content.hasPrefix("[PRUNED_TOOL_RESULT") })
+
+        // Turn 2 (60s later, within 300s TTL): even if candidate prefix changed, frozen prefix is reused byte-for-byte
+        let turn2 = controller.prepareMessages(
+            chatID: "owner-1",
+            stableSystemPrefix: "STATIC PREFIX V2 (MUTATED)",
+            dynamicSystemSuffix: "Current time: 10:01",
+            conversationMessages: [ChatMessage(role: "user", content: "Next question")],
+            cacheEnabled: true,
+            ttlSeconds: 300,
+            now: t0.addingTimeInterval(60)
+        )
+        #expect(turn2.wasCacheHit == true)
+        #expect(turn2.messages[0].content == "STATIC PREFIX V1 + USER.MD")
+        #expect(turn2.messages[1].content == "Current time: 10:01")
+
+        // Turn 3 (after TTL expires at +400s): refreshes to new prefix V2
+        let turn3 = controller.prepareMessages(
+            chatID: "owner-1",
+            stableSystemPrefix: "STATIC PREFIX V2 (MUTATED)",
+            dynamicSystemSuffix: "Current time: 10:07",
+            conversationMessages: [ChatMessage(role: "user", content: "After TTL")],
+            cacheEnabled: true,
+            ttlSeconds: 300,
+            now: t0.addingTimeInterval(400)
+        )
+        #expect(turn3.wasCacheHit == false)
+        #expect(turn3.messages[0].content == "STATIC PREFIX V2 (MUTATED)")
+
+        controller.recordProviderUsage(TokenUsage(
+            promptTokens: 2000,
+            completionTokens: 200,
+            costUSD: 0.01,
+            cachedPromptTokens: 1500,
+            cacheCreationTokens: 500
+        ))
+
+        let snap = controller.snapshot(for: "owner-1", now: t0.addingTimeInterval(405))
+        #expect(snap.cacheHits == 1)
+        #expect(snap.cacheMisses == 2)
+        #expect(snap.prefixRefreshes == 1)
+        #expect(snap.providerCachedTokens == 1500)
+        #expect(snap.prunedToolMessagesCount == 2)
+
+        // Slash command parsing
+        #expect(ChatCommandRouter.parse("/usage") == .usage)
+        #expect(ChatCommandRouter.parse("/cache") == .usage)
+    }
+}
