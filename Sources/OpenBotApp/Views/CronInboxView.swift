@@ -391,6 +391,113 @@ struct CronInboxView: View {
                 .padding(16)
                 .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(OBColor.border(scheme), lineWidth: 1))
+
+                // Self-Healing Doctor, Memory Gardener & State Backup
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Self-Healing Doctor, Memory Hygiene & Backup")
+                            .font(.system(size: 13.5, weight: .semibold))
+                        Spacer()
+                        Button(state.isRunningDoctor ? "Running..." : "Run Doctor") {
+                            state.runDoctorNow(action: "diagnose")
+                        }
+                        .buttonStyle(.obSecondary(compact: true))
+                        .disabled(state.isRunningDoctor)
+
+                        Button("Auto-Repair All") {
+                            state.runDoctorNow(action: "repair")
+                        }
+                        .buttonStyle(.obSecondary(compact: true))
+                        .disabled(state.isRunningDoctor)
+
+                        Button("Compact Memory") {
+                            state.compactExpiredMemoriesNow()
+                        }
+                        .buttonStyle(.obSecondary(compact: true))
+
+                        Button("Export Backup") {
+                            let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+                            state.exportBackupToDirectory(desktop)
+                        }
+                        .buttonStyle(.obSecondary(compact: true))
+                    }
+
+                    if let note = state.lastWakeRecoveryNote {
+                        Text("Wake recovery: \(note)")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let report = state.latestDoctorReport {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(report.results) { item in
+                                HStack(spacing: 8) {
+                                    OBStatusBadge(
+                                        text: item.status.badge,
+                                        color: item.status == .healthy ? .green : (item.status == .disabled ? .secondary : .orange),
+                                        isLive: false
+                                    )
+                                    Text("\(item.subsystem.displayName): \(item.summary)")
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+
+                    if let dryRun = state.lastDryRunVerdict {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Latest Directive Dry-Run Verdict")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(dryRun)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+                .padding(16)
+                .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(OBColor.border(scheme), lineWidth: 1))
+
+                // Structured Scan Audit Log
+                if !state.recentAuditLogs.isEmpty {
+                    let stats = state.companionAuditLogStore.stats()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Scan Audit Log & Cost Dashboard")
+                                .font(.system(size: 13.5, weight: .semibold))
+                            Spacer()
+                            Text("Scans: \(stats.totalScans) · Notified: \(stats.notifiedScans) · Silent: \(stats.silentScans) · Total: $\(String(format: "%.4f", stats.totalCostUSD))")
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(state.recentAuditLogs.prefix(6)) { entry in
+                            HStack(alignment: .top, spacing: 8) {
+                                OBStatusBadge(
+                                    text: entry.isDryRun ? "DRY-RUN" : (entry.notifiedOwner ? "ALERTED" : "SILENT"),
+                                    color: entry.isDryRun ? .blue : (entry.notifiedOwner ? .orange : .secondary),
+                                    isLive: false
+                                )
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(entry.trigger) · \(entry.modelUsed)")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                    Text(entry.summary)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(2)
+                                }
+                                Spacer()
+                            }
+                        }
+                    }
+                    .padding(16)
+                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(OBColor.border(scheme), lineWidth: 1))
+                }
             }
             .padding(18)
             .frame(maxWidth: 820, alignment: .leading)
@@ -447,6 +554,12 @@ struct CronInboxView: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 8) {
+                Button("Dry-Run") {
+                    state.runDirectiveDryRun(directiveID: directive.id)
+                }
+                .buttonStyle(.obSecondary(compact: true))
+                .disabled(state.isRunningCompanionScan)
+
                 Toggle("", isOn: Binding(
                     get: { directive.enabled },
                     set: { state.toggleCompanionDirective(id: directive.id, enabled: $0) }

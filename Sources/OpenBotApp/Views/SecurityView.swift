@@ -19,6 +19,7 @@ struct SecurityView: View {
             }
 
             coreProtectionSection
+            actionPermissionsSection
             decisionCoverageSection
             riskTesterSection
         }
@@ -243,6 +244,91 @@ struct SecurityView: View {
                 }
             }
             .padding(16)
+        }
+    }
+
+    private var actionPermissionsSection: some View {
+        OBSection(
+            "Action Permission Presets & Approve Always",
+            footer: "Choose how autonomous OpenBot should be for routine manager actions (cron loops, skills, Companion tuning) and manage permanent 'Approve Always' rules. Critical destructive commands are NEVER overridden."
+        ) {
+            OBRow(
+                title: "Permission Preset",
+                subtitle: state.actionPermissionState.preset.description
+            ) {
+                Picker("Preset", selection: Binding(
+                    get: { state.actionPermissionState.preset },
+                    set: { state.applyPermissionPreset($0) }
+                )) {
+                    ForEach(ActionPermissionPreset.allCases) { preset in
+                        Text(preset.displayName).tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 220)
+            }
+
+            OBRow(
+                title: "Auto-Approve Proactive Cron Loops",
+                subtitle: "Create and update scheduled loops without asking confirmation every time (or reply 'always' in Telegram once)"
+            ) {
+                Toggle("", isOn: Binding(
+                    get: { state.actionPermissionState.allowCronLoopCreation },
+                    set: { val in
+                        state.actionPermissionStore.updateState {
+                            $0.preset = .custom
+                            $0.allowCronLoopCreation = val
+                        }
+                        state.actionPermissionState = state.actionPermissionStore.currentState()
+                    }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+            }
+
+            OBRow(
+                title: "Auto-Approve Companion Config Tuning",
+                subtitle: "Let the agent adjust scan intervals, channel/group inclusion, and nudge limits"
+            ) {
+                Toggle("", isOn: Binding(
+                    get: { state.actionPermissionState.allowCompanionConfigChanges },
+                    set: { val in
+                        state.actionPermissionStore.updateState {
+                            $0.preset = .custom
+                            $0.allowCompanionConfigChanges = val
+                        }
+                        state.actionPermissionState = state.actionPermissionStore.currentState()
+                    }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+            }
+
+            if !state.actionPermissionState.permanentRules.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Permanent 'Approve Always' Rules (\(state.actionPermissionState.permanentRules.count))")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(state.actionPermissionState.permanentRules) { rule in
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rule.label)
+                                    .font(.system(size: 12.5, weight: .medium))
+                                Text("\(rule.matchMode.rawValue): \(rule.pattern)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Revoke", role: .destructive) {
+                                state.revokePermanentApproval(id: rule.id)
+                            }
+                            .buttonStyle(.obSecondary(compact: true))
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            }
         }
     }
 

@@ -316,6 +316,52 @@ struct AIRoutingView: View {
             }
 
             OBRow(
+                title: "Native JSON Schema Tool Calling",
+                subtitle: "Use provider-native tools API (OpenRouter / OpenAI / Anthropic) with parallel tool_calls and guaranteed JSON arguments"
+            ) {
+                Toggle("Native Tool Calling", isOn: $bindable.config.ai.nativeToolCallingEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.ai.nativeToolCallingEnabled) { _, _ in state.saveConfig() }
+            }
+
+            OBRow(
+                title: "Two-Tier Background Triage",
+                subtitle: "Run routine Proactive Companion scans on the fast Background model (\(state.config.ai.backgroundModel)) and escalate urgent/primary directives to Primary"
+            ) {
+                Toggle("Two-Tier Triage", isOn: $bindable.config.ai.useBackgroundModelForCompanionTriage)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.ai.useBackgroundModelForCompanionTriage) { _, _ in state.saveConfig() }
+            }
+
+            OBRow(
+                title: "Background Scan Safety Ceiling",
+                subtitle: "Soft spend limit ($\(String(format: "%.2f", state.config.ai.backgroundScanMaxCostUSD))) and token limit (\(state.config.ai.backgroundScanMaxTokens)) per autonomous scan"
+            ) {
+                HStack(spacing: 8) {
+                    Stepper(
+                        "$\(String(format: "%.2f", state.config.ai.backgroundScanMaxCostUSD))",
+                        value: $bindable.config.ai.backgroundScanMaxCostUSD,
+                        in: 0.05...2.00,
+                        step: 0.05
+                    )
+                    .frame(width: 120)
+                    .onChange(of: state.config.ai.backgroundScanMaxCostUSD) { _, _ in state.saveConfig() }
+                }
+            }
+
+            OBRow(
+                title: "Allow Agent Config Proposals",
+                subtitle: "Let the agent propose AI routing or Companion tuning changes (always subject to your Permission Preset / approval)"
+            ) {
+                Toggle("Agent Config Proposals", isOn: $bindable.config.ai.allowAgentConfigProposals)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.ai.allowAgentConfigProposals) { _, _ in state.saveConfig() }
+            }
+
+            OBRow(
                 title: "Live Session Efficiency",
                 subtitle: "Hits: \(snap.cacheHits) · Misses: \(snap.cacheMisses) (\(String(format: "%.0f", snap.hitRatePercent))%) · Cached tokens: \(snap.providerCachedTokens) · Pruned tool outputs: \(snap.prunedToolMessagesCount) (~\(snap.estimatedPrunedTokensSaved) tokens saved)"
             ) {
