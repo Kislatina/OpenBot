@@ -292,8 +292,9 @@ public enum SystemSkillsCatalog {
             - **Reply to a proactive alert**: The alert's `directive_id` is linked to the thread — if the owner replies "pause until Monday" or "ignore this district", update that exact directive immediately via `companion_directive`.
 
             ## 2. Knowing When a Reaction Beats a Text Reply
-            - Sometimes the owner sends a quick acknowledgment ("ok", "got it", "done", "спасибо") or a short status update that does NOT need a paragraph back.
-            - Use `tg_react` (e.g. `👍`, `👌`, `👀`) when a silent emoji acknowledgment is cleaner and less intrusive than a text message.
+            - Sometimes the owner sends a quick acknowledgment ("ok", "got it", "done", "спасибо", "красавчик") or a short status update that does NOT need a text reply back.
+            - Call `tg_react` with `silent: true` (e.g. `{"emoji": "🔥", "silent": true}` or `👍`, `👌`, `👀`) when a silent emoji acknowledgment is cleaner and less intrusive than a text message — the turn ends immediately with no text sent.
+            - If you already reacted without `silent: true` (or want to stay completely silent without reacting), reply with ONLY `[[NO_ACTION]][[/NO_ACTION]]`. Never emit filler placeholders like `"..."`.
 
             ## 3. Continuous Profile Refinement
             - When you notice a recurring preference (language, formatting, quiet hours, VIP people, topics they always skip vs always engage with), record it concisely via `user_profile_update` (`USER.md`) so you get smarter every week without asking repetitive questions.

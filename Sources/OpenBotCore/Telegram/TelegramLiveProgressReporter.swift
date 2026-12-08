@@ -208,6 +208,15 @@ public actor TelegramLiveProgressReporter {
         return try await transport.sendMessage(chatID: chatID, text: finalReply)
     }
 
+    /// Silent completion path: deletes any temporary status message without sending a final text reply.
+    public func finishSilently() async {
+        if let statusID = statusMessageID {
+            try? await transport.deleteMessage(chatID: chatID, messageID: statusID)
+            statusMessageID = nil
+        }
+        isFinished = true
+    }
+
     /// Failure path: also deletes the temporary status message and sends a clear error message.
     @discardableResult
     public func failTask(errorText: String) async throws -> String {

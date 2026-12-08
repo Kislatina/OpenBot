@@ -406,10 +406,12 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "tg_react",
-                description: "React to the owner's latest Telegram message with a single emoji instead of (or in addition to) a verbose reply.",
+                description: "React to the owner's latest Telegram message with a single emoji instead of (or in addition to) a text reply. Set `silent: true` when the emoji reaction alone is the complete response and no text message should be sent.",
                 parameters: .objectSchema(
                     properties: [
-                        "emoji": .prop("string", description: "Single Telegram reaction emoji (e.g. 👍, ❤️, 🔥, 👀, 👌).")
+                        "emoji": .prop("string", description: "Single Telegram reaction emoji (e.g. 👍, ❤️, 🔥, 👀, 👌)."),
+                        "message_id": .prop("string", description: "Optional specific message ID to react to; defaults to the owner's latest message."),
+                        "silent": .prop("boolean", description: "If true, ends the turn immediately after reacting without sending any text message.")
                     ],
                     required: ["emoji"]
                 )
@@ -598,5 +600,48 @@ public struct AgentLoopGuard: Sendable {
         }
 
         return .proceed
+    }
+}
+
+/// Parsed payload for `tg_react` / `[[TG_REACT]]` tool calls.
+public struct TelegramReactRequest: Equatable, Sendable {
+    public let emoji: String
+    public let messageID: String?
+    public let silent: Bool
+
+    public init(emoji: String, messageID: String? = nil, silent: Bool = false) {
+        self.emoji = emoji
+        self.messageID = messageID
+        self.silent = silent
+    }
+
+    public static func parse(from raw: String) -> TelegramReactRequest {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return TelegramReactRequest(emoji: trimmed, messageID: nil, silent: false)
+        }
+
+        let emoji = ((json["emoji"] as? String) ?? (json["reaction"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var messageID: String?
+        if let mid = json["message_id"] as? String {
+            let clean = mid.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !clean.isEmpty { messageID = clean }
+        } else if let midInt = json["message_id"] as? Int {
+            messageID = String(midInt)
+        }
+
+        var silent = false
+        if let boolVal = json["silent"] as? Bool {
+            silent = boolVal
+        } else if let strVal = json["silent"] as? String {
+            silent = ["true", "1", "yes"].contains(strVal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        } else if let boolVal = json["no_reply"] as? Bool {
+            silent = boolVal
+        }
+
+        return TelegramReactRequest(emoji: emoji, messageID: messageID, silent: silent)
     }
 }

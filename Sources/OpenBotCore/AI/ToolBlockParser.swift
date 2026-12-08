@@ -60,7 +60,7 @@ public enum ToolBlockParser {
                 let body = String(text[startRange.upperBound..<endRange.lowerBound])
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let loc = NSRange(startRange, in: text).location
-                if !body.isEmpty || upperTag == "LOOP_LIST" || upperTag == "NO_ACTION" {
+                if !body.isEmpty || upperTag == "LOOP_LIST" || upperTag == "NO_ACTION" || upperTag == "NO_REPLY" {
                     found.append(ExtractedToolCall(tag: upperTag, payload: body, location: loc))
                     matchedBracket = true
                 }
@@ -313,14 +313,37 @@ public enum ToolBlockParser {
         return false
     }
 
-    /// Strips all occurrences of `[[TAG]]...[[/TAG]]` for the given `tags`, plus any leaked
-    /// DSML / XML / `<tool_call>` / DeepSeek tool-call markup so raw protocol blocks never reach users.
+    /// Returns `true` when the assistant response explicitly signals that no text message should be sent
+    /// (e.g. `[[NO_ACTION]][[/NO_ACTION]]`, `[[NO_ACTION]]`, `[[NO_REPLY]][[/NO_REPLY]]`, `[[NO_REPLY]]`)
+    /// with no other user-facing text.
+    public static func isExplicitSilentReply(_ text: String) -> Bool {
+        let silentTags = ["NO_ACTION", "NO_REPLY"]
+        let hasSilentMarker = silentTags.contains { tag in
+            text.range(of: "[[\(tag)]]", options: [.caseInsensitive]) != nil
+        }
+        guard hasSilentMarker else { return false }
+        let stripped = stripToolBlocks(named: silentTags, from: text)
+        return stripped.isEmpty
+    }
+
+    /// Strips all occurrences of `[[TAG]]...[[/TAG]]` for the given `tags`, plus standalone
+    /// `[[NO_ACTION]]` / `[[NO_REPLY]]` markers and any leaked DSML / XML / `<tool_call>` /
+    /// DeepSeek tool-call markup so raw protocol blocks never reach users.
     public static func stripToolBlocks(named tags: [String], from text: String) -> String {
         var copy = text
         for tag in tags {
-            while let startRange = copy.range(of: "[[\(tag)]]"),
-                  let endRange = copy.range(of: "[[/\(tag)]]", range: startRange.upperBound..<copy.endIndex) {
+            while let startRange = copy.range(of: "[[\(tag)]]", options: [.caseInsensitive]),
+                  let endRange = copy.range(of: "[[/\(tag)]]", options: [.caseInsensitive], range: startRange.upperBound..<copy.endIndex) {
                 copy.removeSubrange(startRange.lowerBound..<endRange.upperBound)
+            }
+            if tag.caseInsensitiveCompare("NO_ACTION") == .orderedSame
+                || tag.caseInsensitiveCompare("NO_REPLY") == .orderedSame {
+                while let bareRange = copy.range(of: "[[\(tag)]]", options: [.caseInsensitive]) {
+                    copy.removeSubrange(bareRange)
+                }
+                while let bareCloseRange = copy.range(of: "[[/\(tag)]]", options: [.caseInsensitive]) {
+                    copy.removeSubrange(bareCloseRange)
+                }
             }
         }
         copy = stripLeakedToolMarkup(from: copy)

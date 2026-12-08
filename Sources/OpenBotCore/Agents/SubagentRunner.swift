@@ -219,6 +219,7 @@ public final class SubagentRunner: @unchecked Sendable {
         "WEB_FETCH",
         "TG_REACT",
         "NO_ACTION",
+        "NO_REPLY",
         "RELAY_TO_OWNER"
     ]
 
