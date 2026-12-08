@@ -321,20 +321,27 @@ struct OBPageContainer<Content: View>: View {
 struct OBPageHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
+    var icon: String? = nil
     @ViewBuilder var trailing: () -> Trailing
 
     init(
         title: String,
         subtitle: String,
+        icon: String? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.icon = icon
         self.trailing = trailing
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: OBSpace.lg) {
+        HStack(alignment: .center, spacing: 14) {
+            if let icon {
+                OBIconBadge(systemImage: icon, size: 38, iconSize: 16)
+            }
+
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: 21, weight: .semibold))
@@ -351,6 +358,124 @@ struct OBPageHeader<Trailing: View>: View {
 
             trailing()
         }
+    }
+}
+
+// MARK: - Unified Workspace Header (Split-View & Hub Top Bar)
+
+struct OBWorkspaceHeader<Trailing: View>: View {
+    let icon: String
+    var iconTint: Color? = nil
+    let title: String
+    var badge: String? = nil
+    var badgeTint: Color? = nil
+    var subtitle: String? = nil
+    @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.colorScheme) private var scheme
+
+    init(
+        icon: String,
+        iconTint: Color? = nil,
+        title: String,
+        badge: String? = nil,
+        badgeTint: Color? = nil,
+        subtitle: String? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) {
+        self.icon = icon
+        self.iconTint = iconTint
+        self.title = title
+        self.badge = badge
+        self.badgeTint = badgeTint
+        self.subtitle = subtitle
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                OBIconBadge(systemImage: icon, size: 30, iconSize: 13.5, tint: iconTint)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 7) {
+                        Text(title)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+
+                        if let badge, !badge.isEmpty {
+                            OBTag(text: badge, tint: badgeTint, monospaced: true)
+                        }
+                    }
+
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .layoutPriority(0)
+
+                Spacer(minLength: 12)
+
+                HStack(spacing: 8) {
+                    trailing()
+                }
+                .layoutPriority(1)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 11)
+            .background(OBColor.surface(scheme))
+
+            Rectangle()
+                .fill(OBColor.border(scheme))
+                .frame(height: 1)
+        }
+    }
+}
+
+// MARK: - Unified Search Field
+
+struct OBSearchField: View {
+    let placeholder: String
+    @Binding var text: String
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6.5)
+        .background(
+            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                .fill(OBColor.surfaceSubtle(scheme))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+        )
     }
 }
 
