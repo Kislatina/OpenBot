@@ -130,6 +130,114 @@ public final class OwnerPresenceMonitor: @unchecked Sendable {
     }
 }
 
+// MARK: - Event-Driven Primary Telegram DM Change Detector
+
+public struct PrimaryTelegramDMChange: Equatable, Sendable {
+    public let chatID: String
+    public let chatTitle: String
+    public let preview: String
+    public let matchedReason: String
+
+    public init(chatID: String, chatTitle: String, preview: String, matchedReason: String) {
+        self.chatID = chatID
+        self.chatTitle = chatTitle
+        self.preview = preview
+        self.matchedReason = matchedReason
+    }
+}
+
+/// Zero-token change detector for Primary Telegram private DMs.
+/// Tracks the last-seen message timestamp/preview per DM and emits targeted events only when
+/// a new DM message contains a commitment/promise/resolution cue or involves an active Task Ledger counterparty.
+public final class PrimaryTelegramDMChangeDetector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastSignatureByChatID: [String: String] = [:]
+    private var initialized: Bool = false
+
+    public init() {}
+
+    /// Evaluates a fresh list of private DM dialogs and returns noteworthy new message events.
+    /// First call seeds the baseline without triggering false alerts on old history.
+    public func detectChanges(
+        dialogs: [PrimaryTelegramDialogSummary],
+        activeCounterparties: [String] = []
+    ) -> [PrimaryTelegramDMChange] {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let dmDialogs = dialogs.filter { $0.type.lowercased() == "private" }
+        var changes: [PrimaryTelegramDMChange] = []
+
+        if !initialized {
+            for d in dmDialogs {
+                lastSignatureByChatID[d.chatID] = signature(for: d)
+            }
+            initialized = true
+            return []
+        }
+
+        let lowerCounterparties = activeCounterparties
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { $0.count >= 2 }
+
+        for d in dmDialogs {
+            let sig = signature(for: d)
+            let prev = lastSignatureByChatID[d.chatID]
+            lastSignatureByChatID[d.chatID] = sig
+
+            guard prev != sig else { continue }
+            let preview = (d.lastMessagePreview ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !preview.isEmpty else { continue }
+
+            let titleLower = d.title.lowercased()
+            let handleLower = (d.username ?? "").lowercased()
+            if lowerCounterparties.contains(where: { titleLower.contains($0) || (!handleLower.isEmpty && $0.contains(handleLower)) }) {
+                changes.append(PrimaryTelegramDMChange(
+                    chatID: d.chatID,
+                    chatTitle: d.title,
+                    preview: preview,
+                    matchedReason: "Active Task Ledger counterparty update"
+                ))
+                continue
+            }
+
+            if let cue = Self.matchedCommitmentOrResolutionCue(in: preview) {
+                changes.append(PrimaryTelegramDMChange(
+                    chatID: d.chatID,
+                    chatTitle: d.title,
+                    preview: preview,
+                    matchedReason: cue
+                ))
+            }
+        }
+        return changes
+    }
+
+    private func signature(for dialog: PrimaryTelegramDialogSummary) -> String {
+        "\(dialog.lastMessageDate ?? "")|\(dialog.lastMessagePreview ?? "")"
+    }
+
+    public static func matchedCommitmentOrResolutionCue(in text: String) -> String? {
+        let lower = text.lowercased()
+        let commitmentPatterns = [
+            "обещ", "гляну", "посмотр", "скину", "отправл", "напишу", "сделаю", "провер",
+            "завтра", "вечером", "напомн", "посылк", "документ", "жду ", "пришли", "можешь",
+            "i'll ", "i will ", "let me check", "will send", "send you", "tomorrow", "remind", "waiting for", "could you"
+        ]
+        for p in commitmentPatterns where lower.contains(p) {
+            return "Commitment/follow-up cue ('\(p.trimmingCharacters(in: .whitespaces))')"
+        }
+        let resolutionPatterns = [
+            "спасибо", "дякую", "сенкую", "получил", "пришло", "готово", "сделал", "отправил",
+            "thanks", "thank you", "got it", "received", "done", "sent it"
+        ]
+        for p in resolutionPatterns where lower.contains(p) {
+            return "Resolution cue ('\(p.trimmingCharacters(in: .whitespaces))')"
+        }
+        return nil
+    }
+}
+
 // MARK: - Proactive Companion Trigger & State
 
 public enum ProactiveCompanionTrigger: String, Codable, Equatable, Sendable {
@@ -137,6 +245,7 @@ public enum ProactiveCompanionTrigger: String, Codable, Equatable, Sendable {
     case morningWakeUp = "morning_wakeup"
     case returnedOnlineCatchUp = "returned_online"
     case dueCommitmentCheck = "due_commitment"
+    case primaryTelegramEvent = "primary_tg_event"
     case manualScan = "manual_scan"
 
     public var displayName: String {
@@ -145,6 +254,7 @@ public enum ProactiveCompanionTrigger: String, Codable, Equatable, Sendable {
         case .morningWakeUp: "Morning Wake-Up Briefing"
         case .returnedOnlineCatchUp: "Welcome-Back Catch-Up"
         case .dueCommitmentCheck: "Commitment Follow-Up"
+        case .primaryTelegramEvent: "Realtime DM Event"
         case .manualScan: "Manual Companion Scan"
         }
     }
@@ -459,7 +569,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         state.lastScanSummary = String(summary.prefix(320))
 
         switch trigger {
-        case .passiveHarvest, .manualScan:
+        case .passiveHarvest, .manualScan, .primaryTelegramEvent:
             state.lastPassiveScanAt = now
         case .morningWakeUp:
             let comps = Calendar.current.dateComponents([.year, .month, .day], from: now)
@@ -492,11 +602,17 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         canNudgeOwner: Bool,
         config: ProactiveCompanionConfig,
         hasPrimaryTelegram: Bool,
-        hasPersonalConnectors: Bool
+        hasPersonalConnectors: Bool,
+        dmEventContext: String? = nil
     ) -> String {
+        var allowedChatTypes = ["private"]
+        if config.includeGroupsInPassiveScan { allowedChatTypes.append("group") }
+        if config.includeChannelsInPassiveScan { allowedChatTypes.append("channel") }
+        let chatTypesJSON = allowedChatTypes.map { "\"\($0)\"" }.joined(separator: ", ")
+
         var sources: [String] = []
         if hasPrimaryTelegram && config.scanPrimaryTelegram {
-            sources.append("Personal Telegram (`[[PRIMARY_TG]]` — strictly read-only, check recent dialogs & messages from active chats)")
+            sources.append("Personal Telegram (`[[PRIMARY_TG]]` — strictly read-only; ALWAYS pass `\"chat_types\": [\(chatTypesJSON)]` to `dialogs` so you ONLY inspect allowed chat types! NEVER pull random group chats or channels into personal briefings unless explicitly included in `chat_types`)")
         }
         if hasPersonalConnectors && config.scanPersonalConnectors {
             sources.append("Personal Connectors (`[[CONNECTOR_QUERY]]` — upcoming calendar events, recent mail/notes)")
@@ -506,12 +622,16 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             : sources.map { "- \($0)" }.joined(separator: "\n")
 
         let existingTasksBlock = (openTasksSummary?.isEmpty == false)
-            ? "\nCURRENT OPEN COMMITMENTS IN TASK LEDGER (do NOT create duplicates):\n\(openTasksSummary!)"
+            ? "\nCURRENT OPEN COMMITMENTS IN TASK LEDGER (do NOT create duplicates; AUTO-CLOSE any that are now clearly fulfilled!):\n\(openTasksSummary!)"
             : "\nCURRENT OPEN COMMITMENTS IN TASK LEDGER: None."
+
+        let eventBlock = (dmEventContext?.isEmpty == false)
+            ? "\nTRIGGERING REALTIME DM EVENT:\n\(dmEventContext!)\nFocus on this specific DM first.\n"
+            : ""
 
         let autoPrepareRule = config.autoPrepareCommitments
             ? """
-            - AUTONOMOUS PREPARATION: If you discover a promise the owner made that you can genuinely help with right now (for example: "I'll look up how to ship a parcel", "I'll check the schedule", "I'll prepare a draft reply"), prepare a concise, practical answer or draft and save it in the Obsidian Vault (`[[MEMORY_SAVE]]`) or attach it to the task's `details` in `[[TASK_LEDGER]]`.
+            - AUTONOMOUS PREPARATION: If you discover a promise the owner made that you can genuinely help with right now (for example: "I'll look up how to ship a parcel", "I'll check rates/schedules", "I'll prepare a draft reply"), use `[[WEB_SEARCH]]` / `[[WEB_FETCH]]` if needed and save a concise, practical answer or draft in the Obsidian Vault (`[[MEMORY_SAVE]]`) or attach it to the task's `details` in `[[TASK_LEDGER]]`.
             """
             : "- Do NOT run autonomous research; only record commitments and memory updates."
 
@@ -524,7 +644,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             """
         } else {
             switch trigger {
-            case .passiveHarvest:
+            case .passiveHarvest, .primaryTelegramEvent:
                 nudgeRule = """
                 NOTIFICATION POLICY: SILENT BY DEFAULT.
                 - If nothing is urgent, overdue, forgotten, or newly prepared for immediate action, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]` so you do not spam the owner.
@@ -535,26 +655,26 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             case .morningWakeUp:
                 nudgeRule = """
                 NOTIFICATION POLICY: MORNING WAKE-UP BRIEFING (owner just came online for the day).
-                - Give ONE crisp, warm morning briefing in the owner's language covering: today's key commitments/deadlines from Task Ledger, any important overnight Telegram/connector items, and any prepared drafts/research.
+                - Give ONE crisp, warm morning briefing in the owner's language covering: today's key commitments/deadlines from Task Ledger (both `my_promise` and `waiting_on_other`), any important overnight DM items, and any prepared drafts/research.
                 - Keep it scannable (bullet points, no filler). If there is genuinely nothing to report, end with `[[NO_ACTION]][[/NO_ACTION]]`.
                 """
             case .returnedOnlineCatchUp:
                 nudgeRule = """
                 NOTIFICATION POLICY: OWNER JUST CAME BACK ONLINE.
-                - Review open commitments, recent messages, and any prepared items.
+                - Review open commitments, recent DMs, and any prepared items.
                 - If there is something genuinely helpful (a forgotten promise, an approaching deadline, or a prepared result), send ONE crisp, friendly catch-up message in the owner's language.
                 - If nothing needs attention, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]`.
                 """
             case .dueCommitmentCheck:
                 nudgeRule = """
                 NOTIFICATION POLICY: DUE / FORGOTTEN COMMITMENT FOLLOW-UP.
-                - Focus on overdue or soon-due commitments in the Task Ledger.
+                - Focus on overdue or soon-due commitments in the Task Ledger (both `my_promise` and `waiting_on_other` follow-ups).
                 - Send ONE concise, actionable nudge in the owner's language (offering concrete help or the prepared result if available), or `[[NO_ACTION]][[/NO_ACTION]]` if already resolved.
                 """
             case .manualScan:
                 nudgeRule = """
                 NOTIFICATION POLICY: MANUAL SCAN REQUESTED BY OWNER.
-                - Summarize concisely in the owner's language what you harvested (new commitments, memory/profile updates, or prepared items), or state in one line that everything is up to date.
+                - Summarize concisely in the owner's language what you harvested (new commitments, auto-closed tasks, waiting-on items, memory/profile updates, or prepared items), or state in one line that everything is up to date.
                 """
             }
         }
@@ -562,21 +682,23 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         return """
         [BUILT-IN PROACTIVE COMPANION CYCLE: \(trigger.displayName)]
         Owner presence on Mac: \(presence.displayName).
-
-        Your role is the owner's proactive Chief of Staff & Life Companion — you complement the owner by catching what they might forget, remembering who matters to them, and preparing helpful follow-through ahead of time.
+        \(eventBlock)
+        Your role is the owner's proactive Chief of Staff & Life Companion — you complement the owner by catching what they might forget, auto-closing commitments they already fulfilled, tracking who owes them a reply, and preparing helpful follow-through ahead of time.
 
         SOURCES TO INSPECT:
         \(sourcesList)
         \(existingTasksBlock)
 
         WHAT TO DO:
-        1. Inspect recent conversations/events from the sources above (keep tool calls focused and efficient — do not scan irrelevant channels/news feeds; focus on real people and direct conversations).
-        2. Store each discovery in the RIGHT place:
-           - Promises, commitments, favors, deadlines (e.g. "I'll check how to send the parcel", "I'll reply tonight", "Waiting for X") -> `[[TASK_LEDGER]]` (`action: "create"` or `"update"`, never duplicate existing open items).
+        1. Inspect recent messages/events ONLY from the allowed sources and chat types above. Strictly respect chat types (`[DM]` vs `[GROUP]` vs `[CHANNEL]`): ignore casual group banter and broadcast channels unless explicitly requested.
+        2. CLOSED-LOOP AUTO-CLOSE: Check existing open Task Ledger items against recent DMs. If the owner already fulfilled a commitment or the counterparty confirmed receipt (e.g. "thanks, got it!"), IMMEDIATELY close that task via `[[TASK_LEDGER]] {"action": "complete", "id": "<task-id>", "details": "Auto-closed: confirmed in DM"}` so the owner is never reminded about already-finished items!
+        3. Store each new discovery in the RIGHT place:
+           - Owner's promises & deadlines -> `[[TASK_LEDGER]]` (`action: "create"`, `direction: "owner_commitment"`, `counterparty: "Name (@handle)"`, never duplicate existing open items).
+           - Things OTHERS promised the owner (waiting on reply/deliverable) -> `[[TASK_LEDGER]]` (`action: "create"`, `direction: "waiting_on_other"`, `counterparty: "Name (@handle)"`, `due_in_hours: 48`).
            - Durable owner traits, communication style, rhythms, preferences -> `[[USER_PROFILE_UPDATE]]` (`USER.md`).
            - Structured facts about people, projects, agreements, or events -> `[[MEMORY_SAVE]]` (Obsidian Vault folders: `People`, `Projects`, `Events`, `Preferences` with `[[wikilinks]]`).
         \(autoPrepareRule)
-        3. NEVER use `[[HOST_EXEC]]` during a passive companion scan. Use only native memory, ledger, Telegram, and connector tools.
+        4. NEVER use `[[HOST_EXEC]]` during a passive companion scan. Use only native memory, ledger, web research, Telegram, and connector tools.
 
         \(nudgeRule)
         """

@@ -290,6 +290,18 @@ struct CronInboxView: View {
                     Toggle("Passively analyze Primary Telegram (Read-Only, respects exclusions)", isOn: $bindable.config.proactiveCompanion.scanPrimaryTelegram)
                         .onChange(of: state.config.proactiveCompanion.scanPrimaryTelegram) { _, _ in state.saveConfig() }
 
+                    if state.config.proactiveCompanion.scanPrimaryTelegram {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle("Event-driven DM watcher (catches new promises & auto-closes fulfilled tasks)", isOn: $bindable.config.proactiveCompanion.realtimePrimaryTelegramWatcher)
+                                .onChange(of: state.config.proactiveCompanion.realtimePrimaryTelegramWatcher) { _, _ in state.saveConfig() }
+                            Toggle("Include Group chats in passive scans (off = private 1-on-1 DMs only)", isOn: $bindable.config.proactiveCompanion.includeGroupsInPassiveScan)
+                                .onChange(of: state.config.proactiveCompanion.includeGroupsInPassiveScan) { _, _ in state.saveConfig() }
+                            Toggle("Include Broadcast Channels in passive scans", isOn: $bindable.config.proactiveCompanion.includeChannelsInPassiveScan)
+                                .onChange(of: state.config.proactiveCompanion.includeChannelsInPassiveScan) { _, _ in state.saveConfig() }
+                        }
+                        .padding(.leading, 18)
+                    }
+
                     Toggle("Passively analyze Personal Connectors (Calendar, Mail, Notes)", isOn: $bindable.config.proactiveCompanion.scanPersonalConnectors)
                         .onChange(of: state.config.proactiveCompanion.scanPersonalConnectors) { _, _ in state.saveConfig() }
 

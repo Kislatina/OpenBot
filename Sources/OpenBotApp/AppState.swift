@@ -83,6 +83,8 @@ public final class AppState {
     private let proactiveLoopScheduler: ProactiveLoopScheduler
     private let proactiveCompanionEngine: ProactiveCompanionEngine
     private let ownerPresenceMonitor: OwnerPresenceMonitor
+    private let primaryTGDMChangeDetector: PrimaryTelegramDMChangeDetector
+    private let webResearchService: WebResearchService
     private let preCheckEvaluator: ProactivePreCheckEvaluator
     private let webhookReceiver: WebhookReceiver
     private let sessionMemoryStore: SessionMemoryStore?
@@ -162,6 +164,7 @@ public final class AppState {
     private var pendingHostCommands: [String: PendingHostCommand] = [:]
     private var pendingLoopCreations: [String: PendingLoopCreation] = [:]
     private var proactiveLoopTask: Task<Void, Never>?
+    private var lastPrimaryTGDMCheckAt: Date?
     private var appWillTerminateObserver: NSObjectProtocol?
 
     // Proactive Loops, Proactive Companion, Cron Inbox, Task Ledger, External Guest Access & Profile Identity state
@@ -299,6 +302,8 @@ public final class AppState {
         self.proactiveLoopScheduler = proactiveLoopScheduler
         self.proactiveCompanionEngine = proactiveCompanionEngine
         self.ownerPresenceMonitor = ownerPresenceMonitor
+        self.primaryTGDMChangeDetector = PrimaryTelegramDMChangeDetector()
+        self.webResearchService = WebResearchService()
         self.guestAccessStore = guestAccessStore
         self.guestSecurityGuard = GuestSecurityGuard(decisionClient: decisionClient)
         let evaluator = CommandRiskEvaluator(openRouterClient: openRouterClient, decisionClient: decisionClient)
@@ -1741,6 +1746,34 @@ public final class AppState {
                     continue
                 }
 
+                // 16. Native Web Search (`[[WEB_SEARCH]]`)
+                if let rawWebSearch = extractBlock(named: "WEB_SEARCH", from: reply), step < maxToolSteps {
+                    let searchFeedback = await handleWebSearchPayload(rawWebSearch)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "WEB_SEARCH",
+                        inputSummary: rawWebSearch,
+                        outputSummary: searchFeedback,
+                        succeeded: !searchFeedback.hasPrefix("[WEB_SEARCH_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: searchFeedback))
+                    continue
+                }
+
+                // 17. Native Web Page Fetch (`[[WEB_FETCH]]`)
+                if let rawWebFetch = extractBlock(named: "WEB_FETCH", from: reply), step < maxToolSteps {
+                    let fetchFeedback = await handleWebFetchPayload(rawWebFetch)
+                    trajectorySteps.append(SkillTrajectoryStep(
+                        toolName: "WEB_FETCH",
+                        inputSummary: rawWebFetch,
+                        outputSummary: fetchFeedback,
+                        succeeded: !fetchFeedback.hasPrefix("[WEB_FETCH_ERROR]")
+                    ))
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: fetchFeedback))
+                    continue
+                }
+
                 let hasNoActionTag = reply.contains("[[NO_ACTION]]")
                     || extractBlock(named: "NO_ACTION", from: reply) != nil
 
@@ -1886,6 +1919,7 @@ public final class AppState {
         2) "interval": {"name": "...", "prompt": "...", "schedule_type": "interval", "interval_minutes": 60, "max_runs": 10} (min 60 seconds; "max_runs" optional)
         3) "daily": {"name": "...", "prompt": "...", "schedule_type": "daily", "hour": 9, "minute": 0, "weekdays": [2, 3, 4, 5, 6]} (weekdays optional: 1=Sun ... 7=Sat)
         4) "webhook": {"name": "...", "prompt": "...", "schedule_type": "webhook", "webhook_slug": "github-ci", "webhook_secret": "optional-token"} — event-driven trigger fired immediately by local HTTP POST `http://127.0.0.1:\(webhookReceiverPort ?? WebhookReceiver.defaultPort)/webhooks/<slug>`.
+        5) "on_first_online": {"name": "Morning Briefing", "prompt": "...", "schedule_type": "on_first_online", "after_hour": 7} — fires once per local day when the owner first comes online (Telegram or Mac) at or after `after_hour`.
         Optional zero-token No-Agent Pre-Check: include `"pre_check_command": "<safe read-only shell command>"` on any loop; the LLM only wakes up if the command exits 0 with non-empty stdout.
         - To list active/all loops:
         [[LOOP_LIST]]
@@ -1898,11 +1932,20 @@ public final class AppState {
         (action can be "delete", "pause", or "resume"). The user can also manage loops anytime with `/loops`.
 
         TASK LEDGER (SQLite registry of active tasks, promises, and follow-ups):
-        Track open commitments, promises, and multi-session tasks in the persistent Task Ledger so nothing falls through the cracks:
+        Track open commitments, promises, and things you are waiting on from others in the persistent Task Ledger:
         [[TASK_LEDGER]]
-        {"action": "create", "title": "Follow up on Q2 budget", "details": "Waiting for Alice's numbers", "priority": "high", "due_in_hours": 24}
+        {"action": "create", "title": "Follow up on Q2 budget", "details": "Waiting for Alice's numbers", "priority": "high", "direction": "waiting_on_other", "counterparty": "Alice", "due_in_hours": 24}
         [[/TASK_LEDGER]]
-        Supported actions: `"create"`, `"update"` (`status`: `open|in_progress|waiting|done|cancelled`), `"complete"`, `"cancel"`, `"list"` (`include_completed`: bool), `"delete"`. The user can also inspect tasks in the macOS Cron Inbox screen or via `/tasks`.
+        Supported actions: `"create"` (optional `"direction"`: `"owner_commitment"` | `"waiting_on_other"`, optional `"counterparty"`), `"update"` (`status`: `open|in_progress|waiting|done|cancelled`), `"complete"`, `"cancel"`, `"list"` (`include_completed`: bool), `"delete"`. Whenever you see proof that a tracked promise was fulfilled, close it with `"complete"`.
+
+        NATIVE WEB RESEARCH (`[[WEB_SEARCH]]` / `[[WEB_FETCH]]`):
+        Search the public web or read a web page directly (no terminal or VM needed) — ideal for autonomous preparation, shipping rates, schedules, documentation, or quick facts:
+        [[WEB_SEARCH]]
+        {"query": "search query", "limit": 6}
+        [[/WEB_SEARCH]]
+        [[WEB_FETCH]]
+        {"url": "https://example.com/article"}
+        [[/WEB_FETCH]]
 
         CROSS-SESSION MEMORY SEARCH (SQLite FTS5):
         All owner conversations, proactive runs, and subagent reports are persisted locally in SQLite with FTS5 full-text indexing (even across restarts and `/clear`).
@@ -1998,7 +2041,9 @@ public final class AppState {
             [[/PRIMARY_TG]]
             Available actions:
             1) Check live connection & account details: {"action": "status"}
-            2) List recent or unread chats: {"action": "dialogs", "limit": 25, "unread_only": false, "query": ""}
+            2) List recent or unread chats: {"action": "dialogs", "limit": 25, "unread_only": false, "query": "", "chat_types": ["private"]}
+               - Optional `"chat_types"` filters by chat kind: `"private"` (1-on-1 DMs), `"group"` (groups/supergroups), `"channel"`, `"bot"`.
+               - Dialogs are tagged `[DM]`, `[GROUP]`, `[CHANNEL]`, `[BOT]`. For personal context, promises, and briefings, default to `"chat_types": ["private"]` unless the user explicitly asks about a group or channel!
             3) Read recent messages from a chat (by chat_id, @username, or chat title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20}
             4) Search messages across allowed personal chats (optionally scoped to "chat"): {"action": "search", "query": "<text>", "limit": 20}
             - When the user asks to verify whether you have access to their personal account, immediately call {"action": "status"} to verify the live session before answering.
@@ -3702,6 +3747,40 @@ public final class AppState {
             && !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
         let hasContextSources = hasPrimaryTG || hasConnectors
 
+        // Fire any user-composed `on_first_online` proactive loops when the owner is online
+        if sample.state == .active || proactiveCompanionState.telegramOnline || telegramJustCameOnline {
+            let firstOnlineLoops = proactiveLoopScheduler.claimFirstOnlineLoops(
+                now: now,
+                quietHours: config.realtimeVoice.quietHours,
+                verifiedOwnerID: verifiedOwnerID
+            )
+            if !firstOnlineLoops.isEmpty {
+                proactiveLoops = proactiveLoopScheduler.allLoops()
+                for loop in firstOnlineLoops {
+                    await executeProactiveLoop(loop, triggerType: "on_first_online")
+                }
+            }
+        }
+
+        // Lightweight zero-token Primary Telegram DM change watcher (every 3 minutes)
+        if hasPrimaryTG && config.proactiveCompanion.realtimePrimaryTelegramWatcher {
+            if let dmEventText = await pollPrimaryTelegramDMEventsIfDue(now: now),
+               proactiveCompanionEngine.claimManualScan() {
+                let canNudge = proactiveCompanionEngine.canSendProactiveNudge(
+                    now: now,
+                    config: config.proactiveCompanion,
+                    quietHours: config.realtimeVoice.quietHours
+                )
+                await executeProactiveCompanionCycle(
+                    trigger: .primaryTelegramEvent,
+                    targetChatID: String(verifiedOwnerID),
+                    canNudgeOwner: canNudge,
+                    dmEventContext: dmEventText
+                )
+                return
+            }
+        }
+
         let openTasks = taskLedgerStore?.listTasks(includeCompleted: false, limit: 30) ?? []
         let twoHoursAhead = now.addingTimeInterval(2 * 3600)
         let hasUrgentOrOverdue = openTasks.contains { item in
@@ -3731,6 +3810,53 @@ public final class AppState {
             targetChatID: String(verifiedOwnerID),
             canNudgeOwner: canNudge
         )
+    }
+
+    private func pollPrimaryTelegramDMEventsIfDue(now: Date) async -> String? {
+        if let lastCheck = lastPrimaryTGDMCheckAt, now.timeIntervalSince(lastCheck) < 180 {
+            return nil
+        }
+        lastPrimaryTGDMCheckAt = now
+        let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
+        let result = await primaryTelegramClient.execute(
+            query: PrimaryTelegramQuery(action: .dialogs, limit: 15, unreadOnly: false, chatTypes: ["private"]),
+            config: config.primaryTelegramPlugin,
+            apiHash: primaryHash
+        )
+        guard result.ok else { return nil }
+        let openTasks = taskLedgerStore?.listTasks(includeCompleted: false, limit: 30) ?? []
+        let counterparties = openTasks.compactMap(\.counterparty)
+        let changes = primaryTGDMChangeDetector.detectChanges(
+            dialogs: result.dialogs,
+            activeCounterparties: counterparties
+        )
+        guard !changes.isEmpty else { return nil }
+        return changes.map { ch in
+            "- DM with \(ch.chatTitle) (id=\(ch.chatID)): \"\(ch.preview)\" [\(ch.matchedReason)]"
+        }.joined(separator: "\n")
+    }
+
+    private func handleWebSearchPayload(_ raw: String) async -> String {
+        var query = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var limit = 6
+        if let data = query.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            query = ((json["query"] as? String) ?? (json["q"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let l = json["limit"] as? Int { limit = l }
+        }
+        return await webResearchService.search(query: query, limit: limit)
+    }
+
+    private func handleWebFetchPayload(_ raw: String) async -> String {
+        var urlStr = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var maxChars = 5000
+        if let data = urlStr.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            urlStr = ((json["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if let m = json["max_chars"] as? Int { maxChars = m }
+        }
+        return await webResearchService.fetchPage(urlString: urlStr, maxCharacters: maxChars)
     }
 
     private func handleTelegramReactPayload(_ raw: String, chatID: String) async -> String {
@@ -3893,7 +4019,8 @@ public final class AppState {
     private func executeProactiveCompanionCycle(
         trigger: ProactiveCompanionTrigger,
         targetChatID: String,
-        canNudgeOwner: Bool
+        canNudgeOwner: Bool,
+        dmEventContext: String? = nil
     ) async {
         isRunningCompanionScan = true
         let startedAt = Date()
@@ -3914,7 +4041,8 @@ public final class AppState {
             canNudgeOwner: canNudgeOwner,
             config: config.proactiveCompanion,
             hasPrimaryTelegram: hasPrimaryTG,
-            hasPersonalConnectors: hasConnectors
+            hasPersonalConnectors: hasConnectors,
+            dmEventContext: dmEventContext
         )
 
         let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
@@ -4308,6 +4436,17 @@ public final class AppState {
         }
 
         toolParts.append("""
+        NATIVE WEB RESEARCH (`[[WEB_SEARCH]]` / `[[WEB_FETCH]]`):
+        Search the public web or read a web page directly:
+        [[WEB_SEARCH]]
+        {"query": "search query", "limit": 6}
+        [[/WEB_SEARCH]]
+        [[WEB_FETCH]]
+        {"url": "https://example.com/page"}
+        [[/WEB_FETCH]]
+        """)
+
+        toolParts.append("""
         MACOS HOST EXECUTION (safe/auto-approved commands):
         You may run safe read-only or low-risk commands on the owner's Mac when needed (commands requiring interactive confirmation are skipped so you never interrupt the owner):
         [[HOST_EXEC]]
@@ -4349,6 +4488,7 @@ public final class AppState {
             let vmPlugin = agentVMPlugin
             let riskEval = riskEvaluator
             let hostExec = hostCommandExecutor
+            let webResearch = webResearchService
             let decisionConfig = config.decisionModel
             let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
             let sessionStore = sessionMemoryStore
@@ -4489,6 +4629,24 @@ public final class AppState {
                                     return await MainActor.run { [weak self] in
                                         self?.handleTaskLedgerToolPayload(rawLedger, chatID: chatID) ?? "[TASK_LEDGER_ERROR] App state unavailable."
                                     }
+                                }
+
+                                // 8b. Native Web Search & Fetch
+                                if let rawWebSearch = SubagentRunner.extractToolBlock(named: "WEB_SEARCH", from: reply) {
+                                    var q = rawWebSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    var limit = 6
+                                    if let d = q.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                                        q = ((obj["query"] as? String) ?? (obj["q"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if let l = obj["limit"] as? Int { limit = l }
+                                    }
+                                    return await webResearch.search(query: q, limit: limit)
+                                }
+                                if let rawWebFetch = SubagentRunner.extractToolBlock(named: "WEB_FETCH", from: reply) {
+                                    var urlStr = rawWebFetch.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    if let d = urlStr.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                                        urlStr = ((obj["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                                    }
+                                    return await webResearch.fetchPage(urlString: urlStr)
                                 }
 
                                 // 9. Safe / auto-approved macOS Host execution (non-blocking)
@@ -4724,17 +4882,21 @@ public final class AppState {
         case .success(let action):
             do {
                 switch action {
-                case .create(let title, let details, let priority, let dueAt):
+                case .create(let title, let details, let priority, let dueAt, let direction, let counterparty):
                     let item = try store.createTask(
                         title: title,
                         details: details,
                         priority: priority,
+                        direction: direction,
+                        counterparty: counterparty,
                         source: "chat",
                         chatID: chatID,
                         dueAt: dueAt
                     )
                     taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
-                    return "[TASK_LEDGER_RESULT] Created task `\(item.id)`: \"\(item.title)\" (priority: \(item.priority.rawValue))."
+                    let dirLabel = direction == .waitingOnOther ? "waiting_on_other" : "owner_commitment"
+                    let whoPart = item.counterparty.map { ", counterparty: \($0)" } ?? ""
+                    return "[TASK_LEDGER_RESULT] Created task `\(item.id)`: \"\(item.title)\" (\(dirLabel)\(whoPart), priority: \(item.priority.rawValue))."
 
                 case .updateStatus(let id, let status, let details):
                     let updated = try store.updateStatus(id: id, status: status, appendedDetails: details)
