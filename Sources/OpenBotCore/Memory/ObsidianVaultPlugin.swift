@@ -301,27 +301,14 @@ public final class ObsidianVaultPlugin: Sendable {
             return Array(graph.notes.sorted { $0.updatedAt > $1.updatedAt }.prefix(cappedLimit))
         }
 
-        let tokens = trimmed
-            .lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { $0.count >= 2 }
-        let searchTerms = tokens.isEmpty ? [trimmed.lowercased()] : tokens
-
-        var scored: [(note: MemoryNote, score: Int)] = []
+        var scored: [(note: MemoryNote, score: Double)] = []
         for note in graph.notes {
-            let lowerTitle = note.title.lowercased()
-            let lowerTags = note.tags.map { $0.lowercased() }
-            let lowerBody = note.content.lowercased()
-            var score = 0
-
-            if lowerTitle.contains(trimmed.lowercased()) {
-                score += 12
-            }
-            for term in searchTerms {
-                if lowerTitle.contains(term) { score += 5 }
-                if lowerTags.contains(where: { $0.contains(term) }) { score += 4 }
-                if lowerBody.contains(term) { score += 2 }
-            }
+            let score = SemanticMemoryScorer.score(
+                query: trimmed,
+                title: note.title,
+                tags: note.tags,
+                body: note.content
+            )
             if score > 0 {
                 scored.append((note, score))
             }
