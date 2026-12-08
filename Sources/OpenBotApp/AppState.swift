@@ -1641,23 +1641,23 @@ public final class AppState {
                     continue
                 }
 
-                var cleaned = stripBlock(named: "CALL_OWNER", from: reply)
-                cleaned = stripBlock(named: "HOST_EXEC", from: cleaned)
-                cleaned = stripBlock(named: "VM_EXEC", from: cleaned)
-                cleaned = stripBlock(named: "PRIMARY_TG", from: cleaned)
-                cleaned = stripBlock(named: "CONNECTOR_QUERY", from: cleaned)
-                cleaned = stripBlock(named: "MEDIA_QUERY", from: cleaned)
-                cleaned = stripBlock(named: "SKILL_READ", from: cleaned)
-                cleaned = stripBlock(named: "SKILL_CREATE", from: cleaned)
-                cleaned = stripBlock(named: "LOOP_CREATE", from: cleaned)
-                cleaned = stripBlock(named: "LOOP_LIST", from: cleaned)
-                cleaned = stripBlock(named: "LOOP_DELETE", from: cleaned)
-                cleaned = stripBlock(named: "SESSION_SEARCH", from: cleaned)
-                cleaned = stripBlock(named: "DELEGATE_TASK", from: cleaned)
-                cleaned = stripBlock(named: "TASK_LEDGER", from: cleaned)
-                cleaned = stripBlock(named: "USER_PROFILE_UPDATE", from: cleaned)
-                cleaned = stripBlock(named: "RELAY_TO_OWNER", from: cleaned)
+                let cleaned = ToolBlockParser.stripToolBlocks(
+                    named: SubagentRunner.defaultToolTags,
+                    from: reply
+                )
                 let finalText = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                // If the model emitted only raw DSML/XML/<tool_call> markup for an unrecognized or disabled tool,
+                // ask it to retry using documented [[TOOL_NAME]] syntax or reply directly in plain text.
+                if finalText.isEmpty && ToolBlockParser.containsLeakedToolMarkup(reply) && step < 5 {
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(
+                        role: "user",
+                        content: "[TOOL_FORMAT_ERROR] Your previous response contained raw XML/DSML tool-call markup for an unsupported or unrecognized tool. Always use the documented [[TOOL_NAME]]...[[/TOOL_NAME]] blocks for enabled tools, or answer the user directly in plain text."
+                    ))
+                    continue
+                }
+
                 let safeReply = finalText.isEmpty ? emptyFallbackReply : finalText
 
                 if let reporter {
@@ -1777,6 +1777,9 @@ public final class AppState {
         {"role": "Research Analyst", "task": "Detailed objective for the worker", "skills": ["research-analyst"], "context": "Optional concise background", "model": "optional-model-id"}
         [[/DELEGATE_TASK]]
         The worker runs asynchronously in the background with autonomous multi-step access to enabled research tools (`PRIMARY_TG`, `CONNECTOR_QUERY`, `MEDIA_QUERY`, `SESSION_SEARCH`, `SKILL_READ`, and `VM_EXEC` when active) and sends its finished report directly to this chat when done. The user can inspect or cancel workers with `/agents`.
+
+        TOOL SYNTAX RULE:
+        Always invoke tools strictly with the `[[TOOL_NAME]]...[[/TOOL_NAME]]` delimiters shown above. Never emit XML, DSML (`<|DSML|...>`), `<function_calls>`, or `<tool_call>` tags.
         """)
 
         // Ability to hear voice messages (Parakeet / MLX STT)
@@ -1921,13 +1924,7 @@ public final class AppState {
     }
 
     private func extractBlock(named tag: String, from text: String) -> String? {
-        guard let startRange = text.range(of: "[[\(tag)]]"),
-              let endRange = text.range(of: "[[/\(tag)]]", range: startRange.upperBound..<text.endIndex) else {
-            return nil
-        }
-        let body = String(text[startRange.upperBound..<endRange.lowerBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return body.isEmpty ? nil : body
+        ToolBlockParser.extract(named: tag, from: text)
     }
 
     private func extractSlugHint(fromSkillSpec raw: String) -> String? {
@@ -1943,43 +1940,27 @@ public final class AppState {
     }
 
     private func extractCallOwnerPurpose(from text: String) -> String? {
-        guard let startRange = text.range(of: "[[CALL_OWNER]]"),
-              let endRange = text.range(of: "[[/CALL_OWNER]]", range: startRange.upperBound..<text.endIndex) else {
-            return nil
+        if let extracted = ToolBlockParser.extract(named: "CALL_OWNER", from: text) {
+            return extracted.isEmpty ? "Talk with the user" : extracted
         }
-        let purpose = String(text[startRange.upperBound..<endRange.lowerBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return purpose.isEmpty ? "Talk with the user" : purpose
+        // Preserve empty `[[CALL_OWNER]][[/CALL_OWNER]]` behavior
+        if let startRange = text.range(of: "[[CALL_OWNER]]"),
+           text.range(of: "[[/CALL_OWNER]]", range: startRange.upperBound..<text.endIndex) != nil {
+            return "Talk with the user"
+        }
+        return nil
     }
 
     private func stripBlock(named tag: String, from text: String) -> String {
-        guard let startRange = text.range(of: "[[\(tag)]]"),
-              let endRange = text.range(of: "[[/\(tag)]]", range: startRange.upperBound..<text.endIndex) else {
-            return text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        var copy = text
-        copy.removeSubrange(startRange.lowerBound..<endRange.upperBound)
-        return copy.trimmingCharacters(in: .whitespacesAndNewlines)
+        ToolBlockParser.stripBlock(named: tag, from: text)
     }
 
     private func extractHostExecCommand(from text: String) -> String? {
-        guard let startRange = text.range(of: "[[HOST_EXEC]]"),
-              let endRange = text.range(of: "[[/HOST_EXEC]]", range: startRange.upperBound..<text.endIndex) else {
-            return nil
-        }
-        let cmd = String(text[startRange.upperBound..<endRange.lowerBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cmd.isEmpty ? nil : cmd
+        ToolBlockParser.extract(named: "HOST_EXEC", from: text)
     }
 
     private func extractVMExecCommand(from text: String) -> String? {
-        guard let startRange = text.range(of: "[[VM_EXEC]]"),
-              let endRange = text.range(of: "[[/VM_EXEC]]", range: startRange.upperBound..<text.endIndex) else {
-            return nil
-        }
-        let cmd = String(text[startRange.upperBound..<endRange.lowerBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cmd.isEmpty ? nil : cmd
+        ToolBlockParser.extract(named: "VM_EXEC", from: text)
     }
 
     public func startPrimaryTelegramAuth(forceSMS: Bool = false) async {
