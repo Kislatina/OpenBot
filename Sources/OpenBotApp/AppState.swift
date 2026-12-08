@@ -973,9 +973,7 @@ public final class AppState {
             role: "assistant",
             content: "[\(dir) Telegram voice call, duration \(summary.durationSeconds)s, ended: \(summary.reason)]\n\(transcript)"
         ))
-        if history.count > 16 {
-            history = Array(history.suffix(16))
-        }
+        Self.trimChatHistoryCacheFriendly(&history)
         telegramChatHistories[summary.chatID] = history
         syncTelegramCallConfig(chatID: summary.chatID)
     }
@@ -1005,7 +1003,7 @@ public final class AppState {
                     role: "assistant",
                     content: "[Saved to memory during call: \"\(title)\"]\n\(content)"
                 ))
-                if history.count > 16 { history = Array(history.suffix(16)) }
+                Self.trimChatHistoryCacheFriendly(&history)
                 telegramChatHistories[chatID] = history
                 syncTelegramCallConfig(chatID: chatID)
             }
@@ -1015,7 +1013,7 @@ public final class AppState {
             guard !text.isEmpty, !chatID.isEmpty, chatID != "0" else { return }
             var history = telegramChatHistories[chatID] ?? []
             history.append(ChatMessage(role: "assistant", content: text))
-            if history.count > 16 { history = Array(history.suffix(16)) }
+            Self.trimChatHistoryCacheFriendly(&history)
             telegramChatHistories[chatID] = history
             syncTelegramCallConfig(chatID: chatID)
 
@@ -1037,7 +1035,7 @@ public final class AppState {
             } else {
                 var history = telegramChatHistories[chatID] ?? []
                 history.append(ChatMessage(role: "user", content: handoffMessage))
-                if history.count > 16 { history = Array(history.suffix(16)) }
+                Self.trimChatHistoryCacheFriendly(&history)
                 telegramChatHistories[chatID] = history
                 syncTelegramCallConfig(chatID: chatID)
             }
@@ -1531,6 +1529,19 @@ public final class AppState {
         )
     }
 
+    /// Epoch-based (batch) history trimming: allows the conversation to grow append-only from
+    /// `softLimit` up to `hardLimit` without shifting index 0 on every turn (which would bust
+    /// 100% of provider conversation-history prompt caches), then trims in one batch.
+    private static func trimChatHistoryCacheFriendly(
+        _ history: inout [ChatMessage],
+        softLimit: Int = 16,
+        hardLimit: Int = 24
+    ) {
+        if history.count > hardLimit {
+            history = Array(history.suffix(softLimit))
+        }
+    }
+
     private func appendChatHistory(chatID: String, role: String, content: String, source: String = "telegram") {
         var history: [ChatMessage]
         if let cached = telegramChatHistories[chatID] {
@@ -1541,9 +1552,7 @@ public final class AppState {
             history = []
         }
         history.append(ChatMessage(role: role, content: content))
-        if history.count > 16 {
-            history = Array(history.suffix(16))
-        }
+        Self.trimChatHistoryCacheFriendly(&history)
         telegramChatHistories[chatID] = history
         sessionMemoryStore?.recordMessage(chatID: chatID, role: role, content: content, source: source)
     }
@@ -1645,7 +1654,10 @@ public final class AppState {
                     messages: prepared.messages,
                     maxTokens: 2400,
                     enablePromptCache: config.ai.promptCacheEnabled,
-                    tools: (step < effectiveMaxToolSteps) ? nativeTools : nil
+                    // Keep tools attached even on the final step so the tools+system+history prefix
+                    // remains byte-identical and hits the provider prompt cache (tool calls are already ignored at step limit).
+                    tools: nativeTools,
+                    promptCacheKey: "openbot-chat-\(chatID)"
                 )
                 promptCacheController.recordProviderUsage(completion.usage)
                 refreshPromptCacheSnapshot(for: chatID)
@@ -4920,9 +4932,7 @@ public final class AppState {
         // Add to active chat context so the agent understands the owner's feedback without interrupting
         var history = telegramChatHistories[event.chatID] ?? []
         history.append(ChatMessage(role: "user", content: note))
-        if history.count > 24 {
-            history = Array(history.suffix(24))
-        }
+        Self.trimChatHistoryCacheFriendly(&history)
         telegramChatHistories[event.chatID] = history
     }
 
@@ -6512,6 +6522,7 @@ public final class AppState {
             let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
             let sessionStore = sessionMemoryStore
             let secrets = secretStore
+            let cacheController = promptCacheController
 
             let toolInstructions = buildSubagentToolInstructions(vmAvailable: vmAvailable)
 
@@ -6529,12 +6540,16 @@ public final class AppState {
                             userPrompt: userPrompt,
                             maxSteps: aiConfig.maxSubagentToolSteps,
                             complete: { messages in
-                                try await client.completeChatWithUsage(
+                                let completion = try await client.completeChatWithUsage(
                                     config: aiConfig,
                                     apiKey: apiKey,
                                     model: resolvedModel,
-                                    messages: messages
+                                    messages: messages,
+                                    enablePromptCache: aiConfig.promptCacheEnabled,
+                                    promptCacheKey: "openbot-sub-\(chatID)"
                                 )
+                                cacheController.recordProviderUsage(completion.usage)
+                                return completion
                             },
                             handleToolCall: { reply in
                                 // 1. Primary Telegram Account (Read-Only Context)
@@ -7067,8 +7082,8 @@ public final class AppState {
             )
             userProfileDocument = result.document
             if result.addedCount > 0 {
-                promptCacheController.invalidate()
-                refreshPromptCacheSnapshot()
+                // Keep frozen session prefix warm; the new observation is already in active conversation
+                // history and will be picked up automatically on the next TTL refresh.
                 reloadMemoryVault()
                 return "[USER_PROFILE_UPDATED] Added \(result.addedCount) observation(s) to USER.md."
             }
@@ -7214,8 +7229,8 @@ public final class AppState {
                 )
             }
             reloadMemoryVault()
-            promptCacheController.invalidate()
-            refreshPromptCacheSnapshot()
+            // Preserve the frozen prompt prefix during active multi-step turns; the saved note
+            // is already visible in this turn's history and refreshes naturally on TTL expiry.
             let ttlInfo = expiresAt.map { " (temporary, expires \(ISO8601DateFormatter().string(from: $0).prefix(10)))" } ?? ""
             return "[MEMORY_SAVED] Saved note '\(url.deletingPathExtension().lastPathComponent)'\(ttlInfo) in Obsidian Vault."
         } catch {
@@ -7239,7 +7254,7 @@ public final class AppState {
 
         case .refresh:
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "Refreshing `USER.md` from recent conversation patterns...")
-            let added = await refreshDialecticalUserProfile(chatID: chatID)
+            let added = await refreshDialecticalUserProfile(chatID: chatID, invalidateCacheOnChange: true)
             let msg = added > 0
                 ? "✅ Updated `USER.md` with \(added) new observation(s) about your preferences/rhythms."
                 : "ℹ️ `USER.md` is already up to date — no new durable preferences detected."
@@ -7248,7 +7263,10 @@ public final class AppState {
     }
 
     @discardableResult
-    public func refreshDialecticalUserProfile(chatID: String? = nil) async -> Int {
+    public func refreshDialecticalUserProfile(
+        chatID: String? = nil,
+        invalidateCacheOnChange: Bool = false
+    ) async -> Int {
         guard config.memoryVaultPlugin.enabled else { return 0 }
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
         if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
@@ -7294,8 +7312,10 @@ public final class AppState {
             )
             userProfileDocument = result.document
             if result.addedCount > 0 {
-                promptCacheController.invalidate()
-                refreshPromptCacheSnapshot()
+                if invalidateCacheOnChange {
+                    promptCacheController.invalidate()
+                    refreshPromptCacheSnapshot()
+                }
                 reloadMemoryVault()
             }
             return result.addedCount
@@ -7349,8 +7369,6 @@ public final class AppState {
                         if self.recentSkillReflections.count > 20 {
                             self.recentSkillReflections = Array(self.recentSkillReflections.prefix(20))
                         }
-                        self.promptCacheController.invalidate()
-                        self.refreshPromptCacheSnapshot()
                         self.skillsStatusMessage = record.action == .create
                             ? "Auto-reflection created skill \"\(record.skillName)\" (v\(record.newVersion))"
                             : "Auto-reflection refined skill \"\(record.skillName)\" -> v\(record.newVersion)"
@@ -8033,9 +8051,7 @@ public final class AppState {
         await telegramDaemon.sendTyping(chatID: msg.chatID)
         var history = guestChatHistories[record.senderID] ?? []
         history.append(ChatMessage(role: "user", content: boundedInput))
-        if history.count > 12 {
-            history = Array(history.suffix(12))
-        }
+        Self.trimChatHistoryCacheFriendly(&history, softLimit: 12, hardLimit: 18)
 
         let guestSystemPrompt = buildGuestSystemPrompt(for: record)
         let messages = [ChatMessage(role: "system", content: guestSystemPrompt)] + history
@@ -8047,8 +8063,11 @@ public final class AppState {
                 model: guestModel,
                 messages: messages,
                 temperature: min(config.ai.temperature, 0.7),
-                maxTokens: max(64, record.limits.maxOutputTokensPerReply)
+                maxTokens: max(64, record.limits.maxOutputTokensPerReply),
+                enablePromptCache: config.ai.promptCacheEnabled,
+                promptCacheKey: "openbot-guest-\(record.senderID)"
             )
+            promptCacheController.recordProviderUsage(result.usage)
 
             guestAccessStore.commitReservation(
                 reservation,
@@ -8086,9 +8105,7 @@ public final class AppState {
             guestLastReplyAt[record.senderID] = Date()
 
             history.append(ChatMessage(role: "assistant", content: finalReply))
-            if history.count > 12 {
-                history = Array(history.suffix(12))
-            }
+            Self.trimChatHistoryCacheFriendly(&history, softLimit: 12, hardLimit: 18)
             guestChatHistories[record.senderID] = history
         } catch {
             // Do not leak internal API errors or provider keys to external guests
