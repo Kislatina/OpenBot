@@ -1733,7 +1733,7 @@ public final class AppState {
         [[DELEGATE_TASK]]
         {"role": "Research Analyst", "task": "Detailed objective for the worker", "skills": ["research-analyst"], "context": "Optional concise background", "model": "optional-model-id"}
         [[/DELEGATE_TASK]]
-        The worker runs asynchronously in the background and sends its finished report directly to this chat when done. The user can inspect or cancel workers with `/agents`.
+        The worker runs asynchronously in the background with autonomous multi-step access to enabled research tools (`PRIMARY_TG`, `CONNECTOR_QUERY`, `MEDIA_QUERY`, `SESSION_SEARCH`, `SKILL_READ`, and `VM_EXEC` when active) and sends its finished report directly to this chat when done. The user can inspect or cancel workers with `/agents`.
         """)
 
         // Ability to hear voice messages (Parakeet / MLX STT)
@@ -3623,15 +3623,114 @@ public final class AppState {
 
     // MARK: - Background Subagent Delegation (`[[DELEGATE_TASK]]`)
 
+    private func buildSubagentToolInstructions(vmAvailable: Bool) -> String {
+        var toolParts: [String] = []
+
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm ZZZZZ"
+        toolParts.append("Current local date/time: \(df.string(from: Date()))")
+
+        if config.primaryTelegramPlugin.enabled && primaryTGState.isConnected {
+            let excludedCount = config.primaryTelegramPlugin.excludedChatFilters.count
+            let maxDepth = config.primaryTelegramPlugin.maxContextMessagesPerChat
+            toolParts.append("""
+            PRIMARY TELEGRAM ACCOUNT (READ-ONLY CONTEXT):
+            You HAVE live, strictly READ-ONLY access to the user's personal (primary) Telegram account via OpenBot's Primary Telegram Context Plugin (MTProto/Telethon: \(primaryTGState.label)).
+            - Privacy & safety rules enforced automatically: strictly read-only, max \(maxDepth) messages per chat, \(excludedCount) excluded chat/folder filter(s) automatically hidden.
+            - To query the personal Telegram account, output ONLY the block with JSON:
+            [[PRIMARY_TG]]
+            {"action": "read", "chat": "<chat_id_or_username_or_title>", "limit": 20}
+            [[/PRIMARY_TG]]
+            Available actions:
+            1) Check live connection: {"action": "status"}
+            2) List recent or unread chats: {"action": "dialogs", "limit": 25, "unread_only": false, "query": ""}
+            3) Read recent messages from a chat/channel (by chat_id, @username, or title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20}
+            4) Search messages across allowed chats (optionally scoped to "chat"): {"action": "search", "query": "<text>", "limit": 20}
+            - After receiving [PRIMARY_TG_*], continue with your next query or synthesize your final report.
+            """)
+        }
+
+        let connectorsPrompt = PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin)
+        if !connectorsPrompt.isEmpty {
+            toolParts.append(connectorsPrompt)
+        }
+
+        let mediaPrompt = SocialMediaPlugin.buildPromptSection(
+            youtubeConfig: config.youtubePlugin,
+            tiktokConfig: config.tiktokPlugin
+        )
+        if !mediaPrompt.isEmpty {
+            toolParts.append(mediaPrompt)
+        }
+
+        if sessionMemoryStore != nil {
+            toolParts.append("""
+            CROSS-SESSION MEMORY SEARCH (SQLite FTS5):
+            Search past conversations, proactive runs, and subagent reports with:
+            [[SESSION_SEARCH]]
+            {"query": "keywords", "window": "7d", "limit": 8, "context_window": 1}
+            [[/SESSION_SEARCH]]
+            """)
+        }
+
+        if config.skillsPlugin.enabled {
+            let enabledSkillIDs = skills.filter(\.isEnabled).map(\.id)
+            if !enabledSkillIDs.isEmpty {
+                toolParts.append("""
+                SKILLS (on-demand read):
+                Available enabled skills: \(enabledSkillIDs.joined(separator: ", ")).
+                To load a skill's full instructions, output:
+                [[SKILL_READ]]
+                <skill_id>
+                [[/SKILL_READ]]
+                """)
+            }
+        }
+
+        if vmAvailable {
+            toolParts.append("""
+            ISOLATED LINUX VM (/workspace):
+            You have access to an isolated local Ubuntu Linux VM for scripts and data processing:
+            [[VM_EXEC]]
+            <bash command>
+            [[/VM_EXEC]]
+            """)
+        }
+
+        return toolParts.joined(separator: "\n\n")
+    }
+
     private func handleSubagentDelegationPayload(_ raw: String, chatID: String) -> String {
         switch SubagentTaskRequest.parse(from: raw) {
         case .failure(let error):
             return "[SUBAGENT_ERROR] \(error.localizedDescription)"
         case .success(let request):
             let apiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+            let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
             let aiConfig = config.ai
+            let primaryTGConfig = config.primaryTelegramPlugin
+            let primaryTGConnected = primaryTGState.isConnected
+            let primaryTGLabel = primaryTGState.label
+            let connectorsConfig = config.personalConnectorsPlugin
+            let youtubeConfig = config.youtubePlugin
+            let tiktokConfig = config.tiktokPlugin
+            let sttConfig = config.localVoiceSTTPlugin
+            let vmConfig = config.agentVMPlugin
+            let securityConfig = config.security
+            let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
+            let skillsEnabled = config.skillsPlugin.enabled
+            let availableSkills = skillsEnabled ? skills : []
+
             let client = openRouterClient
-            let availableSkills = config.skillsPlugin.enabled ? skills : []
+            let primaryTGClient = primaryTelegramClient
+            let connectors = connectorsPlugin
+            let mediaPlugin = socialMediaPlugin
+            let vmPlugin = agentVMPlugin
+            let riskEval = riskEvaluator
+            let sessionStore = sessionMemoryStore
+            let secrets = secretStore
+
+            let toolInstructions = buildSubagentToolInstructions(vmAvailable: vmAvailable)
 
             do {
                 let record = try subagentRunner.spawn(
@@ -3639,16 +3738,105 @@ public final class AppState {
                     parentChatID: chatID,
                     depth: 1,
                     availableSkills: availableSkills,
+                    toolInstructions: toolInstructions,
                     executor: { systemPrompt, userPrompt, modelOverride in
                         let resolvedModel = (modelOverride?.isEmpty == false) ? modelOverride! : aiConfig.primaryModel
-                        return try await client.completeChatWithUsage(
-                            config: aiConfig,
-                            apiKey: apiKey,
-                            model: resolvedModel,
-                            messages: [
-                                ChatMessage(role: "system", content: systemPrompt),
-                                ChatMessage(role: "user", content: userPrompt)
-                            ]
+                        return try await SubagentRunner.runToolLoop(
+                            systemPrompt: systemPrompt,
+                            userPrompt: userPrompt,
+                            maxSteps: 12,
+                            complete: { messages in
+                                try await client.completeChatWithUsage(
+                                    config: aiConfig,
+                                    apiKey: apiKey,
+                                    model: resolvedModel,
+                                    messages: messages
+                                )
+                            },
+                            handleToolCall: { reply in
+                                // 1. Primary Telegram Account (Read-Only Context)
+                                if let rawPrimaryQuery = SubagentRunner.extractToolBlock(named: "PRIMARY_TG", from: reply) {
+                                    if !primaryTGConfig.enabled {
+                                        return "[PRIMARY_TG_ERROR] Primary Telegram Context plugin is disabled in OpenBot settings."
+                                    } else if !primaryTGConnected {
+                                        return "[PRIMARY_TG_ERROR] Primary Telegram account is not connected (\(primaryTGLabel))."
+                                    } else if let parsedQuery = PrimaryTelegramQuery.parse(rawPrimaryQuery) {
+                                        let result = await primaryTGClient.execute(
+                                            query: parsedQuery,
+                                            config: primaryTGConfig,
+                                            apiHash: primaryHash
+                                        )
+                                        return result.formatForAgent()
+                                    } else {
+                                        return "[PRIMARY_TG_ERROR] Invalid [[PRIMARY_TG]] payload. Use JSON such as {\"action\": \"status\"}, {\"action\": \"dialogs\", \"limit\": 20, \"unread_only\": false}, {\"action\": \"read\", \"chat\": \"<chat_id_or_title>\", \"limit\": 20}, or {\"action\": \"search\", \"query\": \"<text>\", \"limit\": 20}."
+                                    }
+                                }
+
+                                // 2. Personal Connectors (Mail / Calendar / Notes)
+                                if let rawConnectorQuery = SubagentRunner.extractToolBlock(named: "CONNECTOR_QUERY", from: reply) {
+                                    let resultText = await connectors.executeAgentQuery(
+                                        rawConnectorQuery,
+                                        config: connectorsConfig,
+                                        secretStore: secrets
+                                    )
+                                    return "[CONNECTOR_RESULT]\n\(resultText)"
+                                }
+
+                                // 3. YouTube & TikTok Media Intelligence
+                                if let rawMediaQuery = SubagentRunner.extractToolBlock(named: "MEDIA_QUERY", from: reply) {
+                                    let resultText = await mediaPlugin.executeAgentQuery(
+                                        rawMediaQuery,
+                                        youtubeConfig: youtubeConfig,
+                                        tiktokConfig: tiktokConfig,
+                                        sttConfig: sttConfig
+                                    )
+                                    return "[MEDIA_RESULT]\n\(resultText)"
+                                }
+
+                                // 4. Cross-session SQLite FTS5 Search
+                                if let rawSessionSearch = SubagentRunner.extractToolBlock(named: "SESSION_SEARCH", from: reply) {
+                                    if let sessionStore, let parsed = SessionSearchQuery.parse(from: rawSessionSearch) {
+                                        let hits = sessionStore.search(parsed)
+                                        return "[SESSION_SEARCH_RESULT]\n\(SessionMemoryStore.formatSearchResults(hits, query: parsed.query))"
+                                    } else if sessionStore == nil {
+                                        return "[SESSION_SEARCH_ERROR] Local SQLite session store is unavailable."
+                                    } else {
+                                        return "[SESSION_SEARCH_ERROR] Invalid [[SESSION_SEARCH]] payload."
+                                    }
+                                }
+
+                                // 5. On-demand Skill Read
+                                if skillsEnabled, let requestedSkillID = SubagentRunner.extractToolBlock(named: "SKILL_READ", from: reply) {
+                                    let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
+                                    if let skill = availableSkills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID }) {
+                                        return """
+                                        [SKILL_CONTENT id=\(skill.id) name="\(skill.name)"]
+                                        \(skill.instructions)
+                                        """
+                                    } else {
+                                        return "[SKILL_NOT_FOUND id=\(normalizedID)] Skill not found or disabled."
+                                    }
+                                }
+
+                                // 6. Isolated Linux VM execution
+                                if vmAvailable, let vmCommand = SubagentRunner.extractToolBlock(named: "VM_EXEC", from: reply) {
+                                    let result = await vmPlugin.executeCommandInVM(
+                                        vmCommand,
+                                        config: vmConfig,
+                                        securityConfig: securityConfig,
+                                        riskEvaluator: riskEval
+                                    )
+                                    return """
+                                    [VM_RESULT exit_code=\(result.exitCode) executed=\(result.executed)]
+                                    STDOUT:
+                                    \(String(result.stdout.prefix(3500)))
+                                    STDERR:
+                                    \(String(result.stderr.prefix(1500)))
+                                    """
+                                }
+
+                                return nil
+                            }
                         )
                     },
                     onComplete: { [weak self] finished in
