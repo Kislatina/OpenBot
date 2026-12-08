@@ -2,10 +2,10 @@ import Foundation
 import Testing
 @testable import OpenBotCore
 
-@Suite("YouTube & TikTok Media Intelligence Plugin Tests")
+@Suite("Social Media Intelligence Plugin Tests (YouTube, TikTok, Reels, X, Threads)")
 struct SocialMediaPluginTests {
 
-    @Test("Platform detection handles YouTube, TikTok, short links, and explicit prefixes")
+    @Test("Platform detection handles YouTube, TikTok, Instagram Reels, X/Twitter, Threads, and prefixes")
     func testPlatformDetection() {
         #expect(SocialMediaPlatform.detect(from: "https://www.youtube.com/watch?v=dQw4w9WgXcQ") == .youtube)
         #expect(SocialMediaPlatform.detect(from: "https://youtu.be/dQw4w9WgXcQ") == .youtube)
@@ -13,23 +13,38 @@ struct SocialMediaPluginTests {
         #expect(SocialMediaPlatform.detect(from: "https://www.tiktok.com/@creator/video/7321456789012345678") == .tiktok)
         #expect(SocialMediaPlatform.detect(from: "https://vm.tiktok.com/ZM6abc123/") == .tiktok)
         #expect(SocialMediaPlatform.detect(from: "tt:@creator") == .tiktok)
+        #expect(SocialMediaPlatform.detect(from: "https://www.instagram.com/reel/C8xYz123AbC/") == .instagram)
+        #expect(SocialMediaPlatform.detect(from: "https://www.instagram.com/reels/C8xYz123AbC/") == .instagram)
+        #expect(SocialMediaPlatform.detect(from: "https://instagr.am/p/C8xYz123AbC/") == .instagram)
+        #expect(SocialMediaPlatform.detect(from: "ig:@designstudio") == .instagram)
+        #expect(SocialMediaPlatform.detect(from: "reels:@creator") == .instagram)
+        #expect(SocialMediaPlatform.detect(from: "https://x.com/karpathy/status/1865123456789012345") == .twitter)
+        #expect(SocialMediaPlatform.detect(from: "https://twitter.com/openai/status/1865123456789012345") == .twitter)
+        #expect(SocialMediaPlatform.detect(from: "https://fxtwitter.com/user/status/123456") == .twitter)
+        #expect(SocialMediaPlatform.detect(from: "x:@karpathy") == .twitter)
+        #expect(SocialMediaPlatform.detect(from: "https://www.threads.net/@zuck/post/C8AbCdEf123") == .threads)
+        #expect(SocialMediaPlatform.detect(from: "https://www.threads.com/@mosseri/post/C9XyZ987") == .threads)
+        #expect(SocialMediaPlatform.detect(from: "th:@zuck") == .threads)
         #expect(SocialMediaPlatform.detect(from: "https://example.com/video") == nil)
     }
 
-    @Test("PluginRegistry registers YouTube and TikTok plugins and reflects enabled state")
+    @Test("PluginRegistry registers all 5 social media plugins and reflects enabled state")
     func testRegistryDescriptors() {
         var config = AppConfig()
         let disabledCatalog = PluginRegistry.catalog(for: config)
-        let ytDisabled = disabledCatalog.first(where: { $0.id == "plugin.media.youtube" })
-        let ttDisabled = disabledCatalog.first(where: { $0.id == "plugin.media.tiktok" })
-        #expect(ytDisabled?.status == .disabled)
-        #expect(ttDisabled?.status == .disabled)
+        for id in ["plugin.media.youtube", "plugin.media.tiktok", "plugin.media.instagram", "plugin.media.twitter", "plugin.media.threads"] {
+            #expect(disabledCatalog.first(where: { $0.id == id })?.status == .disabled)
+        }
 
         config.youtubePlugin.enabled = true
         config.tiktokPlugin.enabled = true
+        config.instagramPlugin.enabled = true
+        config.twitterPlugin.enabled = true
+        config.threadsPlugin.enabled = true
         let enabledCatalog = PluginRegistry.catalog(for: config)
-        #expect(enabledCatalog.first(where: { $0.id == "plugin.media.youtube" })?.status == .active)
-        #expect(enabledCatalog.first(where: { $0.id == "plugin.media.tiktok" })?.status == .active)
+        for id in ["plugin.media.youtube", "plugin.media.tiktok", "plugin.media.instagram", "plugin.media.twitter", "plugin.media.threads"] {
+            #expect(enabledCatalog.first(where: { $0.id == id })?.status == .active)
+        }
     }
 
     @Test("SocialMediaPlugin parses agent [[MEDIA_QUERY]] actions accurately")
@@ -56,7 +71,7 @@ struct SocialMediaPluginTests {
         #expect(a7 == .downloadVideo(url: "https://youtu.be/abc123", quality: .p720))
     }
 
-    @Test("Channel resolver normalizes handles and URLs for YouTube and TikTok")
+    @Test("Channel resolver normalizes handles and URLs across all 5 platforms")
     func testChannelResolution() throws {
         let yt = try SocialMediaPlugin.resolveChannelURL(target: "yt:@mkbhd", platformHint: nil)
         #expect(yt.platform == .youtube)
@@ -65,6 +80,18 @@ struct SocialMediaPluginTests {
         let tt = try SocialMediaPlugin.resolveChannelURL(target: "@creator", platformHint: .tiktok)
         #expect(tt.platform == .tiktok)
         #expect(tt.url == "https://www.tiktok.com/@creator")
+
+        let ig = try SocialMediaPlugin.resolveChannelURL(target: "ig:@designstudio", platformHint: nil)
+        #expect(ig.platform == .instagram)
+        #expect(ig.url == "https://www.instagram.com/designstudio/reels/")
+
+        let tw = try SocialMediaPlugin.resolveChannelURL(target: "x:@karpathy", platformHint: nil)
+        #expect(tw.platform == .twitter)
+        #expect(tw.url == "https://x.com/karpathy")
+
+        let th = try SocialMediaPlugin.resolveChannelURL(target: "@zuck", platformHint: .threads)
+        #expect(th.platform == .threads)
+        #expect(th.url == "https://www.threads.net/@zuck")
     }
 
     @Test("yt-dlp video JSON parser extracts metadata, chapters, channel, and sorted top comments")
@@ -164,7 +191,7 @@ struct SocialMediaPluginTests {
         #expect(cleaned == "Hello world This is OpenBot & friends.")
     }
 
-    @Test("ChatCommandRouter parses /youtube, /yt, /tiktok, and /tt commands")
+    @Test("ChatCommandRouter parses YouTube, TikTok, Instagram Reels, X/Twitter, and Threads commands")
     func testChatCommands() {
         #expect(ChatCommandRouter.parse("/yt https://youtu.be/abc") == .youtube(.analyze(url: "https://youtu.be/abc")))
         #expect(ChatCommandRouter.parse("/youtube comments https://youtu.be/abc") == .youtube(.comments(url: "https://youtu.be/abc")))
@@ -173,18 +200,230 @@ struct SocialMediaPluginTests {
         #expect(ChatCommandRouter.parse("/tt audio https://vm.tiktok.com/xyz") == .tiktok(.audio(url: "https://vm.tiktok.com/xyz")))
         #expect(ChatCommandRouter.parse("/tiktok save https://vm.tiktok.com/xyz") == .tiktok(.save(url: "https://vm.tiktok.com/xyz")))
         #expect(ChatCommandRouter.parse("/tt") == .tiktok(.help))
+        #expect(ChatCommandRouter.parse("/ig https://www.instagram.com/reel/ABC/") == .instagram(.analyze(url: "https://www.instagram.com/reel/ABC/")))
+        #expect(ChatCommandRouter.parse("/reels transcript https://www.instagram.com/reel/ABC/") == .instagram(.transcript(url: "https://www.instagram.com/reel/ABC/")))
+        #expect(ChatCommandRouter.parse("/x https://x.com/user/status/123") == .twitter(.analyze(url: "https://x.com/user/status/123")))
+        #expect(ChatCommandRouter.parse("/twitter save https://x.com/user/status/123") == .twitter(.save(url: "https://x.com/user/status/123")))
+        #expect(ChatCommandRouter.parse("/th https://www.threads.net/@zuck/post/XYZ") == .threads(.analyze(url: "https://www.threads.net/@zuck/post/XYZ")))
+        #expect(ChatCommandRouter.parse("/threads comments https://www.threads.net/@zuck/post/XYZ") == .threads(.comments(url: "https://www.threads.net/@zuck/post/XYZ")))
     }
 
-    @Test("System prompt section only renders when YouTube or TikTok plugin is enabled")
+    @Test("System prompt section only renders enabled social media platforms")
     func testPromptSectionGating() {
         var yt = YouTubePluginConfig(enabled: false)
         let tt = TikTokPluginConfig(enabled: false)
-        #expect(SocialMediaPlugin.buildPromptSection(youtubeConfig: yt, tiktokConfig: tt).isEmpty)
+        var ig = InstagramPluginConfig(enabled: false)
+        var tw = TwitterPluginConfig(enabled: false)
+        var th = ThreadsPluginConfig(enabled: false)
+        #expect(SocialMediaPlugin.buildPromptSection(
+            youtubeConfig: yt,
+            tiktokConfig: tt,
+            instagramConfig: ig,
+            twitterConfig: tw,
+            threadsConfig: th
+        ).isEmpty)
 
         yt.enabled = true
-        let prompt = SocialMediaPlugin.buildPromptSection(youtubeConfig: yt, tiktokConfig: tt)
+        ig.enabled = true
+        tw.enabled = true
+        th.enabled = true
+        let prompt = SocialMediaPlugin.buildPromptSection(
+            youtubeConfig: yt,
+            tiktokConfig: tt,
+            instagramConfig: ig,
+            twitterConfig: tw,
+            threadsConfig: th
+        )
         #expect(prompt.contains("[[MEDIA_QUERY]]"))
         #expect(prompt.contains("YouTube"))
+        #expect(prompt.contains("Instagram Reels"))
+        #expect(prompt.contains("X (Twitter)"))
+        #expect(prompt.contains("Threads"))
         #expect(!prompt.contains("TikTok"))
+    }
+
+    @Test("SocialPostExtractors parses X/Twitter URLs, FxTwitter JSON (quoted post, poll, media, metrics), Syndication, and oEmbed")
+    func testTwitterExtractors() throws {
+        let parts = SocialPostExtractors.extractTweetURLParts(from: "https://x.com/karpathy/status/1865123456789012345?s=20")
+        #expect(parts?.username == "karpathy")
+        #expect(parts?.tweetID == "1865123456789012345")
+        #expect(parts?.canonicalURL == "https://x.com/karpathy/status/1865123456789012345")
+
+        let fxJSON = """
+        {
+          "code": 200,
+          "tweet": {
+            "id": "1865123456789012345",
+            "url": "https://x.com/karpathy/status/1865123456789012345",
+            "text": "Local voice STT + fast social post understanding makes agents 10x more useful.",
+            "created_timestamp": 1733616000,
+            "lang": "en",
+            "views": 142000,
+            "likes": 4200,
+            "retweets": 510,
+            "replies": 135,
+            "bookmarks": 890,
+            "author": {
+              "id": "33836629",
+              "name": "Andrej Karpathy",
+              "screen_name": "karpathy",
+              "followers": 1200000,
+              "url": "https://x.com/karpathy"
+            },
+            "quote": {
+              "text": "Original benchmark thread on local inference.",
+              "url": "https://x.com/openbot/status/111",
+              "author": { "name": "OpenBot", "screen_name": "openbot" }
+            },
+            "media": {
+              "photos": [
+                { "url": "https://pbs.twimg.com/media/chart.jpg", "altText": "Latency comparison chart showing 90ms STT" }
+              ],
+              "videos": [
+                { "url": "https://video.twimg.com/demo.mp4", "duration": 24.5, "type": "video" }
+              ]
+            },
+            "poll": {
+              "total_votes": 1200,
+              "choices": [
+                { "label": "Local STT", "percentage": 78.2 },
+                { "label": "Cloud STT", "percentage": 21.8 }
+              ]
+            }
+          }
+        }
+        """.data(using: .utf8)!
+
+        let ctx = try SocialPostExtractors.parseFxTwitterJSON(fxJSON, fallbackURL: "https://x.com/karpathy/status/1865123456789012345")
+        #expect(ctx.platform == .twitter)
+        #expect(ctx.postKind == .post)
+        #expect(ctx.channel?.name == "Andrej Karpathy")
+        #expect(ctx.channel?.handle == "@karpathy")
+        #expect(ctx.repostCount == 510)
+        #expect(ctx.bookmarkCount == 890)
+        #expect(ctx.quotedPost?.authorHandle == "@openbot")
+        #expect(ctx.mediaAttachments.count == 3)
+        #expect(ctx.mediaAttachments[0].description == "Latency comparison chart showing 90ms STT")
+        #expect(ctx.mediaAttachments[2].kind == "poll")
+
+        let formatted = SocialMediaPlugin.formatVideoContext(ctx)
+        #expect(formatted.contains("[X (Twitter)]"))
+        #expect(formatted.contains("Reposts: 510"))
+        #expect(formatted.contains("Quoted Post (OpenBot (@openbot))"))
+        #expect(formatted.contains("Latency comparison chart showing 90ms STT"))
+        #expect(formatted.contains("Poll"))
+
+        let oembedJSON = """
+        {
+          "author_name": "OpenBot",
+          "author_url": "https://twitter.com/openbot",
+          "html": "<blockquote><p>Hello &amp; welcome to OpenBot!</p></blockquote>"
+        }
+        """.data(using: .utf8)!
+        let oembedCtx = try SocialPostExtractors.parseTwitterOEmbedJSON(oembedJSON, fallbackURL: "https://x.com/openbot/status/999")
+        #expect(oembedCtx.description == "Hello & welcome to OpenBot!")
+        #expect(oembedCtx.channel?.handle == "@openbot")
+    }
+
+    @Test("SocialPostExtractors parses Threads embedded Relay thread_items JSON and OpenGraph fallback")
+    func testThreadsExtractors() {
+        let relayHTML = """
+        <!doctype html>
+        <html>
+        <head><title>Threads</title></head>
+        <body>
+        <script type="application/json" data-sjs>
+        {
+          "require": [[{
+            "thread_items": [
+              {
+                "post": {
+                  "code": "C8MainPost",
+                  "taken_at": 1733616000,
+                  "like_count": 320,
+                  "caption": { "text": "Shipping native Threads understanding in OpenBot today!" },
+                  "user": { "pk": "101", "username": "openbot", "full_name": "OpenBot Team", "is_verified": true },
+                  "text_post_app_info": {
+                    "direct_reply_count": 14,
+                    "repost_count": 28,
+                    "share_info": {
+                      "quoted_post": {
+                        "caption": { "text": "Can your assistant read Threads links?" },
+                        "user": { "username": "alice", "full_name": "Alice" }
+                      }
+                    }
+                  },
+                  "video_versions": [{ "url": "https://scontent.cdninstagram.com/clip.mp4" }]
+                }
+              },
+              {
+                "post": {
+                  "code": "C8Reply1",
+                  "taken_at": 1733616120,
+                  "like_count": 42,
+                  "caption": { "text": "It even transcribes video posts locally with Parakeet STT." },
+                  "user": { "pk": "101", "username": "openbot", "full_name": "OpenBot Team" }
+                }
+              }
+            ]
+          }]]
+        }
+        </script>
+        </body>
+        </html>
+        """
+
+        let ctx = SocialPostExtractors.parseThreadsHTML(
+            relayHTML,
+            fallbackURL: "https://www.threads.net/@openbot/post/C8MainPost",
+            includeReplies: true,
+            maxReplies: 10
+        )
+        #expect(ctx != nil)
+        #expect(ctx?.platform == .threads)
+        #expect(ctx?.postKind == .thread)
+        #expect(ctx?.description == "Shipping native Threads understanding in OpenBot today!")
+        #expect(ctx?.channel?.handle == "@openbot")
+        #expect(ctx?.repostCount == 28)
+        #expect(ctx?.quotedPost?.authorHandle == "@alice")
+        #expect(ctx?.mediaAttachments.first?.kind == "video")
+        #expect(ctx?.comments.count == 1)
+        #expect(ctx?.comments.first?.text == "It even transcribes video posts locally with Parakeet STT.")
+
+        let ogOnlyHTML = """
+        <html><head>
+        <meta property="og:title" content="Mark Zuckerberg on Threads" />
+        <meta property="og:description" content="Testing new Threads features &amp; video." />
+        <meta property="og:image" content="https://example.com/thumb.jpg" />
+        </head></html>
+        """
+        let ogCtx = SocialPostExtractors.parseThreadsHTML(
+            ogOnlyHTML,
+            fallbackURL: "https://www.threads.net/@zuck/post/ABC123"
+        )
+        #expect(ogCtx?.description == "Testing new Threads features & video.")
+        #expect(ogCtx?.channel?.handle == "@zuck")
+        #expect(ogCtx?.mediaAttachments.first?.kind == "photo")
+    }
+
+    @Test("SocialPostExtractors parses Instagram OpenGraph fallback for photo posts and Reels")
+    func testInstagramOpenGraphFallback() {
+        let igHTML = """
+        <html><head>
+        <meta property="og:title" content="Design Studio (@designstudio) on Instagram: &quot;Minimalist macOS UI breakdown&quot;" />
+        <meta property="og:description" content="12K likes, 84 comments - designstudio: Minimalist macOS UI breakdown" />
+        <meta property="og:image" content="https://scontent.cdninstagram.com/photo.jpg" />
+        </head></html>
+        """
+        let ctx = SocialPostExtractors.parseInstagramOpenGraphHTML(
+            igHTML,
+            fallbackURL: "https://www.instagram.com/reel/C8xYz123AbC/"
+        )
+        #expect(ctx != nil)
+        #expect(ctx?.platform == .instagram)
+        #expect(ctx?.postKind == .reel)
+        #expect(ctx?.channel?.handle == "@designstudio")
+        #expect(ctx?.description.contains("Minimalist macOS UI breakdown") == true)
+        #expect(ctx?.mediaAttachments.first?.kind == "photo")
     }
 }
