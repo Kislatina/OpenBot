@@ -1786,7 +1786,9 @@ public final class AppState {
                             sttConfig: config.localVoiceSTTPlugin,
                             sttPlugin: localSTTPlugin
                         )
-                        primaryFeedback = result.formatForAgent()
+                        primaryFeedback = result.formatForAgent(
+                            maxCharacters: config.primaryTelegramPlugin.effectiveAgentFormatMaxCharacters
+                        )
                     } else {
                         primaryFeedback = "[PRIMARY_TG_ERROR] Invalid [[PRIMARY_TG]] payload. Use JSON such as {\"action\": \"status\"}, {\"action\": \"dialogs\", \"limit\": 20, \"unread_only\": false}, {\"action\": \"read\", \"chat\": \"<chat_id_or_title>\", \"limit\": 20}, or {\"action\": \"search\", \"query\": \"<text>\", \"limit\": 20}."
                     }
@@ -2525,10 +2527,10 @@ public final class AppState {
 
         if config.primaryTelegramPlugin.enabled && primaryTGState.isConnected {
             let excludedCount = config.primaryTelegramPlugin.excludedChatFilters.count
-            let maxDepth = config.primaryTelegramPlugin.maxContextMessagesPerChat
+            let scopeSummary = config.primaryTelegramPlugin.contextScopeSummary
             parts.append("""
             You HAVE live, strictly READ-ONLY access to the user's personal (primary) Telegram account via OpenBot's built-in Primary Telegram Context Plugin (MTProto/Telethon: \(primaryTGState.label)).
-            - Privacy & safety rules enforced automatically by the plugin: strict read-only (you can ONLY read — you cannot send, edit, delete, or mark messages as read on the personal account), max \(maxDepth) messages per chat, and \(excludedCount) excluded chat/folder filter(s) are automatically hidden and blocked.
+            - Privacy & safety rules enforced automatically by the plugin: strict read-only (you can ONLY read — you cannot send, edit, delete, or mark messages as read on the personal account), context scope: \(scopeSummary), and \(excludedCount) excluded chat/folder filter(s) are automatically hidden and blocked.
             - Use [[PRIMARY_TG]] whenever the user asks you to check access to their personal Telegram account, list their chats or unread messages, read messages from a chat/person/channel, or search their Telegram message history.
             - When querying the personal Telegram account, output ONLY the block with JSON:
             [[PRIMARY_TG]]
@@ -2540,12 +2542,13 @@ public final class AppState {
                - Optional `"chat_types"` filters by chat kind: `"private"` (1-on-1 DMs), `"group"` (groups/supergroups), `"channel"`, `"bot"`.
                - Dialogs are tagged `[DM]`, `[GROUP]`, `[CHANNEL]`, `[BOT]` AND `[all read]` vs `[unread: N]`. For personal context, promises, and briefings, default to `"chat_types": ["private"]` unless the user explicitly asks about a group or channel or an active Companion Directive targets them!
             3) Read recent messages from a chat (by chat_id, @username, or chat title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20, "unread_only": false, "transcribe_voice": false}
+               - Omit `"limit"` (or pass `"limit": 0`) to pull the full allowed context depth/period configured by the owner (e.g. unlimited messages within the configured lookback window). Optional `"since_days"` (integer) narrows results to the last N days within the owner's configured period.
                - Every incoming message is tagged `[READ]` (the owner already read it) or `[UNREAD]` (the owner has NOT read it yet), and the header shows `unread_in_chat=N (owner_caught_up=true|false)`.
                - Phone calls appear inline with direction, status, and duration (e.g. `[outgoing voice call · completed · 12m 34s]`, `[incoming voice call · missed]`), and reactions appear as `[reactions: 👍 (you), ❤️]`.
                - Use `"unread_only": true` when checking what the owner missed! If a news channel or chat is `[all read]` / `[READ]`, assume the owner has already seen it and avoid redundant alarms.
                - Pass `"transcribe_voice": true` when you want recent `[voice ...]` / `[video_note ...]` messages in that chat transcribed automatically via local Parakeet/MLX STT.
-            4) Search messages across allowed personal chats (optionally scoped to "chat", optional `"unread_only": true`): {"action": "search", "query": "<text>", "limit": 20}
-            5) Inspect Telegram call history (outgoing/incoming, completed/missed/busy, exact duration): {"action": "calls", "limit": 20} (optionally pass `"chat": "<chat_id_or_title>"` to inspect calls with a specific person).
+            4) Search messages across allowed personal chats (optionally scoped to "chat", optional `"unread_only": true`, optional `"since_days"`): {"action": "search", "query": "<text>", "limit": 20}
+            5) Inspect Telegram call history (outgoing/incoming, completed/missed/busy, exact duration): {"action": "calls", "limit": 20} (optionally pass `"chat": "<chat_id_or_title>"` or `"since_days"` to inspect calls with a specific person or period).
             6) Transcribe voice messages or video notes from any allowed personal chat locally via Parakeet/MLX STT: {"action": "transcribe_voice", "chat": "<chat_id_or_title>", "message_id": 12345} (or `"message_ids": [123, 124]`, or omit `message_id` to transcribe the latest voice/video notes in that chat).
             - When the user asks to verify whether you have access to their personal account, immediately call {"action": "status"} to verify the live session before answering.
             - NEVER claim you lack access to the user's personal Telegram account or that you are only a Bot API bot without MTProto/userbot access.
@@ -3891,7 +3894,7 @@ public final class AppState {
             if !config.primaryTelegramPlugin.enabled {
                 primaryTGStatus = "Disabled"
             } else if primaryTGState.isConnected {
-                primaryTGStatus = "Connected (read-only, max \(config.primaryTelegramPlugin.maxContextMessagesPerChat) msgs/chat, \(config.primaryTelegramPlugin.excludedChatFilters.count) exclusions)"
+                primaryTGStatus = "Connected (read-only, \(config.primaryTelegramPlugin.contextScopeSummary), \(config.primaryTelegramPlugin.excludedChatFilters.count) exclusions)"
             } else {
                 primaryTGStatus = primaryTGState.label
             }
@@ -5024,7 +5027,11 @@ public final class AppState {
                 sttConfig: config.localVoiceSTTPlugin,
                 sttPlugin: localSTTPlugin
             )
-            return (result.formatForAgent(), result.ok, false)
+            return (
+                result.formatForAgent(maxCharacters: config.primaryTelegramPlugin.effectiveAgentFormatMaxCharacters),
+                result.ok,
+                false
+            )
 
         case "CONNECTOR_QUERY":
             let resultText = await connectorsPlugin.executeAgentQuery(
@@ -6042,11 +6049,11 @@ public final class AppState {
 
         if config.primaryTelegramPlugin.enabled && primaryTGState.isConnected {
             let excludedCount = config.primaryTelegramPlugin.excludedChatFilters.count
-            let maxDepth = config.primaryTelegramPlugin.maxContextMessagesPerChat
+            let scopeSummary = config.primaryTelegramPlugin.contextScopeSummary
             toolParts.append("""
             PRIMARY TELEGRAM ACCOUNT (READ-ONLY CONTEXT):
             You HAVE live, strictly READ-ONLY access to the user's personal (primary) Telegram account via OpenBot's Primary Telegram Context Plugin (MTProto/Telethon: \(primaryTGState.label)).
-            - Privacy & safety rules enforced automatically: strictly read-only, max \(maxDepth) messages per chat, \(excludedCount) excluded chat/folder filter(s) automatically hidden.
+            - Privacy & safety rules enforced automatically: strictly read-only, context scope: \(scopeSummary), \(excludedCount) excluded chat/folder filter(s) automatically hidden.
             - To query the personal Telegram account, output ONLY the block with JSON:
             [[PRIMARY_TG]]
             {"action": "read", "chat": "<chat_id_or_username_or_title>", "limit": 20}
@@ -6054,8 +6061,8 @@ public final class AppState {
             Available actions:
             1) Check live connection: {"action": "status"}
             2) List recent or unread chats: {"action": "dialogs", "limit": 25, "unread_only": false, "query": ""}
-            3) Read recent messages from a chat/channel (by chat_id, @username, or title): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20}
-            4) Search messages across allowed chats (optionally scoped to "chat"): {"action": "search", "query": "<text>", "limit": 20}
+            3) Read recent messages from a chat/channel (by chat_id, @username, or title; omit "limit" or pass 0 to pull full allowed period, optional "since_days"): {"action": "read", "chat": "<chat_id_or_title>", "limit": 20}
+            4) Search messages across allowed chats (optionally scoped to "chat", optional "since_days"): {"action": "search", "query": "<text>", "limit": 20}
             - After receiving [PRIMARY_TG_*], continue with your next query or synthesize your final report.
             """)
         }
@@ -6257,7 +6264,9 @@ public final class AppState {
                                             sttConfig: sttConfig,
                                             sttPlugin: sttPlugin
                                         )
-                                        return result.formatForAgent()
+                                        return result.formatForAgent(
+                                            maxCharacters: primaryTGConfig.effectiveAgentFormatMaxCharacters
+                                        )
                                     } else {
                                         return "[PRIMARY_TG_ERROR] Invalid [[PRIMARY_TG]] payload. Use JSON such as {\"action\": \"status\"}, {\"action\": \"dialogs\", \"limit\": 20, \"unread_only\": false}, {\"action\": \"read\", \"chat\": \"<chat_id_or_title>\", \"limit\": 20}, or {\"action\": \"search\", \"query\": \"<text>\", \"limit\": 20}."
                                     }
