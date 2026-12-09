@@ -199,6 +199,7 @@ public final class AppState {
     // Decision Model live state
     public var isCheckingDecision: Bool = false
     public var decisionHealth: DecisionHealthCheck?
+    public var lastReasoningResolution: ReasoningResolution?
 
     // Realtime Voice state
     public var realtimeValidation: RealtimeValidationResult = RealtimeValidationResult(isReady: false, summary: "")
@@ -660,16 +661,41 @@ public final class AppState {
         isRunningTestPrompt = true
         defer { isRunningTestPrompt = false }
         let key = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+        var dKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
+        if (dKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+           config.decisionModel.provider == .openRouterDecisions,
+           config.ai.provider == .openRouter {
+            dKey = key
+        }
+        let resolution = await ReasoningPolicyEngine.resolve(
+            aiConfig: config.ai,
+            decisionConfig: config.decisionModel,
+            decisionAPIKey: dKey,
+            model: config.ai.primaryModel,
+            userPrompt: testPromptInput,
+            conversationTurns: 0,
+            hasAttachments: false,
+            hasTools: false,
+            isBackgroundTask: false,
+            decisionClient: decisionClient
+        )
+        lastReasoningResolution = resolution
         do {
-            let reply = try await openRouterClient.completeChat(
+            let result = try await openRouterClient.completeChatWithUsage(
                 config: config.ai,
                 apiKey: key,
                 messages: [
                     ChatMessage(role: "system", content: "You are OpenBot, a minimalist personal AI agent on macOS. Reply concisely and to the point."),
                     ChatMessage(role: "user", content: testPromptInput)
-                ]
+                ],
+                reasoningEffort: resolution.effectiveEffort
             )
-            testPromptReply = reply
+            var prefixParts: [String] = []
+            if result.didUseFallbackModel, let used = result.usedModel {
+                prefixParts.append("[Fallback: \(used)]")
+            }
+            prefixParts.append("[\(resolution.compactSummary)]")
+            testPromptReply = "\(prefixParts.joined(separator: " "))\n\n\(result.text)"
         } catch {
             testPromptReply = "Error: \(error.localizedDescription)"
         }
@@ -1632,6 +1658,15 @@ public final class AppState {
         let effectiveMaxToolSteps = max(10, maxToolSteps ?? config.ai.maxToolStepsPerTurn)
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
         let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
+        let effectiveDecisionKey: String? = {
+            if let dk = decisionKey?.trimmingCharacters(in: .whitespacesAndNewlines), !dk.isEmpty {
+                return dk
+            }
+            if config.decisionModel.provider == .openRouterDecisions && config.ai.provider == .openRouter {
+                return aiKey
+            }
+            return nil
+        }()
         var workingMessages = initialMessages
         var reporter = initialReporter
         let turnStartedAt = Date()
@@ -1639,6 +1674,20 @@ public final class AppState {
         let turnSource = (chatID == Self.directChatID) ? "direct" : (silentWhenNoAction ? "proactive" : "telegram")
         let resolvedModelName = (modelOverride?.isEmpty == false) ? modelOverride! : config.ai.primaryModel
         let userGoal = initialMessages.last(where: { $0.role == "user" })?.content ?? ""
+        let turnHasAttachments = initialMessages.contains { ($0.attachments?.isEmpty == false) }
+        let turnReasoning = await ReasoningPolicyEngine.resolve(
+            aiConfig: config.ai,
+            decisionConfig: config.decisionModel,
+            decisionAPIKey: effectiveDecisionKey,
+            model: resolvedModelName,
+            userPrompt: userGoal,
+            conversationTurns: initialMessages.filter { $0.role == "user" }.count,
+            hasAttachments: turnHasAttachments,
+            hasTools: config.ai.nativeToolCallingEnabled,
+            isBackgroundTask: silentWhenNoAction,
+            decisionClient: decisionClient
+        )
+        lastReasoningResolution = turnReasoning
         var lastStepExecuted = 0
         var trajectorySteps: [SkillTrajectoryStep] = []
         agentRuntimeLogger.logTurnStart(
@@ -1683,8 +1732,11 @@ public final class AppState {
                 try Task.checkCancellation()
                 let isDirect = (chatID == Self.directChatID)
                 if isDirect {
+                    let effortTag = turnReasoning.effectiveEffort.map { $0 == .none ? "" : " (\($0.shortName))" } ?? ""
                     updateActiveDirectChatMessage { msg in
-                        msg.activePhaseLabel = step == 0 ? "Thinking..." : "Reasoning (step \(step + 1))..."
+                        msg.activePhaseLabel = step == 0
+                            ? (turnReasoning.effectiveEffort == .none ? "Generating..." : "Thinking\(effortTag)...")
+                            : "Reasoning\(effortTag) (step \(step + 1))..."
                     }
                 }
                 if !silentWhenNoAction && !isDryRun && !isDirect {
@@ -1727,18 +1779,20 @@ public final class AppState {
                     // provider prompt cache; detach tools only when the hard circuit breaker trips
                     // so a stuck model cannot emit empty-content tool calls on its final reply.
                     tools: forceFinalWrapUp ? nil : nativeTools,
-                    promptCacheKey: "openbot-chat-\(chatID)"
+                    promptCacheKey: "openbot-chat-\(chatID)",
+                    reasoningEffort: turnReasoning.effectiveEffort
                 )
                 promptCacheController.recordProviderUsage(completion.usage)
                 refreshPromptCacheSnapshot(for: chatID)
                 let reply = completion.text
                 let stepElapsed = Date().timeIntervalSince(stepStartedAt)
+                let actualModelUsed = completion.usedModel ?? resolvedModelName
                 lastStepExecuted = step + 1
                 agentRuntimeLogger.logLLMStep(
                     turnID: turnID,
                     step: step + 1,
                     maxSteps: effectiveMaxToolSteps,
-                    model: resolvedModelName,
+                    model: actualModelUsed,
                     durationSeconds: stepElapsed,
                     usage: completion.usage,
                     toolNames: completion.toolCalls.map(\.name),
@@ -1746,10 +1800,9 @@ public final class AppState {
                 )
 
                 if isDirect {
-                    let usedModel = resolvedModelName
                     updateActiveDirectChatMessage { msg in
                         msg.addUsage(completion.usage)
-                        msg.modelID = usedModel
+                        msg.modelID = completion.didUseFallbackModel ? "\(actualModelUsed) (fallback)" : actualModelUsed
                         if let reasoning = completion.reasoning, !reasoning.isEmpty {
                             msg.thinkingBlocks.append(DirectChatThinkingBlock(
                                 stepIndex: step + 1,
@@ -4473,9 +4526,12 @@ public final class AppState {
             } else {
                 primaryTGStatus = primaryTGState.label
             }
+            let fallbackSummary = config.ai.effectiveFallbackModel().map { " · Fallback: `\($0)`" } ?? ""
+            let reasoningSummary = lastReasoningResolution?.compactSummary ?? config.ai.reasoning.compactLabel
             let text = """
             OpenBot Status:
-            • AI: \(config.ai.provider.displayName) · `\(config.ai.primaryModel)`
+            • AI: \(config.ai.provider.displayName) · `\(config.ai.primaryModel)`\(fallbackSummary)
+            • Reasoning: \(reasoningSummary)
             • Background model: `\(config.ai.backgroundModel)`
             • Primary Telegram (Context): \(primaryTGStatus)
             • Linux VM: \(vmState.label)
@@ -4490,26 +4546,127 @@ public final class AppState {
 
         case .model(let newModel):
             guard let newModel, !newModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                let fallbackLine = config.ai.effectiveFallbackModel().map { "`\($0)`" } ?? "Not set"
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
                     text: """
                     Current models (\(config.ai.provider.displayName)):
                     • Primary: `\(config.ai.primaryModel)`
+                    • Fallback: \(fallbackLine)
                     • Background: `\(config.ai.backgroundModel)`
 
-                    To switch the primary model, send:
+                    To switch the primary model:
                     `/model anthropic/claude-sonnet-4`
+                    To set or clear the fallback model:
+                    `/model fallback google/gemini-2.5-flash`
+                    `/model fallback off`
                     """
                 )
                 return
             }
             let cleaned = newModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lowerCleaned = cleaned.lowercased()
+            if lowerCleaned == "fallback" || lowerCleaned.hasPrefix("fallback ") {
+                let arg = cleaned.dropFirst("fallback".count).trimmingCharacters(in: .whitespacesAndNewlines)
+                if arg.isEmpty {
+                    let current = config.ai.effectiveFallbackModel().map { "`\($0)`" } ?? "Not set"
+                    _ = try? await telegramDaemon.sendMessage(
+                        chatID: chatID,
+                        text: "Fallback model: \(current)\nUsage: `/model fallback <model-id>` or `/model fallback off`"
+                    )
+                    return
+                }
+                let lowerArg = arg.lowercased()
+                if ["off", "none", "clear", "disable", "disabled"].contains(lowerArg) {
+                    config.ai.fallbackModel = ""
+                    saveConfig()
+                    _ = try? await telegramDaemon.sendMessage(
+                        chatID: chatID,
+                        text: "Fallback model cleared."
+                    )
+                } else {
+                    config.ai.fallbackModel = arg
+                    saveConfig()
+                    _ = try? await telegramDaemon.sendMessage(
+                        chatID: chatID,
+                        text: "Fallback model set to `\(arg)` and saved."
+                    )
+                }
+                return
+            }
             config.ai.primaryModel = cleaned
             saveConfig()
             _ = try? await telegramDaemon.sendMessage(
                 chatID: chatID,
                 text: "Primary model switched to `\(cleaned)` and saved."
             )
+
+        case .reasoning(let sub):
+            switch sub {
+            case .status:
+                let cap = ModelReasoningCapability.detect(model: config.ai.primaryModel, provider: config.ai.provider)
+                let lastLine = lastReasoningResolution.map { "• Last turn: \($0.compactSummary) — \($0.reason)" } ?? "• Last turn: not evaluated yet"
+                let text = """
+                Model Reasoning Settings:
+                • Level: \(config.ai.reasoning.level.displayName)
+                • Auto Goal: \(config.ai.reasoning.optimizationGoal.displayName)
+                • Allow No-Reasoning (Off) in Auto: \(config.ai.reasoning.allowNoReasoning ? "On" : "Off")
+                • Primary Model Capability: \(cap.badgeLabel) (`\(config.ai.primaryModel)`)
+                • Decision Model Auto-Routing: \(config.decisionModel.enabled && config.decisionModel.useForReasoningSelection ? "Enabled (`\(config.decisionModel.model)`)" : "Local heuristic fallback")
+                \(lastLine)
+
+                Commands:
+                • `/reasoning auto|off|minimal|low|medium|high|max`
+                • `/reasoning goal cheapest|balanced|best`
+                • `/reasoning allow_off on|off`
+                """
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: text)
+
+            case .setLevel(let level):
+                config.ai.reasoning.level = level
+                saveConfig()
+                let cap = ModelReasoningCapability.detect(model: config.ai.primaryModel, provider: config.ai.provider)
+                var note = ""
+                if level == .none && !cap.supportsNoReasoning {
+                    note = "\nNote: `\(config.ai.primaryModel)` does not support disabling reasoning; OpenBot will clamp Off → Low automatically."
+                } else if cap == .unsupported {
+                    note = "\nNote: `\(config.ai.primaryModel)` is a standard non-reasoning model; reasoning parameters will be omitted."
+                }
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "Reasoning level set to **\(level.displayName)**.\(note)"
+                )
+
+            case .setGoal(let goal):
+                config.ai.reasoning.optimizationGoal = goal
+                config.ai.reasoning.level = .auto
+                saveConfig()
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "Reasoning set to **Auto · \(goal.displayName)**.\n\(goal.subtitle)"
+                )
+
+            case .setAllowNoReasoning(let allow):
+                config.ai.reasoning.allowNoReasoning = allow
+                saveConfig()
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: "Auto No-Reasoning (Off) for trivial turns: **\(allow ? "Enabled" : "Disabled")**."
+                )
+
+            case .help:
+                _ = try? await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: """
+                    Usage:
+                    • `/reasoning` — show current reasoning status
+                    • `/reasoning auto` — let Decision Model pick effort per turn
+                    • `/reasoning off|minimal|low|medium|high|max` — set fixed reasoning level
+                    • `/reasoning goal cheapest|balanced|best` — set Auto optimization goal
+                    • `/reasoning allow_off on|off` — toggle No-Reasoning on trivial tasks in Auto mode
+                    """
+                )
+            }
 
         case .memory(let query):
             guard config.memoryVaultPlugin.enabled else {
@@ -5341,6 +5498,16 @@ public final class AppState {
         """
 
         do {
+            let btwEffort: ResolvedReasoningEffort? = {
+                if let fixed = config.ai.reasoning.level.fixedEffort {
+                    return fixed
+                }
+                switch config.ai.reasoning.optimizationGoal {
+                case .cheapest: return ResolvedReasoningEffort.none
+                case .balanced: return .low
+                case .bestEffort: return .medium
+                }
+            }()
             let result = try await openRouterClient.completeChatWithUsage(
                 config: config.ai,
                 apiKey: aiKey,
@@ -5349,7 +5516,8 @@ public final class AppState {
                     ChatMessage(role: "user", content: trimmed)
                 ],
                 maxTokens: 600,
-                enablePromptCache: false
+                enablePromptCache: false,
+                reasoningEffort: btwEffort
             )
             let cleaned = ToolBlockParser.stripToolBlocks(
                 named: SubagentRunner.defaultToolTags,
@@ -6888,6 +7056,7 @@ public final class AppState {
             let webResearch = webResearchService
             let decisionConfig = config.decisionModel
             let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
+            let dClient = decisionClient
             let sessionStore = sessionMemoryStore
             let secrets = secretStore
             let cacheController = promptCacheController
@@ -6912,6 +7081,18 @@ public final class AppState {
                     toolInstructions: toolInstructions,
                     executor: { systemPrompt, userPrompt, modelOverride in
                         let resolvedModel = (modelOverride?.isEmpty == false) ? modelOverride! : aiConfig.primaryModel
+                        let subagentReasoning = await ReasoningPolicyEngine.resolve(
+                            aiConfig: aiConfig,
+                            decisionConfig: decisionConfig,
+                            decisionAPIKey: decisionKey ?? (decisionConfig.provider == .openRouterDecisions && aiConfig.provider == .openRouter ? apiKey : nil),
+                            model: resolvedModel,
+                            userPrompt: userPrompt,
+                            conversationTurns: 1,
+                            hasAttachments: false,
+                            hasTools: true,
+                            isBackgroundTask: true,
+                            decisionClient: dClient
+                        )
                         return try await SubagentRunner.runToolLoop(
                             systemPrompt: systemPrompt,
                             userPrompt: userPrompt,
@@ -6933,7 +7114,8 @@ public final class AppState {
                                     model: resolvedModel,
                                     messages: messages,
                                     enablePromptCache: aiConfig.promptCacheEnabled,
-                                    promptCacheKey: "openbot-sub-\(chatID)"
+                                    promptCacheKey: "openbot-sub-\(chatID)",
+                                    reasoningEffort: subagentReasoning.effectiveEffort
                                 )
                                 cacheController.recordProviderUsage(completion.usage)
                                 return completion

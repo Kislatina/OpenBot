@@ -118,6 +118,14 @@ public enum VoiceSubcommand: Equatable, Sendable {
     case setFallback(Bool)
 }
 
+public enum ReasoningSubcommand: Equatable, Sendable {
+    case status
+    case setLevel(ModelReasoningLevel)
+    case setGoal(ReasoningOptimizationGoal)
+    case setAllowNoReasoning(Bool)
+    case help
+}
+
 // MARK: - Parsed Chat Command
 
 public enum ChatCommand: Equatable, Sendable {
@@ -128,6 +136,7 @@ public enum ChatCommand: Equatable, Sendable {
     case cancel
     case status
     case model(newModel: String?)
+    case reasoning(ReasoningSubcommand)
     case skills(SkillsSubcommand)
     case useSkill(id: String, prompt: String?)
     case unuseSkill(id: String?)
@@ -333,9 +342,16 @@ public enum ChatCommandRouter {
         ),
         ChatCommandDescriptor(
             id: "model",
-            usage: "/model [provider/model-id]",
+            usage: "/model [provider/model-id | fallback <model-id|off>]",
             aliases: [],
-            summary: "Show the current AI model or switch the primary model on the fly",
+            summary: "Show current models, switch the primary model, or configure the fallback backup model",
+            category: "System"
+        ),
+        ChatCommandDescriptor(
+            id: "reasoning",
+            usage: "/reasoning [auto|off|minimal|low|medium|high|max | goal <cheapest|balanced|best>]",
+            aliases: ["/think", "/effort"],
+            summary: "Inspect or set model reasoning level and Decision Model Auto optimization goal",
             category: "System"
         ),
         ChatCommandDescriptor(
@@ -434,6 +450,9 @@ public enum ChatCommandRouter {
 
         case "model":
             return .model(newModel: rawArgument.isEmpty ? nil : rawArgument)
+
+        case "reasoning", "think", "effort":
+            return .reasoning(parseReasoningSubcommand(rawArgument))
 
         case "memory", "mem":
             return .memory(query: rawArgument.isEmpty ? nil : rawArgument)
@@ -910,6 +929,43 @@ public enum ChatCommandRouter {
                 return .channel(target: trimmed)
             }
             return .analyze(url: trimmed)
+        }
+    }
+
+    private static func parseReasoningSubcommand(_ rawArgument: String) -> ReasoningSubcommand {
+        let trimmed = rawArgument.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .status }
+
+        let (first, rest) = splitFirstToken(trimmed)
+        let sub = first.lowercased()
+        let arg = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        switch sub {
+        case "status", "show", "info":
+            return .status
+        case "help", "h", "?":
+            return .help
+        case "goal", "mode", "optimize", "target":
+            if let goal = ReasoningOptimizationGoal.parse(arg) {
+                return .setGoal(goal)
+            }
+            return .help
+        case "allow_off", "allowoff", "no_reasoning", "noreasoning":
+            let lowerArg = arg.lowercased()
+            if ["on", "true", "yes", "1", "enable", "enabled"].contains(lowerArg) {
+                return .setAllowNoReasoning(true)
+            } else if ["off", "false", "no", "0", "disable", "disabled"].contains(lowerArg) {
+                return .setAllowNoReasoning(false)
+            }
+            return .help
+        default:
+            if let level = ModelReasoningLevel.parse(trimmed) {
+                return .setLevel(level)
+            }
+            if let goal = ReasoningOptimizationGoal.parse(trimmed) {
+                return .setGoal(goal)
+            }
+            return .help
         }
     }
 }
