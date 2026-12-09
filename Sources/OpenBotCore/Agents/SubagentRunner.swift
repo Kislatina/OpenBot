@@ -276,7 +276,26 @@ public final class SubagentRunner: @unchecked Sendable {
         ToolBlockParser.stripToolBlocks(named: tags, from: text)
     }
 
+    /// Extracts the payload string for a native tool call, unwrapping single plain-text parameters
+    /// for shell/skill tools so they match the text-block dispatch contract.
+    public static func payload(for nativeCall: NativeToolCall) -> String {
+        switch nativeCall.canonicalTagName {
+        case "HOST_EXEC", "VM_EXEC":
+            return nativeCall.extractPlainTextPayload(preferredKeys: ["command", "cmd", "script"])
+        case "SKILL_READ":
+            return nativeCall.extractPlainTextPayload(preferredKeys: ["slug", "id", "name"])
+        case "SKILL_CREATE":
+            return nativeCall.extractPlainTextPayload(preferredKeys: ["spec", "content", "markdown"])
+        case "CALL_OWNER":
+            return nativeCall.extractPlainTextPayload(preferredKeys: ["purpose", "reason", "message"])
+        default:
+            return nativeCall.argumentsJSON
+        }
+    }
+
     /// Runs a multi-step LLM + tool execution loop for a background subagent, accumulating token usage across turns.
+    /// Supports both native JSON Schema `tool_calls` (via `handleTool`) and legacy `[[TAG]]...[[/TAG]]` text blocks
+    /// (via `handleTool` or `handleToolCall`), plus automatic recovery from empty replies and malformed tool tags.
     public static func runToolLoop(
         systemPrompt: String,
         userPrompt: String,
@@ -284,7 +303,8 @@ public final class SubagentRunner: @unchecked Sendable {
         stripTags: [String] = defaultToolTags,
         onEvent: (@Sendable (SubagentActivityEvent, TokenUsage?) async -> Void)? = nil,
         complete: @Sendable ([ChatMessage]) async throws -> ChatCompletionResult,
-        handleToolCall: @Sendable (_ reply: String) async -> String?
+        handleTool: (@Sendable (_ tag: String, _ payload: String) async -> String?)? = nil,
+        handleToolCall: (@Sendable (_ reply: String) async -> String?)? = nil
     ) async throws -> ChatCompletionResult {
         let totalSteps = max(1, maxSteps)
         var workingMessages: [ChatMessage] = [
@@ -301,6 +321,7 @@ public final class SubagentRunner: @unchecked Sendable {
         var anyEstimated = false
 
         var lastReply = ""
+        var consecutiveEmptyReplies = 0
 
         for step in 0..<totalSteps {
             try Task.checkCancellation()
@@ -343,9 +364,92 @@ public final class SubagentRunner: @unchecked Sendable {
 
             let reply = completion.text
             lastReply = reply
+            let isFinalStep = (step >= totalSteps - 1)
 
+            // 1. Native JSON Schema tool_calls (supports parallel multi-tool calls per turn)
+            if !isFinalStep, !completion.toolCalls.isEmpty, let handleTool {
+                consecutiveEmptyReplies = 0
+                workingMessages.append(ChatMessage(
+                    role: "assistant",
+                    content: reply,
+                    toolCalls: completion.toolCalls
+                ))
+
+                for tc in completion.toolCalls {
+                    let tag = tc.canonicalTagName
+                    let callPayload = payload(for: tc)
+                    await onEvent?(
+                        SubagentActivityEvent(
+                            kind: .toolCall,
+                            title: tag,
+                            detail: String(callPayload.prefix(600))
+                        ),
+                        runningUsage
+                    )
+                    let feedback = await handleTool(tag, callPayload)
+                        ?? "[\(tag)_ERROR] Tool '\(tc.name)' is not available to background subagents."
+                    let isErr = feedback.contains("_ERROR]") || feedback.contains("_BLOCKED")
+                    await onEvent?(
+                        SubagentActivityEvent(
+                            kind: .toolResult,
+                            title: tag,
+                            detail: String(feedback.prefix(1200)),
+                            succeeded: !isErr
+                        ),
+                        runningUsage
+                    )
+                    let finalFeedback: String
+                    if step == totalSteps - 2 {
+                        finalFeedback = feedback + "\n\n[TOOL_BUDGET_FINAL] You have reached the tool call limit. Synthesize your final report now using all data gathered above without emitting any more tool calls."
+                    } else {
+                        finalFeedback = feedback
+                    }
+                    workingMessages.append(.toolResult(callID: tc.id, name: tc.name, content: finalFeedback))
+                }
+                continue
+            }
+
+            // 2. Prompt-based [[TAG]]...[[/TAG]] fallback (supports multiple blocks when `handleTool` is provided)
             let extractedCalls = ToolBlockParser.extractAll(from: reply, knownTags: stripTags)
-            if step < totalSteps - 1, let firstCall = extractedCalls.first {
+            if !isFinalStep, !extractedCalls.isEmpty, let handleTool {
+                consecutiveEmptyReplies = 0
+                var feedbacks: [String] = []
+                for call in extractedCalls {
+                    await onEvent?(
+                        SubagentActivityEvent(
+                            kind: .toolCall,
+                            title: call.tag,
+                            detail: String(call.payload.prefix(600))
+                        ),
+                        runningUsage
+                    )
+                    if let feedback = await handleTool(call.tag, call.payload) {
+                        let isErr = feedback.contains("_ERROR]") || feedback.contains("_BLOCKED")
+                        await onEvent?(
+                            SubagentActivityEvent(
+                                kind: .toolResult,
+                                title: call.tag,
+                                detail: String(feedback.prefix(1200)),
+                                succeeded: !isErr
+                            ),
+                            runningUsage
+                        )
+                        feedbacks.append(feedback)
+                    }
+                }
+                if !feedbacks.isEmpty {
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    let joined = feedbacks.joined(separator: "\n\n")
+                    let nextMessage = (step == totalSteps - 2)
+                        ? joined + "\n\n[TOOL_BUDGET_FINAL] You have reached the tool call limit. Synthesize your final report now using all data gathered above without emitting any more tool blocks."
+                        : joined
+                    workingMessages.append(ChatMessage(role: "user", content: nextMessage))
+                    continue
+                }
+            }
+
+            // 3. Legacy single-tool callback (`handleToolCall`)
+            if !isFinalStep, let firstCall = extractedCalls.first {
                 await onEvent?(
                     SubagentActivityEvent(
                         kind: .toolCall,
@@ -356,7 +460,8 @@ public final class SubagentRunner: @unchecked Sendable {
                 )
             }
 
-            if step < totalSteps - 1, let toolFeedback = await handleToolCall(reply) {
+            if !isFinalStep, let handleToolCall, let toolFeedback = await handleToolCall(reply) {
+                consecutiveEmptyReplies = 0
                 let isErr = toolFeedback.contains("_ERROR]") || toolFeedback.contains("_BLOCKED")
                 await onEvent?(
                     SubagentActivityEvent(
@@ -378,19 +483,35 @@ public final class SubagentRunner: @unchecked Sendable {
                 continue
             }
 
+            // 4. Recovery from malformed/mismatched [[TAG]]...[[/OTHER_TAG]] or leaked XML/DSML tool markup
+            let hasMalformedBrackets = ToolBlockParser.containsMalformedBracketToolMarkup(reply, knownTags: stripTags)
+            let hasLeakedMarkup = ToolBlockParser.containsLeakedToolMarkup(reply)
             let cleaned = stripToolBlocks(named: stripTags, from: reply)
-            if cleaned.isEmpty && ToolBlockParser.containsLeakedToolMarkup(reply) && step < totalSteps - 1 {
+
+            if !isFinalStep && (hasMalformedBrackets || (cleaned.isEmpty && hasLeakedMarkup)) {
+                consecutiveEmptyReplies = 0
                 workingMessages.append(ChatMessage(role: "assistant", content: reply))
                 workingMessages.append(ChatMessage(
                     role: "user",
-                    content: "[TOOL_FORMAT_ERROR] Your previous response contained raw XML/DSML tool-call markup for an unsupported or unrecognized tool. Use only the documented [[TOOL_NAME]]...[[/TOOL_NAME]] blocks, or provide your final report in plain text."
+                    content: "[TOOL_FORMAT_ERROR] Your previous response contained malformed or unclosed tool markup. Use native function calls (or exact matching [[TOOL_NAME]]...[[/TOOL_NAME]] tags) to invoke tools, or provide your final report in plain text."
                 ))
                 continue
             }
+
+            // 5. Recovery from empty content (e.g. reasoning model exhausted output or returned empty text with no tool calls)
+            if !isFinalStep && cleaned.isEmpty && reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && consecutiveEmptyReplies < 2 {
+                consecutiveEmptyReplies += 1
+                workingMessages.append(ChatMessage(
+                    role: "user",
+                    content: "[EMPTY_RESPONSE] Your previous turn produced no text and no tool calls. Continue your task by calling a tool or writing your concise final report now."
+                ))
+                continue
+            }
+
             let finalText: String
             if !cleaned.isEmpty {
                 finalText = cleaned
-            } else if ToolBlockParser.containsLeakedToolMarkup(reply) {
+            } else if hasLeakedMarkup || hasMalformedBrackets {
                 finalText = "Task completed."
             } else {
                 finalText = reply.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -411,7 +532,8 @@ public final class SubagentRunner: @unchecked Sendable {
         let finalText: String
         if !cleaned.isEmpty {
             finalText = cleaned
-        } else if ToolBlockParser.containsLeakedToolMarkup(lastReply) {
+        } else if ToolBlockParser.containsLeakedToolMarkup(lastReply)
+            || ToolBlockParser.containsMalformedBracketToolMarkup(lastReply, knownTags: stripTags) {
             finalText = "Task completed."
         } else {
             finalText = lastReply.trimmingCharacters(in: .whitespacesAndNewlines)

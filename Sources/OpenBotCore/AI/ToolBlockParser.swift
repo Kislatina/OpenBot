@@ -315,6 +315,27 @@ public enum ToolBlockParser {
         return false
     }
 
+    /// Returns `true` if `text` contains any opened `[[TAG]]` from `knownTags` that is missing
+    /// its matching `[[/TAG]]` closing marker (e.g. truncated output or a mismatched closing tag
+    /// like `[[MEMORY_SEARCH]] ... [[/MEMORY_READ]]`).
+    public static func containsMalformedBracketToolMarkup(_ text: String, knownTags: [String]) -> Bool {
+        for tag in knownTags {
+            let upperTag = tag.uppercased()
+            if upperTag == "NO_ACTION" || upperTag == "NO_REPLY" { continue }
+            let openToken = "[[\(tag)]]"
+            let closeToken = "[[/\(tag)]]"
+            var searchStart = text.startIndex
+            while searchStart < text.endIndex,
+                  let startRange = text.range(of: openToken, options: [.caseInsensitive], range: searchStart..<text.endIndex) {
+                guard let endRange = text.range(of: closeToken, options: [.caseInsensitive], range: startRange.upperBound..<text.endIndex) else {
+                    return true
+                }
+                searchStart = endRange.upperBound
+            }
+        }
+        return false
+    }
+
     /// Returns `true` when the assistant response explicitly signals that no text message should be sent
     /// (e.g. `[[NO_ACTION]][[/NO_ACTION]]`, `[[NO_ACTION]]`, `[[NO_REPLY]][[/NO_REPLY]]`, `[[NO_REPLY]]`)
     /// with no other user-facing text.
@@ -345,6 +366,24 @@ public enum ToolBlockParser {
                 }
                 while let bareCloseRange = copy.range(of: "[[/\(tag)]]", options: [.caseInsensitive]) {
                     copy.removeSubrange(bareCloseRange)
+                }
+            }
+        }
+        // Also strip mismatched `[[KNOWN_TAG]]...[[/OTHER_KNOWN_TAG]]` blocks so typoed tool markup never leaks to users.
+        for tag in tags {
+            while let startRange = copy.range(of: "[[\(tag)]]", options: [.caseInsensitive]) {
+                var earliestClose: Range<String.Index>?
+                for otherTag in tags {
+                    if let closeRange = copy.range(of: "[[/\(otherTag)]]", options: [.caseInsensitive], range: startRange.upperBound..<copy.endIndex) {
+                        if earliestClose == nil || closeRange.lowerBound < earliestClose!.lowerBound {
+                            earliestClose = closeRange
+                        }
+                    }
+                }
+                if let closeRange = earliestClose {
+                    copy.removeSubrange(startRange.lowerBound..<closeRange.upperBound)
+                } else {
+                    break
                 }
             }
         }
