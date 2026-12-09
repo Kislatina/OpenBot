@@ -134,6 +134,7 @@ public final class AppState {
     private let userProfileStore: UserProfileStore
     private let skillReflectionEngine: SkillReflectionEngine
     private let promptCacheController: PromptCacheController
+    private let toolDiagnosticLogger = ToolDiagnosticLogger()
     private let subagentRunner: SubagentRunner
     private let guestAccessStore: GuestAccessStore
     private let guestSecurityGuard: GuestSecurityGuard
@@ -1640,9 +1641,12 @@ public final class AppState {
         var loopGuard = AgentLoopGuard(
             repeatCallThreshold: 3,
             consecutiveErrorThreshold: 3,
+            hardStopRepeatThreshold: 5,
+            hardStopErrorThreshold: 6,
             maxCostUSD: maxCostUSD,
             maxTokens: maxTokensBudget
         )
+        var forceFinalWrapUp = false
         let nativeTools: [NativeToolDefinition]? = config.ai.nativeToolCallingEnabled
             ? OpenBotToolRegistry.buildTools(
                 vmAvailable: vmAvailable,
@@ -1706,9 +1710,10 @@ public final class AppState {
                     messages: prepared.messages,
                     maxTokens: 2400,
                     enablePromptCache: config.ai.promptCacheEnabled,
-                    // Keep tools attached even on the final step so the tools+system+history prefix
-                    // remains byte-identical and hits the provider prompt cache (tool calls are already ignored at step limit).
-                    tools: nativeTools,
+                    // Keep tools attached on normal steps so the tools+system+history prefix hits the
+                    // provider prompt cache; detach tools only when the hard circuit breaker trips
+                    // so a stuck model cannot emit empty-content tool calls on its final reply.
+                    tools: forceFinalWrapUp ? nil : nativeTools,
                     promptCacheKey: "openbot-chat-\(chatID)"
                 )
                 promptCacheController.recordProviderUsage(completion.usage)
@@ -1732,7 +1737,8 @@ public final class AppState {
                 }
 
                 // Cost / Token ceiling guard for autonomous background scans
-                if case .budgetExceeded(_, let budgetMsg) = loopGuard.recordUsage(completion.usage), step < effectiveMaxToolSteps {
+                if case .budgetExceeded(_, let budgetMsg) = loopGuard.recordUsage(completion.usage), step < effectiveMaxToolSteps, !forceFinalWrapUp {
+                    forceFinalWrapUp = true
                     workingMessages.append(ChatMessage(role: "assistant", content: reply, toolCalls: completion.toolCalls.isEmpty ? nil : completion.toolCalls))
                     if !completion.toolCalls.isEmpty {
                         for tc in completion.toolCalls {
@@ -1745,8 +1751,9 @@ public final class AppState {
                 }
 
                 // MARK: Unified Multi-Tool Execution (Native JSON Schema tool_calls OR Multiple [[TOOL]] Blocks)
-                let hasNativeCalls = !completion.toolCalls.isEmpty && step < effectiveMaxToolSteps
-                let extractedTextCalls = (!hasNativeCalls && step < effectiveMaxToolSteps)
+                let toolsAllowedThisStep = (step < effectiveMaxToolSteps) && !forceFinalWrapUp
+                let hasNativeCalls = !completion.toolCalls.isEmpty && toolsAllowedThisStep
+                let extractedTextCalls = (!hasNativeCalls && toolsAllowedThisStep)
                     ? ToolBlockParser.extractAll(from: reply, knownTags: allKnownTextToolTags)
                     : []
 
@@ -1866,6 +1873,15 @@ public final class AppState {
                             return nil
                         }
 
+                        if !succeeded {
+                            toolDiagnosticLogger.recordFailure(
+                                chatID: chatID,
+                                toolName: item.tag,
+                                payload: item.payload,
+                                errorOutput: output
+                            )
+                        }
+
                         trajectorySteps.append(SkillTrajectoryStep(
                             toolName: item.tag,
                             inputSummary: String(item.payload.prefix(200)),
@@ -1883,12 +1899,18 @@ public final class AppState {
                             }
                         }
 
-                        if case .breakLoop(_, let injection) = loopGuard.recordToolCall(
+                        switch loopGuard.recordToolCall(
                             toolName: item.tag,
                             payload: item.payload,
                             succeeded: succeeded
                         ) {
+                        case .breakLoop(_, let injection):
                             loopBreakerInjection = injection
+                        case .hardStop(_, let injection):
+                            loopBreakerInjection = injection
+                            forceFinalWrapUp = true
+                        case .proceed, .budgetExceeded:
+                            break
                         }
 
                         if let callID = item.callID {
@@ -7490,75 +7512,43 @@ public final class AppState {
         guard config.memoryVaultPlugin.enabled else {
             return "[MEMORY_ERROR] Memory Vault is disabled in settings."
         }
-        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasPrefix("```") {
-            if let nl = cleaned.firstIndex(of: "\n") {
-                cleaned = String(cleaned[cleaned.index(after: nl)...])
-            }
-            if cleaned.hasSuffix("```") {
-                cleaned = String(cleaned.dropLast(3))
-            }
-            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard let data = cleaned.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return "[MEMORY_ERROR] [[MEMORY_SAVE]] requires JSON: {\"title\": \"...\", \"folder\": \"People|Projects|Events|Preferences\", \"body\": \"...\", \"append\": true}."
-        }
-
-        let title = ((json["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = ((json["body"] as? String) ?? (json["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, !body.isEmpty else {
-            return "[MEMORY_ERROR] Both 'title' and 'body' are required in [[MEMORY_SAVE]]."
-        }
-
-        let folder = (json["folder"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let modeStr = (json["mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let append = (modeStr == "overwrite") ? false : ((json["append"] as? Bool) ?? true)
-        let tags = (json["tags"] as? [String]) ?? []
-        let links = (json["links"] as? [String]) ?? []
-        let kindStr = (json["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let kind: MemoryNoteKind = (kindStr == "temporary" || kindStr == "temp" || kindStr == "ephemeral") ? .temporary : .durable
-        var expiresAt: Date? = nil
-        if let rawExp = json["expires_at"] as? String, !rawExp.isEmpty {
-            let fullISO = ISO8601DateFormatter()
-            let dateOnly = ISO8601DateFormatter()
-            dateOnly.formatOptions = [.withFullDate]
-            expiresAt = fullISO.date(from: rawExp) ?? dateOnly.date(from: rawExp)
-        } else if let ttlDays = json["ttl_days"] as? Int, ttlDays > 0 {
-            expiresAt = Date().addingTimeInterval(TimeInterval(ttlDays) * 86400)
-        } else if kind == .temporary {
-            expiresAt = Date().addingTimeInterval(7 * 86400)
+        let parsed: MemorySaveRequest
+        switch MemorySaveRequest.parse(from: raw) {
+        case .success(let req):
+            parsed = req
+        case .failure(let err):
+            return err.errorMessage
         }
 
         do {
             let url: URL
-            if append {
+            if parsed.append {
                 url = try memoryPlugin.appendToNote(
-                    title: title,
-                    folder: folder,
-                    addition: body,
-                    tags: tags,
-                    links: links,
-                    kind: kind,
-                    expiresAt: expiresAt,
+                    title: parsed.title,
+                    folder: parsed.folder,
+                    addition: parsed.body,
+                    tags: parsed.tags,
+                    links: parsed.links,
+                    kind: parsed.kind,
+                    expiresAt: parsed.expiresAt,
                     inVaultAt: config.memoryVaultPlugin.vaultPath
                 )
             } else {
                 url = try memoryPlugin.saveNote(
-                    title: title,
-                    folder: folder,
-                    body: body,
-                    tags: tags,
-                    links: links,
-                    kind: kind,
-                    expiresAt: expiresAt,
+                    title: parsed.title,
+                    folder: parsed.folder,
+                    body: parsed.body,
+                    tags: parsed.tags,
+                    links: parsed.links,
+                    kind: parsed.kind,
+                    expiresAt: parsed.expiresAt,
                     inVaultAt: config.memoryVaultPlugin.vaultPath
                 )
             }
             reloadMemoryVault()
             // Preserve the frozen prompt prefix during active multi-step turns; the saved note
             // is already visible in this turn's history and refreshes naturally on TTL expiry.
-            let ttlInfo = expiresAt.map { " (temporary, expires \(ISO8601DateFormatter().string(from: $0).prefix(10)))" } ?? ""
+            let ttlInfo = parsed.expiresAt.map { " (temporary, expires \(ISO8601DateFormatter().string(from: $0).prefix(10)))" } ?? ""
             return "[MEMORY_SAVED] Saved note '\(url.deletingPathExtension().lastPathComponent)'\(ttlInfo) in Obsidian Vault."
         } catch {
             return "[MEMORY_ERROR] \(error.localizedDescription)"
