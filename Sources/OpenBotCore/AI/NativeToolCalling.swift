@@ -140,13 +140,28 @@ public enum OpenBotToolRegistry {
         skillsEnabled: Bool,
         allowSelfCreateSkills: Bool = true
     ) -> [NativeToolDefinition] {
-        var tools: [NativeToolDefinition] = [
-            NativeToolDefinition(
-                name: "host_exec",
-                description: "Execute a shell command on the owner's macOS host. Subject to built-in security & permission checks.",
+        var tools: [NativeToolDefinition] = []
+
+        if vmAvailable {
+            tools.append(NativeToolDefinition(
+                name: "vm_exec",
+                description: "DEFAULT autonomous bash terminal inside the isolated Ubuntu Linux VM (/workspace, with /vault mounted read-only). Runs directly WITHOUT asking the owner for confirmation (auto-starts/wakes the VM on demand). ALWAYS prefer vm_exec over host_exec for Python/bash scripts, text/data processing (grep, sed, awk, jq), curl/wget, yt-dlp, ffmpeg, scraping, installing packages, building/testing code, and scratch work.",
                 parameters: .objectSchema(
                     properties: [
-                        "command": .prop("string", description: "The macOS zsh command to run.")
+                        "command": .prop("string", description: "Bash command to run directly inside the isolated Linux VM.")
+                    ],
+                    required: ["command"]
+                )
+            ))
+        }
+
+        tools.append(contentsOf: [
+            NativeToolDefinition(
+                name: "host_exec",
+                description: "Execute a zsh command on the owner's macOS host. Subject to strict security checks that may interrupt the owner for confirmation. Use ONLY when the task is specifically tied to the owner's Mac (opening macOS apps/URLs, Spotlight, clipboard, local Mac files outside /workspace, Homebrew, macOS diagnostics). For general scripts, downloads, media/text processing, and experiments, use vm_exec instead.",
+                parameters: .objectSchema(
+                    properties: [
+                        "command": .prop("string", description: "The macOS-specific zsh command to run.")
                     ],
                     required: ["command"]
                 )
@@ -548,20 +563,7 @@ public enum OpenBotToolRegistry {
                     required: ["action"]
                 )
             )
-        ]
-
-        if vmAvailable {
-            tools.append(NativeToolDefinition(
-                name: "vm_exec",
-                description: "Execute a bash command inside the isolated Linux Agent VM (/workspace).",
-                parameters: .objectSchema(
-                    properties: [
-                        "command": .prop("string", description: "Shell command to run inside the Linux VM.")
-                    ],
-                    required: ["command"]
-                )
-            ))
-        }
+        ])
 
         if allowOutgoingCall {
             tools.append(NativeToolDefinition(

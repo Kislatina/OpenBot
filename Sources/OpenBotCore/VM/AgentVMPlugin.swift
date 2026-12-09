@@ -1051,6 +1051,12 @@ public final class AgentVMPlugin: @unchecked Sendable {
             lines.append("if ! command -v node >/dev/null 2>&1; then (curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get $APT_OPTS install -y nodejs) || true; fi")
         }
 
+        if caps.installFFmpegAndMediaTools {
+            lines.append("")
+            lines.append("# Install yt-dlp for autonomous media downloads and subtitle extraction inside VM")
+            lines.append("if ! command -v yt-dlp >/dev/null 2>&1; then python3 -m pip install --break-system-packages -U yt-dlp || true; fi")
+        }
+
         if caps.installBrowserAutomation {
             lines.append("")
             lines.append("# Install Playwright + Chromium for web automation")
@@ -1943,7 +1949,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         }
 
         do {
-            let result = try await sendVsockCommand(command, cwd: "/workspace", timeout: 60)
+            let result = try await sendVsockCommand(command, cwd: "/workspace", timeout: 120)
             return AgentVMCommandResult(
                 command: result.command,
                 executed: result.executed,

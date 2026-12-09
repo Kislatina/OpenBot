@@ -1062,7 +1062,7 @@ public final class AppState {
 
         appendChatHistory(chatID: chatID, role: "user", content: userMessage)
 
-        let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
+        let vmAvailable = isVMShellAvailable
         let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: chatID, extraSkillIDs: extraSkillIDs)
         let workingMessages: [ChatMessage] = [ChatMessage(role: "system", content: systemPrompt)] + (telegramChatHistories[chatID] ?? [])
 
@@ -1421,10 +1421,14 @@ public final class AppState {
                 if isApproved {
                     pendingHostCommands.removeValue(forKey: msg.chatID)
                     if isAlways && pending.assessment.level != .critical {
+                        let suggested = ActionPermissionStore.suggestedPermanentRule(
+                            forHostCommand: pending.command,
+                            riskLevel: pending.assessment.level
+                        )
                         actionPermissionStore.approveAlways(
-                            pattern: pending.command,
-                            label: "Mac command: \(String(pending.command.prefix(48)))",
-                            matchMode: .exact,
+                            pattern: suggested.pattern,
+                            label: suggested.label,
+                            matchMode: suggested.matchMode,
                             allowsRiskOverride: true
                         )
                         actionPermissionState = actionPermissionStore.currentState()
@@ -1455,7 +1459,7 @@ public final class AppState {
                     var continuedMessages = pending.workingMessages
                     continuedMessages.append(ChatMessage(role: "assistant", content: pending.assistantReply))
                     continuedMessages.append(ChatMessage(role: "user", content: combinedOutput))
-                    let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
+                    let vmAvailable = isVMShellAvailable
                     await runAgentLoop(
                         chatID: msg.chatID,
                         workingMessages: continuedMessages,
@@ -1501,7 +1505,7 @@ public final class AppState {
 
         appendChatHistory(chatID: msg.chatID, role: "user", content: userText)
 
-        let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
+        let vmAvailable = isVMShellAvailable
         let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: msg.chatID)
         var historyMessages = telegramChatHistories[msg.chatID] ?? []
         // Attach live base64 visual frames ONLY to the active turn's user message (never stored in SQLite history)
@@ -1948,11 +1952,18 @@ public final class AppState {
                         let rep = TelegramLiveProgressReporter(transport: telegramDaemon, maxVisibleCommands: 3)
                         _ = try? await rep.beginTask(
                             chatID: chatID,
-                            ackText: "Got it, running in Linux VM...",
+                            ackText: vmState.isRunning ? "Got it, running in Linux VM..." : "Waking Linux VM...",
                             initialPhase: .workingInVM,
-                            detail: "Running command"
+                            detail: vmState.isRunning ? "Running command" : "Starting Linux VM"
                         )
                         reporter = rep
+                    }
+
+                    if let startError = await ensureVMRunningForAgentCommand() {
+                        let vmErr = "[VM_ERROR] \(startError)"
+                        workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                        workingMessages.append(ChatMessage(role: "user", content: vmErr))
+                        continue
                     }
 
                     let cmdEntryID = try? await reporter?.recordCommand(vmCommand, state: .running, phase: .workingInVM)
@@ -2742,27 +2753,37 @@ public final class AppState {
             parts.append("When the user calls you on Telegram, you automatically pick up and talk with them by voice.")
         }
 
-        // Direct command execution on the user's Mac with security evaluation
-        parts.append("""
-        You HAVE access to run commands directly on the user's Mac (macOS) through the built-in risk evaluation module (CommandRiskEvaluator / Decision Guard).
-        - Use [[HOST_EXEC]] when the user asks you to do something on their Mac: open a website or app (`open https://youtube.com`, `open -a Safari`), find or inspect files on the Mac, run a local CLI tool, control macOS, etc.
-        - When you need to execute a command on the Mac, output ONLY the block:
-        [[HOST_EXEC]]
-        <zsh command for macOS>
-        [[/HOST_EXEC]]
-        - Before running it, OpenBot automatically checks the command for safety and, if needed, asks the user for confirmation in this chat.
-        - Never claim you don't have access to the user's Mac or that you only have a cloud Linux machine — you are running locally right on the user's Mac.
-        - After receiving [HOST_RESULT] or [HOST_BLOCKED], give the user a short, clear final response.
-        """)
-
+        // Execution environment routing: Isolated Linux VM first (autonomous, no owner interruptions), Mac host only for Mac-specific tasks
         if vmAvailable {
             parts.append("""
-            You also have access to an isolated local Ubuntu Linux VM (/workspace) for autonomous tasks, scripts, and experiments.
-            If a task is better executed inside the isolated Linux VM, output ONLY the block:
+            EXECUTION ENVIRONMENT POLICY — ISOLATED LINUX VM FIRST (`[[VM_EXEC]]` vs `[[HOST_EXEC]]`):
+            You have DIRECT autonomous terminal access to an isolated local Ubuntu Linux VM (`/workspace`, shared with `\(config.agentVMPlugin.sharedWorkspacePath)`, plus `/vault` mounted read-only):
             [[VM_EXEC]]
             <bash command>
             [[/VM_EXEC]]
-            After receiving [VM_RESULT], give the user a clear final response. If no command is needed, reply directly with plain text.
+            - **DEFAULT CHOICE (NO OWNER INTERRUPTIONS)**: `[[VM_EXEC]]` runs directly inside the isolated VM WITHOUT interrupting the owner for confirmation (if the VM is stopped or auto-paused at 0% CPU, OpenBot starts/wakes it automatically).
+            - **ALWAYS use `[[VM_EXEC]]` by default** for: Python/bash scripts, data or text processing (`python3`, `grep`, `sed`, `awk`, `jq`), network fetches (`curl`, `wget`), custom `yt-dlp` / `ffmpeg` / `ffprobe` jobs, web scraping or Playwright/Firefox automation, installing packages, building/testing code, and any `/tmp` scratch work.
+            - **DO NOT use `[[HOST_EXEC]]`** for tasks that can run in the VM or via native tools (`[[MEDIA_QUERY]]`, `[[MEMORY_READ]]`, `[[WEB_FETCH]]`, `[[CONNECTOR_QUERY]]`, `[[COMPANION_CONFIG]]`). Every unnecessary `[[HOST_EXEC]]` risks interrupting the owner with a Security Check prompt!
+            - **Use `[[HOST_EXEC]]` ONLY when the task is specifically tied to the owner's Mac**: opening macOS apps or URLs (`open -a`, `open https://...`), macOS clipboard (`pbpaste`/`pbcopy`), Spotlight (`mdfind`), Homebrew, local Mac files outside `/workspace`, or macOS diagnostics.
+            - When you genuinely need `[[HOST_EXEC]]` on the Mac, output ONLY:
+            [[HOST_EXEC]]
+            <single clean zsh command for macOS without shell chaining>
+            [[/HOST_EXEC]]
+            - Never chain multiple commands with `&&`, `;`, or `|` inside `[[HOST_EXEC]]` when a single clean command works — single commands match pre-approved security bundles automatically.
+            - After receiving [VM_RESULT], [HOST_RESULT], or [HOST_BLOCKED], give the user a short, clear final response.
+            """)
+        } else {
+            parts.append("""
+            You HAVE access to run commands directly on the user's Mac (macOS) through the built-in risk evaluation module (CommandRiskEvaluator / Decision Guard).
+            - Prefer native tools (`[[MEDIA_QUERY]]`, `[[MEMORY_READ]]`, `[[WEB_FETCH]]`, `[[CONNECTOR_QUERY]]`, `[[COMPANION_CONFIG]]`) over `[[HOST_EXEC]]` whenever possible to avoid interrupting the owner with Security Check prompts.
+            - Use [[HOST_EXEC]] when the user asks you to do something on their Mac: open a website or app (`open https://youtube.com`, `open -a Safari`), find or inspect files on the Mac, run a local CLI tool, control macOS, etc.
+            - When you need to execute a command on the Mac, output ONLY the block (prefer a single clean command without shell chaining `&&`, `;`, `|` so pre-approved bundles can approve it automatically):
+            [[HOST_EXEC]]
+            <zsh command for macOS>
+            [[/HOST_EXEC]]
+            - Before running it, OpenBot automatically checks the command for safety and, if needed, asks the user for confirmation in this chat.
+            - Never claim you don't have access to the user's Mac or that you only have a cloud Linux machine — you are running locally right on the user's Mac.
+            - After receiving [HOST_RESULT] or [HOST_BLOCKED], give the user a short, clear final response.
             """)
         }
 
@@ -3352,6 +3373,56 @@ public final class AppState {
         } catch {
             vmStatusMessage = error.localizedDescription
         }
+    }
+
+    /// True whenever the isolated Linux VM is enabled, shell execution is allowed, and the VM is either
+    /// already active (running/paused) or provisioned and ready to auto-boot on demand.
+    private var isVMShellAvailable: Bool {
+        config.agentVMPlugin.enabled
+            && config.agentVMPlugin.capabilities.allowShellExecution
+            && (vmState.isActive || vmReadiness.readyToBoot)
+    }
+
+    /// Ensures the Linux VM is running and its vsock guest agent is reachable before executing a `VM_EXEC` command.
+    /// Automatically resumes a paused VM or boots a stopped provisioned VM on demand.
+    /// Returns `nil` when ready, or a human-readable error message if startup failed.
+    private func ensureVMRunningForAgentCommand() async -> String? {
+        guard config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution else {
+            return "Linux VM or VM shell execution is disabled in OpenBot settings."
+        }
+        if vmState.isRunning {
+            return nil
+        }
+        if vmState.isPaused {
+            await resumeAgentVM()
+            return vmState.isRunning ? nil : "Failed to resume paused Linux VM: \(vmStatusMessage ?? "unknown error")"
+        }
+        refreshVMReadiness()
+        guard vmReadiness.readyToBoot else {
+            return "Linux VM is not provisioned yet. Provision it in OpenBot → Agent VM."
+        }
+        if !vmState.isBusy {
+            await startAgentVM()
+        }
+        // Wait for the Linux kernel + openbot-vm-agent.py vsock listener to accept commands (up to ~40s).
+        for _ in 0..<20 {
+            if case .error(let msg) = vmState {
+                return "Linux VM failed to start: \(msg)"
+            }
+            if vmState.isRunning {
+                let probe = await agentVMPlugin.executeCommandInVM(
+                    "true",
+                    config: config.agentVMPlugin,
+                    securityConfig: config.security,
+                    riskEvaluator: riskEvaluator
+                )
+                if probe.executed && probe.exitCode == 0 {
+                    return nil
+                }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        return "Linux VM started, but its guest agent did not respond over vsock within 40 seconds. Retry shortly."
     }
 
     public func installVMDesktop() async {
@@ -5099,7 +5170,7 @@ public final class AppState {
         }()
         let resolvedModelName = chosenModel ?? config.ai.primaryModel
 
-        let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
+        let vmAvailable = isVMShellAvailable
         let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: targetChatID)
         let workingMessages: [ChatMessage] = [
             ChatMessage(role: "system", content: systemPrompt),
@@ -5237,7 +5308,10 @@ public final class AppState {
 
         case "VM_EXEC":
             guard vmAvailable else {
-                return ("[VM_ERROR] Linux VM is not running or shell execution is disabled.", false, false)
+                return ("[VM_ERROR] Linux VM is not provisioned or shell execution is disabled.", false, false)
+            }
+            if let startError = await ensureVMRunningForAgentCommand() {
+                return ("[VM_ERROR] \(startError)", false, false)
             }
             let result = await agentVMPlugin.executeCommandInVM(
                 payload,
@@ -6450,8 +6524,8 @@ public final class AppState {
 
         if vmAvailable {
             toolParts.append("""
-            ISOLATED LINUX VM (/workspace):
-            You have access to an isolated local Ubuntu Linux VM for scripts and data processing:
+            ISOLATED LINUX VM (/workspace) — DEFAULT AUTONOMOUS TERMINAL (NO CONFIRMATION NEEDED):
+            ALWAYS prefer `[[VM_EXEC]]` for Python/bash scripts, text/data processing (`grep`, `sed`, `awk`, `jq`), `curl`/`wget`, `yt-dlp`, `ffmpeg`, scraping, and `/tmp` work — it runs directly inside the isolated Ubuntu VM (auto-waking/starting if needed) without interrupting the owner:
             [[VM_EXEC]]
             <bash command>
             [[/VM_EXEC]]
@@ -6473,8 +6547,8 @@ public final class AppState {
         """)
 
         toolParts.append("""
-        MACOS HOST EXECUTION (safe/auto-approved commands):
-        You may run safe read-only or low-risk commands on the owner's Mac when needed (commands requiring interactive confirmation are skipped so you never interrupt the owner):
+        MACOS HOST EXECUTION (ONLY for Mac-specific read-only/auto-approved tasks):
+        Use `[[HOST_EXEC]]` ONLY when the task specifically needs macOS (local Mac files outside `/workspace`, Spotlight, macOS diagnostics). Prefer `[[VM_EXEC]]` for all general scripting, downloads, and text/media processing (commands requiring interactive confirmation are skipped so you never interrupt the owner):
         [[HOST_EXEC]]
         <zsh command>
         [[/HOST_EXEC]]
@@ -6504,7 +6578,7 @@ public final class AppState {
             let sttConfig = config.localVoiceSTTPlugin
             let vmConfig = config.agentVMPlugin
             let securityConfig = config.security
-            let vmAvailable = vmState.isActive && config.agentVMPlugin.enabled && config.agentVMPlugin.capabilities.allowShellExecution
+            let vmAvailable = isVMShellAvailable
             let skillsEnabled = config.skillsPlugin.enabled
             let availableSkills = skillsEnabled ? skills : []
 
@@ -6633,8 +6707,15 @@ public final class AppState {
                                     }
                                 }
 
-                                // 6. Isolated Linux VM execution
+                                // 6. Isolated Linux VM execution (auto-starts/wakes VM on demand)
                                 if vmAvailable, let vmCommand = SubagentRunner.extractToolBlock(named: "VM_EXEC", from: reply) {
+                                    let wakeErr: String? = await { [weak self] in
+                                        guard let self else { return "OpenBot app state unavailable." }
+                                        return await self.ensureVMRunningForAgentCommand()
+                                    }()
+                                    if let wakeErr {
+                                        return "[VM_ERROR] \(wakeErr)"
+                                    }
                                     let result = await vmPlugin.executeCommandInVM(
                                         vmCommand,
                                         config: vmConfig,

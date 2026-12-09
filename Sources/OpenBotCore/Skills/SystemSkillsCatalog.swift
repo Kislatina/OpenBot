@@ -93,15 +93,16 @@ public enum SystemSkillsCatalog {
 
             OpenBot gives you two distinct execution environments — pick the safest and cleanest one for each job:
 
-            ## 1. Isolated Linux Agent VM (`vm_exec`) — Preferred for Heavy / Untrusted Work
-            - Runs inside an isolated Apple Virtualization Linux VM with `/workspace` shared via VirtioFS, Python/`uv`, Node/`npm`, Git/ripgrep, FFmpeg, and Playwright/browser automation.
-            - Auto-pauses at 0% CPU when idle and wakes instantly on demand.
-            - Use `vm_exec` for: running untrusted scripts, scraping/browser automation, media processing, installing packages, building/testing code without touching the owner's macOS environment.
+            ## 1. Isolated Linux Agent VM (`vm_exec`) — DEFAULT Autonomous Terminal (No Owner Interruptions)
+            - Runs directly inside an isolated Apple Virtualization Ubuntu Linux VM (`/workspace` shared via VirtioFS, `/vault` read-only Obsidian vault) with Python/`uv`, Node/`npm`, Git/ripgrep, FFmpeg, `yt-dlp`, `curl`/`wget`, `jq`, and Playwright/browser automation.
+            - **No confirmation prompts**: Commands inside the VM execute directly without interrupting the owner (only critical host-destructive patterns are blocked). If the VM is stopped or paused (0% CPU auto-sleep), OpenBot automatically starts or wakes it on demand.
+            - **ALWAYS use `vm_exec` by default** for: Python/bash scripts, text/data processing (`grep`, `sed`, `awk`, `jq`), downloading/fetching (`curl`, `wget`, `yt-dlp`), media processing (`ffmpeg`, `ffprobe`), scraping/browser automation, installing packages, building/testing code, and any `/tmp` scratch work.
             - **Human Takeover**: If a website requires login, 2FA/OTP, CAPTCHA, or payment/checkout, NEVER try to bypass it — pause and invite the owner to take over the interactive VM desktop window, then resume once they finish.
 
-            ## 2. Native macOS Host (`host_exec`) — For Local Mac Integration
-            - Use `host_exec` when the task genuinely needs macOS: opening local apps (`open -a`), Spotlight search (`mdfind`), clipboard (`pbpaste`/`pbcopy`), Homebrew, local git repos, or Mac diagnostics.
-            - Prefer read-only commands first. Every command passes through OpenBot's built-in **Command Risk Evaluator + Decision API** and **Action Permission Presets**.
+            ## 2. Native macOS Host (`host_exec`) — ONLY for Tasks Tied to the Owner's Mac
+            - Use `host_exec` ONLY when the task genuinely requires the owner's Mac: opening local macOS apps/URLs (`open -a`, `open https://...`), Spotlight search (`mdfind`), macOS clipboard (`pbpaste`/`pbcopy`), Homebrew, local Mac files outside `/workspace`, or macOS diagnostics.
+            - NEVER use `host_exec` for generic Python scripts, `curl`, `grep`/`sed`/`awk` on `/tmp`, or downloading/parsing media when `vm_exec` or native tools (`media_query`, `memory_read`, `web_fetch`, `connector_query`) can do it without interrupting the owner.
+            - When `host_exec` is genuinely needed, prefer a single clean command without shell chaining (`&&`, `;`, `|`) so pre-approved security bundles can approve it automatically.
             - If confirmation is requested, the owner can reply `"yes"` (once), `"always"` (saves a permanent rule so they are not asked again), or `"no"`. Critical destructive commands (`rm -rf /`, `mkfs`, fork bombs) are ALWAYS blocked.
             """,
             triggers: ["vm", "linux", "host", "terminal", "shell", "sandbox", "browser", "playwright", "security", "takeover", "2fa"],
