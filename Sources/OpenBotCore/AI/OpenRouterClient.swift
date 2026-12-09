@@ -181,18 +181,30 @@ public struct ChatCompletionResult: Equatable, Sendable {
     public let usage: TokenUsage
     public let toolCalls: [NativeToolCall]
     public let reasoning: String?
+    /// The actual model ID that served the response (may differ from primary if fallback triggered).
+    public let usedModel: String?
+    /// True when the primary model failed and OpenBot seamlessly failed over to `fallbackModel`.
+    public let didUseFallbackModel: Bool
+    /// Concrete reasoning effort applied to this request, if any.
+    public let appliedReasoningEffort: ResolvedReasoningEffort?
 
     public init(
         text: String,
         usage: TokenUsage,
         toolCalls: [NativeToolCall] = [],
-        reasoning: String? = nil
+        reasoning: String? = nil,
+        usedModel: String? = nil,
+        didUseFallbackModel: Bool = false,
+        appliedReasoningEffort: ResolvedReasoningEffort? = nil
     ) {
         self.text = text
         self.usage = usage
         self.toolCalls = toolCalls
         let trimmedReasoning = reasoning?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.reasoning = (trimmedReasoning?.isEmpty == false) ? trimmedReasoning : nil
+        self.usedModel = usedModel
+        self.didUseFallbackModel = didUseFallbackModel
+        self.appliedReasoningEffort = appliedReasoningEffort
     }
 }
 
@@ -251,6 +263,28 @@ public struct OpenRouterProviderPayload: Codable, Equatable, Sendable {
         self.ignore = ignore
         self.allow_fallbacks = allow_fallbacks
         self.data_collection = data_collection
+    }
+}
+
+/// OpenRouter unified reasoning parameter (`reasoning: { effort: ... }`).
+public struct OpenRouterReasoningPayload: Codable, Equatable, Sendable {
+    public let effort: String?
+    public let enabled: Bool?
+
+    public init(effort: String? = nil, enabled: Bool? = nil) {
+        self.effort = effort
+        self.enabled = enabled
+    }
+}
+
+/// Anthropic Messages API extended-thinking payload (`thinking: { type: "enabled", budget_tokens: ... }`).
+public struct AnthropicThinkingPayload: Codable, Equatable, Sendable {
+    public let type: String
+    public let budget_tokens: Int?
+
+    public init(type: String, budget_tokens: Int? = nil) {
+        self.type = type
+        self.budget_tokens = budget_tokens
     }
 }
 
@@ -368,6 +402,98 @@ public final class OpenRouterClient: Sendable {
         )
     }
 
+    /// Builds OpenRouter's unified `reasoning` object for `model`, clamping to what the model supports.
+    public static func buildOpenRouterReasoningPayload(
+        for model: String,
+        effort: ResolvedReasoningEffort?
+    ) -> (payload: OpenRouterReasoningPayload?, appliedEffort: ResolvedReasoningEffort?) {
+        guard let effort else { return (nil, nil) }
+        let capability = ModelReasoningCapability.detect(model: model, provider: .openRouter)
+        let (clamped, _) = capability.clamp(effort, allowNoReasoning: true)
+        guard let clamped else { return (nil, nil) }
+        return (OpenRouterReasoningPayload(effort: clamped.openRouterEffortValue), clamped)
+    }
+
+    /// Builds OpenAI / Ollama `reasoning_effort` string for `model`, omitting it for non-reasoning models.
+    public static func buildOpenAIReasoningEffort(
+        for model: String,
+        effort: ResolvedReasoningEffort?,
+        provider: AIProviderKind
+    ) -> (value: String?, appliedEffort: ResolvedReasoningEffort?) {
+        guard let effort else { return (nil, nil) }
+        let capability = ModelReasoningCapability.detect(model: model, provider: provider)
+        let (clamped, _) = capability.clamp(effort, allowNoReasoning: true)
+        guard let clamped else { return (nil, nil) }
+
+        switch provider {
+        case .openAI:
+            // Avoid sending `"none"` to unrecognized OpenAI models that might reject it.
+            if clamped == .none && capability == .unknown {
+                return (nil, nil)
+            }
+            return (clamped.openAIEffortValue, clamped)
+        case .ollama:
+            // Only forward `reasoning_effort` to known reasoning-capable local models (e.g. qwen3, deepseek-r1, gpt-oss).
+            guard capability == .hybrid || capability == .alwaysOn else {
+                return (nil, nil)
+            }
+            return (clamped.ollamaEffortValue, clamped)
+        case .openRouter, .anthropic:
+            return (nil, nil)
+        }
+    }
+
+    /// Builds Anthropic's `thinking` payload (`{ type: "enabled", budget_tokens: ... }`).
+    /// Returns `nil` when reasoning is disabled (`.none`) or unsupported, cleanly disabling extended thinking.
+    public static func buildAnthropicThinkingPayload(
+        for model: String,
+        effort: ResolvedReasoningEffort?
+    ) -> (payload: AnthropicThinkingPayload?, appliedEffort: ResolvedReasoningEffort?) {
+        guard let effort else { return (nil, nil) }
+        let capability = ModelReasoningCapability.detect(model: model, provider: .anthropic)
+        let (clamped, _) = capability.clamp(effort, allowNoReasoning: true)
+        guard let clamped else { return (nil, nil) }
+        guard let budget = clamped.anthropicBudgetTokens else {
+            // `.none` -> omit `thinking` block to keep extended thinking off cleanly across all Claude models.
+            return (nil, ResolvedReasoningEffort.none)
+        }
+        return (AnthropicThinkingPayload(type: "enabled", budget_tokens: budget), clamped)
+    }
+
+    /// Returns `true` when an error from the primary model should automatically fail over to `fallbackModel`.
+    public static func shouldTriggerModelFallback(for error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if let urlError = error as? URLError {
+            return urlError.code != .cancelled
+        }
+        guard let clientError = error as? OpenRouterError else {
+            return false
+        }
+        switch clientError {
+        case .missingAPIKey, .invalidURL:
+            return false
+        case .decodingError:
+            return true
+        case .httpError(let statusCode, let body):
+            if statusCode == 401 || statusCode == 403 {
+                return false
+            }
+            if statusCode == 404 || statusCode == 408 || statusCode == 429 || (500...599).contains(statusCode) {
+                return true
+            }
+            if statusCode == 400 {
+                let lower = body.lowercased()
+                return lower.contains("no endpoints")
+                    || lower.contains("model_not_found")
+                    || lower.contains("not available")
+                    || lower.contains("overloaded")
+                    || lower.contains("context length")
+                    || lower.contains("is not a valid model")
+            }
+            return false
+        }
+    }
+
     /// Checks connectivity and fetches the list of available models according to provider specifics.
     public func fetchModels(
         baseURL: String,
@@ -456,7 +582,9 @@ public final class OpenRouterClient: Sendable {
         temperature: Double? = nil,
         maxTokens: Int? = 512,
         enablePromptCache: Bool = false,
-        promptCacheKey: String? = nil
+        promptCacheKey: String? = nil,
+        reasoningEffort: ResolvedReasoningEffort? = nil,
+        allowFallback: Bool = true
     ) async throws -> String {
         let result = try await completeChatWithUsage(
             config: config,
@@ -466,12 +594,15 @@ public final class OpenRouterClient: Sendable {
             temperature: temperature,
             maxTokens: maxTokens,
             enablePromptCache: enablePromptCache,
-            promptCacheKey: promptCacheKey
+            promptCacheKey: promptCacheKey,
+            reasoningEffort: reasoningEffort,
+            allowFallback: allowFallback
         )
         return result.text
     }
 
     /// Sends a chat completion request and returns reply text, native tool calls, and exact/estimated token & USD usage.
+    /// Automatically fails over to `config.fallbackModel` when configured and the primary model returns a retryable error.
     public func completeChatWithUsage(
         config: AIRoutingConfig,
         apiKey: String?,
@@ -481,7 +612,9 @@ public final class OpenRouterClient: Sendable {
         maxTokens: Int? = 512,
         enablePromptCache: Bool = false,
         tools: [NativeToolDefinition]? = nil,
-        promptCacheKey: String? = nil
+        promptCacheKey: String? = nil,
+        reasoningEffort: ResolvedReasoningEffort? = nil,
+        allowFallback: Bool = true
     ) async throws -> ChatCompletionResult {
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
@@ -490,7 +623,57 @@ public final class OpenRouterClient: Sendable {
             }
         }
 
-        let baseModel = model ?? config.primaryModel
+        let primaryBaseModel = model ?? config.primaryModel
+        do {
+            return try await performSingleModelCompletion(
+                config: config,
+                trimmedKey: trimmedKey,
+                baseModel: primaryBaseModel,
+                messages: messages,
+                temperature: temperature,
+                maxTokens: maxTokens,
+                enablePromptCache: enablePromptCache,
+                tools: tools,
+                promptCacheKey: promptCacheKey,
+                reasoningEffort: reasoningEffort,
+                didUseFallbackModel: false
+            )
+        } catch {
+            guard allowFallback,
+                  let fallbackModel = config.effectiveFallbackModel(for: primaryBaseModel),
+                  Self.shouldTriggerModelFallback(for: error)
+            else {
+                throw error
+            }
+            return try await performSingleModelCompletion(
+                config: config,
+                trimmedKey: trimmedKey,
+                baseModel: fallbackModel,
+                messages: messages,
+                temperature: temperature,
+                maxTokens: maxTokens,
+                enablePromptCache: enablePromptCache,
+                tools: tools,
+                promptCacheKey: promptCacheKey,
+                reasoningEffort: reasoningEffort,
+                didUseFallbackModel: true
+            )
+        }
+    }
+
+    private func performSingleModelCompletion(
+        config: AIRoutingConfig,
+        trimmedKey: String?,
+        baseModel: String,
+        messages: [ChatMessage],
+        temperature: Double?,
+        maxTokens: Int?,
+        enablePromptCache: Bool,
+        tools: [NativeToolDefinition]?,
+        promptCacheKey: String?,
+        reasoningEffort: ResolvedReasoningEffort?,
+        didUseFallbackModel: Bool
+    ) async throws -> ChatCompletionResult {
         let resolvedModel = Self.resolvedModelID(baseModel, config: config)
         let providerRouting = Self.buildProviderRoutingPayload(for: baseModel, config: config)
         if config.provider == .anthropic {
@@ -502,7 +685,9 @@ public final class OpenRouterClient: Sendable {
                 temperature: temperature ?? config.temperature,
                 maxTokens: maxTokens ?? 512,
                 enablePromptCache: enablePromptCache,
-                tools: tools
+                tools: tools,
+                reasoningEffort: reasoningEffort,
+                didUseFallbackModel: didUseFallbackModel
             )
         }
 
@@ -596,6 +781,8 @@ public final class OpenRouterClient: Sendable {
             let parallel_tool_calls: Bool?
             let provider: OpenRouterProviderPayload?
             let prompt_cache_key: String?
+            let reasoning: OpenRouterReasoningPayload?
+            let reasoning_effort: String?
         }
 
         struct ChatResponse: Decodable {
@@ -792,6 +979,21 @@ public final class OpenRouterClient: Sendable {
             ? normalizedCacheKey
             : nil
 
+        let openRouterReasoning: OpenRouterReasoningPayload?
+        let openAIReasoningEffort: String?
+        let appliedReasoningEffort: ResolvedReasoningEffort?
+        if config.provider == .openRouter {
+            let built = Self.buildOpenRouterReasoningPayload(for: baseModel, effort: reasoningEffort)
+            openRouterReasoning = built.payload
+            openAIReasoningEffort = nil
+            appliedReasoningEffort = built.appliedEffort
+        } else {
+            let built = Self.buildOpenAIReasoningEffort(for: baseModel, effort: reasoningEffort, provider: config.provider)
+            openRouterReasoning = nil
+            openAIReasoningEffort = built.value
+            appliedReasoningEffort = built.appliedEffort
+        }
+
         let payload = ChatRequest(
             model: resolvedModel,
             messages: outgoingMessages,
@@ -801,7 +1003,9 @@ public final class OpenRouterClient: Sendable {
             tools: outgoingTools,
             parallel_tool_calls: (outgoingTools != nil && config.provider != .ollama) ? true : nil,
             provider: providerRouting,
-            prompt_cache_key: openAICacheKey
+            prompt_cache_key: openAICacheKey,
+            reasoning: openRouterReasoning,
+            reasoning_effort: openAIReasoningEffort
         )
         request.httpBody = try Self.deterministicJSONEncoder().encode(payload)
 
@@ -864,7 +1068,10 @@ public final class OpenRouterClient: Sendable {
             text: text,
             usage: usage,
             toolCalls: nativeToolCalls,
-            reasoning: resolvedReasoning
+            reasoning: resolvedReasoning,
+            usedModel: baseModel,
+            didUseFallbackModel: didUseFallbackModel,
+            appliedReasoningEffort: appliedReasoningEffort
         )
     }
 
@@ -928,7 +1135,9 @@ public final class OpenRouterClient: Sendable {
         temperature: Double,
         maxTokens: Int,
         enablePromptCache: Bool = false,
-        tools: [NativeToolDefinition]? = nil
+        tools: [NativeToolDefinition]? = nil,
+        reasoningEffort: ResolvedReasoningEffort? = nil,
+        didUseFallbackModel: Bool = false
     ) async throws -> ChatCompletionResult {
         let normalizedBase = config.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         guard let url = URL(string: "\(normalizedBase)/messages") else {
@@ -1024,6 +1233,7 @@ public final class OpenRouterClient: Sendable {
             let system: [AnthropicSystemBlock]?
             let messages: [AnthropicOutgoingMessage]
             let tools: [AnthropicToolSpec]?
+            let thinking: AnthropicThinkingPayload?
         }
 
         struct AnthropicResponse: Decodable {
@@ -1139,13 +1349,23 @@ public final class OpenRouterClient: Sendable {
             ? tools!.map { AnthropicToolSpec(name: $0.name, description: $0.description, input_schema: $0.parameters) }
             : nil
 
+        let builtThinking = Self.buildAnthropicThinkingPayload(for: model, effort: reasoningEffort)
+        let effectiveAnthropicTemp = (builtThinking.payload != nil) ? 1.0 : temperature
+        let effectiveAnthropicMaxTokens: Int
+        if let budget = builtThinking.payload?.budget_tokens {
+            effectiveAnthropicMaxTokens = max(maxTokens, budget + max(1024, maxTokens))
+        } else {
+            effectiveAnthropicMaxTokens = maxTokens
+        }
+
         let payload = AnthropicRequest(
             model: model,
-            max_tokens: maxTokens,
-            temperature: temperature,
+            max_tokens: effectiveAnthropicMaxTokens,
+            temperature: effectiveAnthropicTemp,
             system: systemBlocks,
             messages: anthropicMessages,
-            tools: anthropicTools
+            tools: anthropicTools,
+            thinking: builtThinking.payload
         )
         request.httpBody = try Self.deterministicJSONEncoder().encode(payload)
 
@@ -1217,7 +1437,10 @@ public final class OpenRouterClient: Sendable {
             text: text,
             usage: usage,
             toolCalls: nativeToolCalls,
-            reasoning: resolvedReasoning
+            reasoning: resolvedReasoning,
+            usedModel: model,
+            didUseFallbackModel: didUseFallbackModel,
+            appliedReasoningEffort: builtThinking.appliedEffort
         )
     }
 }

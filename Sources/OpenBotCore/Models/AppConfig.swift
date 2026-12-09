@@ -307,7 +307,7 @@ public enum ModelReasoningLevel: String, Codable, CaseIterable, Sendable, Identi
     public var fixedEffort: ResolvedReasoningEffort? {
         switch self {
         case .auto: nil
-        case .none: .none
+        case .none: ResolvedReasoningEffort.none
         case .minimal: .minimal
         case .low: .low
         case .medium: .medium
@@ -322,7 +322,7 @@ public enum ModelReasoningLevel: String, Codable, CaseIterable, Sendable, Identi
         case "auto", "smart", "decision":
             return .auto
         case "none", "off", "no", "disabled", "0":
-            return .none
+            return ModelReasoningLevel.none
         case "minimal", "min", "tiny":
             return .minimal
         case "low", "light":
