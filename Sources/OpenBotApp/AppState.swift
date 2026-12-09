@@ -1774,7 +1774,7 @@ public final class AppState {
                     apiKey: aiKey,
                     model: modelOverride,
                     messages: prepared.messages,
-                    maxTokens: 2400,
+                    maxTokens: 4096,
                     enablePromptCache: config.ai.promptCacheEnabled,
                     // Keep tools attached on normal steps so the tools+system+history prefix hits the
                     // provider prompt cache; detach tools only when the hard circuit breaker trips
@@ -7062,6 +7062,23 @@ public final class AppState {
             let secrets = secretStore
             let cacheController = promptCacheController
 
+            let subagentAllowedNativeTools: Set<String> = [
+                "vm_exec", "host_exec", "primary_tg", "connector_query",
+                "media_query", "doc_query", "companion_directive", "companion_config",
+                "loop_create", "loop_list", "loop_update", "loop_delete",
+                "task_ledger", "memory_search", "memory_read", "memory_save",
+                "user_profile_update", "session_search", "web_search", "web_fetch",
+                "web_watch", "doctor", "audit_log", "skill_read", "skill_create"
+            ]
+            let subagentNativeTools: [NativeToolDefinition]? = aiConfig.nativeToolCallingEnabled
+                ? OpenBotToolRegistry.buildTools(
+                    vmAvailable: vmAvailable,
+                    allowOutgoingCall: false,
+                    skillsEnabled: skillsEnabled,
+                    allowSelfCreateSkills: allowSelfCreateSkills
+                ).filter { subagentAllowedNativeTools.contains($0.name.lowercased()) }
+                : nil
+
             let toolInstructions = buildSubagentToolInstructions(vmAvailable: vmAvailable)
 
             let runner = subagentRunner
@@ -7114,21 +7131,23 @@ public final class AppState {
                                     apiKey: apiKey,
                                     model: resolvedModel,
                                     messages: messages,
+                                    maxTokens: 4096,
                                     enablePromptCache: aiConfig.promptCacheEnabled,
+                                    tools: subagentNativeTools,
                                     promptCacheKey: "openbot-sub-\(chatID)",
                                     reasoningEffort: subagentReasoning.effectiveEffort
                                 )
                                 cacheController.recordProviderUsage(completion.usage)
                                 return completion
                             },
-                            handleToolCall: { reply in
-                                // 1. Primary Telegram Account (Read-Only Context)
-                                if let rawPrimaryQuery = SubagentRunner.extractToolBlock(named: "PRIMARY_TG", from: reply) {
+                            handleTool: { tag, payload in
+                                switch tag {
+                                case "PRIMARY_TG":
                                     if !primaryTGConfig.enabled {
                                         return "[PRIMARY_TG_ERROR] Primary Telegram Context plugin is disabled in OpenBot settings."
                                     } else if !primaryTGConnected {
                                         return "[PRIMARY_TG_ERROR] Primary Telegram account is not connected (\(primaryTGLabel))."
-                                    } else if let parsedQuery = PrimaryTelegramQuery.parse(rawPrimaryQuery) {
+                                    } else if let parsedQuery = PrimaryTelegramQuery.parse(payload) {
                                         let result = await primaryTGClient.execute(
                                             query: parsedQuery,
                                             config: primaryTGConfig,
@@ -7142,22 +7161,18 @@ public final class AppState {
                                     } else {
                                         return "[PRIMARY_TG_ERROR] Invalid [[PRIMARY_TG]] payload. Use JSON such as {\"action\": \"status\"}, {\"action\": \"dialogs\", \"limit\": 20, \"unread_only\": false}, {\"action\": \"read\", \"chat\": \"<chat_id_or_title>\", \"limit\": 20}, or {\"action\": \"search\", \"query\": \"<text>\", \"limit\": 20}."
                                     }
-                                }
 
-                                // 2. Personal Connectors (Mail / Calendar / Notes)
-                                if let rawConnectorQuery = SubagentRunner.extractToolBlock(named: "CONNECTOR_QUERY", from: reply) {
+                                case "CONNECTOR_QUERY":
                                     let resultText = await connectors.executeAgentQuery(
-                                        rawConnectorQuery,
+                                        payload,
                                         config: connectorsConfig,
                                         secretStore: secrets
                                     )
                                     return "[CONNECTOR_RESULT]\n\(resultText)"
-                                }
 
-                                // 3. Social Media Intelligence (YouTube, TikTok, Instagram Reels, X / Twitter, Threads)
-                                if let rawMediaQuery = SubagentRunner.extractToolBlock(named: "MEDIA_QUERY", from: reply) {
+                                case "MEDIA_QUERY":
                                     let resultText = await mediaPlugin.executeAgentQuery(
-                                        rawMediaQuery,
+                                        payload,
                                         youtubeConfig: youtubeConfig,
                                         tiktokConfig: tiktokConfig,
                                         instagramConfig: instagramConfig,
@@ -7166,20 +7181,16 @@ public final class AppState {
                                         sttConfig: sttConfig
                                     )
                                     return "[MEDIA_RESULT]\n\(resultText)"
-                                }
 
-                                // 3b. PDF & Word Office Suite
-                                if let rawDocQuery = SubagentRunner.extractToolBlock(named: "DOC_QUERY", from: reply) {
+                                case "DOC_QUERY":
                                     let resultText = await docsPlugin.executeAgentQuery(
-                                        rawDocQuery,
+                                        payload,
                                         config: documentOfficeConfig
                                     )
                                     return "[DOC_RESULT]\n\(resultText)"
-                                }
 
-                                // 4. Cross-session SQLite FTS5 Search
-                                if let rawSessionSearch = SubagentRunner.extractToolBlock(named: "SESSION_SEARCH", from: reply) {
-                                    if let sessionStore, let parsed = SessionSearchQuery.parse(from: rawSessionSearch) {
+                                case "SESSION_SEARCH":
+                                    if let sessionStore, let parsed = SessionSearchQuery.parse(from: payload) {
                                         let hits = sessionStore.search(parsed)
                                         return "[SESSION_SEARCH_RESULT]\n\(SessionMemoryStore.formatSearchResults(hits, query: parsed.query))"
                                     } else if sessionStore == nil {
@@ -7187,11 +7198,12 @@ public final class AppState {
                                     } else {
                                         return "[SESSION_SEARCH_ERROR] Invalid [[SESSION_SEARCH]] payload."
                                     }
-                                }
 
-                                // 5. On-demand Skill Read
-                                if skillsEnabled, let requestedSkillID = SubagentRunner.extractToolBlock(named: "SKILL_READ", from: reply) {
-                                    let normalizedID = requestedSkillID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
+                                case "SKILL_READ":
+                                    guard skillsEnabled else {
+                                        return "[SKILL_READ_ERROR] Skills plugin is disabled."
+                                    }
+                                    let normalizedID = payload.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
                                     if let skill = availableSkills.first(where: { $0.isEnabled && $0.id.lowercased() == normalizedID })
                                         ?? SystemSkillsCatalog.skill(withID: normalizedID) {
                                         return """
@@ -7201,17 +7213,17 @@ public final class AppState {
                                     } else {
                                         return "[SKILL_NOT_FOUND id=\(normalizedID)] Skill not found or disabled."
                                     }
-                                }
 
-                                // 5b. Agent Self-Create / Refine Skill (guard-free native tool)
-                                if skillsEnabled, allowSelfCreateSkills,
-                                   let rawSkillSpec = SubagentRunner.extractToolBlock(named: "SKILL_CREATE", from: reply) {
+                                case "SKILL_CREATE":
+                                    guard skillsEnabled, allowSelfCreateSkills else {
+                                        return "[SKILL_CREATE_ERROR] Agent self-created skills are disabled."
+                                    }
                                     return await MainActor.run { [weak self] in
                                         guard let self else { return "[SKILL_CREATE_ERROR] App state unavailable." }
                                         do {
-                                            let preferredSlug = self.extractSlugHint(fromSkillSpec: rawSkillSpec)
+                                            let preferredSlug = self.extractSlugHint(fromSkillSpec: payload)
                                             let created = try self.skillManager.installFromRawMarkdown(
-                                                rawSkillSpec,
+                                                payload,
                                                 preferredSlug: preferredSlug,
                                                 source: .agentCreated,
                                                 overwrite: true,
@@ -7223,10 +7235,11 @@ public final class AppState {
                                             return "[SKILL_CREATE_ERROR] \(error.localizedDescription)"
                                         }
                                     }
-                                }
 
-                                // 6. Isolated Linux VM execution (auto-starts/wakes VM on demand)
-                                if vmAvailable, let vmCommand = SubagentRunner.extractToolBlock(named: "VM_EXEC", from: reply) {
+                                case "VM_EXEC":
+                                    guard vmAvailable else {
+                                        return "[VM_ERROR] Isolated Linux VM is not available."
+                                    }
                                     let wakeErr: String? = await { [weak self] in
                                         guard let self else { return "OpenBot app state unavailable." }
                                         return await self.ensureVMRunningForAgentCommand()
@@ -7235,7 +7248,7 @@ public final class AppState {
                                         return "[VM_ERROR] \(wakeErr)"
                                     }
                                     let result = await vmPlugin.executeCommandInVM(
-                                        vmCommand,
+                                        payload,
                                         config: vmConfig,
                                         securityConfig: securityConfig,
                                         riskEvaluator: riskEval
@@ -7247,57 +7260,53 @@ public final class AppState {
                                     STDERR:
                                     \(String(result.stderr.prefix(1500)))
                                     """
-                                }
 
-                                // 7. Native Obsidian Vault Read / Search / Save & USER.md Profile Update
-                                if let rawMemoryRead = SubagentRunner.extractToolBlock(named: "MEMORY_READ", from: reply) {
+                                case "MEMORY_READ":
                                     return await MainActor.run { [weak self] in
-                                        self?.handleMemoryReadPayload(rawMemoryRead) ?? "[MEMORY_ERROR] App state unavailable."
+                                        self?.handleMemoryReadPayload(payload) ?? "[MEMORY_ERROR] App state unavailable."
                                     }
-                                }
-                                if let rawMemorySearch = SubagentRunner.extractToolBlock(named: "MEMORY_SEARCH", from: reply) {
-                                    return await MainActor.run { [weak self] in
-                                        self?.handleMemorySearchPayload(rawMemorySearch) ?? "[MEMORY_ERROR] App state unavailable."
-                                    }
-                                }
-                                if let rawMemorySave = SubagentRunner.extractToolBlock(named: "MEMORY_SAVE", from: reply) {
-                                    return await MainActor.run { [weak self] in
-                                        self?.handleMemorySavePayload(rawMemorySave) ?? "[MEMORY_ERROR] App state unavailable."
-                                    }
-                                }
-                                if let rawProfileUpdate = SubagentRunner.extractToolBlock(named: "USER_PROFILE_UPDATE", from: reply) {
-                                    return await MainActor.run { [weak self] in
-                                        self?.handleUserProfileUpdatePayload(rawProfileUpdate) ?? "[USER_PROFILE_ERROR] App state unavailable."
-                                    }
-                                }
 
-                                // 8. Task Ledger & Companion Directives (commitments, watch rules, self-config)
-                                if let rawLedger = SubagentRunner.extractToolBlock(named: "TASK_LEDGER", from: reply) {
+                                case "MEMORY_SEARCH":
                                     return await MainActor.run { [weak self] in
-                                        self?.handleTaskLedgerToolPayload(rawLedger, chatID: chatID) ?? "[TASK_LEDGER_ERROR] App state unavailable."
+                                        self?.handleMemorySearchPayload(payload) ?? "[MEMORY_ERROR] App state unavailable."
                                     }
-                                }
-                                if let rawDirective = SubagentRunner.extractToolBlock(named: "COMPANION_DIRECTIVE", from: reply) {
+
+                                case "MEMORY_SAVE":
                                     return await MainActor.run { [weak self] in
-                                        self?.handleCompanionDirectiveToolPayload(rawDirective) ?? "[COMPANION_DIRECTIVE_ERROR] App state unavailable."
+                                        self?.handleMemorySavePayload(payload) ?? "[MEMORY_ERROR] App state unavailable."
                                     }
-                                }
-                                if let rawCompanionCfg = SubagentRunner.extractToolBlock(named: "COMPANION_CONFIG", from: reply) {
+
+                                case "USER_PROFILE_UPDATE":
                                     return await MainActor.run { [weak self] in
-                                        self?.handleCompanionConfigToolPayload(rawCompanionCfg) ?? "[COMPANION_CONFIG_ERROR] App state unavailable."
+                                        self?.handleUserProfileUpdatePayload(payload) ?? "[USER_PROFILE_ERROR] App state unavailable."
                                     }
-                                }
-                                if let rawLoopList = SubagentRunner.extractToolBlock(named: "LOOP_LIST", from: reply) {
-                                    let includeDisabled = !rawLoopList.lowercased().contains("false")
+
+                                case "TASK_LEDGER":
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleTaskLedgerToolPayload(payload, chatID: chatID) ?? "[TASK_LEDGER_ERROR] App state unavailable."
+                                    }
+
+                                case "COMPANION_DIRECTIVE":
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleCompanionDirectiveToolPayload(payload) ?? "[COMPANION_DIRECTIVE_ERROR] App state unavailable."
+                                    }
+
+                                case "COMPANION_CONFIG":
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleCompanionConfigToolPayload(payload) ?? "[COMPANION_CONFIG_ERROR] App state unavailable."
+                                    }
+
+                                case "LOOP_LIST":
+                                    let includeDisabled = !payload.lowercased().contains("false")
                                     return await MainActor.run { [weak self] in
                                         guard let self else { return "[LOOP_ERROR] App state unavailable." }
                                         return "[LOOP_LIST_RESULT]\n\(self.proactiveLoopScheduler.formatLoopList(includeDisabled: includeDisabled))"
                                     }
-                                }
-                                if let rawLoopCreate = SubagentRunner.extractToolBlock(named: "LOOP_CREATE", from: reply) {
+
+                                case "LOOP_CREATE":
                                     return await MainActor.run { [weak self] in
                                         guard let self else { return "[LOOP_ERROR] App state unavailable." }
-                                        switch ProactiveLoopCreateRequest.parse(from: rawLoopCreate) {
+                                        switch ProactiveLoopCreateRequest.parse(from: payload) {
                                         case .failure(let err):
                                             return "[LOOP_CREATE_ERROR] \(err.localizedDescription)"
                                         case .success(let req):
@@ -7315,54 +7324,50 @@ public final class AppState {
                                             }
                                         }
                                     }
-                                }
-                                if let rawLoopUpdate = SubagentRunner.extractToolBlock(named: "LOOP_UPDATE", from: reply) {
-                                    return await MainActor.run { [weak self] in
-                                        self?.handleLoopUpdateToolPayload(rawLoopUpdate) ?? "[LOOP_ERROR] App state unavailable."
-                                    }
-                                }
-                                if let rawLoopDelete = SubagentRunner.extractToolBlock(named: "LOOP_DELETE", from: reply) {
-                                    return await MainActor.run { [weak self] in
-                                        self?.handleLoopModifyToolPayload(rawLoopDelete) ?? "[LOOP_ERROR] App state unavailable."
-                                    }
-                                }
-                                if let rawAuditLog = SubagentRunner.extractToolBlock(named: "AUDIT_LOG", from: reply) {
-                                    return await MainActor.run { [weak self] in
-                                        self?.handleAuditLogToolPayload(rawAuditLog) ?? "[AUDIT_LOG_ERROR] App state unavailable."
-                                    }
-                                }
-                                if let rawDoctor = SubagentRunner.extractToolBlock(named: "DOCTOR", from: reply) {
-                                    let doctorSelf = await MainActor.run { [weak self] in self }
-                                    return await doctorSelf?.handleDoctorToolPayload(rawDoctor) ?? "[DOCTOR_ERROR] App state unavailable."
-                                }
 
-                                // 8b. Native Web Search & Fetch
-                                if let rawWebSearch = SubagentRunner.extractToolBlock(named: "WEB_SEARCH", from: reply) {
-                                    var q = rawWebSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+                                case "LOOP_UPDATE":
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleLoopUpdateToolPayload(payload) ?? "[LOOP_ERROR] App state unavailable."
+                                    }
+
+                                case "LOOP_DELETE":
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleLoopModifyToolPayload(payload) ?? "[LOOP_ERROR] App state unavailable."
+                                    }
+
+                                case "AUDIT_LOG":
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleAuditLogToolPayload(payload) ?? "[AUDIT_LOG_ERROR] App state unavailable."
+                                    }
+
+                                case "DOCTOR":
+                                    let doctorSelf = await MainActor.run { [weak self] in self }
+                                    return await doctorSelf?.handleDoctorToolPayload(payload) ?? "[DOCTOR_ERROR] App state unavailable."
+
+                                case "WEB_SEARCH":
+                                    var q = payload.trimmingCharacters(in: .whitespacesAndNewlines)
                                     var limit = 6
                                     if let d = q.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
                                         q = ((obj["query"] as? String) ?? (obj["q"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                                        if let l = obj["limit"] as? Int { limit = l }
+                                        if let l = (obj["limit"] as? Int) ?? (obj["max_results"] as? Int) { limit = l }
                                     }
                                     return await webResearch.search(query: q, limit: limit)
-                                }
-                                if let rawWebFetch = SubagentRunner.extractToolBlock(named: "WEB_FETCH", from: reply) {
-                                    var urlStr = rawWebFetch.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                                case "WEB_FETCH":
+                                    var urlStr = payload.trimmingCharacters(in: .whitespacesAndNewlines)
                                     if let d = urlStr.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
                                         urlStr = ((obj["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                                     }
                                     return await webResearch.fetchPage(urlString: urlStr)
-                                }
-                                if let rawWebWatch = SubagentRunner.extractToolBlock(named: "WEB_WATCH", from: reply) {
+
+                                case "WEB_WATCH":
                                     return await MainActor.run { [weak self] in
                                         self
-                                    }?.handleWebWatchPayload(rawWebWatch) ?? "[WEB_WATCH_ERROR] App state unavailable."
-                                }
+                                    }?.handleWebWatchPayload(payload) ?? "[WEB_WATCH_ERROR] App state unavailable."
 
-                                // 9. Safe / auto-approved macOS Host execution (non-blocking)
-                                if let hostCommand = SubagentRunner.extractToolBlock(named: "HOST_EXEC", from: reply) {
+                                case "HOST_EXEC":
                                     let assessment = await hostExec.evaluate(
-                                        command: hostCommand,
+                                        command: payload,
                                         securityConfig: securityConfig,
                                         aiConfig: aiConfig,
                                         apiKey: apiKey,
@@ -7374,13 +7379,13 @@ public final class AppState {
                                     }
                                     let permApproved = permissionStore.isPermanentlyApproved(
                                         actionKind: "host_exec",
-                                        payload: hostCommand,
+                                        payload: payload,
                                         riskLevel: assessment.level
                                     )
                                     if !permApproved && (assessment.requiresConfirmation || assessment.verdict != .allow) {
                                         return "[HOST_CONFIRMATION_REQUIRED] Background subagents cannot prompt for interactive confirmation (\(assessment.summary)). Mention this command in your final report for the owner to approve."
                                     }
-                                    let result = await hostExec.executeApprovedCommand(hostCommand, assessment: assessment)
+                                    let result = await hostExec.executeApprovedCommand(payload, assessment: assessment)
                                     return """
                                     [HOST_RESULT exit_code=\(result.exitCode) executed=\(result.executed)]
                                     STDOUT:
@@ -7388,9 +7393,10 @@ public final class AppState {
                                     STDERR:
                                     \(String(result.stderr.prefix(1500)))
                                     """
-                                }
 
-                                return nil
+                                default:
+                                    return nil
+                                }
                             }
                         )
                     },
