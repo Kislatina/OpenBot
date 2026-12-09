@@ -128,6 +128,15 @@ public struct NativeToolCall: Codable, Equatable, Sendable {
         }
         return trimmed
     }
+
+    /// Detects when a shell command payload is actually raw/truncated JSON tool arguments
+    /// (e.g. `{"command": "python3 ...` cut off mid-generation) so it is never sent to Security Check or executed.
+    public static func looksLikeMalformedJSONWrapper(_ payload: String) -> Bool {
+        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{") else { return false }
+        let lower = trimmed.lowercased()
+        return lower.contains("\"command\"") || lower.contains("\"cmd\"") || lower.contains("\"script\"")
+    }
 }
 
 // MARK: - OpenBot Native Tool Registry
@@ -337,17 +346,40 @@ public enum OpenBotToolRegistry {
                 )
             ),
             NativeToolDefinition(
+                name: "voice_retranscribe",
+                description: "Re-transcribe a voice message or audio file locally using high-accuracy Parakeet MLX (or TinyASR/Whisper MLX) WITHOUT shell commands. ALWAYS use voice_retranscribe instead of running parakeet-mlx or tinyasr_runner.py via host_exec. Omit media_id/audio_path to re-transcribe the owner's latest voice message in this chat.",
+                parameters: .objectSchema(
+                    properties: [
+                        "engine": .prop("string", description: "Local STT engine to use (default: parakeet).", enumValues: ["parakeet", "tinyasr", "whisper"]),
+                        "media_id": .prop("string", description: "Optional tracked Media Inbox ID of the voice message (e.g. 'med_f3e6f1f7')."),
+                        "audio_path": .prop("string", description: "Optional explicit local audio file path.")
+                    ]
+                )
+            ),
+            NativeToolDefinition(
                 name: "loop_create",
-                description: "Create a scheduled proactive loop (interval, daily, one_shot, on_first_online, or webhook).",
+                description: "Create a scheduled proactive loop, reminder, timer, or webhook. ALWAYS use loop_create instead of editing proactive_loops.json.",
                 parameters: .objectSchema(
                     properties: [
                         "name": .prop("string", description: "Loop name."),
                         "prompt": .prop("string", description: "Instructions executed when the loop fires."),
                         "schedule_type": .prop("string", description: "Schedule type.", enumValues: ["interval", "daily", "one_shot", "on_first_online", "webhook"]),
+                        "interval_minutes": .prop("integer", description: "Interval in minutes (for interval)."),
                         "interval_seconds": .prop("integer", description: "Interval in seconds (for interval)."),
-                        "hour": .prop("integer", description: "Hour 0-23 (for daily or on_first_online)."),
+                        "delay_minutes": .prop("integer", description: "Delay in minutes from now (for one_shot)."),
+                        "delay_seconds": .prop("integer", description: "Delay in seconds from now (for one_shot)."),
+                        "fire_at": .prop("string", description: "ISO-8601 timestamp (for one_shot)."),
+                        "run_at": .prop("string", description: "Alias for fire_at ISO-8601 timestamp (for one_shot)."),
+                        "hour": .prop("integer", description: "Hour 0-23 (for daily)."),
                         "minute": .prop("integer", description: "Minute 0-59 (for daily)."),
-                        "run_at": .prop("string", description: "ISO-8601 timestamp (for one_shot)."),
+                        "after_hour": .prop("integer", description: "Earliest local hour 0-23 (for on_first_online)."),
+                        "weekdays": .object([
+                            "type": .string("array"),
+                            "description": .string("Optional weekdays 1=Sun .. 7=Sat (for daily)."),
+                            "items": .object(["type": .string("integer")])
+                        ]),
+                        "action_mode": .prop("string", description: "simple_reminder or agent_turn.", enumValues: ["simple_reminder", "agent_turn"]),
+                        "max_runs": .prop("integer", description: "Optional max run count."),
                         "webhook_slug": .prop("string", description: "Webhook slug (for webhook)."),
                         "pre_check_command": .prop("string", description: "Optional safe read-only shell command for zero-token gating."),
                         "respect_quiet_hours": .prop("boolean", description: "Respect quiet hours."),
@@ -358,51 +390,69 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "loop_list",
-                description: "List all active and paused proactive loops.",
-                parameters: .objectSchema(properties: [:])
+                description: "List all active and paused proactive loops (IDs, schedules, prompts, run counts). ALWAYS use loop_list instead of reading proactive_loops.json via host_exec.",
+                parameters: .objectSchema(
+                    properties: [
+                        "include_disabled": .prop("boolean", description: "Include paused/disabled loops (default true).")
+                    ]
+                )
             ),
             NativeToolDefinition(
                 name: "loop_update",
-                description: "Update an existing proactive loop in place.",
+                description: "Update an existing proactive loop in place (name, prompt, schedule, enabled, quiet hours, call escalation, pre-check). ALWAYS use loop_update instead of editing proactive_loops.json via host_exec.",
                 parameters: .objectSchema(
                     properties: [
-                        "id": .prop("string", description: "Loop ID to update."),
+                        "id": .prop("string", description: "Loop ID to update (e.g. 'loop-19119048')."),
                         "name": .prop("string", description: "New name."),
-                        "prompt": .prop("string", description: "New prompt."),
-                        "enabled": .prop("boolean", description: "Enable or pause the loop.")
+                        "prompt": .prop("string", description: "New prompt instructions."),
+                        "enabled": .prop("boolean", description: "Enable or pause the loop."),
+                        "schedule_type": .prop("string", description: "Optional new schedule type.", enumValues: ["interval", "daily", "one_shot", "on_first_online", "webhook"]),
+                        "hour": .prop("integer", description: "Hour 0-23 (for daily)."),
+                        "minute": .prop("integer", description: "Minute 0-59 (for daily)."),
+                        "interval_minutes": .prop("integer", description: "Interval in minutes (for interval)."),
+                        "fire_at": .prop("string", description: "ISO-8601 timestamp (for one_shot)."),
+                        "delay_minutes": .prop("integer", description: "Delay in minutes (for one_shot)."),
+                        "respect_quiet_hours": .prop("boolean", description: "Respect quiet hours."),
+                        "allow_call_escalation": .prop("boolean", description: "Allow voice call escalation."),
+                        "pre_check_command": .prop("string", description: "Optional pre-check command (or empty to clear).")
                     ],
                     required: ["id"]
                 )
             ),
             NativeToolDefinition(
                 name: "loop_delete",
-                description: "Delete a proactive loop by ID.",
+                description: "Delete, pause, or resume a proactive loop by ID. ALWAYS use loop_delete instead of editing proactive_loops.json via host_exec.",
                 parameters: .objectSchema(
                     properties: [
-                        "id": .prop("string", description: "Loop ID to delete.")
+                        "id": .prop("string", description: "Loop ID."),
+                        "action": .prop("string", description: "Action: delete (default), pause, or resume.", enumValues: ["delete", "pause", "resume"])
                     ],
                     required: ["id"]
                 )
             ),
             NativeToolDefinition(
                 name: "task_ledger",
-                description: "Track, list, complete, or update promises, commitments, deadlines, and waiting-on-others items.",
+                description: "Track, list, create, complete, cancel, or update promises, commitments, deadlines, and waiting-on-others items in SQLite Task Ledger.",
                 parameters: .objectSchema(
                     properties: [
-                        "action": .prop("string", description: "Action to perform.", enumValues: ["list", "add", "complete", "update", "delete"]),
+                        "action": .prop("string", description: "Action to perform.", enumValues: ["list", "create", "add", "complete", "cancel", "update", "delete"]),
                         "id": .prop("string", description: "Task ID."),
                         "title": .prop("string", description: "Task or promise title."),
-                        "kind": .prop("string", description: "Commitment type.", enumValues: ["promise_by_owner", "waiting_on_other", "reminder", "follow_up"]),
+                        "details": .prop("string", description: "Additional details or notes."),
+                        "priority": .prop("string", description: "Task priority.", enumValues: ["low", "normal", "high"]),
+                        "status": .prop("string", description: "New status for update.", enumValues: ["open", "in_progress", "waiting", "done", "cancelled"]),
+                        "direction": .prop("string", description: "Commitment direction.", enumValues: ["owner_commitment", "waiting_on_other"]),
                         "counterparty": .prop("string", description: "Person or chat involved."),
                         "due_at": .prop("string", description: "Optional ISO-8601 due date."),
-                        "notes": .prop("string", description: "Additional context.")
+                        "due_in_hours": .prop("integer", description: "Optional due offset in hours."),
+                        "include_completed": .prop("boolean", description: "Include completed tasks when listing.")
                     ],
                     required: ["action"]
                 )
             ),
             NativeToolDefinition(
                 name: "memory_search",
-                description: "Search long-term Obsidian Vault notes using hybrid lexical + semantic search.",
+                description: "Search long-term Obsidian Vault notes using hybrid lexical + semantic search. NEVER use host_exec to grep/find OpenBotVault.",
                 parameters: .objectSchema(
                     properties: [
                         "query": .prop("string", description: "Search query."),
@@ -413,7 +463,7 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "memory_read",
-                description: "Read a specific Obsidian Vault note by title or relative path.",
+                description: "Read a specific Obsidian Vault note (or USER.md) by title or relative path. NEVER use host_exec cat/ls on OpenBotVault.",
                 parameters: .objectSchema(
                     properties: [
                         "title": .prop("string", description: "Note title or relative path.")
@@ -423,12 +473,14 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "memory_save",
-                description: "Save or append a durable or temporary fact/note to Obsidian Vault. Supports kind ('durable' or 'temporary') and expires_at (ISO-8601 or TTL days) for automatic memory hygiene.",
+                description: "Save or append a durable or temporary fact/note to Obsidian Vault. NEVER edit OpenBotVault files via host_exec. Supports kind ('durable' or 'temporary') and expires_at/ttl_days.",
                 parameters: .objectSchema(
                     properties: [
                         "title": .prop("string", description: "Note title."),
                         "folder": .prop("string", description: "Optional folder (People, Projects, Events, Preferences)."),
-                        "content": .prop("string", description: "Markdown content to save or append."),
+                        "body": .prop("string", description: "Markdown content to save or append."),
+                        "content": .prop("string", description: "Alias for body."),
+                        "append": .prop("boolean", description: "Append to existing note (default true) or overwrite when false."),
                         "mode": .prop("string", description: "append (default) or overwrite.", enumValues: ["append", "overwrite"]),
                         "tags": .stringArrayProp(description: "Optional tags."),
                         "links": .stringArrayProp(description: "Optional [[wikilinks]]."),
@@ -436,7 +488,7 @@ public enum OpenBotToolRegistry {
                         "expires_at": .prop("string", description: "Optional ISO-8601 expiration date for temporary facts."),
                         "ttl_days": .prop("integer", description: "Optional TTL in days for temporary facts.")
                     ],
-                    required: ["title", "content"]
+                    required: ["title"]
                 )
             ),
             NativeToolDefinition(

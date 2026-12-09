@@ -246,7 +246,9 @@ public final class ActionPermissionStore: @unchecked Sendable {
                 PermanentApprovalRule(id: "preset-media-local-stt", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3 ", label: "OpenBot offline Local STT runner", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-quoted-local-stt", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3\" ", label: "OpenBot offline Local STT runner (quoted)", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-local-stt-py", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python ", label: "OpenBot offline Local STT runner (python)", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-media-quoted-local-stt-py", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python\" ", label: "OpenBot offline Local STT runner (quoted python)", matchMode: .prefix, allowsRiskOverride: true)
+                PermanentApprovalRule(id: "preset-media-quoted-local-stt-py", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python\" ", label: "OpenBot offline Local STT runner (quoted python)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-parakeet-mlx", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/parakeet-mlx ", label: "OpenBot Parakeet MLX CLI", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-quoted-parakeet-mlx", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/parakeet-mlx\" ", label: "OpenBot Parakeet MLX CLI (quoted)", matchMode: .prefix, allowsRiskOverride: true)
             ]
         ),
         ApprovedActionPresetBundle(
