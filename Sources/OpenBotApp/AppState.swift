@@ -135,6 +135,7 @@ public final class AppState {
     private let skillReflectionEngine: SkillReflectionEngine
     private let promptCacheController: PromptCacheController
     private let toolDiagnosticLogger = ToolDiagnosticLogger()
+    private let agentRuntimeLogger = AgentRuntimeLogger()
     private let subagentRunner: SubagentRunner
     private let guestAccessStore: GuestAccessStore
     private let guestSecurityGuard: GuestSecurityGuard
@@ -1634,8 +1635,20 @@ public final class AppState {
         var workingMessages = initialMessages
         var reporter = initialReporter
         let turnStartedAt = Date()
+        let turnID = "t_\(UUID().uuidString.prefix(6).lowercased())"
+        let turnSource = (chatID == Self.directChatID) ? "direct" : (silentWhenNoAction ? "proactive" : "telegram")
+        let resolvedModelName = (modelOverride?.isEmpty == false) ? modelOverride! : config.ai.primaryModel
         let userGoal = initialMessages.last(where: { $0.role == "user" })?.content ?? ""
+        var lastStepExecuted = 0
         var trajectorySteps: [SkillTrajectoryStep] = []
+        agentRuntimeLogger.logTurnStart(
+            turnID: turnID,
+            chatID: chatID,
+            source: turnSource,
+            model: resolvedModelName,
+            maxSteps: effectiveMaxToolSteps,
+            userChars: userGoal.count
+        )
         var reactedEmojisThisTurn: [String] = []
         var usedSkillIDs = Set(activeChatSkills[chatID] ?? [])
         var loopGuard = AgentLoopGuard(
@@ -1719,10 +1732,21 @@ public final class AppState {
                 promptCacheController.recordProviderUsage(completion.usage)
                 refreshPromptCacheSnapshot(for: chatID)
                 let reply = completion.text
+                let stepElapsed = Date().timeIntervalSince(stepStartedAt)
+                lastStepExecuted = step + 1
+                agentRuntimeLogger.logLLMStep(
+                    turnID: turnID,
+                    step: step + 1,
+                    maxSteps: effectiveMaxToolSteps,
+                    model: resolvedModelName,
+                    durationSeconds: stepElapsed,
+                    usage: completion.usage,
+                    toolNames: completion.toolCalls.map(\.name),
+                    replyChars: reply.count
+                )
 
                 if isDirect {
-                    let stepElapsed = Date().timeIntervalSince(stepStartedAt)
-                    let usedModel = (modelOverride?.isEmpty == false) ? modelOverride! : config.ai.primaryModel
+                    let usedModel = resolvedModelName
                     updateActiveDirectChatMessage { msg in
                         msg.addUsage(completion.usage)
                         msg.modelID = usedModel
@@ -1737,7 +1761,15 @@ public final class AppState {
                 }
 
                 // Cost / Token ceiling guard for autonomous background scans
-                if case .budgetExceeded(_, let budgetMsg) = loopGuard.recordUsage(completion.usage), step < effectiveMaxToolSteps, !forceFinalWrapUp {
+                if case .budgetExceeded(let budgetReason, let budgetMsg) = loopGuard.recordUsage(completion.usage), step < effectiveMaxToolSteps, !forceFinalWrapUp {
+                    agentRuntimeLogger.logLoopGuard(
+                        turnID: turnID,
+                        step: step + 1,
+                        verdict: "budgetExceeded",
+                        toolName: nil,
+                        reason: budgetReason,
+                        isHardStop: true
+                    )
                     forceFinalWrapUp = true
                     workingMessages.append(ChatMessage(role: "assistant", content: reply, toolCalls: completion.toolCalls.isEmpty ? nil : completion.toolCalls))
                     if !completion.toolCalls.isEmpty {
@@ -1830,6 +1862,7 @@ public final class AppState {
                         }
 
                         // Execute tool cleanly
+                        let toolStartedAt = Date()
                         let (output, succeeded, pausedForApproval) = await dispatchSingleAgentTool(
                             tag: item.tag,
                             payload: item.payload,
@@ -1844,6 +1877,17 @@ public final class AppState {
                             usedSkillIDs: &usedSkillIDs,
                             pendingVisualAttachments: &pendingVisualAttachments,
                             isDryRun: isDryRun
+                        )
+                        let toolDuration = Date().timeIntervalSince(toolStartedAt)
+                        agentRuntimeLogger.logToolResult(
+                            turnID: turnID,
+                            step: step + 1,
+                            toolName: item.tag,
+                            durationSeconds: toolDuration,
+                            payload: item.payload,
+                            output: output,
+                            succeeded: succeeded,
+                            pausedForApproval: pausedForApproval
                         )
 
                         if isDirect, let directToolStepID {
@@ -1870,6 +1914,18 @@ public final class AppState {
                         }
 
                         if pausedForApproval {
+                            agentRuntimeLogger.logTurnEnd(
+                                turnID: turnID,
+                                chatID: chatID,
+                                status: "paused_approval",
+                                steps: lastStepExecuted,
+                                toolsOK: trajectorySteps.filter(\.succeeded).count,
+                                toolsFail: trajectorySteps.filter { !$0.succeeded }.count,
+                                durationSeconds: Date().timeIntervalSince(turnStartedAt),
+                                totalTokens: loopGuard.cumulativeTokens,
+                                totalCostUSD: loopGuard.cumulativeCostUSD,
+                                replyChars: 0
+                            )
                             return nil
                         }
 
@@ -1904,11 +1960,27 @@ public final class AppState {
                             payload: item.payload,
                             succeeded: succeeded
                         ) {
-                        case .breakLoop(_, let injection):
+                        case .breakLoop(let reason, let injection):
                             loopBreakerInjection = injection
-                        case .hardStop(_, let injection):
+                            agentRuntimeLogger.logLoopGuard(
+                                turnID: turnID,
+                                step: step + 1,
+                                verdict: "breakLoop",
+                                toolName: item.tag,
+                                reason: reason,
+                                isHardStop: false
+                            )
+                        case .hardStop(let reason, let injection):
                             loopBreakerInjection = injection
                             forceFinalWrapUp = true
+                            agentRuntimeLogger.logLoopGuard(
+                                turnID: turnID,
+                                step: step + 1,
+                                verdict: "hardStop",
+                                toolName: item.tag,
+                                reason: reason,
+                                isHardStop: true
+                            )
                         case .proceed, .budgetExceeded:
                             break
                         }
@@ -2595,6 +2667,18 @@ public final class AppState {
                         appendChatHistory(chatID: chatID, role: "assistant", content: summary)
                         syncTelegramCallConfig(chatID: chatID)
                     }
+                    agentRuntimeLogger.logTurnEnd(
+                        turnID: turnID,
+                        chatID: chatID,
+                        status: "silent",
+                        steps: lastStepExecuted,
+                        toolsOK: trajectorySteps.filter(\.succeeded).count,
+                        toolsFail: trajectorySteps.filter { !$0.succeeded }.count,
+                        durationSeconds: Date().timeIntervalSince(turnStartedAt),
+                        totalTokens: loopGuard.cumulativeTokens,
+                        totalCostUSD: loopGuard.cumulativeCostUSD,
+                        replyChars: 0
+                    )
                     return nil
                 }
 
@@ -2658,14 +2742,45 @@ public final class AppState {
                     usedSkillIDs: Array(usedSkillIDs),
                     durationSeconds: Date().timeIntervalSince(turnStartedAt)
                 )
+                agentRuntimeLogger.logTurnEnd(
+                    turnID: turnID,
+                    chatID: chatID,
+                    status: forceFinalWrapUp ? "circuit_breaker" : "ok",
+                    steps: lastStepExecuted,
+                    toolsOK: trajectorySteps.filter(\.succeeded).count,
+                    toolsFail: trajectorySteps.filter { !$0.succeeded }.count,
+                    durationSeconds: Date().timeIntervalSince(turnStartedAt),
+                    totalTokens: loopGuard.cumulativeTokens,
+                    totalCostUSD: loopGuard.cumulativeCostUSD,
+                    replyChars: safeReply.count
+                )
                 schedulePostTaskLearningHooks(chatID: chatID, trajectory: trajectory)
                 return safeReply
             }
         } catch is CancellationError {
+            agentRuntimeLogger.logTurnEnd(
+                turnID: turnID,
+                chatID: chatID,
+                status: "cancelled",
+                steps: lastStepExecuted,
+                toolsOK: trajectorySteps.filter(\.succeeded).count,
+                toolsFail: trajectorySteps.filter { !$0.succeeded }.count,
+                durationSeconds: Date().timeIntervalSince(turnStartedAt),
+                totalTokens: loopGuard.cumulativeTokens,
+                totalCostUSD: loopGuard.cumulativeCostUSD,
+                replyChars: 0
+            )
             if chatID == Self.directChatID {
                 finalizeActiveDirectChatMessage(content: "Stopped.", errorMessage: nil)
             }
         } catch {
+            agentRuntimeLogger.logTurnError(
+                turnID: turnID,
+                chatID: chatID,
+                step: lastStepExecuted,
+                durationSeconds: Date().timeIntervalSince(turnStartedAt),
+                errorDescription: error.localizedDescription
+            )
             if !silentWhenNoAction {
                 if chatID == Self.directChatID {
                     finalizeActiveDirectChatMessage(content: "", errorMessage: "\(errorPrefix): \(error.localizedDescription)")
