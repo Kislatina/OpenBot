@@ -6531,8 +6531,31 @@ public final class AppState {
             <skill_id>
             [[/SKILL_READ]]
             """
+            if config.skillsPlugin.allowAgentSelfCreateSkills {
+                skillBlock += """
+                To create or update a reusable skill (without touching OpenBotSkills via host_exec), output:
+                [[SKILL_CREATE]]
+                ---
+                slug: short-latin-id
+                name: Skill Name
+                description: One-sentence description
+                triggers: [keyword1, keyword2]
+                tags: [tag1, tag2]
+                ---
+                # Skill Name
+                Concise, principle-driven instructions...
+                [[/SKILL_CREATE]]
+                """
+            }
             toolParts.append(skillBlock)
         }
+
+        toolParts.append("""
+        PROACTIVE LOOPS, COMPANION DIRECTIVES, AUDIT LOG & DOCTOR (NATIVE TOOLS):
+        - Manage loops via `[[LOOP_LIST]]`, `[[LOOP_CREATE]]`, `[[LOOP_UPDATE]]`, `[[LOOP_DELETE]]` (never edit `proactive_loops.json` via shell).
+        - Manage scan watch rules & settings via `[[COMPANION_DIRECTIVE]]` and `[[COMPANION_CONFIG]]`.
+        - Inspect scan history/costs via `[[AUDIT_LOG]]` (`{"action": "recent|search|stats"}`) and diagnose/repair subsystems via `[[DOCTOR]]` (`{"action": "diagnose|repair", "target": "all|..."}`).
+        """)
 
         if vmAvailable {
             toolParts.append("""
@@ -6592,6 +6615,7 @@ public final class AppState {
             let securityConfig = config.security
             let vmAvailable = isVMShellAvailable
             let skillsEnabled = config.skillsPlugin.enabled
+            let allowSelfCreateSkills = config.skillsPlugin.allowAgentSelfCreateSkills
             let availableSkills = skillsEnabled ? skills : []
 
             let client = openRouterClient
@@ -6603,6 +6627,7 @@ public final class AppState {
             let vmPlugin = agentVMPlugin
             let riskEval = riskEvaluator
             let hostExec = hostCommandExecutor
+            let permissionStore = actionPermissionStore
             let webResearch = webResearchService
             let decisionConfig = config.decisionModel
             let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
@@ -6719,6 +6744,28 @@ public final class AppState {
                                     }
                                 }
 
+                                // 5b. Agent Self-Create / Refine Skill (guard-free native tool)
+                                if skillsEnabled, allowSelfCreateSkills,
+                                   let rawSkillSpec = SubagentRunner.extractToolBlock(named: "SKILL_CREATE", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        guard let self else { return "[SKILL_CREATE_ERROR] App state unavailable." }
+                                        do {
+                                            let preferredSlug = self.extractSlugHint(fromSkillSpec: rawSkillSpec)
+                                            let created = try self.skillManager.installFromRawMarkdown(
+                                                rawSkillSpec,
+                                                preferredSlug: preferredSlug,
+                                                source: .agentCreated,
+                                                overwrite: true,
+                                                inDirectory: self.config.skillsPlugin.skillsDirectoryPath
+                                            )
+                                            self.reloadSkills()
+                                            return "[SKILL_CREATED id=\(created.id) name=\"\(created.name)\"] Created skill at \(created.skillFilePath)."
+                                        } catch {
+                                            return "[SKILL_CREATE_ERROR] \(error.localizedDescription)"
+                                        }
+                                    }
+                                }
+
                                 // 6. Isolated Linux VM execution (auto-starts/wakes VM on demand)
                                 if vmAvailable, let vmCommand = SubagentRunner.extractToolBlock(named: "VM_EXEC", from: reply) {
                                     let wakeErr: String? = await { [weak self] in
@@ -6781,10 +6828,53 @@ public final class AppState {
                                         self?.handleCompanionConfigToolPayload(rawCompanionCfg) ?? "[COMPANION_CONFIG_ERROR] App state unavailable."
                                     }
                                 }
+                                if let rawLoopList = SubagentRunner.extractToolBlock(named: "LOOP_LIST", from: reply) {
+                                    let includeDisabled = !rawLoopList.lowercased().contains("false")
+                                    return await MainActor.run { [weak self] in
+                                        guard let self else { return "[LOOP_ERROR] App state unavailable." }
+                                        return "[LOOP_LIST_RESULT]\n\(self.proactiveLoopScheduler.formatLoopList(includeDisabled: includeDisabled))"
+                                    }
+                                }
+                                if let rawLoopCreate = SubagentRunner.extractToolBlock(named: "LOOP_CREATE", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        guard let self else { return "[LOOP_ERROR] App state unavailable." }
+                                        switch ProactiveLoopCreateRequest.parse(from: rawLoopCreate) {
+                                        case .failure(let err):
+                                            return "[LOOP_CREATE_ERROR] \(err.localizedDescription)"
+                                        case .success(let req):
+                                            let autoApproved = !req.allowCallEscalation
+                                                && permissionStore.isPermanentlyApproved(actionKind: "loop_create", payload: req.name)
+                                            if !autoApproved && (req.actionMode == .agentTurn || req.allowCallEscalation) {
+                                                return "[LOOP_CONFIRMATION_REQUIRED] Creating loop '\(req.name)' requires owner confirmation in main chat."
+                                            }
+                                            do {
+                                                let created = try self.proactiveLoopScheduler.createLoop(from: req, ownerChatID: chatID)
+                                                self.proactiveLoops = self.proactiveLoopScheduler.allLoops()
+                                                return "[LOOP_CREATED id=\(created.id) name=\"\(created.name)\"] Schedule: \(created.schedule.summary)."
+                                            } catch {
+                                                return "[LOOP_CREATE_ERROR] \(error.localizedDescription)"
+                                            }
+                                        }
+                                    }
+                                }
                                 if let rawLoopUpdate = SubagentRunner.extractToolBlock(named: "LOOP_UPDATE", from: reply) {
                                     return await MainActor.run { [weak self] in
                                         self?.handleLoopUpdateToolPayload(rawLoopUpdate) ?? "[LOOP_ERROR] App state unavailable."
                                     }
+                                }
+                                if let rawLoopDelete = SubagentRunner.extractToolBlock(named: "LOOP_DELETE", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleLoopModifyToolPayload(rawLoopDelete) ?? "[LOOP_ERROR] App state unavailable."
+                                    }
+                                }
+                                if let rawAuditLog = SubagentRunner.extractToolBlock(named: "AUDIT_LOG", from: reply) {
+                                    return await MainActor.run { [weak self] in
+                                        self?.handleAuditLogToolPayload(rawAuditLog) ?? "[AUDIT_LOG_ERROR] App state unavailable."
+                                    }
+                                }
+                                if let rawDoctor = SubagentRunner.extractToolBlock(named: "DOCTOR", from: reply) {
+                                    let doctorSelf = await MainActor.run { [weak self] in self }
+                                    return await doctorSelf?.handleDoctorToolPayload(rawDoctor) ?? "[DOCTOR_ERROR] App state unavailable."
                                 }
 
                                 // 8b. Native Web Search & Fetch
@@ -6823,7 +6913,12 @@ public final class AppState {
                                     if assessment.verdict == .block || assessment.level == .critical {
                                         return "[HOST_BLOCKED risk=\(assessment.level.rawValue)] \(assessment.summary)"
                                     }
-                                    if assessment.requiresConfirmation || assessment.verdict != .allow {
+                                    let permApproved = permissionStore.isPermanentlyApproved(
+                                        actionKind: "host_exec",
+                                        payload: hostCommand,
+                                        riskLevel: assessment.level
+                                    )
+                                    if !permApproved && (assessment.requiresConfirmation || assessment.verdict != .allow) {
                                         return "[HOST_CONFIRMATION_REQUIRED] Background subagents cannot prompt for interactive confirmation (\(assessment.summary)). Mention this command in your final report for the owner to approve."
                                     }
                                     let result = await hostExec.executeApprovedCommand(hostCommand, assessment: assessment)
