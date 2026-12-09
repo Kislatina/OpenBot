@@ -80,20 +80,44 @@ public struct PermanentApprovalRule: Codable, Equatable, Sendable, Identifiable 
         }
     }
 
-    /// Expands a leading `~` (or quoted `"~/..."`) so patterns and commands using `~` or `$HOME` match consistently.
-    private static func normalizePathPrefix(_ raw: String) -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Expands a leading `~` or `$HOME` (including quoted forms) and unescapes `\ ` spaces
+    /// so patterns and commands using `~`, `$HOME`, quotes, or backslash-escaped paths match consistently.
+    public static func normalizePathPrefix(_ raw: String) -> String {
+        var normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\\ ", with: " ")
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if trimmed.hasPrefix("~/") {
-            return home + String(trimmed.dropFirst(1))
+        let prefixes: [(String, String)] = [
+            ("~/", home + "/"),
+            ("\"~/", "\"" + home + "/"),
+            ("'~/", "'" + home + "/"),
+            ("$HOME/", home + "/"),
+            ("\"$HOME/", "\"" + home + "/"),
+            ("'$HOME/", "'" + home + "/"),
+            ("${HOME}/", home + "/"),
+            ("\"${HOME}/", "\"" + home + "/")
+        ]
+        for (prefix, replacement) in prefixes {
+            if normalized.hasPrefix(prefix) {
+                normalized = replacement + String(normalized.dropFirst(prefix.count))
+                break
+            }
         }
-        if trimmed.hasPrefix("\"~/") {
-            return "\"" + home + String(trimmed.dropFirst(2))
+        return normalized
+    }
+
+    /// Strips a single harmless leading `cd <dir> && ` or `cd <dir>; ` when `<dir>` is a plain directory token
+    /// (containing no shell metacharacters). The remainder is still checked for unsafe shell chaining.
+    public static func strippingHarmlessLeadingCD(_ command: String) -> String {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"^cd\s+(?:"[^";&|`$><\n\r]+"|'[^';&|`$><\n\r]+'|[^\s;&|`$><\n\r]+)\s*(?:&&|;)\s*(.+)$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)),
+              match.numberOfRanges > 1,
+              let remainderRange = Range(match.range(at: 1), in: trimmed) else {
+            return trimmed
         }
-        if trimmed.hasPrefix("'~/") {
-            return "'" + home + String(trimmed.dropFirst(2))
-        }
-        return trimmed
+        return String(trimmed[remainderRange]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Detects shell chaining, command substitution, or dangerous shell pipes that must NEVER
@@ -210,12 +234,19 @@ public final class ActionPermissionStore: @unchecked Sendable {
             iconName: "play.rectangle.on.rectangle",
             rules: [
                 PermanentApprovalRule(id: "preset-media-ytdlp", pattern: "yt-dlp ", label: "yt-dlp media download & metadata", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-brew-ytdlp", pattern: "/opt/homebrew/bin/yt-dlp ", label: "Homebrew yt-dlp media download & metadata", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-local-ytdlp", pattern: "/usr/local/bin/yt-dlp ", label: "Local yt-dlp media download & metadata", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-venv-ytdlp", pattern: "~/Library/Application Support/OpenBot/plugins/social-media/.venv/bin/yt-dlp ", label: "OpenBot isolated yt-dlp runtime", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-quoted-venv-ytdlp", pattern: "\"~/Library/Application Support/OpenBot/plugins/social-media/.venv/bin/yt-dlp\" ", label: "OpenBot isolated yt-dlp runtime (quoted)", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-ffmpeg", pattern: "ffmpeg ", label: "ffmpeg audio extraction & media conversion", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-brew-ffmpeg", pattern: "/opt/homebrew/bin/ffmpeg ", label: "Homebrew ffmpeg media conversion", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-local-ffmpeg", pattern: "/usr/local/bin/ffmpeg ", label: "Local ffmpeg media conversion", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-ffprobe", pattern: "ffprobe ", label: "ffprobe media stream inspection", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-brew-ffprobe", pattern: "/opt/homebrew/bin/ffprobe ", label: "Homebrew ffprobe media inspection", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-local-stt", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3 ", label: "OpenBot offline Local STT runner", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-media-quoted-local-stt", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3\" ", label: "OpenBot offline Local STT runner (quoted)", matchMode: .prefix, allowsRiskOverride: true)
+                PermanentApprovalRule(id: "preset-media-quoted-local-stt", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3\" ", label: "OpenBot offline Local STT runner (quoted)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-local-stt-py", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python ", label: "OpenBot offline Local STT runner (python)", matchMode: .prefix, allowsRiskOverride: true),
+                PermanentApprovalRule(id: "preset-media-quoted-local-stt-py", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python\" ", label: "OpenBot offline Local STT runner (quoted python)", matchMode: .prefix, allowsRiskOverride: true)
             ]
         ),
         ApprovedActionPresetBundle(
@@ -248,7 +279,13 @@ public final class ActionPermissionStore: @unchecked Sendable {
                 PermanentApprovalRule(id: "preset-ro-df", pattern: "df ", label: "Check disk space (df)", matchMode: .prefix, allowsRiskOverride: false),
                 PermanentApprovalRule(id: "preset-ro-stat", pattern: "stat ", label: "Inspect file metadata (stat)", matchMode: .prefix, allowsRiskOverride: false),
                 PermanentApprovalRule(id: "preset-ro-mdfind", pattern: "mdfind ", label: "Spotlight search (mdfind)", matchMode: .prefix, allowsRiskOverride: false),
-                PermanentApprovalRule(id: "preset-ro-wc", pattern: "wc ", label: "Count lines/words (wc)", matchMode: .prefix, allowsRiskOverride: false)
+                PermanentApprovalRule(id: "preset-ro-wc", pattern: "wc ", label: "Count lines/words (wc)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-ls", pattern: "ls ", label: "List directory contents (ls)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-grep", pattern: "grep ", label: "Search text with grep", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-rg", pattern: "rg ", label: "Search text with ripgrep", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-cat", pattern: "cat ", label: "Read file contents (cat)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-head", pattern: "head ", label: "Read file start (head)", matchMode: .prefix, allowsRiskOverride: false),
+                PermanentApprovalRule(id: "preset-ro-tail", pattern: "tail ", label: "Read file end (tail)", matchMode: .prefix, allowsRiskOverride: false)
             ]
         ),
         ApprovedActionPresetBundle(
@@ -417,7 +454,10 @@ public final class ActionPermissionStore: @unchecked Sendable {
             break
         }
 
-        let hasChaining = normKind == "host_exec" && PermanentApprovalRule.containsUnsafeShellChaining(payload)
+        let effectivePayload = normKind == "host_exec"
+            ? PermanentApprovalRule.strippingHarmlessLeadingCD(payload)
+            : payload
+        let hasChaining = normKind == "host_exec" && PermanentApprovalRule.containsUnsafeShellChaining(effectivePayload)
 
         // 1. Check built-in security-approved action preset bundles
         if !state.enabledPresetBundleIDs.isEmpty {
@@ -427,7 +467,7 @@ public final class ActionPermissionStore: @unchecked Sendable {
                     if rule.matchMode == .prefix && (hasChaining || riskLevel >= .high) {
                         continue
                     }
-                    if rule.matches(actionKind: normKind, payload: payload) {
+                    if rule.matches(actionKind: normKind, payload: effectivePayload) {
                         if riskLevel >= .medium && !(rule.allowsRiskOverride && state.allowMediumRiskHostCommandsIfMatched) {
                             continue
                         }
@@ -442,7 +482,7 @@ public final class ActionPermissionStore: @unchecked Sendable {
             if rule.matchMode == .prefix && (hasChaining || riskLevel >= .high) {
                 continue
             }
-            if rule.matches(actionKind: normKind, payload: payload) {
+            if rule.matches(actionKind: normKind, payload: effectivePayload) || rule.matches(actionKind: normKind, payload: payload) {
                 if riskLevel >= .medium && !rule.allowsRiskOverride {
                     continue
                 }
@@ -450,6 +490,63 @@ public final class ActionPermissionStore: @unchecked Sendable {
             }
         }
         return false
+    }
+
+    /// Computes a smart permanent rule when the owner replies `"always"` to a `host_exec` prompt.
+    /// For single clean commands (no unsafe shell chaining) at `.safe`/`.low`/`.medium` risk,
+    /// saves a reusable `.prefix` rule for the executable (e.g. `yt-dlp `) rather than an `.exact` rule
+    /// pinned to a one-off URL or filename. Falls back to `.exact` for chained or high-risk commands.
+    public static func suggestedPermanentRule(
+        forHostCommand command: String,
+        riskLevel: CommandRiskLevel
+    ) -> (pattern: String, label: String, matchMode: ApprovalRuleMatchMode) {
+        let stripped = PermanentApprovalRule.strippingHarmlessLeadingCD(command)
+        let hasChaining = PermanentApprovalRule.containsUnsafeShellChaining(stripped)
+        if !hasChaining && riskLevel < .high {
+            let normalized = PermanentApprovalRule.normalizePathPrefix(stripped)
+            if let executableToken = extractLeadingExecutableToken(from: normalized), !executableToken.isEmpty {
+                let binaryName = (executableToken.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) as NSString).lastPathComponent
+                let disallowedGenericShells: Set<String> = ["sh", "bash", "zsh", "sudo", "rm", "osascript", "python", "python3", "node"]
+                if !disallowedGenericShells.contains(binaryName.lowercased()) {
+                    let prefixPattern = executableToken + " "
+                    return (prefixPattern, "Mac tool: \(binaryName)", .prefix)
+                }
+            }
+        }
+        return (command, "Mac command: \(String(command.prefix(48)))", .exact)
+    }
+
+    private static func extractLeadingExecutableToken(from command: String) -> String? {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("\"") {
+            let afterFirst = trimmed.dropFirst()
+            if let endQuote = afterFirst.firstIndex(of: "\"") {
+                return String(trimmed[...endQuote])
+            }
+            return nil
+        }
+        if trimmed.hasPrefix("'") {
+            let afterFirst = trimmed.dropFirst()
+            if let endQuote = afterFirst.firstIndex(of: "'") {
+                return String(trimmed[...endQuote])
+            }
+            return nil
+        }
+        // Handle unquoted path that may contain spaces (e.g. /Users/.../Application Support/OpenBot/.../yt-dlp ...)
+        // by stopping at the first whitespace after the executable name when not inside "Application Support".
+        let tokens = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+        guard let first = tokens.first else { return nil }
+        let firstStr = String(first)
+        if firstStr.contains("/Application") && trimmed.contains("Application Support/") {
+            // Match up to the first space after the final path segment (e.g. `.../bin/yt-dlp `)
+            if let regex = try? NSRegularExpression(pattern: #"^([^\s]+(?:/[^\s]+)*Application Support/[^\s]+)"#),
+               let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)),
+               let range = Range(match.range(at: 1), in: trimmed) {
+                return String(trimmed[range])
+            }
+        }
+        return firstStr
     }
 
     @discardableResult
