@@ -1967,6 +1967,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var security: CoreSecurityConfig
     public var proactiveCompanion: ProactiveCompanionConfig
     public var mediaExchange: MediaExchangeConfig
+    public var directChatDisplay: DirectChatDisplaySettings
 
     public init(
         schemaVersion: Int = 2,
@@ -1989,7 +1990,8 @@ public struct AppConfig: Codable, Equatable, Sendable {
         guestAccess: GuestAccessConfig = GuestAccessConfig(),
         security: CoreSecurityConfig = CoreSecurityConfig(),
         proactiveCompanion: ProactiveCompanionConfig = ProactiveCompanionConfig(),
-        mediaExchange: MediaExchangeConfig = MediaExchangeConfig()
+        mediaExchange: MediaExchangeConfig = MediaExchangeConfig(),
+        directChatDisplay: DirectChatDisplaySettings = DirectChatDisplaySettings()
     ) {
         self.schemaVersion = schemaVersion
         self.ai = ai
@@ -2012,6 +2014,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.security = security
         self.proactiveCompanion = proactiveCompanion
         self.mediaExchange = mediaExchange
+        self.directChatDisplay = directChatDisplay
     }
 
     public init(from decoder: Decoder) throws {
@@ -2037,5 +2040,6 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.security = try container.decodeIfPresent(CoreSecurityConfig.self, forKey: .security) ?? CoreSecurityConfig()
         self.proactiveCompanion = try container.decodeIfPresent(ProactiveCompanionConfig.self, forKey: .proactiveCompanion) ?? ProactiveCompanionConfig()
         self.mediaExchange = try container.decodeIfPresent(MediaExchangeConfig.self, forKey: .mediaExchange) ?? MediaExchangeConfig()
+        self.directChatDisplay = try container.decodeIfPresent(DirectChatDisplaySettings.self, forKey: .directChatDisplay) ?? DirectChatDisplaySettings()
     }
 }
