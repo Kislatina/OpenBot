@@ -78,7 +78,7 @@ struct ContentView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    let topItems = filtered([.overview, .cronInbox])
+                    let topItems = filtered([.overview, .chat, .cronInbox])
                     if !topItems.isEmpty {
                         VStack(spacing: 2) {
                             ForEach(topItems) { section in
@@ -181,6 +181,9 @@ struct ContentView: View {
 
     private func badgeCount(for section: SidebarSection) -> Int? {
         switch section {
+        case .chat:
+            let runningSubs = state.subagentRuns.filter { $0.status == .running }.count
+            return runningSubs > 0 ? runningSubs : nil
         case .cronInbox:
             let activeTasks = state.taskLedgerItems.filter { $0.status.isActive }.count
             return activeTasks > 0 ? activeTasks : nil
@@ -290,6 +293,8 @@ struct ContentView: View {
         switch state.selectedSection {
         case .overview:
             OverviewView()
+        case .chat:
+            DirectChatView()
         case .cronInbox:
             CronInboxView()
         case .aiAndCalls:

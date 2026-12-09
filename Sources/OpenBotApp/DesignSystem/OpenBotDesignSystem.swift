@@ -121,6 +121,7 @@ extension SidebarSection {
     var subtitle: String {
         switch self {
         case .overview: "System status, agent controls, and workspace overview"
+        case .chat: "Direct in-app conversation with independent context, live thinking, tools, and subagents"
         case .cronInbox: "Background proactive runs, interactive chat continuation, and Task Ledger"
         case .aiAndCalls: "Language models, decision routing, and realtime voice calls"
         case .localVoice: "Offline Apple Silicon MLX speech recognition"
@@ -136,15 +137,16 @@ extension SidebarSection {
     var shortcutDigit: KeyEquivalent {
         switch self {
         case .overview: "1"
-        case .cronInbox: "2"
-        case .aiAndCalls: "3"
-        case .localVoice: "4"
-        case .memory: "5"
-        case .skills: "6"
-        case .extensions: "7"
-        case .telegram: "8"
-        case .agentVM: "9"
-        case .security: "0"
+        case .chat: "2"
+        case .cronInbox: "3"
+        case .aiAndCalls: "4"
+        case .localVoice: "5"
+        case .memory: "6"
+        case .skills: "7"
+        case .extensions: "8"
+        case .telegram: "9"
+        case .agentVM: "0"
+        case .security: "-"
         }
     }
 }
