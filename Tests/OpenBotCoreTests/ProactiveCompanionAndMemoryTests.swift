@@ -554,10 +554,18 @@ struct ProactiveCompanionAndMemoryTests {
 
         let manager = SkillManager()
         let firstRun = manager.ensureCoreManagerSkillsInstalled(inDirectory: tmpDir.path)
-        #expect(firstRun.count == 5)
+        #expect(firstRun.count == SkillManager.coreManagerSkillIDs.count)
+        #expect(firstRun.count == 12)
         #expect(firstRun.contains("personal-chief-of-staff"))
         #expect(firstRun.contains("workflow-orchestrator"))
         #expect(firstRun.contains("telegram-intelligence-triage"))
+        #expect(firstRun.contains("memory-knowledge-architecture"))
+        #expect(firstRun.contains("proactive-loops-scheduling"))
+        #expect(firstRun.contains("task-ledger-commitments"))
+        #expect(firstRun.contains("proactive-scans-monitoring"))
+        #expect(firstRun.contains("skill-authoring-self-evolution"))
+        #expect(firstRun.contains("media-library-voice-exchange"))
+        #expect(firstRun.contains("subagents-sandbox-diagnostics"))
         #expect(firstRun.contains("video-download-transcribe"))
         #expect(firstRun.contains("pdf-word-documents"))
 
@@ -577,5 +585,97 @@ struct ProactiveCompanionAndMemoryTests {
         let reloaded = try manager.loadSkills(at: tmpDir.path)
         let chiefAfter = reloaded.first(where: { $0.id == "personal-chief-of-staff" })
         #expect(chiefAfter?.instructions.contains("Custom Owner Override") == true)
+    }
+
+    @Test("Agent self-authoring skills, SystemSkillsCatalog completeness, and guard-free default permissions")
+    func selfAuthoringSkillsAndGuardFreeDefaults() throws {
+        // 1. Default Balanced preset auto-approves skill creation, loops, and companion config
+        let tmpPermURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("perm-guard-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpPermURL) }
+        let permStore = ActionPermissionStore(storageURL: tmpPermURL)
+        #expect(permStore.isPermanentlyApproved(actionKind: "skill_create", payload: "custom-workflow") == true)
+        #expect(permStore.isPermanentlyApproved(actionKind: "loop_create", payload: "Daily check") == true)
+        #expect(permStore.isPermanentlyApproved(actionKind: "loop_update", payload: "loop-1") == true)
+        #expect(permStore.isPermanentlyApproved(actionKind: "loop_delete", payload: "loop-1") == true)
+        #expect(permStore.isPermanentlyApproved(actionKind: "companion_config", payload: "update") == true)
+
+        // 2. Agent can create and refine a skill in place via matching slug
+        let tmpSkillsDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("skills-self-author-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpSkillsDir) }
+        let manager = SkillManager()
+        let v1 = """
+        ---
+        slug: release-notes-craft
+        name: Release Notes Craft
+        description: Synthesize concise changelog summaries from commits.
+        triggers: [release notes, changelog]
+        tags: [dev, release]
+        version: 1.0.0
+        ---
+        # Release Notes Craft
+        Group user-facing changes by impact.
+        """
+        let created = try manager.installFromRawMarkdown(
+            v1,
+            preferredSlug: "release-notes-craft",
+            source: .agentCreated,
+            overwrite: true,
+            inDirectory: tmpSkillsDir.path
+        )
+        #expect(created.id == "release-notes-craft")
+        #expect(created.version == "1.0.0")
+        #expect(created.source == .agentCreated)
+
+        let v2 = """
+        ---
+        slug: release-notes-craft
+        name: Release Notes Craft
+        description: Synthesize concise changelog summaries from commits.
+        triggers: [release notes, changelog, tag]
+        tags: [dev, release]
+        version: 1.1.0
+        ---
+        # Release Notes Craft
+        Group user-facing changes by impact and highlight breaking changes first.
+        """
+        let updated = try manager.installFromRawMarkdown(
+            v2,
+            preferredSlug: "release-notes-craft",
+            source: .agentCreated,
+            overwrite: true,
+            inDirectory: tmpSkillsDir.path
+        )
+        #expect(updated.id == "release-notes-craft")
+        #expect(updated.version == "1.1.0")
+        #expect(updated.instructions.contains("breaking changes"))
+
+        // 3. SystemSkillsCatalog includes skill authoring & web-watch/media-library and stays open-source clean
+        #expect(SystemSkillsCatalog.skill(withID: "system-skill-authoring") != nil)
+        #expect(SystemSkillsCatalog.skill(withID: "system-web-monitoring-media-library") != nil)
+        for sysSkill in SystemSkillsCatalog.allSystemSkills {
+            let lower = sysSkill.instructions.lowercased()
+            #expect(!lower.contains("nova poshta"))
+            #expect(!lower.contains("timur"))
+        }
+
+        // 4. Native tool registry exposes full core tool suite including skill_create
+        let tools = OpenBotToolRegistry.buildTools(
+            vmAvailable: true,
+            allowOutgoingCall: true,
+            skillsEnabled: true,
+            allowSelfCreateSkills: true
+        )
+        let toolNames = Set(tools.map(\.name))
+        for expected in [
+            "memory_search", "memory_read", "memory_save", "user_profile_update", "session_search",
+            "loop_list", "loop_create", "loop_update", "loop_delete",
+            "task_ledger", "companion_directive", "companion_config", "web_watch", "audit_log",
+            "skill_read", "skill_create", "media_library", "tg_send_media", "voice_retranscribe",
+            "delegate_task", "doctor", "vm_exec"
+        ] {
+            #expect(toolNames.contains(expected))
+        }
     }
 }
