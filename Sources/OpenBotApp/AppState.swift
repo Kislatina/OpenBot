@@ -1774,7 +1774,7 @@ public final class AppState {
                     apiKey: aiKey,
                     model: modelOverride,
                     messages: prepared.messages,
-                    maxTokens: 4096,
+                    maxTokens: nil,
                     enablePromptCache: config.ai.promptCacheEnabled,
                     // Keep tools attached on normal steps so the tools+system+history prefix hits the
                     // provider prompt cache; detach tools only when the hard circuit breaker trips
@@ -7131,7 +7131,7 @@ public final class AppState {
                                     apiKey: apiKey,
                                     model: resolvedModel,
                                     messages: messages,
-                                    maxTokens: 4096,
+                                    maxTokens: nil,
                                     enablePromptCache: aiConfig.promptCacheEnabled,
                                     tools: subagentNativeTools,
                                     promptCacheKey: "openbot-sub-\(chatID)",
