@@ -239,22 +239,28 @@ public final class ObsidianVaultPlugin: Sendable {
         inVaultAt path: String
     ) throws -> URL {
         let vaultURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
-        let sanitizedTitle = title
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "/", with: "-")
-        let safeTitle = sanitizedTitle.isEmpty ? "Untitled" : sanitizedTitle
+        let safeTitle = Self.sanitizedNoteTitle(title)
 
         var targetDir = vaultURL
-        if let folder, !folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let existing = try readNote(titleOrPath: safeTitle, inVaultAt: path),
+           existing.title.compare(safeTitle, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+            // Never create a second copy of a note that already exists elsewhere in the vault:
+            // overwrite it in place (keeps its folder and the graph free of duplicates).
+            targetDir = existing.fileURL.deletingLastPathComponent()
+        } else if let folder = Self.canonicalFolder(folder) {
             targetDir = vaultURL.appendingPathComponent(folder, isDirectory: true)
         }
         try FileManager.default.createDirectory(at: targetDir, withIntermediateDirectories: true)
 
         var fullText = body
-        let needsFrontmatter = !body.hasPrefix("---") && (!tags.isEmpty || !links.isEmpty || kind == .temporary || expiresAt != nil)
+        let needsFrontmatter = !body.hasPrefix("---")
         if needsFrontmatter {
             let tagList = tags.map { $0.replacingOccurrences(of: "#", with: "") }.joined(separator: ", ")
             var header = "---\n"
+            let folderHead = targetDir.path.replacingOccurrences(of: vaultURL.path, with: "")
+                .split(separator: "/").first.map(String.init) ?? ""
+            let typeByFolder = ["People": "person", "Projects": "project-note", "Events": "event", "Media": "media", "Preferences": "policy"]
+            if let type = typeByFolder[folderHead] { header += "type: \(type)\n" }
             header += "kind: \(kind.rawValue)\n"
             if let expiresAt {
                 let df = ISO8601DateFormatter()
@@ -265,7 +271,7 @@ public final class ObsidianVaultPlugin: Sendable {
                 header += "tags: [\(tagList)]\n"
             }
             header += "---\n\n# \(safeTitle)\n\n"
-            fullText = header + body
+            fullText = header + Self.strippingDuplicatedHeader(from: body, title: safeTitle)
             if !links.isEmpty {
                 let linkLines = links.map { "- [[\($0)]]" }.joined(separator: "\n")
                 fullText += "\n\n## Links\n\(linkLines)\n"
@@ -418,7 +424,14 @@ public final class ObsidianVaultPlugin: Sendable {
         inVaultAt path: String
     ) throws -> URL {
         let cleanedAddition = addition.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let existing = try readNote(titleOrPath: title, inVaultAt: path) {
+        // Accept "Title" or "Folder/Title"; the note name is always the last component.
+        let query = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle = Self.sanitizedNoteTitle(query.split(separator: "/").last.map(String.init) ?? query)
+        let found = try readNote(titleOrPath: query, inVaultAt: path) ?? readNote(titleOrPath: cleanTitle, inVaultAt: path)
+        if let existing = found,
+           existing.title.compare(cleanTitle, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+            // Exact title only — a fuzzy partial match must never swallow a new fact
+            // into an unrelated note.
             var updated = existing.content.trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleanedAddition.isEmpty && !updated.lowercased().contains(cleanedAddition.lowercased()) {
                 updated += "\n\n" + cleanedAddition
@@ -434,19 +447,9 @@ public final class ObsidianVaultPlugin: Sendable {
             return existing.fileURL
         }
 
-        // Prevent folder path traversal outside the Vault root
-        let safeFolder: String? = folder.flatMap { raw in
-            let cleaned = raw
-                .replacingOccurrences(of: "\\", with: "/")
-                .split(separator: "/")
-                .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
-                .joined(separator: "/")
-            return cleaned.isEmpty ? nil : cleaned
-        }
-
         return try saveNote(
-            title: title,
-            folder: safeFolder,
+            title: cleanTitle,
+            folder: folder,
             body: cleanedAddition,
             tags: tags,
             links: links,
@@ -454,6 +457,70 @@ public final class ObsidianVaultPlugin: Sendable {
             expiresAt: expiresAt,
             inVaultAt: path
         )
+    }
+
+    // MARK: - Folder & title policy
+
+    /// Top-level folders the agent may write to. Anything else is a structure violation.
+    public static let canonicalFolders = ["People", "Projects", "Events", "Preferences", "Media"]
+
+    private static let folderAliases: [String: String] = [
+        "people": "People", "person": "People", "persons": "People", "contacts": "People", "люди": "People", "люди и контакты": "People",
+        "projects": "Projects", "project": "Projects", "проекты": "Projects", "проект": "Projects", "ideas": "Projects", "research": "Projects",
+        "events": "Events", "event": "Events", "trips": "Events", "события": "Events", "событие": "Events",
+        "preferences": "Preferences", "preference": "Preferences", "prefs": "Preferences", "rules": "Preferences", "policies": "Preferences",
+        "calls": "Preferences", "предпочтения": "Preferences", "звонки": "Preferences", "правила": "Preferences",
+        "media": "Media", "медиа": "Media"
+    ]
+
+    /// Maps a free-form folder (any case, RU/EN alias, nested path) onto the canonical vault layout.
+    /// `Projects/OpenBot` keeps its sub-folder; path traversal is stripped. Unknown top-level
+    /// folders are returned unchanged (use `validatedFolder` to reject them).
+    public static func canonicalFolder(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let parts = raw
+            .replacingOccurrences(of: "\\", with: "/")
+            .split(separator: "/")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+        guard let head = parts.first else { return nil }
+        let mapped = folderAliases[head.lowercased()] ?? head
+        return ([mapped] + parts.dropFirst()).joined(separator: "/")
+    }
+
+    /// Strict variant for agent-facing tools: nil folder is allowed only if the caller handles it,
+    /// an unknown top-level folder yields `nil` + the list of allowed folders.
+    public static func validatedFolder(_ raw: String?) -> (folder: String?, isValid: Bool) {
+        guard let canonical = canonicalFolder(raw) else { return (nil, true) }
+        let head = canonical.split(separator: "/").first.map(String.init) ?? ""
+        return canonicalFolders.contains(head) ? (canonical, true) : (nil, false)
+    }
+
+    /// Removes a leading `# Title` and pasted pseudo-frontmatter (`kind:` / `tags:` / `type:` lines)
+    /// from a body that is about to be wrapped in real frontmatter + H1.
+    static func strippingDuplicatedHeader(from body: String, title: String) -> String {
+        var lines = body.components(separatedBy: "\n")
+        func dropBlank() { while let f = lines.first, f.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeFirst() } }
+        dropBlank()
+        while let f = lines.first,
+              f.hasPrefix("kind:") || f.hasPrefix("tags:") || f.hasPrefix("type:") || f.hasPrefix("expires_at:") {
+            lines.removeFirst()
+        }
+        dropBlank()
+        if let f = lines.first, f.hasPrefix("# "),
+           f.dropFirst(2).trimmingCharacters(in: .whitespaces).lowercased() == title.lowercased() {
+            lines.removeFirst()
+            dropBlank()
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Strips `.md`, path separators and surrounding whitespace so `USER.md` never becomes `USER.md.md`.
+    public static func sanitizedNoteTitle(_ raw: String) -> String {
+        var t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while t.lowercased().hasSuffix(".md") { t = String(t.dropLast(3)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        t = t.replacingOccurrences(of: "/", with: "-")
+        return t.isEmpty ? "Untitled" : t
     }
 
     // MARK: - Parsers
@@ -773,7 +840,7 @@ public enum MemorySaveParseError: Error, Equatable, Sendable {
     public var errorMessage: String {
         switch self {
         case .invalidJSON:
-            return "[MEMORY_ERROR] memory_save requires valid JSON: {\"title\": \"...\", \"folder\": \"People|Projects|Events|Preferences\", \"body\": \"...\", \"append\": true}."
+            return "[MEMORY_ERROR] memory_save requires valid JSON: {\"title\": \"...\", \"folder\": \"People|Projects/<ProjectName>|Events|Preferences|Media\", \"body\": \"...\", \"append\": true}."
         case .missingFields(let missingTitle, let missingBody, let receivedKeys):
             let keysDesc = receivedKeys.isEmpty ? "none" : receivedKeys.joined(separator: ", ")
             if missingTitle && missingBody {
