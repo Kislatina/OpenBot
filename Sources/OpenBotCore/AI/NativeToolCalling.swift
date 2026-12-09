@@ -303,7 +303,7 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "companion_directive",
-                description: "Create, list, update, delete, dry-run, or record a trigger for Proactive Companion watch directives.",
+                description: "Create, list, update, pause, resume, delete, or record a trigger for Proactive Companion watch directives. ALWAYS use companion_directive instead of editing OpenBot files via host_exec.",
                 parameters: .objectSchema(
                     properties: [
                         "action": .prop("string", description: "CRUD or trigger action.", enumValues: ["list", "create", "update", "delete", "record_trigger"]),
@@ -432,7 +432,7 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "task_ledger",
-                description: "Track, list, create, complete, cancel, or update promises, commitments, deadlines, and waiting-on-others items in SQLite Task Ledger.",
+                description: "Track, list, create, complete, cancel, or update promises, commitments, deadlines, and waiting-on-others items in SQLite Task Ledger. ALWAYS use task_ledger instead of touching task_ledger.sqlite via host_exec.",
                 parameters: .objectSchema(
                     properties: [
                         "action": .prop("string", description: "Action to perform.", enumValues: ["list", "create", "add", "complete", "cancel", "update", "delete"]),
@@ -633,10 +633,10 @@ public enum OpenBotToolRegistry {
         if skillsEnabled {
             tools.append(NativeToolDefinition(
                 name: "skill_read",
-                description: "Read the full SKILL.md instructions for an installed user skill or built-in system skill by slug.",
+                description: "Read the full SKILL.md instructions for an installed user skill or built-in system skill by slug. NEVER use host_exec to read OpenBotSkills.",
                 parameters: .objectSchema(
                     properties: [
-                        "slug": .prop("string", description: "Skill ID / slug (e.g. 'system-telegram-readstate', 'system-doctor').")
+                        "slug": .prop("string", description: "Skill ID / slug (e.g. 'system-telegram-readstate', 'system-doctor-self-heal', 'skill-authoring-self-evolution').")
                     ],
                     required: ["slug"]
                 )
@@ -644,7 +644,7 @@ public enum OpenBotToolRegistry {
             if allowSelfCreateSkills {
                 tools.append(NativeToolDefinition(
                     name: "skill_create",
-                    description: "Create or update a reusable SKILL.md procedure in the owner's skills directory.",
+                    description: "Create or update (by matching slug in YAML frontmatter) a reusable SKILL.md procedure in the owner's skills directory. ALWAYS use skill_create instead of writing files into OpenBotSkills via host_exec.",
                     parameters: .objectSchema(
                         properties: [
                             "spec": .prop("string", description: "Full SKILL.md markdown with YAML frontmatter.")

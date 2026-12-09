@@ -253,7 +253,7 @@ public enum SystemSkillsCatalog {
             ## 2. Durable vs Temporary Memory (`kind` & `expires_at` / `ttl_days`)
             When calling `memory_save`:
             - Use **`kind: "durable"`** for long-lived knowledge: people profiles, project architectures, recurring preferences, important decisions.
-            - Use **`kind: "temporary"`** with **`ttl_days`** (e.g. `3`, `7`, `14`) or **`expires_at`** (ISO-8601) for transient context: "looking for flight tickets this week", "meeting Timur tomorrow", "waiting for Nova Poshta parcel #123".
+            - Use **`kind: "temporary"`** with **`ttl_days`** (e.g. `3`, `7`, `14`) or **`expires_at`** (ISO-8601) for transient context: "looking for flight tickets this week", "upcoming client meeting tomorrow", "waiting for package delivery #123".
             - OpenBot's **Memory Gardener (Compaction)** automatically archives expired temporary notes so stale facts never pollute your future context.
 
             ## 3. Closed-Loop Commitments (`task_ledger`)
@@ -293,7 +293,7 @@ public enum SystemSkillsCatalog {
             - **Reply to a proactive alert**: The alert's `directive_id` is linked to the thread — if the owner replies "pause until Monday" or "ignore this district", update that exact directive immediately via `companion_directive`.
 
             ## 2. Knowing When a Reaction Beats a Text Reply
-            - Sometimes the owner sends a quick acknowledgment ("ok", "got it", "done", "спасибо", "красавчик") or a short status update that does NOT need a text reply back.
+            - Sometimes the owner sends a quick acknowledgment ("ok", "got it", "done", "thanks", "awesome") or a short status update that does NOT need a text reply back.
             - Call `tg_react` with `silent: true` (e.g. `{"emoji": "🔥", "silent": true}` or `👍`, `👌`, `👀`) when a silent emoji acknowledgment is cleaner and less intrusive than a text message — the turn ends immediately with no text sent.
             - If you already reacted without `silent: true` (or want to stay completely silent without reacting), reply with ONLY `[[NO_ACTION]][[/NO_ACTION]]`. Never emit filler placeholders like `"..."`.
 
@@ -500,6 +500,67 @@ public enum SystemSkillsCatalog {
             alwaysActive: false,
             directoryPath: "",
             skillFilePath: "builtin://system-voice-stt-calls",
+            updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-skill-authoring",
+            name: "System: Skill Authoring & Self-Evolution",
+            description: "How skill_create, skill_read, SKILL.md frontmatter, in-place skill refinement, and guard-free skill installation work.",
+            instructions: """
+            # System Mechanics: Skill Authoring & Self-Evolution
+
+            OpenBot stores user and agent-created skills as `<skillsDir>/<slug>/SKILL.md` with YAML frontmatter + Markdown instructions.
+
+            ## 1. Native Tools (Zero Security Guard Friction)
+            - **`skill_read(slug=...)`**: Loads full instructions for any enabled user skill or built-in `system-*` skill. Always read an existing skill before updating it so you preserve working guidance.
+            - **`skill_create(spec=...)`**: Creates a new skill OR updates an existing skill in place when the same `slug` is provided in YAML frontmatter. Automatically validates, saves, and reloads the skill catalog without triggering Security Guard.
+            - NEVER write or edit files inside `OpenBotSkills` via `host_exec`.
+
+            ## 2. Authoring Craft (Principles Over Rigid Scripts)
+            - Explain **how to do things well** — mental models, tool choices, trade-offs, edge cases, and anti-patterns — rather than locking future turns into brittle step-by-step scripts.
+            - Pick a clean `kebab-case` `slug`, a one-sentence `description`, distinctive `triggers`, and focused `tags`.
+            - Never embed secrets, API keys, tokens, or credentials in `SKILL.md`. Keep general-purpose skills portable and free of hardcoded personal data unless explicitly requested by the owner.
+            - When refining a skill after an error or owner feedback, bump `version` (e.g. `1.0.0` → `1.0.1` or `1.1.0`) and fold in the concrete lesson cleanly.
+            """,
+            triggers: ["skill_create", "skill_read", "create skill", "update skill", "author skill", "self-evolution", "skill.md"],
+            tags: ["system-skill", "skills", "authoring", "meta"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-skill-authoring"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-skill-authoring",
+            updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-web-monitoring-media-library",
+            name: "System: Zero-Token Web Watch & Media Library Exchange",
+            description: "How web_watch polls public pages at zero token cost, and how media_library + tg_send_media manage visual inspection, archiving, and Telegram file/album delivery.",
+            instructions: """
+            # System Mechanics: Web Watch & Media Library Exchange
+
+            ## 1. Zero-Token Website Monitoring (`web_watch`)
+            - Polls public `http`/`https` URLs on a schedule without waking any LLM until a condition matches (`keyword_appears`, `keyword_disappears`, `content_changed`, `regex_match` with optional `numeric_below`/`numeric_above`, or `status_change`).
+            - Narrow noisy pages with `css_element_id` or `scope_marker_start`/`scope_marker_end`.
+            - Leave `analyze_with_agent: false` for instant zero-token alerts; set `true` only when LLM reasoning over the change adds real value.
+            - Always call `web_watch(action="list")` before creating a new monitor to avoid duplicates.
+
+            ## 2. Media Library & Telegram Delivery (`media_library` & `tg_send_media`)
+            - Incoming Telegram attachments live in an ephemeral inbox with tracked IDs (`med_*`). Save via `media_library(action="save", ...)` only when the owner wants to keep them, adding a searchable `title`, `category`, `tags`, `summary`, and optional `link_to_vault: true`.
+            - Load any tracked or local image/video into live visual context with `media_library(action="inspect", ...)`.
+            - Deliver local files, generated documents, or tracked media to the owner with `tg_send_media` (supports `file_path`, `file_paths`, `media_id`, `media_ids`, `kind: "album"`, `force_document`, `spoiler`, `silent`).
+            - All three tools are native and run with zero Security Guard prompts.
+            """,
+            triggers: ["web_watch", "website monitor", "price watch", "media_library", "tg_send_media", "album", "send file", "inspect image"],
+            tags: ["system-skill", "web-watch", "media-library", "telegram"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-web-monitoring-media-library"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-web-monitoring-media-library",
             updatedAt: Date()
         )
     ]
