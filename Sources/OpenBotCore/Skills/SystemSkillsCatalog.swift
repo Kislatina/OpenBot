@@ -562,6 +562,58 @@ public enum SystemSkillsCatalog {
             directoryPath: "",
             skillFilePath: "builtin://system-web-monitoring-media-library",
             updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-memory-structure",
+            name: "System: Memory Structure & Card Discipline",
+            description: "How to organise the Obsidian Vault: one entity = one card, canonical folders, exact-title appends, links, indexes, dedupe. Read BEFORE creating or restructuring any note with memory_save.",
+            instructions: """
+            # System Mechanics: Memory Structure & Card Discipline
+
+            The vault is a knowledge graph, not a diary. Every fact must land in the ONE card of the entity it is about, and every card must be reachable from an index.
+
+            ## 1. Canonical layout (English folder names only)
+            ```
+            USER.md                  owner profile — only via user_profile_update
+            Индекс памяти.md         main hub (links to every folder index)
+            People/                  one card per person            index: «Люди — индекс карточек»
+            Projects/<Project>/      project card + its ideas, references, bugs   index: «Проекты — индекс карточек»
+            Events/                  events/trips, kind: temporary + expires_at   index: «События — индекс»
+            Media/                   notes about saved media (media_library)      index: «Медиа — индекс»
+            Preferences/             rules, agreements, policies, forms of address
+            Archive/                 merged duplicates and expired notes (never write here manually)
+            ```
+            NEVER create other top-level folders (no `Люди`, `Проекты`, `Звонки`, `Предпочтения`, `Ideas`, `Notes`…). `memory_save` rejects unknown folders.
+
+            ## 2. Before every memory_save
+            1. `memory_search` by the person/project/topic name (and handle). 
+            2. Card exists → `memory_save` with its EXACT title (append mode). Never invent a variant ("Мама (звонки)", "Люди: семья"). 
+            3. No card → create it in the right folder, with the standard structure below, and pass `links` to related cards.
+            4. Fact belongs to TWO entities (person + project) → write it in the main one and add a `[[link]]` in the other; do not copy text.
+
+            ## 3. Card templates
+            - **Person**: Кто / Как общаемся (тон, канал, язык) / Хроника (датированные пункты) / Открытые петли / Паттерн.
+            - **Project**: Что это / Статус и стек / Хроника / Открытые петли / Связанные заметки. Ideas → `<Project> — идея: …`, references → `<Project> — … (референсы)`, bugs → `<Project> — … (баг)`; all inside `Projects/<Project>/` and linked from the card.
+            - **Event**: что, когда, кто (links на людей), `kind: temporary`, `expires_at`.
+            - **Agreement / rule**: Preferences/, одно правило = одна заметка, с датой и источником.
+
+            ## 4. Hygiene
+            - Date every chronicle line (YYYY-MM-DD). Contradiction → add the new dated version, keep the old one.
+            - New card → immediately append a line to its folder index (`memory_save` to the index title) and keep `## Links` with the index + related cards.
+            - Duplicates: never create "Title 2"/"Title (new)". If you find a duplicate, merge into the main card and tell the owner; archiving is done by the Memory Gardener or on explicit request. NEVER delete notes.
+            - Owner traits/habits/tone → `user_profile_update`, not a note. Promises/deadlines → `task_ledger`, not a note.
+            - Titles: human, specific, in the owner's language. People: `Имя (@handle)`. No `.md` in titles.
+            """,
+            triggers: ["memory", "vault", "note", "card", "remember", "запомни", "карточка", "память", "obsidian", "memory_save"],
+            tags: ["system-skill", "memory", "structure"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-memory-structure"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-memory-structure",
+            updatedAt: Date()
         )
     ]
 
