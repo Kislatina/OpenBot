@@ -169,7 +169,13 @@ public final class CommandRiskEvaluator: Sendable {
 
         // Strictly safe read-only commands
         if reasons.isEmpty {
-            let safePrefixes = ["ls", "pwd", "whoami", "date", "uname", "sw_vers", "git status", "git log", "cat ", "head ", "tail ", "echo ", "pdfinfo ", "textutil -info "]
+            let safePrefixes = [
+                "ls", "pwd", "whoami", "date", "uname", "sw_vers",
+                "git status", "git log", "git diff", "git branch", "git show",
+                "cat ", "head ", "tail ", "echo ", "grep ", "rg ",
+                "wc ", "stat ", "file ", "which ", "df ", "du ", "mdfind ",
+                "pdfinfo ", "textutil -info "
+            ]
             // Strip harmless stderr suppression (e.g. `2>/dev/null`, `2>&1`) before checking for output redirection
             let withoutHarmlessStderr = lower
                 .replacingOccurrences(of: "2>/dev/null", with: "")
@@ -181,9 +187,27 @@ public final class CommandRiskEvaluator: Sendable {
                 || withoutHarmlessStderr.contains(">")
                 || withoutHarmlessStderr.contains("`")
                 || withoutHarmlessStderr.contains("$(")
-            if !hasShellChaining, safePrefixes.contains(where: { lower == $0 || lower.hasPrefix($0 + " ") || lower.hasPrefix($0) }) {
-                level = .safe
-                reasons.append("Read-only command without redirection or shell chaining")
+                || withoutHarmlessStderr.contains("\n")
+                || withoutHarmlessStderr.contains("\r")
+            if !hasShellChaining {
+                let pipeSegments = Self.splitUnquotedPipes(withoutHarmlessStderr)
+                let safePipeFilters = ["head", "tail", "wc", "sort", "uniq", "grep", "rg", "cut", "tr"]
+                let firstMatchesSafe = pipeSegments.first.map { first in
+                    safePrefixes.contains { prefix in
+                        first == prefix.trimmingCharacters(in: .whitespaces)
+                            || first.hasPrefix(prefix)
+                            || first.hasPrefix(prefix + " ")
+                    }
+                } ?? false
+                let remainingPipesSafe = pipeSegments.dropFirst().allSatisfy { segment in
+                    !segment.isEmpty && safePipeFilters.contains { filter in
+                        segment == filter || segment.hasPrefix(filter + " ")
+                    }
+                }
+                if firstMatchesSafe && remainingPipesSafe {
+                    level = .safe
+                    reasons.append("Read-only command without redirection or shell chaining")
+                }
             }
         }
 
@@ -209,6 +233,45 @@ public final class CommandRiskEvaluator: Sendable {
             matchedRules: reasons,
             evaluatedByLLM: false
         )
+    }
+
+    /// Splits a shell command on unquoted `|` characters so regex alternations like `"foo|bar"` stay intact.
+    private static func splitUnquotedPipes(_ text: String) -> [String] {
+        var segments: [String] = []
+        var current = ""
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+        for ch in text {
+            if escaped {
+                current.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\" && !inSingle {
+                current.append(ch)
+                escaped = true
+                continue
+            }
+            if ch == "'" && !inDouble {
+                inSingle.toggle()
+                current.append(ch)
+                continue
+            }
+            if ch == "\"" && !inSingle {
+                inDouble.toggle()
+                current.append(ch)
+                continue
+            }
+            if ch == "|" && !inSingle && !inDouble {
+                segments.append(current.trimmingCharacters(in: .whitespacesAndNewlines))
+                current = ""
+                continue
+            }
+            current.append(ch)
+        }
+        segments.append(current.trimmingCharacters(in: .whitespacesAndNewlines))
+        return segments
     }
 
     /// Evaluates any agent action on the host Mac or inside the Linux VM (terminal, files, macOS apps,
@@ -276,6 +339,15 @@ public final class CommandRiskEvaluator: Sendable {
 
         guard securityConfig.commandRiskCheckEnabled else { return local }
 
+        // Fast-path deterministic safe read-only host commands so the Decision API cannot
+        // falsely downgrade `ls`, `cat`, `git status`, `grep ... | head`, etc. into confirmation prompts.
+        if category == .hostTerminalCommand
+            && local.level == .safe
+            && !local.requiresConfirmation
+            && securityConfig.autoApproveSafeReadOnly {
+            return local
+        }
+
         // For OpenRouter Decisions, reuse the primary OpenRouter API key if no dedicated key is set
         let effectiveDecisionKey: String? = {
             if let k = decisionAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty {
@@ -327,8 +399,10 @@ public final class CommandRiskEvaluator: Sendable {
 
                     let confidence = riskAnswer?.confidence ?? verdictAnswer?.confidence ?? 0
                     let lowConfidence = confidence < effectiveConfig.confidenceThreshold
-                    let modelWantsApproval = (approvalAnswer?.noul ?? 0.5) >= 0.5
-                    let highSecretsOrIrreversible = (secretsAnswer?.noul ?? 0) >= 0.35
+                    // Require strong approval signal (>= 0.70) before overriding an `.allow` verdict,
+                    // preventing false prompts when `verdict` is already `.allow` with high confidence.
+                    let modelWantsApproval = (approvalAnswer?.noul ?? 0.0) >= 0.70
+                    let highSecretsOrIrreversible = (secretsAnswer?.noul ?? 0) >= 0.50
                         || (irrevAnswer?.noul ?? 0) >= 0.35
                     if lowConfidence && finalVerdict == .allow {
                         finalVerdict = .requireConfirmation
@@ -341,6 +415,9 @@ public final class CommandRiskEvaluator: Sendable {
                         && !highSecretsOrIrreversible
                         && (finalLevel == .safe || finalLevel == .low)
                     let requiresConfirm = !decisionAutoApproved
+                    if requiresConfirm && finalVerdict == .allow {
+                        finalVerdict = .requireConfirmation
+                    }
 
                     let ms = response.latencyMs ?? 0
                     let confPct = Int((confidence * 100).rounded())
