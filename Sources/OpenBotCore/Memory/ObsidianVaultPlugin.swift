@@ -515,3 +515,274 @@ public final class ObsidianVaultPlugin: Sendable {
         return result
     }
 }
+
+// MARK: - Memory Save Payload Parser
+
+/// Parsed, validated request for `memory_save` / `[[MEMORY_SAVE]]` tool calls.
+public struct MemorySaveRequest: Equatable, Sendable {
+    public let title: String
+    public let body: String
+    public let folder: String?
+    public let append: Bool
+    public let tags: [String]
+    public let links: [String]
+    public let kind: MemoryNoteKind
+    public let expiresAt: Date?
+
+    public init(
+        title: String,
+        body: String,
+        folder: String? = nil,
+        append: Bool = true,
+        tags: [String] = [],
+        links: [String] = [],
+        kind: MemoryNoteKind = .durable,
+        expiresAt: Date? = nil
+    ) {
+        self.title = title
+        self.body = body
+        self.folder = folder
+        self.append = append
+        self.tags = tags
+        self.links = links
+        self.kind = kind
+        self.expiresAt = expiresAt
+    }
+
+    public static func parse(from raw: String, now: Date = Date()) -> Result<MemorySaveRequest, MemorySaveParseError> {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("```") {
+            if let nl = cleaned.firstIndex(of: "\n") {
+                cleaned = String(cleaned[cleaned.index(after: nl)...])
+            }
+            if cleaned.hasSuffix("```") {
+                cleaned = String(cleaned.dropLast(3))
+            }
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        guard let json = decodeJSONObject(from: cleaned) else {
+            return .failure(.invalidJSON)
+        }
+
+        let receivedKeys = json.keys.sorted()
+
+        // Extract non-empty title (never short-circuiting on empty strings)
+        var title = firstNonEmptyString(in: json, keys: ["title", "name", "note_title", "heading"]) ?? ""
+        var folder = firstNonEmptyString(in: json, keys: ["folder", "directory", "category"])
+
+        // Support `path` / `file` fallback (e.g. "Projects/My Note.md")
+        if title.isEmpty, let pathVal = firstNonEmptyString(in: json, keys: ["path", "file", "filename"]) {
+            let trimmedPath = pathVal.hasSuffix(".md") ? String(pathVal.dropLast(3)) : pathVal
+            let components = trimmedPath.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+            if components.count >= 2 {
+                if folder == nil {
+                    folder = components.dropLast().joined(separator: "/")
+                }
+                title = components.last ?? ""
+            } else if let only = components.first {
+                title = only
+            }
+        }
+
+        // Extract non-empty body across common aliases and string-array payloads
+        let body = firstNonEmptyBody(
+            in: json,
+            keys: ["body", "content", "text", "markdown", "note", "addition", "details", "summary", "description", "fact", "value", "message"]
+        ) ?? ""
+
+        if title.isEmpty && body.isEmpty {
+            return .failure(.missingFields(missingTitle: true, missingBody: true, receivedKeys: receivedKeys))
+        }
+        if title.isEmpty {
+            return .failure(.missingFields(missingTitle: true, missingBody: false, receivedKeys: receivedKeys))
+        }
+        if body.isEmpty {
+            return .failure(.missingFields(missingTitle: false, missingBody: true, receivedKeys: receivedKeys))
+        }
+
+        let modeStr = firstNonEmptyString(in: json, keys: ["mode"])?.lowercased()
+        let append: Bool
+        if modeStr == "overwrite" || modeStr == "replace" {
+            append = false
+        } else if let boolVal = json["append"] as? Bool {
+            append = boolVal
+        } else if let strVal = json["append"] as? String {
+            let lower = strVal.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            append = !["false", "0", "no", "overwrite"].contains(lower)
+        } else {
+            append = true
+        }
+
+        let tags = extractStringList(from: json["tags"])
+        let links = extractStringList(from: json["links"])
+
+        let kindStr = firstNonEmptyString(in: json, keys: ["kind"])?.lowercased()
+        let kind: MemoryNoteKind = (kindStr == "temporary" || kindStr == "temp" || kindStr == "ephemeral") ? .temporary : .durable
+
+        var expiresAt: Date? = nil
+        if let rawExp = firstNonEmptyString(in: json, keys: ["expires_at"]) {
+            let fullISO = ISO8601DateFormatter()
+            let dateOnly = ISO8601DateFormatter()
+            dateOnly.formatOptions = [.withFullDate]
+            expiresAt = fullISO.date(from: rawExp) ?? dateOnly.date(from: rawExp)
+        } else if let ttlDays = extractPositiveInt(from: json["ttl_days"]) {
+            expiresAt = now.addingTimeInterval(TimeInterval(ttlDays) * 86400)
+        } else if kind == .temporary {
+            expiresAt = now.addingTimeInterval(7 * 86400)
+        }
+
+        return .success(MemorySaveRequest(
+            title: title,
+            body: body,
+            folder: folder,
+            append: append,
+            tags: tags,
+            links: links,
+            kind: kind,
+            expiresAt: expiresAt
+        ))
+    }
+
+    private static func decodeJSONObject(from text: String) -> [String: Any]? {
+        guard !text.isEmpty else { return nil }
+
+        if let dict = parseObjectOrUnwrapString(text) {
+            return dict
+        }
+
+        // Recover from raw unescaped newlines/tabs inside JSON string literals
+        let escaped = escapeControlCharactersInsideJSONStrings(text)
+        if escaped != text, let dict = parseObjectOrUnwrapString(escaped) {
+            return dict
+        }
+
+        return nil
+    }
+
+    private static func parseObjectOrUnwrapString(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            return nil
+        }
+        if let dict = obj as? [String: Any] {
+            return dict
+        }
+        // Handle double-encoded JSON string returned by some providers
+        if let nested = obj as? String,
+           let nestedData = nested.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+           let nestedDict = try? JSONSerialization.jsonObject(with: nestedData) as? [String: Any] {
+            return nestedDict
+        }
+        return nil
+    }
+
+    /// Escapes raw `\n`, `\r`, and `\t` characters that appear unescaped inside JSON string literals.
+    private static func escapeControlCharactersInsideJSONStrings(_ raw: String) -> String {
+        var result = ""
+        result.reserveCapacity(raw.count + 16)
+        var inString = false
+        var escaped = false
+
+        for ch in raw {
+            if inString {
+                if escaped {
+                    result.append(ch)
+                    escaped = false
+                } else if ch == "\\" {
+                    result.append(ch)
+                    escaped = true
+                } else if ch == "\"" {
+                    result.append(ch)
+                    inString = false
+                } else if ch == "\n" {
+                    result.append("\\n")
+                } else if ch == "\r" {
+                    result.append("\\r")
+                } else if ch == "\t" {
+                    result.append("\\t")
+                } else {
+                    result.append(ch)
+                }
+            } else {
+                result.append(ch)
+                if ch == "\"" {
+                    inString = true
+                }
+            }
+        }
+        return result
+    }
+
+    private static func firstNonEmptyString(in json: [String: Any], keys: [String]) -> String? {
+        for key in keys {
+            if let value = json[key] as? String {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    return trimmed
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func firstNonEmptyBody(in json: [String: Any], keys: [String]) -> String? {
+        for key in keys {
+            if let value = json[key] as? String {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    return trimmed
+                }
+            } else if let lines = json[key] as? [String] {
+                let joined = lines
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                if !joined.isEmpty {
+                    return joined
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func extractStringList(from value: Any?) -> [String] {
+        if let arr = value as? [String] {
+            return arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        if let str = value as? String {
+            return str.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        return []
+    }
+
+    private static func extractPositiveInt(from value: Any?) -> Int? {
+        if let i = value as? Int, i > 0 { return i }
+        if let d = value as? Double, d > 0 { return Int(d) }
+        if let s = value as? String, let i = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)), i > 0 {
+            return i
+        }
+        return nil
+    }
+}
+
+public enum MemorySaveParseError: Error, Equatable, Sendable {
+    case invalidJSON
+    case missingFields(missingTitle: Bool, missingBody: Bool, receivedKeys: [String])
+
+    public var errorMessage: String {
+        switch self {
+        case .invalidJSON:
+            return "[MEMORY_ERROR] memory_save requires valid JSON: {\"title\": \"...\", \"folder\": \"People|Projects|Events|Preferences\", \"body\": \"...\", \"append\": true}."
+        case .missingFields(let missingTitle, let missingBody, let receivedKeys):
+            let keysDesc = receivedKeys.isEmpty ? "none" : receivedKeys.joined(separator: ", ")
+            if missingTitle && missingBody {
+                return "[MEMORY_ERROR] Both 'title' and 'body' are required in memory_save (received keys: [\(keysDesc)]). Pass {\"title\": \"Note Title\", \"body\": \"Markdown content\"}."
+            } else if missingTitle {
+                return "[MEMORY_ERROR] Missing non-empty 'title' in memory_save (received keys: [\(keysDesc)]). Pass {\"title\": \"Note Title\", \"body\": \"Markdown content\"}."
+            } else {
+                return "[MEMORY_ERROR] Missing non-empty 'body' in memory_save (received keys: [\(keysDesc)]). Pass {\"title\": \"...\", \"body\": \"Markdown content\"}."
+            }
+        }
+    }
+}

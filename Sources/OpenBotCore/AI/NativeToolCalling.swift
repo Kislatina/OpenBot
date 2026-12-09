@@ -473,13 +473,12 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "memory_save",
-                description: "Save or append a durable or temporary fact/note to Obsidian Vault. NEVER edit OpenBotVault files via host_exec. Supports kind ('durable' or 'temporary') and expires_at/ttl_days.",
+                description: "Save or append a durable or temporary fact/note to Obsidian Vault. NEVER edit OpenBotVault files via host_exec. Always provide non-empty 'title' and 'body' (markdown text). Supports kind ('durable' or 'temporary') and expires_at/ttl_days.",
                 parameters: .objectSchema(
                     properties: [
-                        "title": .prop("string", description: "Note title."),
+                        "title": .prop("string", description: "Note title (required)."),
+                        "body": .prop("string", description: "Markdown content to save or append (required, non-empty)."),
                         "folder": .prop("string", description: "Optional folder (People, Projects, Events, Preferences)."),
-                        "body": .prop("string", description: "Markdown content to save or append."),
-                        "content": .prop("string", description: "Alias for body."),
                         "append": .prop("boolean", description: "Append to existing note (default true) or overwrite when false."),
                         "mode": .prop("string", description: "append (default) or overwrite.", enumValues: ["append", "overwrite"]),
                         "tags": .stringArrayProp(description: "Optional tags."),
@@ -488,7 +487,7 @@ public enum OpenBotToolRegistry {
                         "expires_at": .prop("string", description: "Optional ISO-8601 expiration date for temporary facts."),
                         "ttl_days": .prop("integer", description: "Optional TTL in days for temporary facts.")
                     ],
-                    required: ["title"]
+                    required: ["title", "body"]
                 )
             ),
             NativeToolDefinition(
@@ -664,6 +663,7 @@ public enum OpenBotToolRegistry {
 public enum AgentLoopGuardVerdict: Equatable, Sendable {
     case proceed
     case breakLoop(reason: String, injectionMessage: String)
+    case hardStop(reason: String, injectionMessage: String)
     case budgetExceeded(reason: String, injectionMessage: String)
 }
 
@@ -672,6 +672,8 @@ public enum AgentLoopGuardVerdict: Equatable, Sendable {
 public struct AgentLoopGuard: Sendable {
     public let repeatCallThreshold: Int
     public let consecutiveErrorThreshold: Int
+    public let hardStopRepeatThreshold: Int
+    public let hardStopErrorThreshold: Int
     public let maxCostUSD: Double?
     public let maxTokens: Int?
 
@@ -684,11 +686,17 @@ public struct AgentLoopGuard: Sendable {
     public init(
         repeatCallThreshold: Int = 3,
         consecutiveErrorThreshold: Int = 3,
+        hardStopRepeatThreshold: Int = 5,
+        hardStopErrorThreshold: Int = 6,
         maxCostUSD: Double? = nil,
         maxTokens: Int? = nil
     ) {
-        self.repeatCallThreshold = max(2, repeatCallThreshold)
-        self.consecutiveErrorThreshold = max(2, consecutiveErrorThreshold)
+        let safeRepeat = max(2, repeatCallThreshold)
+        let safeError = max(2, consecutiveErrorThreshold)
+        self.repeatCallThreshold = safeRepeat
+        self.consecutiveErrorThreshold = safeError
+        self.hardStopRepeatThreshold = max(safeRepeat + 1, hardStopRepeatThreshold)
+        self.hardStopErrorThreshold = max(safeError + 1, hardStopErrorThreshold)
         self.maxCostUSD = maxCostUSD
         self.maxTokens = maxTokens
     }
@@ -730,12 +738,31 @@ public struct AgentLoopGuard: Sendable {
         let digest = SHA256.hash(data: Data("\(normalizedTool)|\(normalizedPayload)".utf8))
         let hash = digest.compactMap { String(format: "%02x", $0) }.joined()
         recentCallHashes.append(hash)
-        if recentCallHashes.count > 12 {
-            recentCallHashes.removeFirst(recentCallHashes.count - 12)
+        if recentCallHashes.count > 16 {
+            recentCallHashes.removeFirst(recentCallHashes.count - 16)
+        }
+
+        // Update consecutive error tracker first so hard-stop thresholds are always accurate
+        if !succeeded {
+            if consecutiveErrorTool == normalizedTool {
+                consecutiveErrorCount += 1
+            } else {
+                consecutiveErrorTool = normalizedTool
+                consecutiveErrorCount = 1
+            }
+        } else {
+            consecutiveErrorTool = nil
+            consecutiveErrorCount = 0
         }
 
         // 1. Check repeated identical call in recent window
-        let sameCallCount = recentCallHashes.suffix(6).filter { $0 == hash }.count
+        let sameCallCount = recentCallHashes.suffix(12).filter { $0 == hash }.count
+        if sameCallCount >= hardStopRepeatThreshold {
+            return .hardStop(
+                reason: "Repeated identical tool call \(normalizedTool) \(sameCallCount) times (hard circuit breaker).",
+                injectionMessage: "[CIRCUIT_BREAKER_TRIPPED] Tool execution has been halted for this turn after repeating identical \(normalizedTool) \(sameCallCount) times. Do NOT call any more tools — reply directly to the owner explaining what succeeded and what failed."
+            )
+        }
         if sameCallCount >= repeatCallThreshold {
             return .breakLoop(
                 reason: "Repeated identical tool call \(normalizedTool) \(sameCallCount) times.",
@@ -745,11 +772,11 @@ public struct AgentLoopGuard: Sendable {
 
         // 2. Check consecutive errors on the same tool
         if !succeeded {
-            if consecutiveErrorTool == normalizedTool {
-                consecutiveErrorCount += 1
-            } else {
-                consecutiveErrorTool = normalizedTool
-                consecutiveErrorCount = 1
+            if consecutiveErrorCount >= hardStopErrorThreshold {
+                return .hardStop(
+                    reason: "\(normalizedTool) failed \(consecutiveErrorCount) times in a row (hard circuit breaker).",
+                    injectionMessage: "[CIRCUIT_BREAKER_TRIPPED] Tool execution has been halted for this turn because \(normalizedTool) failed \(consecutiveErrorCount) times consecutively. Do NOT call any more tools — reply directly to the owner explaining the exact error and what was or was not saved."
+                )
             }
             if consecutiveErrorCount >= consecutiveErrorThreshold {
                 return .breakLoop(
@@ -757,9 +784,6 @@ public struct AgentLoopGuard: Sendable {
                     injectionMessage: "[LOOP_BREAKER] \(normalizedTool) failed \(consecutiveErrorCount) times consecutively. Do not keep retrying blindly — run doctor(action=\"diagnose\") to inspect/repair the failing subsystem or inform the owner."
                 )
             }
-        } else {
-            consecutiveErrorTool = nil
-            consecutiveErrorCount = 0
         }
 
         return .proceed
