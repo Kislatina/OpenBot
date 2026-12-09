@@ -132,6 +132,8 @@ public struct DecisionModelConfig: Codable, Equatable, Sendable {
     public var useForVMActions: Bool
     /// Guard external (guest) Telegram chats against prompt injection, exfiltration, and impersonation
     public var useForGuestGuard: Bool
+    /// Dynamically select reasoning effort when Primary AI reasoning is set to Auto
+    public var useForReasoningSelection: Bool
 
     public init(
         enabled: Bool = true,
@@ -145,7 +147,8 @@ public struct DecisionModelConfig: Codable, Equatable, Sendable {
         useForCredentialsAndLogins: Bool = true,
         useForProactiveRouting: Bool = true,
         useForVMActions: Bool = true,
-        useForGuestGuard: Bool = true
+        useForGuestGuard: Bool = true,
+        useForReasoningSelection: Bool = true
     ) {
         self.enabled = enabled
         self.provider = provider
@@ -159,6 +162,7 @@ public struct DecisionModelConfig: Codable, Equatable, Sendable {
         self.useForProactiveRouting = useForProactiveRouting
         self.useForVMActions = useForVMActions
         self.useForGuestGuard = useForGuestGuard
+        self.useForReasoningSelection = useForReasoningSelection
     }
 
     public init(from decoder: Decoder) throws {
@@ -181,6 +185,7 @@ public struct DecisionModelConfig: Codable, Equatable, Sendable {
         self.useForProactiveRouting = try c.decodeIfPresent(Bool.self, forKey: .useForProactiveRouting) ?? true
         self.useForVMActions = try c.decodeIfPresent(Bool.self, forKey: .useForVMActions) ?? true
         self.useForGuestGuard = try c.decodeIfPresent(Bool.self, forKey: .useForGuestGuard) ?? true
+        self.useForReasoningSelection = try c.decodeIfPresent(Bool.self, forKey: .useForReasoningSelection) ?? true
     }
 
     public func covers(category: AgentActionCategory) -> Bool {
@@ -791,6 +796,58 @@ public final class DecisionModelClient: Sendable {
                     "allow": "Safe to forward to owner.",
                     "block": "Do not forward."
                 ]
+            )
+        ]
+    }
+
+    // MARK: - Auto Reasoning Effort Selection (Single Forward Pass)
+
+    /// Typed Decision Model question set for selecting optimal reasoning effort per turn.
+    /// Zero output tokens, single forward pass (~50-150 ms).
+    public static func reasoningRoutingQuestions(
+        goal: ReasoningOptimizationGoal,
+        supportsNoReasoning: Bool
+    ) -> [String: DecisionQuestion] {
+        var effortOptions: [String: String] = [
+            "minimal": "Tiny thinking budget for quick sanity checks or light verification.",
+            "low": "Light reasoning for straightforward questions, simple summaries, or single-step tool use.",
+            "medium": "Balanced multi-step reasoning for standard coding, writing, or synthesis.",
+            "high": "Deep reasoning for complex debugging, architecture, math, or multi-constraint planning.",
+            "max": "Maximum reasoning depth for extraordinarily hard, ambiguous, or high-stakes problems."
+        ]
+        if supportsNoReasoning {
+            effortOptions["none"] = "No internal reasoning needed; answer directly for lowest latency and cost."
+        }
+
+        let goalGuidance: String
+        switch goal {
+        case .cheapest:
+            goalGuidance = "Optimization goal is CHEAPEST (cost saver): strongly prefer lower effort (none/minimal/low) unless the task genuinely requires deep reasoning."
+        case .balanced:
+            goalGuidance = "Optimization goal is BALANCED: match effort proportionally to task difficulty without over-spending on trivial prompts."
+        case .bestEffort:
+            goalGuidance = "Optimization goal is BEST EFFORT (max quality): strongly prefer higher effort (medium/high/max) to maximize accuracy and thoroughness."
+        }
+
+        return [
+            "task_complexity": .choice(
+                instructions: "Classify the intrinsic reasoning complexity of the user's request.",
+                options: [
+                    "trivial": "Greeting, acknowledgement, simple lookup, single-fact Q&A, translation, or trivial formatting.",
+                    "simple": "Straightforward question, short summary, routine reply, or simple single-step tool request.",
+                    "moderate": "Multi-step task, standard coding/writing/analysis, or combining several pieces of information.",
+                    "complex": "Deep debugging, system/software design, math or logic proofs, multi-constraint planning, or nuanced trade-offs.",
+                    "critical": "Extraordinarily hard, high-stakes, or deeply ambiguous problem requiring exhaustive verification."
+                ]
+            ),
+            "needs_reasoning": .noul(
+                instructions: "Does this request meaningfully benefit from internal chain-of-thought reasoning before answering?",
+                trueDescription: "Requires multi-step planning, careful logic, debugging, synthesis, or verification.",
+                falseDescription: "Can be answered accurately and directly without internal reasoning tokens."
+            ),
+            "recommended_effort": .choice(
+                instructions: "Select the best reasoning effort level for the primary LLM. \(goalGuidance)",
+                options: effortOptions
             )
         ]
     }

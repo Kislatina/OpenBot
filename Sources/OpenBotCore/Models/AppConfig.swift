@@ -151,17 +151,293 @@ public struct OpenRouterProviderPreferences: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Model Reasoning Configuration
+
+/// Concrete reasoning effort sent to inference providers (excludes `.auto`).
+public enum ResolvedReasoningEffort: String, Codable, CaseIterable, Sendable, Comparable, Identifiable {
+    case none = "none"
+    case minimal = "minimal"
+    case low = "low"
+    case medium = "medium"
+    case high = "high"
+    case max = "max"
+
+    public var id: String { rawValue }
+
+    private var rank: Int {
+        switch self {
+        case .none: 0
+        case .minimal: 1
+        case .low: 2
+        case .medium: 3
+        case .high: 4
+        case .max: 5
+        }
+    }
+
+    public static func < (lhs: ResolvedReasoningEffort, rhs: ResolvedReasoningEffort) -> Bool {
+        lhs.rank < rhs.rank
+    }
+
+    public var displayName: String {
+        switch self {
+        case .none: "Off (No Reasoning)"
+        case .minimal: "Minimal"
+        case .low: "Low"
+        case .medium: "Medium"
+        case .high: "High"
+        case .max: "Max"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .none: "Off"
+        case .minimal: "Minimal"
+        case .low: "Low"
+        case .medium: "Medium"
+        case .high: "High"
+        case .max: "Max"
+        }
+    }
+
+    /// OpenRouter `reasoning.effort` string (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`).
+    public var openRouterEffortValue: String {
+        switch self {
+        case .none: "none"
+        case .minimal: "minimal"
+        case .low: "low"
+        case .medium: "medium"
+        case .high: "high"
+        case .max: "xhigh"
+        }
+    }
+
+    /// OpenAI `reasoning_effort` string.
+    public var openAIEffortValue: String {
+        switch self {
+        case .none: "none"
+        case .minimal: "minimal"
+        case .low: "low"
+        case .medium: "medium"
+        case .high: "high"
+        case .max: "xhigh"
+        }
+    }
+
+    /// Anthropic extended-thinking `budget_tokens` (nil when reasoning is disabled).
+    public var anthropicBudgetTokens: Int? {
+        switch self {
+        case .none: nil
+        case .minimal: 1024
+        case .low: 2048
+        case .medium: 6144
+        case .high: 16384
+        case .max: 32768
+        }
+    }
+
+    /// Ollama OpenAI-compatible `reasoning_effort` string (`none`, `low`, `medium`, `high`).
+    public var ollamaEffortValue: String {
+        switch self {
+        case .none: "none"
+        case .minimal, .low: "low"
+        case .medium: "medium"
+        case .high, .max: "high"
+        }
+    }
+}
+
+/// User-facing model reasoning level setting (includes `.auto` managed by the Decision Model).
+public enum ModelReasoningLevel: String, Codable, CaseIterable, Sendable, Identifiable {
+    case auto = "auto"
+    case none = "none"
+    case minimal = "minimal"
+    case low = "low"
+    case medium = "medium"
+    case high = "high"
+    case max = "max"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .auto: "Auto (Decision Model)"
+        case .none: "Off (No Reasoning)"
+        case .minimal: "Minimal"
+        case .low: "Low"
+        case .medium: "Medium"
+        case .high: "High"
+        case .max: "Max"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .auto: "Auto"
+        case .none: "Off"
+        case .minimal: "Min"
+        case .low: "Low"
+        case .medium: "Med"
+        case .high: "High"
+        case .max: "Max"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .auto:
+            "Decision Model dynamically picks reasoning effort per turn based on complexity and optimization goal"
+        case .none:
+            "Disables internal thinking when the model supports turning reasoning off (fastest & lowest cost)"
+        case .minimal:
+            "Tiny thinking budget for quick sanity checks with minimal latency"
+        case .low:
+            "Light reasoning for straightforward questions and routine tool calls"
+        case .medium:
+            "Balanced everyday reasoning for coding, synthesis, and multi-step tasks"
+        case .high:
+            "Deep multi-step reasoning for debugging, architecture, and complex analysis"
+        case .max:
+            "Maximum reasoning budget for the hardest problems (highest latency and token usage)"
+        }
+    }
+
+    /// Returns the concrete `ResolvedReasoningEffort` for manual modes, or `nil` for `.auto`.
+    public var fixedEffort: ResolvedReasoningEffort? {
+        switch self {
+        case .auto: nil
+        case .none: .none
+        case .minimal: .minimal
+        case .low: .low
+        case .medium: .medium
+        case .high: .high
+        case .max: .max
+        }
+    }
+
+    /// Parses user CLI/slash-command aliases (e.g. `off`, `none`, `auto`, `med`, `xhigh`, `max`).
+    public static func parse(_ raw: String) -> ModelReasoningLevel? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "auto", "smart", "decision":
+            return .auto
+        case "none", "off", "no", "disabled", "0":
+            return .none
+        case "minimal", "min", "tiny":
+            return .minimal
+        case "low", "light":
+            return .low
+        case "medium", "med", "mid", "normal", "balanced":
+            return .medium
+        case "high", "deep":
+            return .high
+        case "max", "xhigh", "maximum", "ultra":
+            return .max
+        default:
+            return nil
+        }
+    }
+}
+
+/// Optimization goal used by Auto Reasoning (Decision Model) to bias reasoning effort down or up.
+public enum ReasoningOptimizationGoal: String, Codable, CaseIterable, Sendable, Identifiable {
+    case cheapest = "cheapest"
+    case balanced = "balanced"
+    case bestEffort = "best_effort"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .cheapest: "Cheapest (Cost Saver)"
+        case .balanced: "Balanced (Recommended)"
+        case .bestEffort: "Best Effort (Max Quality)"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .cheapest: "Cheapest"
+        case .balanced: "Balanced"
+        case .bestEffort: "Best Effort"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .cheapest:
+            "Biases toward Off/Minimal/Low to minimize token spend; escalates only on truly hard tasks"
+        case .balanced:
+            "Matches reasoning effort proportionally to task complexity (Off/Low for simple, Medium/High for hard)"
+        case .bestEffort:
+            "Biases toward High/Max for maximum accuracy and thoroughness; rarely drops below Medium"
+        }
+    }
+
+    public static func parse(_ raw: String) -> ReasoningOptimizationGoal? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "cheapest", "cheap", "cost", "economy", "budget", "saver", "low_cost":
+            return .cheapest
+        case "balanced", "balance", "default", "normal", "auto":
+            return .balanced
+        case "best", "best_effort", "best-effort", "besteffort", "quality", "max", "max_quality":
+            return .bestEffort
+        default:
+            return nil
+        }
+    }
+}
+
+/// Reasoning configuration for the primary AI model.
+public struct ModelReasoningConfig: Codable, Equatable, Sendable {
+    /// Target reasoning level (`.auto` lets the Decision Model pick per turn).
+    public var level: ModelReasoningLevel
+    /// Optimization objective for `.auto` mode (`cheapest`, `balanced`, `bestEffort`).
+    public var optimizationGoal: ReasoningOptimizationGoal
+    /// When true, `.auto` mode may select `.none` (no reasoning) on trivial/simple turns if the model supports it.
+    public var allowNoReasoning: Bool
+
+    public init(
+        level: ModelReasoningLevel = .auto,
+        optimizationGoal: ReasoningOptimizationGoal = .balanced,
+        allowNoReasoning: Bool = true
+    ) {
+        self.level = level
+        self.optimizationGoal = optimizationGoal
+        self.allowNoReasoning = allowNoReasoning
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.level = try c.decodeIfPresent(ModelReasoningLevel.self, forKey: .level) ?? .auto
+        self.optimizationGoal = try c.decodeIfPresent(ReasoningOptimizationGoal.self, forKey: .optimizationGoal) ?? .balanced
+        self.allowNoReasoning = try c.decodeIfPresent(Bool.self, forKey: .allowNoReasoning) ?? true
+    }
+
+    /// Compact human-readable badge string (e.g. "Auto · Balanced", "High", "Off").
+    public var compactLabel: String {
+        if level == .auto {
+            return "Auto · \(optimizationGoal.shortName)"
+        }
+        return level.shortName
+    }
+}
+
 public struct AIRoutingConfig: Codable, Equatable, Sendable {
     public var provider: AIProviderKind
     public var baseURL: String
     /// Primary model for dialogue, planning, and tool use
     public var primaryModel: String
+    /// Optional fallback/backup model used automatically if the primary model fails (rate-limit, 5xx, timeout, unavailable)
+    public var fallbackModel: String
     /// Fast, low-cost model for memory indexing and summarization
     public var backgroundModel: String
     /// Decision and risk evaluation model (e.g. liquid/d1.3-ultra, gemini-decision-1)
     public var riskEvaluatorModel: String
     public var temperature: Double
     public var siteName: String
+    /// Reasoning effort level and Auto Decision Model optimization goal
+    public var reasoning: ModelReasoningConfig
     /// OpenRouter upstream provider routing preferences (Balanced, Nitro, Throughput, Latency, Floor, Price, provider filters)
     public var openRouterRouting: OpenRouterProviderPreferences
     /// Stabilize static system prefix (USER.md + MEMORY + tools) per session for provider prompt caching
@@ -191,10 +467,12 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         provider: AIProviderKind = .openRouter,
         baseURL: String = AIProviderKind.openRouter.defaultBaseURL,
         primaryModel: String = "anthropic/claude-sonnet-4",
+        fallbackModel: String = "",
         backgroundModel: String = "google/gemini-2.5-flash",
         riskEvaluatorModel: String = "liquid/d1.3-ultra",
         temperature: Double = 0.7,
         siteName: String = "OpenBot",
+        reasoning: ModelReasoningConfig = ModelReasoningConfig(),
         openRouterRouting: OpenRouterProviderPreferences = OpenRouterProviderPreferences(),
         promptCacheEnabled: Bool = true,
         promptCacheTTLSeconds: Int = 300,
@@ -211,10 +489,12 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.provider = provider
         self.baseURL = baseURL
         self.primaryModel = primaryModel
+        self.fallbackModel = fallbackModel.trimmingCharacters(in: .whitespacesAndNewlines)
         self.backgroundModel = backgroundModel
         self.riskEvaluatorModel = riskEvaluatorModel
         self.temperature = temperature
         self.siteName = siteName
+        self.reasoning = reasoning
         self.openRouterRouting = openRouterRouting
         self.promptCacheEnabled = promptCacheEnabled
         self.promptCacheTTLSeconds = max(30, promptCacheTTLSeconds)
@@ -234,10 +514,14 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.provider = try c.decodeIfPresent(AIProviderKind.self, forKey: .provider) ?? .openRouter
         self.baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? self.provider.defaultBaseURL
         self.primaryModel = try c.decodeIfPresent(String.self, forKey: .primaryModel) ?? "anthropic/claude-sonnet-4"
+        self.fallbackModel = (try c.decodeIfPresent(String.self, forKey: .fallbackModel) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         self.backgroundModel = try c.decodeIfPresent(String.self, forKey: .backgroundModel) ?? "google/gemini-2.5-flash"
         self.riskEvaluatorModel = try c.decodeIfPresent(String.self, forKey: .riskEvaluatorModel) ?? "liquid/d1.3-ultra"
         self.temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
         self.siteName = try c.decodeIfPresent(String.self, forKey: .siteName) ?? "OpenBot"
+        self.reasoning = try c.decodeIfPresent(ModelReasoningConfig.self, forKey: .reasoning)
+            ?? ModelReasoningConfig()
         self.openRouterRouting = try c.decodeIfPresent(OpenRouterProviderPreferences.self, forKey: .openRouterRouting)
             ?? OpenRouterProviderPreferences()
         self.promptCacheEnabled = try c.decodeIfPresent(Bool.self, forKey: .promptCacheEnabled) ?? true
@@ -255,6 +539,15 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         let decodedTokens = try c.decodeIfPresent(Int.self, forKey: .backgroundScanMaxTokens) ?? 60_000
         self.backgroundScanMaxTokens = max(0, min(500_000, decodedTokens))
         self.allowAgentConfigProposals = try c.decodeIfPresent(Bool.self, forKey: .allowAgentConfigProposals) ?? true
+    }
+
+    /// Returns a trimmed non-empty fallback model ID, or `nil` when disabled or identical to the primary model.
+    public func effectiveFallbackModel(for primary: String? = nil) -> String? {
+        let trimmedFallback = fallbackModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedFallback.isEmpty else { return nil }
+        let targetPrimary = (primary ?? primaryModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedFallback.caseInsensitiveCompare(targetPrimary) != .orderedSame else { return nil }
+        return trimmedFallback
     }
 }
 
