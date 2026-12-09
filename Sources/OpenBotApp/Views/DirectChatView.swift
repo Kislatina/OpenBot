@@ -170,6 +170,75 @@ struct DirectChatView: View {
                 Capsule()
                     .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
             )
+            .help(
+                state.config.ai.effectiveFallbackModel().map {
+                    "Primary: \(state.config.ai.primaryModel) · Fallback: \($0)"
+                } ?? "Primary: \(state.config.ai.primaryModel)"
+            )
+
+            // Quick Reasoning Level & Auto Goal selector pill
+            Menu {
+                Section("Reasoning Level") {
+                    ForEach(ModelReasoningLevel.allCases) { level in
+                        Button {
+                            state.config.ai.reasoning.level = level
+                            state.saveConfig()
+                        } label: {
+                            if state.config.ai.reasoning.level == level {
+                                Label(level.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(level.displayName)
+                            }
+                        }
+                    }
+                }
+
+                Section("Auto Optimization Goal") {
+                    ForEach(ReasoningOptimizationGoal.allCases) { goal in
+                        Button {
+                            state.config.ai.reasoning.optimizationGoal = goal
+                            state.config.ai.reasoning.level = .auto
+                            state.saveConfig()
+                        } label: {
+                            if state.config.ai.reasoning.level == .auto
+                                && state.config.ai.reasoning.optimizationGoal == goal {
+                                Label(goal.displayName, systemImage: "checkmark")
+                            } else {
+                                Text(goal.displayName)
+                            }
+                        }
+                    }
+                }
+
+                if let last = state.lastReasoningResolution {
+                    Section("Last Turn") {
+                        Text(last.compactSummary)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "brain")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(state.config.ai.reasoning.level == .none ? Color.secondary : OBColor.accent)
+                    Text(state.config.ai.reasoning.compactLabel)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(OBColor.surfaceSubtle(scheme))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help(state.lastReasoningResolution?.reason ?? state.config.ai.reasoning.level.subtitle)
 
             // Active skills pills
             if !state.directChatActiveSkillIDs.isEmpty {

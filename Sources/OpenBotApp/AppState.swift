@@ -1733,9 +1733,10 @@ public final class AppState {
                 let isDirect = (chatID == Self.directChatID)
                 if isDirect {
                     let effortTag = turnReasoning.effectiveEffort.map { $0 == .none ? "" : " (\($0.shortName))" } ?? ""
+                    let isNoReasoning = (turnReasoning.effectiveEffort == ResolvedReasoningEffort.none || turnReasoning.effectiveEffort == nil)
                     updateActiveDirectChatMessage { msg in
                         msg.activePhaseLabel = step == 0
-                            ? (turnReasoning.effectiveEffort == .none ? "Generating..." : "Thinking\(effortTag)...")
+                            ? (isNoReasoning ? "Generating..." : "Thinking\(effortTag)...")
                             : "Reasoning\(effortTag) (step \(step + 1))..."
                     }
                 }

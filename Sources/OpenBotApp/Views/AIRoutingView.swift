@@ -122,6 +122,31 @@ struct AIRoutingView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
+            OBDivider()
+
+            OBFieldGroup(
+                label: "Fallback Model (automatic backup on rate-limit, 5xx, timeout, or outage)",
+                badge: state.config.ai.effectiveFallbackModel() != nil ? "Active" : nil,
+                badgeColor: OBColor.positive
+            ) {
+                HStack(spacing: 8) {
+                    TextField("Optional backup model ID (e.g. google/gemini-2.5-flash)", text: $bindable.config.ai.fallbackModel)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .onChange(of: state.config.ai.fallbackModel) { _, _ in
+                            state.saveConfig()
+                        }
+
+                    if !state.config.ai.fallbackModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("Clear") {
+                            state.config.ai.fallbackModel = ""
+                            state.saveConfig()
+                        }
+                        .buttonStyle(.obSecondary(compact: true))
+                    }
+                }
+            }
+
             if !state.fetchedModels.isEmpty {
                 OBDivider()
 
@@ -135,6 +160,10 @@ struct AIRoutingView: View {
                     .frame(width: 280)
                 }
             }
+
+            OBDivider()
+
+            reasoningControlsBlock
 
             if state.config.ai.provider == .openRouter {
                 OBDivider()
@@ -417,12 +446,124 @@ struct AIRoutingView: View {
                         }
                         Slider(value: $bindable.config.decisionModel.confidenceThreshold, in: 0.50...0.99, step: 0.01)
                     }
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Use Decision Model for Auto Reasoning")
+                                .font(.system(size: 12.5, weight: .medium))
+                            Text("Dynamically classify turn complexity and pick reasoning effort in a single forward pass")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Toggle("Use Decision Model for Auto Reasoning", isOn: $bindable.config.decisionModel.useForReasoningSelection)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .onChange(of: state.config.decisionModel.useForReasoningSelection) { _, _ in
+                                state.saveConfig()
+                            }
+                    }
                 }
                 .padding(.top, 10)
             }
             .font(.system(size: 12.5, weight: .medium))
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+        }
+    }
+
+    @ViewBuilder
+    private var reasoningControlsBlock: some View {
+        @Bindable var bindable = state
+        let capability = ModelReasoningCapability.detect(
+            model: state.config.ai.primaryModel,
+            provider: state.config.ai.provider
+        )
+        let capTint: Color = switch capability {
+        case .hybrid: OBColor.positive
+        case .alwaysOn: OBColor.info
+        case .unsupported: OBColor.warning
+        case .unknown: .secondary
+        }
+
+        VStack(alignment: .leading, spacing: 0) {
+            OBRow(
+                title: "Model Reasoning Level",
+                subtitle: state.config.ai.reasoning.level.subtitle
+            ) {
+                Picker("Model Reasoning Level", selection: $bindable.config.ai.reasoning.level) {
+                    ForEach(ModelReasoningLevel.allCases) { level in
+                        Text(level.displayName).tag(level)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 240)
+                .onChange(of: state.config.ai.reasoning.level) { _, _ in
+                    state.saveConfig()
+                }
+            }
+
+            HStack(spacing: 8) {
+                OBTag(text: capability.badgeLabel, tint: capTint)
+                Text(capability.detailDescription)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+
+            if state.config.ai.reasoning.level == .auto {
+                OBDivider()
+
+                OBRow(
+                    title: "Auto Optimization Goal",
+                    subtitle: state.config.ai.reasoning.optimizationGoal.subtitle
+                ) {
+                    Picker("Auto Optimization Goal", selection: $bindable.config.ai.reasoning.optimizationGoal) {
+                        ForEach(ReasoningOptimizationGoal.allCases) { goal in
+                            Text(goal.displayName).tag(goal)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 240)
+                    .onChange(of: state.config.ai.reasoning.optimizationGoal) { _, _ in
+                        state.saveConfig()
+                    }
+                }
+
+                if capability.supportsNoReasoning {
+                    OBDivider()
+
+                    OBRow(
+                        title: "Allow No-Reasoning (Off) on Trivial Turns",
+                        subtitle: "Let Auto mode disable thinking completely for greetings, simple lookups, and cost-saving replies"
+                    ) {
+                        Toggle("Allow No-Reasoning", isOn: $bindable.config.ai.reasoning.allowNoReasoning)
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .onChange(of: state.config.ai.reasoning.allowNoReasoning) { _, _ in
+                                state.saveConfig()
+                            }
+                    }
+                }
+
+                if let last = state.lastReasoningResolution {
+                    OBInlineNotice(
+                        message: "Last Auto decision: \(last.compactSummary) — \(last.reason)",
+                        tone: .info
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                }
+            } else if state.config.ai.reasoning.level == .none && !capability.supportsNoReasoning {
+                OBInlineNotice(
+                    message: "'\(state.config.ai.primaryModel)' does not support turning reasoning off. OpenBot will automatically clamp Off → Low.",
+                    tone: .warning
+                )
+                .padding(.horizontal, 16)
+                .padding(.bottom, 10)
+            }
         }
     }
 
