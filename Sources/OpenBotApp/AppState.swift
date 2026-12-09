@@ -1224,7 +1224,7 @@ public final class AppState {
                                     && config.localVoiceSTTPlugin.enableParakeetFallback
                                     && sttEnvironment.isParakeetReady
                                 let hint = canRetranscribeWithParakeet
-                                    ? " (if speech looks misheard/garbled, you may call [[VOICE_RETRANSCRIBE]]parakeet[[/VOICE_RETRANSCRIBE]])"
+                                    ? " (if speech looks misheard/garbled, call the native `voice_retranscribe` tool with engine=\"parakeet\" and media_id=\"\(tracked.id)\" — NEVER run parakeet-mlx via host_exec)"
                                     : ""
                                 let voiceLine = "[User voice message id=\(tracked.id), transcribed by \(transcript.engine) (\(transcript.modelID)\(fallbackNote))\(hint)]: \(decoded)"
                                 userText = userText.isEmpty ? voiceLine : "\(userText)\n\(voiceLine)"
@@ -2764,6 +2764,7 @@ public final class AppState {
             - **DEFAULT CHOICE (NO OWNER INTERRUPTIONS)**: `[[VM_EXEC]]` runs directly inside the isolated VM WITHOUT interrupting the owner for confirmation (if the VM is stopped or auto-paused at 0% CPU, OpenBot starts/wakes it automatically).
             - **ALWAYS use `[[VM_EXEC]]` by default** for: Python/bash scripts, data or text processing (`python3`, `grep`, `sed`, `awk`, `jq`), network fetches (`curl`, `wget`), custom `yt-dlp` / `ffmpeg` / `ffprobe` jobs, web scraping or Playwright/Firefox automation, installing packages, building/testing code, and any `/tmp` scratch work.
             - **DO NOT use `[[HOST_EXEC]]`** for tasks that can run in the VM or via native tools (`[[MEDIA_QUERY]]`, `[[MEMORY_READ]]`, `[[WEB_FETCH]]`, `[[CONNECTOR_QUERY]]`, `[[COMPANION_CONFIG]]`). Every unnecessary `[[HOST_EXEC]]` risks interrupting the owner with a Security Check prompt!
+            - **NEVER use `[[HOST_EXEC]]` to touch OpenBot's own internal files or plugins**: NEVER run `python3`, `cat`, `ls`, `grep`, `parakeet-mlx`, or `tinyasr_runner.py` against `~/Library/Application Support/OpenBot/` (`proactive_loops.json`, `config.json`, `state.db`, `action_permissions.json`, `MediaInbox/*`, `plugins/local-stt/*`) or `OpenBotVault`/`USER.md`. ALWAYS use the dedicated native tools instead: `loop_list`/`loop_create`/`loop_update`/`loop_delete` for loops, `voice_retranscribe` for voice messages, `memory_read`/`memory_search`/`memory_save` for Obsidian Vault, `user_profile_update` for `USER.md`, `task_ledger` for tasks, `companion_config`/`companion_directive` for companion settings, and `media_library` for inbox/saved media.
             - **Use `[[HOST_EXEC]]` ONLY when the task is specifically tied to the owner's Mac**: opening macOS apps or URLs (`open -a`, `open https://...`), macOS clipboard (`pbpaste`/`pbcopy`), Spotlight (`mdfind`), Homebrew, local Mac files outside `/workspace`, or macOS diagnostics.
             - When you genuinely need `[[HOST_EXEC]]` on the Mac, output ONLY:
             [[HOST_EXEC]]
@@ -2775,7 +2776,7 @@ public final class AppState {
         } else {
             parts.append("""
             You HAVE access to run commands directly on the user's Mac (macOS) through the built-in risk evaluation module (CommandRiskEvaluator / Decision Guard).
-            - Prefer native tools (`[[MEDIA_QUERY]]`, `[[MEMORY_READ]]`, `[[WEB_FETCH]]`, `[[CONNECTOR_QUERY]]`, `[[COMPANION_CONFIG]]`) over `[[HOST_EXEC]]` whenever possible to avoid interrupting the owner with Security Check prompts.
+            - Prefer native tools (`[[MEDIA_QUERY]]`, `[[MEMORY_READ]]`, `[[WEB_FETCH]]`, `[[CONNECTOR_QUERY]]`, `[[COMPANION_CONFIG]]`, `voice_retranscribe`, `loop_list`/`loop_update`/`loop_create`/`loop_delete`, `task_ledger`) over `[[HOST_EXEC]]` whenever possible to avoid interrupting the owner with Security Check prompts. NEVER use `[[HOST_EXEC]]` to read/edit `~/Library/Application Support/OpenBot/*.json`, `state.db`, `OpenBotVault`, or to run `parakeet-mlx`/`tinyasr_runner.py`.
             - Use [[HOST_EXEC]] when the user asks you to do something on their Mac: open a website or app (`open https://youtube.com`, `open -a Safari`), find or inspect files on the Mac, run a local CLI tool, control macOS, etc.
             - When you need to execute a command on the Mac, output ONLY the block (prefer a single clean command without shell chaining `&&`, `;`, `|` so pre-approved bundles can approve it automatically):
             [[HOST_EXEC]]
@@ -3713,10 +3714,15 @@ public final class AppState {
                 else if eng.contains("whisper") { requestedEngine = .whisperMLX }
                 else { requestedEngine = .parakeetMLX }
             }
-            if let path = obj["audio_path"] as? String ?? obj["path"] as? String {
+            if let mediaID = (obj["media_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !mediaID.isEmpty {
+                if let resolved = mediaLibraryStore.resolveMediaPath(mediaID: mediaID) {
+                    explicitAudioPath = resolved
+                }
+            }
+            if explicitAudioPath == nil, let path = obj["audio_path"] as? String ?? obj["path"] as? String {
                 let cleanPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleanPath.isEmpty && cleanPath.lowercased() != "last" {
-                    explicitAudioPath = cleanPath
+                    explicitAudioPath = (cleanPath as NSString).expandingTildeInPath
                 }
             }
         } else {
@@ -5264,6 +5270,9 @@ public final class AppState {
             return (result.output, result.succeeded, false)
 
         case "HOST_EXEC":
+            if NativeToolCall.looksLikeMalformedJSONWrapper(payload) {
+                return ("[HOST_EXEC_ERROR] Truncated or malformed JSON tool arguments were received instead of a shell command. Retry with a concise command, or use the dedicated native tool (loop_list/loop_update, memory_read/memory_save, voice_retranscribe, task_ledger, companion_config) instead of host_exec.", false, false)
+            }
             let assessment = await hostCommandExecutor.evaluate(
                 command: payload,
                 securityConfig: config.security,
@@ -5307,6 +5316,9 @@ public final class AppState {
             return (formatHostCommandResult(result), result.executed && result.exitCode == 0, false)
 
         case "VM_EXEC":
+            if NativeToolCall.looksLikeMalformedJSONWrapper(payload) {
+                return ("[VM_ERROR] Truncated or malformed JSON tool arguments were received instead of a bash command. Retry with a concise bash command.", false, false)
+            }
             guard vmAvailable else {
                 return ("[VM_ERROR] Linux VM is not provisioned or shell execution is disabled.", false, false)
             }
