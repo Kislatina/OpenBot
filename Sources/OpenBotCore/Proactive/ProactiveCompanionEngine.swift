@@ -1340,7 +1340,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
            - Owner's promises & deadlines -> `[[TASK_LEDGER]]` (`action: "create"`, `direction: "owner_commitment"`, `counterparty: "Name (@handle)"`, never duplicate existing open items).
            - Things OTHERS promised the owner (waiting on reply/deliverable) -> `[[TASK_LEDGER]]` (`action: "create"`, `direction: "waiting_on_other"`, `counterparty: "Name (@handle)"`, `due_in_hours: 48`).
            - Durable owner traits, communication style, rhythms, preferences -> `[[USER_PROFILE_UPDATE]]` (`USER.md`).
-           - Structured facts about people, projects, agreements, or events -> `[[MEMORY_SAVE]]` (Obsidian Vault folders: `People`, `Projects`, `Events`, `Preferences` with `[[wikilinks]]`).
+           - Structured facts about people, projects, agreements, or events -> `[[MEMORY_SAVE]]` (Obsidian Vault: one entity = one card. `memory_search` first and append to the existing card by its EXACT title. Folders: `People`, `Projects/<ProjectName>`, `Events` (temporary + expires_at), `Preferences`, `Media`; link related cards with `[[wikilinks]]`; never invent new top-level folders; never write USER.md via memory_save).
         \(autoPrepareRule)
         5. NEVER use `[[HOST_EXEC]]` during a passive companion scan. Use only native memory, ledger, directive, web research, Telegram, and connector tools.
 

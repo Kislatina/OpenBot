@@ -473,12 +473,12 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "memory_save",
-                description: "Save or append a durable or temporary fact/note to Obsidian Vault. NEVER edit OpenBotVault files via host_exec. Always provide non-empty 'title' and 'body' (markdown text). Supports kind ('durable' or 'temporary') and expires_at/ttl_days.",
+                description: "Save or append a fact to the Obsidian Vault (one entity = one card). FIRST run memory_search; if a card exists reuse its EXACT title (append). New notes need a folder: People, Projects/<ProjectName>, Events, Preferences or Media — no other top-level folders. Never use for USER.md (use user_profile_update). NEVER edit OpenBotVault files via host_exec. Provide non-empty 'title' and 'body' (markdown). Supports kind ('durable' or 'temporary') and expires_at/ttl_days; events must be temporary.",
                 parameters: .objectSchema(
                     properties: [
                         "title": .prop("string", description: "Note title (required)."),
                         "body": .prop("string", description: "Markdown content to save or append (required, non-empty)."),
-                        "folder": .prop("string", description: "Optional folder (People, Projects, Events, Preferences)."),
+                        "folder": .prop("string", description: "Required for NEW notes: People, Projects (optionally Projects/<ProjectName>), Events, Preferences, Media. Ignored when appending to an existing card."),
                         "append": .prop("boolean", description: "Append to existing note (default true) or overwrite when false."),
                         "mode": .prop("string", description: "append (default) or overwrite.", enumValues: ["append", "overwrite"]),
                         "tags": .stringArrayProp(description: "Optional tags."),

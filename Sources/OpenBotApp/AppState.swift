@@ -3161,6 +3161,10 @@ public final class AppState {
             [[MEMORY_SAVE]]
             {"title": "Note Title", "folder": "People|Projects|Events|Preferences", "body": "Concise structured markdown facts", "append": true, "tags": ["person"], "links": ["Active Projects"]}
             [[/MEMORY_SAVE]]
+            MEMORY STRUCTURE (one entity = one card; read skill `system-memory-structure` before creating notes):
+            - ALWAYS `[[MEMORY_SEARCH]]` the person/project/topic first. If a card exists, append to it using its EXACT title — never create a variant name.
+            - Folders (English only, no new top-level folders): `People` (card per person), `Projects/<ProjectName>` (card + ideas/references/bugs), `Events` (temporary + expires_at), `Preferences` (rules/agreements), `Media`.
+            - New card → correct folder + `links` to related cards (person ↔ project ↔ event). Never write `USER.md` via memory_save — use `[[USER_PROFILE_UPDATE]]`.
             WHERE TO STORE WHAT:
             - Owner habits, communication style, rhythms, boundaries -> `[[USER_PROFILE_UPDATE]]` (`USER.md`)
             - Facts about people, projects, events, relationships, research -> `[[MEMORY_SAVE]]` (Obsidian Vault)
@@ -6917,6 +6921,10 @@ public final class AppState {
             [[MEMORY_SAVE]]
             {"title": "Note Title", "folder": "People|Projects|Events|Preferences", "body": "Markdown facts", "append": true, "tags": ["tag"], "links": ["Related Note"]}
             [[/MEMORY_SAVE]]
+            MEMORY STRUCTURE (one entity = one card; read skill `system-memory-structure` before creating notes):
+            - ALWAYS `[[MEMORY_SEARCH]]` the person/project/topic first. If a card exists, append to it using its EXACT title — never create a variant name.
+            - Folders (English only, no new top-level folders): `People` (card per person), `Projects/<ProjectName>` (card + ideas/references/bugs), `Events` (temporary + expires_at), `Preferences` (rules/agreements), `Media`.
+            - New card → correct folder + `links` to related cards (person ↔ project ↔ event). Never write `USER.md` via memory_save — use `[[USER_PROFILE_UPDATE]]`.
             - Update `USER.md` with durable owner preferences, habits, or communication boundaries:
             [[USER_PROFILE_UPDATE]]
             {"section": "communication_style|working_rhythms|priorities_and_focus|proactive_preferences|behavioral_patterns", "fact": "Concise durable trait"}
@@ -7822,6 +7830,22 @@ public final class AppState {
             parsed = req
         case .failure(let err):
             return err.errorMessage
+        }
+
+        // Structure guard: keep the vault on its canonical layout (see "Правило: карточки на каждую сущность").
+        let cleanTitle = ObsidianVaultPlugin.sanitizedNoteTitle(parsed.title)
+        if cleanTitle.caseInsensitiveCompare("USER") == .orderedSame {
+            return "[MEMORY_ERROR] USER.md is the owner profile and is not edited via memory_save. Use user_profile_update (section + text) instead."
+        }
+        let folderCheck = ObsidianVaultPlugin.validatedFolder(parsed.folder)
+        guard folderCheck.isValid else {
+            return "[MEMORY_ERROR] Unknown folder '\(parsed.folder ?? "")'. Use one of: \(ObsidianVaultPlugin.canonicalFolders.joined(separator: ", ")) (Projects may have a sub-folder: Projects/<ProjectName>). Do NOT invent new top-level folders."
+        }
+        let existsAlready = (try? memoryPlugin.readNote(titleOrPath: cleanTitle, inVaultAt: config.memoryVaultPlugin.vaultPath))
+            .flatMap { $0 }
+            .map { $0.title.compare(cleanTitle, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame } ?? false
+        if !existsAlready && folderCheck.folder == nil {
+            return "[MEMORY_ERROR] New note '\(cleanTitle)' needs a 'folder' (\(ObsidianVaultPlugin.canonicalFolders.joined(separator: ", "))). Run memory_search first; if a card for this entity exists, reuse its exact title."
         }
 
         do {
