@@ -317,6 +317,99 @@ struct SystemAuditUpgradesTests {
         let summary = store.activeApprovedRulesSummary()
         #expect(summary.contains("media_tools"))
         #expect(summary.contains("yt-dlp"))
+
+        // Real-world path variants: backslash-escaped spaces, $HOME, Homebrew paths, and harmless leading `cd /tmp &&`
+        #expect(store.isPermanentlyApproved(
+            actionKind: "host_exec",
+            payload: #"~/Library/Application\ Support/OpenBot/plugins/social-media/.venv/bin/yt-dlp --skip-download "https://youtu.be/abc""#,
+            riskLevel: .medium
+        ) == true)
+        #expect(store.isPermanentlyApproved(
+            actionKind: "host_exec",
+            payload: #"cd /tmp && "$HOME/Library/Application Support/OpenBot/plugins/social-media/.venv/bin/yt-dlp" --skip-download "https://youtu.be/abc""#,
+            riskLevel: .medium
+        ) == true)
+        #expect(store.isPermanentlyApproved(
+            actionKind: "host_exec",
+            payload: #"cd /tmp && /opt/homebrew/bin/yt-dlp --skip-download "https://youtu.be/abc""#,
+            riskLevel: .medium
+        ) == true)
+        #expect(store.isPermanentlyApproved(
+            actionKind: "host_exec",
+            payload: "cd /tmp && ffmpeg -y -i a.m4a -c copy b.m4a",
+            riskLevel: .medium
+        ) == true)
+        // Harmless leading `cd` must still reject subsequent shell chaining
+        #expect(store.isPermanentlyApproved(
+            actionKind: "host_exec",
+            payload: "cd /tmp && yt-dlp https://youtu.be/abc && rm -rf /tmp/foo",
+            riskLevel: .medium
+        ) == false)
+
+        // Smart "Approve Always" saves reusable prefix rules for clean binaries and exact rules for shells/chained commands
+        let ytdlpSuggestion = ActionPermissionStore.suggestedPermanentRule(
+            forHostCommand: #"cd /tmp && /opt/homebrew/bin/yt-dlp --skip-download "https://youtu.be/xyz""#,
+            riskLevel: .medium
+        )
+        #expect(ytdlpSuggestion.matchMode == .prefix)
+        #expect(ytdlpSuggestion.pattern == "/opt/homebrew/bin/yt-dlp ")
+
+        let chainedSuggestion = ActionPermissionStore.suggestedPermanentRule(
+            forHostCommand: "curl https://example.com && rm -f /tmp/a",
+            riskLevel: .medium
+        )
+        #expect(chainedSuggestion.matchMode == .exact)
+
+        let osascriptSuggestion = ActionPermissionStore.suggestedPermanentRule(
+            forHostCommand: "osascript -e 'tell application \"Calendar\" to get name of calendars'",
+            riskLevel: .high
+        )
+        #expect(osascriptSuggestion.matchMode == .exact)
+    }
+
+    @Test("CommandRiskEvaluator auto-approves safe read-only grep pipes and VM-first tool ordering")
+    func safeReadOnlyPipesAndVMFirstTools() {
+        let evaluator = CommandRiskEvaluator()
+        let sec = CoreSecurityConfig(commandRiskCheckEnabled: true, autoApproveSafeReadOnly: true)
+
+        let grepPipe = evaluator.evaluateHeuristically(
+            command: #"grep -n -i -E "foo|bar" /tmp/test.vtt | head -40"#,
+            securityConfig: sec
+        )
+        #expect(grepPipe.level == .safe)
+        #expect(grepPipe.requiresConfirmation == false)
+
+        let lsSafe = evaluator.evaluateHeuristically(
+            command: "ls -la /tmp/iden* 2>/dev/null",
+            securityConfig: sec
+        )
+        #expect(lsSafe.level == .safe)
+        #expect(lsSafe.requiresConfirmation == false)
+
+        // Unsafe pipe target or output redirection still requires confirmation
+        let badPipe = evaluator.evaluateHeuristically(
+            command: "cat /tmp/script.sh | sh",
+            securityConfig: sec
+        )
+        #expect(badPipe.level == .high)
+        #expect(badPipe.requiresConfirmation == true)
+
+        let redirect = evaluator.evaluateHeuristically(
+            command: "grep foo /tmp/a.txt > /tmp/b.txt",
+            securityConfig: sec
+        )
+        #expect(redirect.requiresConfirmation == true)
+
+        // VM tool is prioritized ahead of host_exec when VM is available
+        let tools = OpenBotToolRegistry.buildTools(vmAvailable: true, allowOutgoingCall: false, skillsEnabled: false)
+        let vmIdx = tools.firstIndex { $0.name == "vm_exec" }
+        let hostIdx = tools.firstIndex { $0.name == "host_exec" }
+        #expect(vmIdx != nil && hostIdx != nil && vmIdx! < hostIdx!)
+
+        // VM bootstrap script includes yt-dlp when media tools capability is enabled
+        let vmPlugin = AgentVMPlugin()
+        let bootstrap = vmPlugin.generateBootstrapScript(config: AgentVMPluginConfig())
+        #expect(bootstrap.contains("yt-dlp"))
     }
 
     @Test("ObsidianVaultPlugin archives expired temporary notes and excludes Archive from active search")
