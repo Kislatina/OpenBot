@@ -339,12 +339,14 @@ struct ReasoningAndFallbackTests {
         #expect(bodies[1]["reasoning"] == nil)
     }
 
-    @Test("Fallback error classification retries 429/5xx/404/network and never masks 401/403/cancellation")
+    @Test("Fallback error classification retries 400/422/429/5xx/404/network and never masks 401/403/cancellation")
     func fallbackErrorClassification() {
         #expect(OpenRouterClient.shouldTriggerModelFallback(for: OpenRouterError.httpError(statusCode: 429, body: "rate limit")))
         #expect(OpenRouterClient.shouldTriggerModelFallback(for: OpenRouterError.httpError(statusCode: 503, body: "unavailable")))
         #expect(OpenRouterClient.shouldTriggerModelFallback(for: OpenRouterError.httpError(statusCode: 404, body: "model not found")))
         #expect(OpenRouterClient.shouldTriggerModelFallback(for: OpenRouterError.httpError(statusCode: 400, body: "No endpoints found for model")))
+        #expect(OpenRouterClient.shouldTriggerModelFallback(for: OpenRouterError.httpError(statusCode: 400, body: "{\"error\":{\"message\":\"Provider returned error\",\"code\":400}}")))
+        #expect(OpenRouterClient.shouldTriggerModelFallback(for: OpenRouterError.httpError(statusCode: 422, body: "unprocessable")))
         #expect(OpenRouterClient.shouldTriggerModelFallback(for: URLError(.timedOut)))
 
         #expect(!OpenRouterClient.shouldTriggerModelFallback(for: OpenRouterError.httpError(statusCode: 401, body: "invalid key")))
@@ -352,6 +354,18 @@ struct ReasoningAndFallbackTests {
         #expect(!OpenRouterClient.shouldTriggerModelFallback(for: OpenRouterError.missingAPIKey))
         #expect(!OpenRouterClient.shouldTriggerModelFallback(for: CancellationError()))
         #expect(!OpenRouterClient.shouldTriggerModelFallback(for: URLError(.cancelled)))
+    }
+
+    @Test("sanitizeToolArgumentsJSON guarantees valid JSON for empty or malformed model tool arguments")
+    func sanitizeToolArgumentsJSON() throws {
+        #expect(OpenRouterClient.sanitizeToolArgumentsJSON(nil) == "{}")
+        #expect(OpenRouterClient.sanitizeToolArgumentsJSON("") == "{}")
+        #expect(OpenRouterClient.sanitizeToolArgumentsJSON("   \n ") == "{}")
+        #expect(OpenRouterClient.sanitizeToolArgumentsJSON("{\"query\":\"test\"}") == "{\"query\":\"test\"}")
+
+        let repaired = OpenRouterClient.sanitizeToolArgumentsJSON("{broken json")
+        let obj = try #require(JSONSerialization.jsonObject(with: Data(repaired.utf8)) as? [String: Any])
+        #expect(obj["_raw"] as? String == "{broken json")
     }
 
     @Test("AIRoutingConfig and DecisionModelConfig decode legacy JSON and round-trip reasoning + fallbackModel")

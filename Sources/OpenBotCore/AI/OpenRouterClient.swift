@@ -460,6 +460,23 @@ public final class OpenRouterClient: Sendable {
         return (AnthropicThinkingPayload(type: "enabled", budget_tokens: budget), clamped)
     }
 
+    /// Guarantees that `tool_calls[].function.arguments` is always valid JSON so strict upstream
+    /// providers (e.g. Meta, OpenAI) never reject a follow-up turn with `arguments must be valid JSON`.
+    public static func sanitizeToolArgumentsJSON(_ raw: String?) -> String {
+        guard let raw else { return "{}" }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "{}" }
+        if let data = trimmed.data(using: .utf8),
+           (try? JSONSerialization.jsonObject(with: data)) != nil {
+            return trimmed
+        }
+        if let encoded = try? JSONSerialization.data(withJSONObject: ["_raw": trimmed]),
+           let str = String(data: encoded, encoding: .utf8) {
+            return str
+        }
+        return "{}"
+    }
+
     /// Returns `true` when an error from the primary model should automatically fail over to `fallbackModel`.
     public static func shouldTriggerModelFallback(for error: Error) -> Bool {
         if error is CancellationError { return false }
@@ -474,21 +491,14 @@ public final class OpenRouterClient: Sendable {
             return false
         case .decodingError:
             return true
-        case .httpError(let statusCode, let body):
+        case .httpError(let statusCode, _):
             if statusCode == 401 || statusCode == 403 {
                 return false
             }
-            if statusCode == 404 || statusCode == 408 || statusCode == 429 || (500...599).contains(statusCode) {
+            // Retry on upstream/provider/model errors: 400 (provider returned error, unsupported param/tool/context),
+            // 404 (model unavailable), 408 (timeout), 422 (unprocessable), 429 (rate-limit), and 5xx (outage/overloaded).
+            if statusCode == 400 || statusCode == 404 || statusCode == 408 || statusCode == 422 || statusCode == 429 || (500...599).contains(statusCode) {
                 return true
-            }
-            if statusCode == 400 {
-                let lower = body.lowercased()
-                return lower.contains("no endpoints")
-                    || lower.contains("model_not_found")
-                    || lower.contains("not available")
-                    || lower.contains("overloaded")
-                    || lower.contains("context length")
-                    || lower.contains("is not a valid model")
             }
             return false
         }
@@ -860,7 +870,10 @@ public final class OpenRouterClient: Sendable {
                     OutgoingToolCall(
                         id: tc.id,
                         type: "function",
-                        function: OutgoingFunctionCall(name: tc.name, arguments: tc.argumentsJSON)
+                        function: OutgoingFunctionCall(
+                            name: tc.name,
+                            arguments: Self.sanitizeToolArgumentsJSON(tc.argumentsJSON)
+                        )
                     )
                 }
                 let assistantContent: OutgoingContent
@@ -1032,7 +1045,7 @@ public final class OpenRouterClient: Sendable {
                 return nil
             }
             let callID = (tc.id?.isEmpty == false) ? tc.id! : "call_\(UUID().uuidString.prefix(8))"
-            let args = tc.function?.arguments ?? "{}"
+            let args = Self.sanitizeToolArgumentsJSON(tc.function?.arguments)
             return NativeToolCall(id: callID, name: name, argumentsJSON: args)
         }
         let usage: TokenUsage
