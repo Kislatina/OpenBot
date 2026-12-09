@@ -400,11 +400,18 @@ struct SystemAuditUpgradesTests {
         )
         #expect(redirect.requiresConfirmation == true)
 
-        // VM tool is prioritized ahead of host_exec when VM is available
+        // VM tool is prioritized ahead of host_exec when VM is available, and voice_retranscribe is registered natively
         let tools = OpenBotToolRegistry.buildTools(vmAvailable: true, allowOutgoingCall: false, skillsEnabled: false)
         let vmIdx = tools.firstIndex { $0.name == "vm_exec" }
         let hostIdx = tools.firstIndex { $0.name == "host_exec" }
         #expect(vmIdx != nil && hostIdx != nil && vmIdx! < hostIdx!)
+        #expect(tools.contains { $0.name == "voice_retranscribe" })
+        #expect(tools.contains { $0.name == "loop_list" })
+        #expect(tools.contains { $0.name == "loop_update" })
+
+        // Truncated/raw JSON wrapper is detected so it never reaches Security Check or zsh
+        #expect(NativeToolCall.looksLikeMalformedJSONWrapper(#"{"command": "python3 -c \"\nimport json"#) == true)
+        #expect(NativeToolCall.looksLikeMalformedJSONWrapper("echo hello") == false)
 
         // VM bootstrap script includes yt-dlp when media tools capability is enabled
         let vmPlugin = AgentVMPlugin()
