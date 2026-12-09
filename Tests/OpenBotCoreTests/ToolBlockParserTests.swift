@@ -236,4 +236,21 @@ struct ToolBlockParserTests {
         #expect(deleted == ["msg-2"])
         #expect(snapshot.isFinished)
     }
+
+    @Test("Detects and strips mismatched [[TAG]]...[[/OTHER_TAG]] bracket blocks")
+    func testMalformedAndMismatchedBracketBlocks() {
+        let mismatched = """
+        Checking memory index.
+
+        [[MEMORY_SEARCH]]
+        {"query": "project", "limit": 8}
+        [[/MEMORY_READ]]
+        """
+        #expect(ToolBlockParser.containsMalformedBracketToolMarkup(mismatched, knownTags: SubagentRunner.defaultToolTags))
+        let stripped = ToolBlockParser.stripToolBlocks(named: SubagentRunner.defaultToolTags, from: mismatched)
+        #expect(stripped == "Checking memory index.")
+
+        let valid = "[[MEMORY_SEARCH]]{\"query\":\"ok\"}[[/MEMORY_SEARCH]]"
+        #expect(!ToolBlockParser.containsMalformedBracketToolMarkup(valid, knownTags: SubagentRunner.defaultToolTags))
+    }
 }

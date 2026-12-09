@@ -242,6 +242,96 @@ struct SubagentRunnerTests {
         #expect(result.text == "Final report  ready.")
         #expect(result.usage.totalTokens == 45)
     }
+
+    @Test("SubagentRunner.runToolLoop executes parallel native toolCalls via handleTool")
+    func testNativeParallelToolCalls() async throws {
+        let stepBox = StepCounterBox()
+        let result = try await SubagentRunner.runToolLoop(
+            systemPrompt: "sys",
+            userPrompt: "audit memory",
+            maxSteps: 6,
+            complete: { messages in
+                let step = stepBox.next()
+                if step == 1 {
+                    return ChatCompletionResult(
+                        text: "",
+                        usage: TokenUsage(promptTokens: 50, completionTokens: 25, costUSD: 0.001),
+                        toolCalls: [
+                            NativeToolCall(id: "call_1", name: "memory_read", argumentsJSON: #"{"title":"Index"}"#),
+                            NativeToolCall(id: "call_2", name: "memory_search", argumentsJSON: #"{"query":"project","limit":5}"#)
+                        ]
+                    )
+                }
+                let toolMessages = messages.filter { $0.role == "tool" }
+                #expect(toolMessages.count == 2)
+                #expect(toolMessages[0].toolCallID == "call_1")
+                #expect(toolMessages[1].toolCallID == "call_2")
+                return ChatCompletionResult(
+                    text: "Audit complete: 0 broken links.",
+                    usage: TokenUsage(promptTokens: 80, completionTokens: 15, costUSD: 0.001)
+                )
+            },
+            handleTool: { tag, payload in
+                if tag == "MEMORY_READ" { return "[MEMORY_NOTE] \(payload)" }
+                if tag == "MEMORY_SEARCH" { return "[MEMORY_SEARCH_RESULTS] \(payload)" }
+                return nil
+            }
+        )
+
+        #expect(result.text == "Audit complete: 0 broken links.")
+        #expect(result.usage.totalTokens == 170)
+    }
+
+    @Test("SubagentRunner.runToolLoop recovers from mismatched [[TAG]]...[[/OTHER_TAG]] and empty replies")
+    func testRecoveryFromMalformedTagAndEmptyReply() async throws {
+        let stepBox = StepCounterBox()
+        let result = try await SubagentRunner.runToolLoop(
+            systemPrompt: "sys",
+            userPrompt: "audit",
+            maxSteps: 6,
+            complete: { messages in
+                let step = stepBox.next()
+                switch step {
+                case 1:
+                    // Reasoning-only turn with empty text and no tool calls
+                    return ChatCompletionResult(
+                        text: "",
+                        usage: TokenUsage(promptTokens: 20, completionTokens: 10, costUSD: 0),
+                        reasoning: "Thinking about audit..."
+                    )
+                case 2:
+                    #expect(messages.last?.content.contains("[EMPTY_RESPONSE]") == true)
+                    // Mismatched closing tag typo
+                    return ChatCompletionResult(
+                        text: "Searching memory.\n\n[[MEMORY_SEARCH]]\n{\"query\": \"projects\"}\n[[/MEMORY_READ]]",
+                        usage: TokenUsage(promptTokens: 30, completionTokens: 20, costUSD: 0)
+                    )
+                default:
+                    #expect(messages.last?.content.contains("[TOOL_FORMAT_ERROR]") == true)
+                    return ChatCompletionResult(
+                        text: "Recovered final report.",
+                        usage: TokenUsage(promptTokens: 40, completionTokens: 10, costUSD: 0)
+                    )
+                }
+            },
+            handleTool: { _, _ in nil }
+        )
+
+        #expect(result.text == "Recovered final report.")
+        #expect(result.usage.totalTokens == 130)
+    }
+
+    @Test("OpenRouterClient.effectiveMaxTokens ensures reasoning headroom")
+    func testEffectiveMaxTokensForReasoning() {
+        #expect(OpenRouterClient.effectiveMaxTokens(requested: 4096, reasoningEffort: nil) == 4096)
+        #expect(OpenRouterClient.effectiveMaxTokens(requested: 4096, reasoningEffort: ResolvedReasoningEffort.none) == 4096)
+        #expect(OpenRouterClient.effectiveMaxTokens(requested: 1024, reasoningEffort: .low) == 4096)
+        #expect(OpenRouterClient.effectiveMaxTokens(requested: 4096, reasoningEffort: .medium) == 8192)
+        #expect(OpenRouterClient.effectiveMaxTokens(requested: 4096, reasoningEffort: .high) == 16384)
+        #expect(OpenRouterClient.effectiveMaxTokens(requested: 4096, reasoningEffort: .max) == 16384)
+        #expect(OpenRouterClient.effectiveMaxTokens(requested: 24000, reasoningEffort: .max) == 24000)
+        #expect(OpenRouterClient.effectiveMaxTokens(requested: nil, reasoningEffort: .max) == nil)
+    }
 }
 
 private final class StepCounterBox: @unchecked Sendable {
