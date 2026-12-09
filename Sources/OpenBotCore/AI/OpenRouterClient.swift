@@ -180,11 +180,19 @@ public struct ChatCompletionResult: Equatable, Sendable {
     public let text: String
     public let usage: TokenUsage
     public let toolCalls: [NativeToolCall]
+    public let reasoning: String?
 
-    public init(text: String, usage: TokenUsage, toolCalls: [NativeToolCall] = []) {
+    public init(
+        text: String,
+        usage: TokenUsage,
+        toolCalls: [NativeToolCall] = [],
+        reasoning: String? = nil
+    ) {
         self.text = text
         self.usage = usage
         self.toolCalls = toolCalls
+        let trimmedReasoning = reasoning?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.reasoning = (trimmedReasoning?.isEmpty == false) ? trimmedReasoning : nil
     }
 }
 
@@ -603,6 +611,8 @@ public final class OpenRouterClient: Sendable {
                 }
                 struct Message: Decodable {
                     let content: String?
+                    let reasoning: String?
+                    let reasoning_content: String?
                     let tool_calls: [ToolCallItem]?
                 }
                 let message: Message
@@ -718,13 +728,17 @@ public final class OpenRouterClient: Sendable {
                         image_url: ImageURLPayload(url: att.dataURI, detail: "auto")
                     ))
                 }
-                if isHistoryBreakpoint, let lastPart = parts.popLast() {
-                    parts.append(ContentPart(
-                        type: lastPart.type,
-                        text: lastPart.text,
-                        image_url: lastPart.image_url,
+                // Only attach OpenRouter cache_control to text parts — never to image_url parts
+                // (some OpenRouter providers reject cache_control on image_url payloads).
+                if isHistoryBreakpoint,
+                   let lastTextIdx = parts.lastIndex(where: { $0.type == "text" }) {
+                    let part = parts[lastTextIdx]
+                    parts[lastTextIdx] = ContentPart(
+                        type: part.type,
+                        text: part.text,
+                        image_url: part.image_url,
                         cache_control: CacheControl(type: "ephemeral")
-                    ))
+                    )
                 }
                 return OutgoingMessage(
                     role: msg.role,
@@ -802,7 +816,13 @@ public final class OpenRouterClient: Sendable {
 
         let decoded = try JSONDecoder().decode(ChatResponse.self, from: data)
         let firstMsg = decoded.choices.first?.message
-        let text = firstMsg?.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawContent = firstMsg?.content?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let (text, inlineReasoning) = Self.extractInlineThinking(from: rawContent)
+        let providerReasoning = [firstMsg?.reasoning, firstMsg?.reasoning_content, inlineReasoning]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        let resolvedReasoning: String? = providerReasoning.isEmpty ? nil : providerReasoning
         let nativeToolCalls: [NativeToolCall] = (firstMsg?.tool_calls ?? []).compactMap { tc in
             guard let name = tc.function?.name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 return nil
@@ -840,7 +860,37 @@ public final class OpenRouterClient: Sendable {
                 provider: config.provider
             )
         }
-        return ChatCompletionResult(text: text, usage: usage, toolCalls: nativeToolCalls)
+        return ChatCompletionResult(
+            text: text,
+            usage: usage,
+            toolCalls: nativeToolCalls,
+            reasoning: resolvedReasoning
+        )
+    }
+
+    /// Extracts `<think>...</think>` or `<thinking>...</thinking>` blocks embedded in model output.
+    public static func extractInlineThinking(from raw: String) -> (cleanText: String, reasoning: String?) {
+        let pattern = "(?is)<(?:think|thinking)>\\s*(.*?)\\s*</(?:think|thinking)>"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return (raw, nil)
+        }
+        let nsRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+        let matches = regex.matches(in: raw, range: nsRange)
+        guard !matches.isEmpty else {
+            return (raw, nil)
+        }
+        var thoughts: [String] = []
+        for match in matches {
+            if match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: raw) {
+                let snippet = raw[r].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !snippet.isEmpty {
+                    thoughts.append(snippet)
+                }
+            }
+        }
+        let stripped = regex.stringByReplacingMatches(in: raw, range: nsRange, withTemplate: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (stripped, thoughts.isEmpty ? nil : thoughts.joined(separator: "\n\n"))
     }
 
     // MARK: - Private Provider Helpers
@@ -980,6 +1030,7 @@ public final class OpenRouterClient: Sendable {
             struct Block: Decodable {
                 let type: String
                 let text: String?
+                let thinking: String?
                 let id: String?
                 let name: String?
                 let input: JSONSchemaValue?
@@ -1108,11 +1159,20 @@ public final class OpenRouterClient: Sendable {
         }
 
         let decoded = try JSONDecoder().decode(AnthropicResponse.self, from: data)
-        let text = decoded.content
+        let rawText = decoded.content
             .filter { $0.type == "text" }
             .compactMap(\.text)
             .joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let (text, inlineReasoning) = Self.extractInlineThinking(from: rawText)
+        let anthropicThinking = decoded.content
+            .filter { $0.type == "thinking" }
+            .compactMap(\.thinking)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let combinedReasoning = (anthropicThinking + (inlineReasoning.map { [$0] } ?? []))
+            .joined(separator: "\n\n")
+        let resolvedReasoning: String? = combinedReasoning.isEmpty ? nil : combinedReasoning
 
         let nativeToolCalls: [NativeToolCall] = decoded.content
             .filter { $0.type == "tool_use" }
@@ -1153,6 +1213,11 @@ public final class OpenRouterClient: Sendable {
         } else {
             usage = TokenUsage.fallbackEstimate(messages: messages, outputText: text, model: model, provider: .anthropic)
         }
-        return ChatCompletionResult(text: text, usage: usage, toolCalls: nativeToolCalls)
+        return ChatCompletionResult(
+            text: text,
+            usage: usage,
+            toolCalls: nativeToolCalls,
+            reasoning: resolvedReasoning
+        )
     }
 }

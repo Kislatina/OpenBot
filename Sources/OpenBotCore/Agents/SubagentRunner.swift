@@ -116,6 +116,39 @@ public struct SubagentTaskRequest: Equatable, Sendable {
     }
 }
 
+public enum SubagentActivityKind: String, Codable, Equatable, Sendable {
+    case status
+    case thinking
+    case toolCall
+    case toolResult
+    case message
+}
+
+public struct SubagentActivityEvent: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let timestamp: Date
+    public let kind: SubagentActivityKind
+    public let title: String
+    public let detail: String?
+    public let succeeded: Bool?
+
+    public init(
+        id: String = UUID().uuidString,
+        timestamp: Date = Date(),
+        kind: SubagentActivityKind,
+        title: String,
+        detail: String? = nil,
+        succeeded: Bool? = nil
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.kind = kind
+        self.title = title
+        self.detail = detail
+        self.succeeded = succeeded
+    }
+}
+
 public struct SubagentRunRecord: Equatable, Sendable, Identifiable {
     public let id: String
     public let parentChatID: String
@@ -129,6 +162,7 @@ public struct SubagentRunRecord: Equatable, Sendable, Identifiable {
     public var result: String?
     public var error: String?
     public var usage: TokenUsage?
+    public var events: [SubagentActivityEvent]
 
     public init(
         id: String = "sub-\(String(UUID().uuidString.prefix(8)).lowercased())",
@@ -142,7 +176,8 @@ public struct SubagentRunRecord: Equatable, Sendable, Identifiable {
         finishedAt: Date? = nil,
         result: String? = nil,
         error: String? = nil,
-        usage: TokenUsage? = nil
+        usage: TokenUsage? = nil,
+        events: [SubagentActivityEvent] = []
     ) {
         self.id = id
         self.parentChatID = parentChatID
@@ -156,6 +191,7 @@ public struct SubagentRunRecord: Equatable, Sendable, Identifiable {
         self.result = result
         self.error = error
         self.usage = usage
+        self.events = events
     }
 }
 
@@ -246,6 +282,7 @@ public final class SubagentRunner: @unchecked Sendable {
         userPrompt: String,
         maxSteps: Int = 50,
         stripTags: [String] = defaultToolTags,
+        onEvent: (@Sendable (SubagentActivityEvent, TokenUsage?) async -> Void)? = nil,
         complete: @Sendable ([ChatMessage]) async throws -> ChatCompletionResult,
         handleToolCall: @Sendable (_ reply: String) async -> String?
     ) async throws -> ChatCompletionResult {
@@ -267,6 +304,13 @@ public final class SubagentRunner: @unchecked Sendable {
 
         for step in 0..<totalSteps {
             try Task.checkCancellation()
+            await onEvent?(
+                SubagentActivityEvent(
+                    kind: .status,
+                    title: step == 0 ? "Analyzing task..." : "Step \(step + 1)..."
+                ),
+                nil
+            )
             let completion = try await complete(workingMessages)
             totalPromptTokens += completion.usage.promptTokens
             totalCompletionTokens += completion.usage.completionTokens
@@ -276,10 +320,53 @@ public final class SubagentRunner: @unchecked Sendable {
             totalCacheCreationTokens += completion.usage.cacheCreationTokens
             anyEstimated = anyEstimated || completion.usage.isEstimated
 
+            let runningUsage = TokenUsage(
+                promptTokens: totalPromptTokens,
+                completionTokens: totalCompletionTokens,
+                totalTokens: totalTokens,
+                costUSD: totalCostUSD,
+                isEstimated: anyEstimated,
+                cachedPromptTokens: totalCachedPromptTokens,
+                cacheCreationTokens: totalCacheCreationTokens
+            )
+
+            if let reasoning = completion.reasoning, !reasoning.isEmpty {
+                await onEvent?(
+                    SubagentActivityEvent(
+                        kind: .thinking,
+                        title: "Reasoning (step \(step + 1))",
+                        detail: String(reasoning.prefix(3000))
+                    ),
+                    runningUsage
+                )
+            }
+
             let reply = completion.text
             lastReply = reply
 
+            let extractedCalls = ToolBlockParser.extractAll(from: reply, knownTags: stripTags)
+            if step < totalSteps - 1, let firstCall = extractedCalls.first {
+                await onEvent?(
+                    SubagentActivityEvent(
+                        kind: .toolCall,
+                        title: firstCall.tag,
+                        detail: String(firstCall.payload.prefix(600))
+                    ),
+                    runningUsage
+                )
+            }
+
             if step < totalSteps - 1, let toolFeedback = await handleToolCall(reply) {
+                let isErr = toolFeedback.contains("_ERROR]") || toolFeedback.contains("_BLOCKED")
+                await onEvent?(
+                    SubagentActivityEvent(
+                        kind: .toolResult,
+                        title: extractedCalls.first?.tag ?? "Tool Result",
+                        detail: String(toolFeedback.prefix(1200)),
+                        succeeded: !isErr
+                    ),
+                    runningUsage
+                )
                 workingMessages.append(ChatMessage(role: "assistant", content: reply))
                 let nextMessage: String
                 if step == totalSteps - 2 {
@@ -509,6 +596,50 @@ public final class SubagentRunner: @unchecked Sendable {
     }
 
     // MARK: - Management & Inspection
+
+    /// Appends a live activity event (thinking, tool call, result, or status) to an active subagent record.
+    @discardableResult
+    public func appendEvent(
+        forID id: String,
+        event: SubagentActivityEvent,
+        usage: TokenUsage? = nil
+    ) -> SubagentRunRecord? {
+        lock.withLock {
+            guard let idx = records.firstIndex(where: { $0.id == id }) else { return nil }
+            records[idx].events.append(event)
+            if records[idx].events.count > 200 {
+                records[idx].events.removeFirst(records[idx].events.count - 200)
+            }
+            if let usage {
+                records[idx].usage = usage
+            }
+            return records[idx]
+        }
+    }
+
+    /// Appends a live activity event to the currently running subagent matching `parentChatID` + `role` + `task`.
+    @discardableResult
+    public func appendEventToMatchingActive(
+        parentChatID: String,
+        role: String,
+        task: String,
+        event: SubagentActivityEvent,
+        usage: TokenUsage? = nil
+    ) -> SubagentRunRecord? {
+        lock.withLock {
+            guard let idx = records.firstIndex(where: {
+                $0.status == .running && $0.parentChatID == parentChatID && $0.role == role && $0.task == task
+            }) else { return nil }
+            records[idx].events.append(event)
+            if records[idx].events.count > 200 {
+                records[idx].events.removeFirst(records[idx].events.count - 200)
+            }
+            if let usage {
+                records[idx].usage = usage
+            }
+            return records[idx]
+        }
+    }
 
     public func allRecords() -> [SubagentRunRecord] {
         lock.withLock { records }
