@@ -409,6 +409,10 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
     public var onStateChange: (@Sendable (TelegramAgentDaemonState) -> Void)?
     public var onIncomingMessage: (@Sendable (IncomingTelegramMessage) -> Void)?
+    /// Optional interceptor for local in-app chat IDs so slash commands and replies render directly in-app without Telegram.
+    public var localChatMessageInterceptor: (@Sendable (_ chatID: String, _ text: String) async -> String?)?
+    /// Optional predicate identifying local in-app chat IDs (skips Telegram typing/edit/delete calls).
+    public var isLocalChatID: (@Sendable (_ chatID: String) -> Bool)?
     public var onLogUpdate: (@Sendable (String) -> Void)?
     public var onCallStateChange: (@Sendable (TelegramCallState) -> Void)?
     public var onCallEnded: (@Sendable (TelegramCallSummary) -> Void)?
@@ -635,6 +639,10 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
     // MARK: - TelegramMessagingTransport
 
     public func sendMessage(chatID: String, text: String) async throws -> String {
+        if let interceptor = localChatMessageInterceptor,
+           let localMessageID = await interceptor(chatID, text) {
+            return localMessageID
+        }
         let resp = try await sendCommand([
             "cmd": "send_message",
             "chat_id": chatID,
@@ -713,6 +721,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
     }
 
     public func editMessage(chatID: String, messageID: String, text: String) async throws {
+        if isLocalChatID?(chatID) == true { return }
         _ = try await sendCommand([
             "cmd": "edit_message",
             "chat_id": chatID,
@@ -722,6 +731,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
     }
 
     public func deleteMessage(chatID: String, messageID: String) async throws {
+        if isLocalChatID?(chatID) == true { return }
         _ = try await sendCommand([
             "cmd": "delete_message",
             "chat_id": chatID,
@@ -730,6 +740,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
     }
 
     public func sendTyping(chatID: String) async {
+        if isLocalChatID?(chatID) == true { return }
         _ = try? await sendCommand([
             "cmd": "set_typing",
             "chat_id": chatID

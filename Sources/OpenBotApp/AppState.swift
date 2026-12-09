@@ -10,6 +10,7 @@ import SwiftUI
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     case overview
+    case chat
     case cronInbox
     case aiAndCalls
     case localVoice
@@ -25,6 +26,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var title: String {
         switch self {
         case .overview: "Overview"
+        case .chat: "Chat"
         case .cronInbox: "Activity"
         case .aiAndCalls: "Models & Calls"
         case .localVoice: "Voice"
@@ -40,6 +42,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var systemImage: String {
         switch self {
         case .overview: "house.fill"
+        case .chat: "bubble.left.and.text.bubble.right.fill"
         case .cronInbox: "tray.and.arrow.down.fill"
         case .aiAndCalls: "cpu"
         case .localVoice: "waveform"
@@ -55,6 +58,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var searchKeywords: String {
         switch self {
         case .overview: "home status dashboard start stop"
+        case .chat: "chat direct agent talk message conversation subagents thinking photos commands"
         case .cronInbox: "cron inbox tasks schedule proactive background"
         case .aiAndCalls: "ai model llm openrouter decision realtime voice calls"
         case .localVoice: "stt speech transcription parakeet mlx dictation"
@@ -224,6 +228,29 @@ public final class AppState {
     private var proactiveLoopTask: Task<Void, Never>?
     private var lastPrimaryTGDMCheckAt: Date?
     private var appWillTerminateObserver: NSObjectProtocol?
+
+    // Direct In-App Chat state (independent context from Telegram, full shared agent capabilities)
+    public nonisolated static let directChatID: String = "app-direct-chat"
+    private let directChatStore = DirectChatSessionStore()
+    public var directChatMessages: [DirectChatMessage] = []
+    public var isDirectChatResponding: Bool = false
+    public var inspectedSubagentID: String? = nil
+    public var directChatActiveSkillIDs: [String] = []
+    private var directChatTask: Task<Void, Never>?
+    private var activeDirectAssistantMessageID: String?
+
+    public var pendingDirectChatHostApproval: (command: String, assessment: CommandRiskAssessment)? {
+        guard let pending = pendingHostCommands[Self.directChatID] else { return nil }
+        return (pending.command, pending.assessment)
+    }
+
+    public var pendingDirectChatLoopApproval: ProactiveLoopCreateRequest? {
+        pendingLoopCreations[Self.directChatID]?.request
+    }
+
+    public var directChatSessionMetrics: DirectChatSessionMetrics {
+        DirectChatSessionMetrics.compute(from: directChatMessages)
+    }
 
     // Proactive Loops, Website Monitors, Proactive Companion, Cron Inbox, Task Ledger, External Guest Access & Profile Identity state
     public var proactiveLoops: [ProactiveLoop] = []
@@ -452,6 +479,19 @@ public final class AppState {
                     self.vmState = .running(startedAt: Date())
                 }
                 self.startVMIdleMonitor()
+            }
+        }
+
+        // Load persisted in-app direct chat transcript & wire local loopback interceptor on TelegramAgentDaemon
+        self.directChatMessages = self.directChatStore.load()
+        self.telegramDaemon.isLocalChatID = { chatID in
+            chatID == AppState.directChatID
+        }
+        self.telegramDaemon.localChatMessageInterceptor = { [weak self] chatID, text in
+            guard chatID == AppState.directChatID else { return nil }
+            return await MainActor.run { [weak self] in
+                guard let self else { return nil }
+                return self.receiveDirectChatInterceptedMessage(text)
             }
         }
 
@@ -1086,7 +1126,7 @@ public final class AppState {
             }
             // `/btw <question>` runs immediately in parallel without waiting for or polluting the main conversation thread
             let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if case .btw(let question) = ChatCommandRouter.parse(trimmed) {
+            if !msg.hasMedia, case .btw(let question) = ChatCommandRouter.parse(trimmed) {
                 Task { @MainActor [weak self] in
                     await self?.handleBtwSideQuestion(chatID: msg.chatID, question: question)
                 }
@@ -1623,7 +1663,14 @@ public final class AppState {
 
         do {
             for step in 0...effectiveMaxToolSteps {
-                if !silentWhenNoAction && !isDryRun {
+                try Task.checkCancellation()
+                let isDirect = (chatID == Self.directChatID)
+                if isDirect {
+                    updateActiveDirectChatMessage { msg in
+                        msg.activePhaseLabel = step == 0 ? "Thinking..." : "Reasoning (step \(step + 1))..."
+                    }
+                }
+                if !silentWhenNoAction && !isDryRun && !isDirect {
                     await telegramDaemon.sendTyping(chatID: chatID)
                 }
 
@@ -1651,6 +1698,7 @@ public final class AppState {
                     keepRecentToolResults: config.ai.keepRecentToolResults
                 )
 
+                let stepStartedAt = Date()
                 let completion = try await openRouterClient.completeChatWithUsage(
                     config: config.ai,
                     apiKey: aiKey,
@@ -1666,6 +1714,22 @@ public final class AppState {
                 promptCacheController.recordProviderUsage(completion.usage)
                 refreshPromptCacheSnapshot(for: chatID)
                 let reply = completion.text
+
+                if isDirect {
+                    let stepElapsed = Date().timeIntervalSince(stepStartedAt)
+                    let usedModel = (modelOverride?.isEmpty == false) ? modelOverride! : config.ai.primaryModel
+                    updateActiveDirectChatMessage { msg in
+                        msg.addUsage(completion.usage)
+                        msg.modelID = usedModel
+                        if let reasoning = completion.reasoning, !reasoning.isEmpty {
+                            msg.thinkingBlocks.append(DirectChatThinkingBlock(
+                                stepIndex: step + 1,
+                                text: reasoning,
+                                durationSeconds: stepElapsed
+                            ))
+                        }
+                    }
+                }
 
                 // Cost / Token ceiling guard for autonomous background scans
                 if case .budgetExceeded(_, let budgetMsg) = loopGuard.recordUsage(completion.usage), step < effectiveMaxToolSteps {
@@ -1686,7 +1750,7 @@ public final class AppState {
                     ? ToolBlockParser.extractAll(from: reply, knownTags: allKnownTextToolTags)
                     : []
 
-                if hasNativeCalls || extractedTextCalls.count >= 2 || extractedTextCalls.contains(where: { ["DOCTOR", "AUDIT_LOG", "TG_SEND_MEDIA", "MEDIA_LIBRARY"].contains($0.tag) }) {
+                if hasNativeCalls || (isDirect && !extractedTextCalls.isEmpty) || extractedTextCalls.count >= 2 || extractedTextCalls.contains(where: { ["DOCTOR", "AUDIT_LOG", "TG_SEND_MEDIA", "MEDIA_LIBRARY"].contains($0.tag) }) {
                     struct PendingDispatchItem {
                         let callID: String?
                         let rawName: String
@@ -1743,6 +1807,21 @@ public final class AppState {
                             return ackMessage
                         }
 
+                        // Record running tool step in Direct Chat UI if active
+                        var directToolStepID: String? = nil
+                        if isDirect {
+                            let stepItem = DirectChatToolStep(
+                                toolName: item.tag,
+                                inputSummary: String(item.payload.prefix(400)),
+                                status: .running
+                            )
+                            directToolStepID = stepItem.id
+                            updateActiveDirectChatMessage { msg in
+                                msg.activePhaseLabel = "Running \(Self.friendlyToolLabel(item.tag))..."
+                                msg.toolSteps.append(stepItem)
+                            }
+                        }
+
                         // Execute tool cleanly
                         let (output, succeeded, pausedForApproval) = await dispatchSingleAgentTool(
                             tag: item.tag,
@@ -1759,6 +1838,30 @@ public final class AppState {
                             pendingVisualAttachments: &pendingVisualAttachments,
                             isDryRun: isDryRun
                         )
+
+                        if isDirect, let directToolStepID {
+                            let launchedSubagentID = item.tag == "DELEGATE_TASK"
+                                ? Self.extractLaunchedSubagentID(from: output)
+                                : nil
+                            updateActiveDirectChatMessage { msg in
+                                if let idx = msg.toolSteps.firstIndex(where: { $0.id == directToolStepID }) {
+                                    msg.toolSteps[idx].outputSummary = String(output.prefix(1200))
+                                    msg.toolSteps[idx].status = pausedForApproval
+                                        ? .awaitingApproval
+                                        : (succeeded ? .succeeded : .failed)
+                                    msg.toolSteps[idx].finishedAt = Date()
+                                    msg.toolSteps[idx].subagentID = launchedSubagentID
+                                }
+                                if let launchedSubagentID, !msg.subagentIDs.contains(launchedSubagentID) {
+                                    msg.subagentIDs.append(launchedSubagentID)
+                                }
+                                if pausedForApproval {
+                                    msg.isWorking = false
+                                    msg.activePhaseLabel = nil
+                                }
+                            }
+                        }
+
                         if pausedForApproval {
                             return nil
                         }
@@ -2511,14 +2614,18 @@ public final class AppState {
 
                 let safeReply = finalText.isEmpty ? emptyFallbackReply : finalText
 
-                if let reporter {
+                if isDirect {
+                    finalizeActiveDirectChatMessage(content: safeReply)
+                } else if let reporter {
                     _ = try await reporter.finishTask(finalReply: safeReply)
                 } else {
                     _ = try await telegramDaemon.sendMessage(chatID: chatID, text: safeReply)
                 }
 
-                appendChatHistory(chatID: chatID, role: "assistant", content: safeReply)
-                syncTelegramCallConfig(chatID: chatID)
+                appendChatHistory(chatID: chatID, role: "assistant", content: safeReply, source: isDirect ? "direct_chat" : "telegram")
+                if !isDirect {
+                    syncTelegramCallConfig(chatID: chatID)
+                }
 
                 // Asynchronous post-task learning hooks (never block the user's reply)
                 let trajectory = TaskExecutionTrajectory(
@@ -2532,9 +2639,15 @@ public final class AppState {
                 schedulePostTaskLearningHooks(chatID: chatID, trajectory: trajectory)
                 return safeReply
             }
+        } catch is CancellationError {
+            if chatID == Self.directChatID {
+                finalizeActiveDirectChatMessage(content: "Stopped.", errorMessage: nil)
+            }
         } catch {
             if !silentWhenNoAction {
-                if let reporter {
+                if chatID == Self.directChatID {
+                    finalizeActiveDirectChatMessage(content: "", errorMessage: "\(errorPrefix): \(error.localizedDescription)")
+                } else if let reporter {
                     _ = try? await reporter.failTask(errorText: error.localizedDescription)
                 } else {
                     _ = try? await telegramDaemon.sendMessage(
@@ -2569,8 +2682,15 @@ public final class AppState {
         formatter.dateFormat = "yyyy-MM-dd HH:mm"
         let now = formatter.string(from: Date())
 
+        let identityLine: String
+        if chatID == Self.directChatID {
+            identityLine = "You are OpenBot, the user's proactive personal AI agent and Chief of Staff on macOS, communicating directly with the owner inside the OpenBot macOS app (independent session context, sharing all tools, memory, skills, and background subagents with your Telegram channel)."
+        } else {
+            identityLine = "You are OpenBot, the user's proactive personal AI agent and Chief of Staff on macOS, communicating via your own dedicated secondary Telegram MTProto user account (NOT a Telegram Bot API bot)."
+        }
+
         var parts: [String] = [
-            "You are OpenBot, the user's proactive personal AI agent and Chief of Staff on macOS, communicating via your own dedicated secondary Telegram MTProto user account (NOT a Telegram Bot API bot).",
+            identityLine,
             "Reply naturally, concisely, and to the point in the user's language. Avoid unnecessary filler.",
             "PROACTIVE COMPANION MINDSET: Do not merely answer and go back to sleep. Whenever you notice a promise, commitment, or follow-up the owner made (or expects from someone), capture it in [[TASK_LEDGER]]. Whenever you learn durable facts about people, projects, or events, save them in Obsidian Vault via [[MEMORY_SAVE]] (use kind=\"temporary\" + ttl_days/expires_at for short-lived plans). Whenever you learn owner preferences or habits, update USER.md via [[USER_PROFILE_UPDATE]]. Proactively anticipate helpful next steps and offer ready-to-use drafts or research when appropriate.",
             SystemSkillsCatalog.buildSystemPromptIndex()
@@ -6637,6 +6757,15 @@ public final class AppState {
 
             let toolInstructions = buildSubagentToolInstructions(vmAvailable: vmAvailable)
 
+            let runner = subagentRunner
+            let reqRole = request.role
+            let reqTask = request.task
+            let notifySubagentProgress: @Sendable () -> Void = { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.subagentRuns = self.subagentRunner.allRecords()
+                }
+            }
             do {
                 let record = try subagentRunner.spawn(
                     request: request,
@@ -6650,6 +6779,16 @@ public final class AppState {
                             systemPrompt: systemPrompt,
                             userPrompt: userPrompt,
                             maxSteps: aiConfig.maxSubagentToolSteps,
+                            onEvent: { event, runningUsage in
+                                _ = runner.appendEventToMatchingActive(
+                                    parentChatID: chatID,
+                                    role: reqRole,
+                                    task: reqTask,
+                                    event: event,
+                                    usage: runningUsage
+                                )
+                                notifySubagentProgress()
+                            },
                             complete: { messages in
                                 let completion = try await client.completeChatWithUsage(
                                     config: aiConfig,
@@ -8832,5 +8971,506 @@ public final class AppState {
         )
         let clipped = output.count > 3800 ? String(output.prefix(3800)) + "\n…(truncated)" : output
         _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: clipped)
+    }
+
+    // MARK: - Direct In-App Chat
+
+    /// Persists updated display customization settings for the in-app direct chat view.
+    public func updateDirectChatDisplaySettings(_ mutate: (inout DirectChatDisplaySettings) -> Void) {
+        mutate(&config.directChatDisplay)
+        try? configStore.save(config)
+    }
+
+    /// Cancels a running background subagent by ID and refreshes the observable list.
+    public func cancelSubagent(id: String) {
+        _ = try? subagentRunner.cancel(id: id)
+        subagentRuns = subagentRunner.allRecords()
+    }
+
+    /// Cancels the currently running direct chat turn.
+    public func stopDirectChatResponse() {
+        directChatTask?.cancel()
+        directChatTask = nil
+        isDirectChatResponding = false
+        finalizeActiveDirectChatMessage(content: "Stopped.", errorMessage: nil)
+    }
+
+    /// Starts a fresh in-app conversation without affecting Telegram's conversation history.
+    public func startNewDirectChat() {
+        directChatTask?.cancel()
+        directChatTask = nil
+        isDirectChatResponding = false
+        activeDirectAssistantMessageID = nil
+        telegramChatHistories[Self.directChatID] = []
+        sessionMemoryStore?.archiveActiveMessages(chatID: Self.directChatID)
+        promptCacheController.invalidate(chatID: Self.directChatID)
+        refreshPromptCacheSnapshot(for: Self.directChatID)
+        pendingHostCommands.removeValue(forKey: Self.directChatID)
+        pendingLoopCreations.removeValue(forKey: Self.directChatID)
+        activeChatSkills.removeValue(forKey: Self.directChatID)
+        directChatActiveSkillIDs = []
+        directChatMessages = []
+        directChatStore.clear()
+    }
+
+    /// Copies a user-selected image file into the local inbox and returns a lightweight `DirectChatAttachment`.
+    public func prepareDirectChatImageAttachment(from sourceURL: URL) -> DirectChatAttachment? {
+        let accessed = sourceURL.startAccessingSecurityScopedResource()
+        defer { if accessed { sourceURL.stopAccessingSecurityScopedResource() } }
+
+        let inboxDir = URL(fileURLWithPath: (config.mediaExchange.inboxDirectoryPath as NSString).expandingTildeInPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: inboxDir, withIntermediateDirectories: true)
+
+        let ext = sourceURL.pathExtension.isEmpty ? "jpg" : sourceURL.pathExtension.lowercased()
+        let destName = "appchat_\(UUID().uuidString.prefix(8).lowercased()).\(ext)"
+        let destURL = inboxDir.appendingPathComponent(destName)
+        do {
+            if FileManager.default.fileExists(atPath: destURL.path) {
+                try FileManager.default.removeItem(at: destURL)
+            }
+            try FileManager.default.copyItem(at: sourceURL, to: destURL)
+        } catch {
+            return nil
+        }
+
+        let dims = MediaProcessingService.imageDimensions(at: destURL)
+        let sizeBytes = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? NSNumber)?.int64Value
+        let mime: String
+        switch ext {
+        case "png": mime = "image/png"
+        case "webp": mime = "image/webp"
+        case "gif": mime = "image/gif"
+        case "heic", "heif": mime = "image/heic"
+        default: mime = "image/jpeg"
+        }
+        return DirectChatAttachment(
+            fileName: sourceURL.lastPathComponent,
+            mimeType: mime,
+            filePath: destURL.path,
+            width: dims?.width,
+            height: dims?.height,
+            sizeBytes: sizeBytes
+        )
+    }
+
+    /// Saves a pasted `NSImage` (e.g. via ⌘V) into the local inbox and returns a `DirectChatAttachment`.
+    public func prepareDirectChatImageAttachment(from image: NSImage, suggestedName: String = "pasted-image.png") -> DirectChatAttachment? {
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let pngData = bitmap.representation(using: .png, properties: [:]) else {
+            return nil
+        }
+        let inboxDir = URL(fileURLWithPath: (config.mediaExchange.inboxDirectoryPath as NSString).expandingTildeInPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: inboxDir, withIntermediateDirectories: true)
+
+        let destName = "appchat_\(UUID().uuidString.prefix(8).lowercased()).png"
+        let destURL = inboxDir.appendingPathComponent(destName)
+        do {
+            try pngData.write(to: destURL, options: .atomic)
+        } catch {
+            return nil
+        }
+        let dims = MediaProcessingService.imageDimensions(at: destURL)
+        return DirectChatAttachment(
+            fileName: suggestedName,
+            mimeType: "image/png",
+            filePath: destURL.path,
+            width: dims?.width,
+            height: dims?.height,
+            sizeBytes: Int64(pngData.count)
+        )
+    }
+
+    /// Resolves a pending Mac command or proactive loop approval directly from inline buttons in Direct Chat.
+    public func resolvePendingDirectChatApproval(decision: String) {
+        sendDirectChatMessage(text: decision, attachments: [])
+    }
+
+    /// Sends a message (with optional image attachments) to the agent in the independent in-app chat context.
+    public func sendDirectChatMessage(text rawText: String, attachments: [DirectChatAttachment] = []) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty || !attachments.isEmpty else { return }
+
+        // `/btw <question>` runs immediately in parallel without blocking the active turn
+        if attachments.isEmpty, case .btw(let question) = ChatCommandRouter.parse(trimmed) {
+            directChatMessages.append(DirectChatMessage(role: .user, content: trimmed))
+            directChatStore.save(directChatMessages)
+            Task { @MainActor [weak self] in
+                await self?.handleBtwSideQuestion(chatID: Self.directChatID, question: question)
+            }
+            return
+        }
+
+        // Cancel any previous in-flight turn if the user explicitly sends `/new` or `/clear`
+        if attachments.isEmpty,
+           let parsed = ChatCommandRouter.parse(trimmed, availableSkills: config.skillsPlugin.enabled ? skills : []) {
+            if case .newSession = parsed {
+                startNewDirectChat()
+                directChatMessages.append(DirectChatMessage(
+                    role: .system,
+                    content: "Started a new conversation: active history archived (searchable via `/history`), prompt cache prefix reset, and active skills cleared."
+                ))
+                directChatStore.save(directChatMessages)
+                return
+            }
+            if case .clearHistory = parsed {
+                telegramChatHistories[Self.directChatID] = []
+                sessionMemoryStore?.archiveActiveMessages(chatID: Self.directChatID)
+                promptCacheController.invalidate(chatID: Self.directChatID)
+                refreshPromptCacheSnapshot(for: Self.directChatID)
+                pendingHostCommands.removeValue(forKey: Self.directChatID)
+                directChatMessages = [
+                    DirectChatMessage(
+                        role: .system,
+                        content: "Conversation history cleared and archived (searchable via `/history`)."
+                    )
+                ]
+                directChatStore.save(directChatMessages)
+                return
+            }
+        }
+
+        guard !isDirectChatResponding else { return }
+
+        let userMsg = DirectChatMessage(
+            role: .user,
+            content: trimmed,
+            attachments: attachments
+        )
+        directChatMessages.append(userMsg)
+        directChatStore.save(directChatMessages)
+
+        isDirectChatResponding = true
+        directChatTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.isDirectChatResponding = false
+                self.directChatTask = nil
+                self.directChatActiveSkillIDs = self.activeChatSkills[Self.directChatID] ?? []
+                self.directChatStore.save(self.directChatMessages)
+            }
+            await self.processDirectChatTurn(userText: trimmed, attachments: attachments)
+        }
+    }
+
+    private func processDirectChatTurn(userText rawUserText: String, attachments: [DirectChatAttachment]) async {
+        let chatID = Self.directChatID
+
+        // Slash commands (when no attachments are present)
+        if attachments.isEmpty,
+           let parsedCommand = ChatCommandRouter.parse(
+               rawUserText,
+               availableSkills: config.skillsPlugin.enabled ? skills : []
+           ) {
+            await handleTelegramChatCommand(parsedCommand, chatID: chatID)
+            directChatActiveSkillIDs = activeChatSkills[chatID] ?? []
+            return
+        }
+
+        // Check pending proactive loop creation approval
+        if let pendingLoop = pendingLoopCreations[chatID] {
+            if Date().timeIntervalSince(pendingLoop.createdAt) > 300 {
+                pendingLoopCreations.removeValue(forKey: chatID)
+            } else {
+                let permDecision = ActionPermissionStore.parseOwnerReply(rawUserText)
+                let fallbackParsed = HostCommandApprovalParser.parse(rawUserText)
+                let isAlways = permDecision == .approveAlways
+                let isApproved = isAlways || permDecision == .approveOnce || fallbackParsed == .approve
+                let isRejected = permDecision == .deny || fallbackParsed == .reject
+
+                if isApproved {
+                    pendingLoopCreations.removeValue(forKey: chatID)
+                    if isAlways {
+                        actionPermissionStore.approveAlways(
+                            pattern: "loop_create",
+                            label: "Proactive Cron Loop Creation",
+                            matchMode: .actionKind,
+                            allowsRiskOverride: true
+                        )
+                        actionPermissionStore.updateState { $0.allowCronLoopCreation = true }
+                        actionPermissionState = actionPermissionStore.currentState()
+                    }
+                    do {
+                        let created = try proactiveLoopScheduler.createLoop(
+                            from: pendingLoop.request,
+                            ownerChatID: config.secondaryTelegram.lastOwnerChatID ?? chatID
+                        )
+                        proactiveLoops = proactiveLoopScheduler.allLoops()
+                        let df = DateFormatter()
+                        df.dateFormat = "yyyy-MM-dd HH:mm"
+                        let nextText = created.nextRunAt.map { df.string(from: $0) } ?? "pending"
+                        let alwaysNote = isAlways ? "\nSaved permanent rule: future proactive loops will activate automatically." : ""
+                        _ = receiveDirectChatInterceptedMessage(
+                            "Proactive loop activated: **\(created.name)** (`\(created.id)`)\nSchedule: \(created.schedule.summary) · Next: \(nextText)\(alwaysNote)"
+                        )
+                    } catch {
+                        _ = receiveDirectChatInterceptedMessage("Failed to activate loop: \(error.localizedDescription)")
+                    }
+                    return
+                } else if isRejected {
+                    pendingLoopCreations.removeValue(forKey: chatID)
+                    _ = receiveDirectChatInterceptedMessage("Proactive loop creation cancelled.")
+                    return
+                } else {
+                    pendingLoopCreations.removeValue(forKey: chatID)
+                }
+            }
+        }
+
+        // Check pending Mac host command approval
+        if let pending = pendingHostCommands[chatID] {
+            if Date().timeIntervalSince(pending.createdAt) > 300 {
+                pendingHostCommands.removeValue(forKey: chatID)
+            } else {
+                let permDecision = ActionPermissionStore.parseOwnerReply(rawUserText)
+                let fallbackParsed = HostCommandApprovalParser.parse(rawUserText)
+                let isAlways = permDecision == .approveAlways
+                let isApproved = isAlways || permDecision == .approveOnce || fallbackParsed == .approve
+                let isRejected = permDecision == .deny || fallbackParsed == .reject
+
+                if isApproved {
+                    pendingHostCommands.removeValue(forKey: chatID)
+                    if isAlways && pending.assessment.level != .critical {
+                        let suggested = ActionPermissionStore.suggestedPermanentRule(
+                            forHostCommand: pending.command,
+                            riskLevel: pending.assessment.level
+                        )
+                        actionPermissionStore.approveAlways(
+                            pattern: suggested.pattern,
+                            label: suggested.label,
+                            matchMode: suggested.matchMode,
+                            allowsRiskOverride: true
+                        )
+                        actionPermissionState = actionPermissionStore.currentState()
+                    }
+                    let placeholder = beginDirectChatAssistantMessage(phase: "Running approved Mac command...")
+                    let step = DirectChatToolStep(
+                        toolName: "HOST_EXEC",
+                        inputSummary: pending.command,
+                        status: .running
+                    )
+                    updateDirectChatMessage(id: placeholder.id) { $0.toolSteps.append(step) }
+
+                    let result = await hostCommandExecutor.executeApprovedCommand(
+                        pending.command,
+                        assessment: pending.assessment
+                    )
+                    let combinedOutput = formatHostCommandResult(result)
+                    updateDirectChatMessage(id: placeholder.id) { msg in
+                        if let idx = msg.toolSteps.firstIndex(where: { $0.id == step.id }) {
+                            msg.toolSteps[idx].outputSummary = String(combinedOutput.prefix(1200))
+                            msg.toolSteps[idx].status = (result.executed && result.exitCode == 0) ? .succeeded : .failed
+                            msg.toolSteps[idx].finishedAt = Date()
+                        }
+                    }
+
+                    var continuedMessages = pending.workingMessages
+                    continuedMessages.append(ChatMessage(role: "assistant", content: pending.assistantReply))
+                    continuedMessages.append(ChatMessage(role: "user", content: combinedOutput))
+                    await runAgentLoop(
+                        chatID: chatID,
+                        workingMessages: continuedMessages,
+                        allowOutgoingCall: false,
+                        vmAvailable: isVMShellAvailable,
+                        initialReporter: nil,
+                        emptyFallbackReply: result.exitCode == 0 ? "Done, command executed on Mac." : "Command exited with code \(result.exitCode).",
+                        errorPrefix: "AI reply error"
+                    )
+                    return
+                } else if isRejected {
+                    pendingHostCommands.removeValue(forKey: chatID)
+                    _ = receiveDirectChatInterceptedMessage("Mac command cancelled.")
+                    appendChatHistory(chatID: chatID, role: "user", content: rawUserText, source: "direct_chat")
+                    appendChatHistory(chatID: chatID, role: "assistant", content: "Command `\(pending.command)` was cancelled by the user.", source: "direct_chat")
+                    return
+                } else {
+                    pendingHostCommands.removeValue(forKey: chatID)
+                }
+            }
+        }
+
+        // Verify AI API key before calling LLM
+        let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+        if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            directChatMessages.append(DirectChatMessage(
+                role: .assistant,
+                content: "",
+                errorMessage: "No AI API key (\(config.ai.provider.displayName)) is configured in OpenBot. Add one in Models & Calls."
+            ))
+            directChatStore.save(directChatMessages)
+            return
+        }
+
+        // Build visual attachments + register in MediaLibraryStore so the agent can also save/reference them
+        var userText = rawUserText
+        var turnVisualAttachments: [ChatMediaAttachment] = []
+        var mediaDescriptorLines: [String] = []
+        for att in attachments {
+            let fileURL = URL(fileURLWithPath: att.filePath)
+            let tracked = mediaLibraryStore.registerInboxItem(
+                kind: .photo,
+                filePath: att.filePath,
+                originalFileName: att.fileName,
+                mimeType: att.mimeType,
+                sizeBytes: att.sizeBytes,
+                width: att.width,
+                height: att.height,
+                caption: rawUserText,
+                sourceChatID: chatID
+            )
+            if let encoded = MediaProcessingService.prepareImageAttachment(
+                fromFileAt: fileURL,
+                maxDimension: config.mediaExchange.visionMaxImageDimension,
+                compressionQuality: 0.82,
+                label: att.fileName
+            ) {
+                turnVisualAttachments.append(encoded)
+                mediaDescriptorLines.append("User attached \(tracked.compactContextDescriptor) — Attached visual image for direct vision inspection.")
+            } else {
+                mediaDescriptorLines.append("User attached \(tracked.compactContextDescriptor) — Could not decode image pixels.")
+            }
+        }
+
+        if !mediaDescriptorLines.isEmpty {
+            let mediaBlock = mediaDescriptorLines.joined(separator: "\n")
+            userText = userText.isEmpty ? mediaBlock : "\(userText)\n\n\(mediaBlock)"
+        }
+
+        appendChatHistory(chatID: chatID, role: "user", content: userText, source: "direct_chat")
+
+        let vmAvailable = isVMShellAvailable
+        let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: chatID)
+        var historyMessages = telegramChatHistories[chatID] ?? []
+        if !turnVisualAttachments.isEmpty, let lastIdx = historyMessages.indices.last, historyMessages[lastIdx].role == "user" {
+            let last = historyMessages[lastIdx]
+            historyMessages[lastIdx] = ChatMessage(
+                role: last.role,
+                content: last.content,
+                toolCalls: last.toolCalls,
+                toolCallID: last.toolCallID,
+                toolName: last.toolName,
+                attachments: turnVisualAttachments
+            )
+        }
+        let workingMessages: [ChatMessage] = [ChatMessage(role: "system", content: systemPrompt)] + historyMessages
+
+        _ = beginDirectChatAssistantMessage(phase: "Thinking...")
+        await runAgentLoop(
+            chatID: chatID,
+            workingMessages: workingMessages,
+            allowOutgoingCall: false,
+            vmAvailable: vmAvailable,
+            initialReporter: nil,
+            emptyFallbackReply: "Done.",
+            errorPrefix: "AI reply error"
+        )
+    }
+
+    @discardableResult
+    private func beginDirectChatAssistantMessage(phase: String) -> DirectChatMessage {
+        let placeholder = DirectChatMessage(
+            role: .assistant,
+            content: "",
+            modelID: config.ai.primaryModel,
+            isWorking: true,
+            activePhaseLabel: phase
+        )
+        activeDirectAssistantMessageID = placeholder.id
+        directChatMessages.append(placeholder)
+        return placeholder
+    }
+
+    private func updateActiveDirectChatMessage(_ mutate: (inout DirectChatMessage) -> Void) {
+        guard let activeID = activeDirectAssistantMessageID else { return }
+        updateDirectChatMessage(id: activeID, mutate)
+    }
+
+    private func updateDirectChatMessage(id: String, _ mutate: (inout DirectChatMessage) -> Void) {
+        guard let idx = directChatMessages.firstIndex(where: { $0.id == id }) else { return }
+        mutate(&directChatMessages[idx])
+    }
+
+    private func finalizeActiveDirectChatMessage(content: String, errorMessage: String? = nil) {
+        if let activeID = activeDirectAssistantMessageID,
+           let idx = directChatMessages.firstIndex(where: { $0.id == activeID }) {
+            directChatMessages[idx].content = content
+            directChatMessages[idx].isWorking = false
+            directChatMessages[idx].activePhaseLabel = nil
+            directChatMessages[idx].errorMessage = errorMessage
+            for stepIdx in directChatMessages[idx].toolSteps.indices
+            where directChatMessages[idx].toolSteps[stepIdx].status == .running {
+                directChatMessages[idx].toolSteps[stepIdx].status = errorMessage == nil ? .succeeded : .failed
+                directChatMessages[idx].toolSteps[stepIdx].finishedAt = Date()
+            }
+        } else if !content.isEmpty || errorMessage != nil {
+            directChatMessages.append(DirectChatMessage(
+                role: .assistant,
+                content: content,
+                modelID: config.ai.primaryModel,
+                errorMessage: errorMessage
+            ))
+        }
+        activeDirectAssistantMessageID = nil
+        directChatStore.save(directChatMessages)
+    }
+
+    /// Receives messages routed via `telegramDaemon.localChatMessageInterceptor` for `Self.directChatID`
+    /// (slash commands, approval prompts, `/btw` answers, and background subagent completion reports).
+    @discardableResult
+    private func receiveDirectChatInterceptedMessage(_ text: String) -> String {
+        if let activeID = activeDirectAssistantMessageID,
+           let idx = directChatMessages.firstIndex(where: { $0.id == activeID }),
+           directChatMessages[idx].isWorking,
+           directChatMessages[idx].content.isEmpty {
+            directChatMessages[idx].content = text
+            directChatMessages[idx].isWorking = false
+            directChatMessages[idx].activePhaseLabel = nil
+            activeDirectAssistantMessageID = nil
+            directChatStore.save(directChatMessages)
+            return activeID
+        }
+        let msg = DirectChatMessage(
+            role: .assistant,
+            content: text,
+            modelID: config.ai.primaryModel
+        )
+        directChatMessages.append(msg)
+        directChatStore.save(directChatMessages)
+        return msg.id
+    }
+
+    private static func extractLaunchedSubagentID(from output: String) -> String? {
+        guard let range = output.range(of: "[SUBAGENT_LAUNCHED id=") else { return nil }
+        let after = output[range.upperBound...]
+        let token = after.prefix { !$0.isWhitespace && $0 != "]" }
+        return token.isEmpty ? nil : String(token)
+    }
+
+    private static func friendlyToolLabel(_ tag: String) -> String {
+        switch tag {
+        case "HOST_EXEC": "Mac Shell"
+        case "VM_EXEC": "Linux VM"
+        case "WEB_SEARCH": "Web Search"
+        case "WEB_FETCH": "Web Fetch"
+        case "WEB_WATCH": "Web Watch"
+        case "MEMORY_READ": "Memory Read"
+        case "MEMORY_SEARCH": "Memory Search"
+        case "MEMORY_SAVE": "Memory Save"
+        case "DELEGATE_TASK": "Subagent"
+        case "CONNECTOR_QUERY": "Connectors"
+        case "MEDIA_QUERY": "Social Media"
+        case "DOC_QUERY": "PDF & Word"
+        case "PRIMARY_TG": "Telegram Context"
+        case "SKILL_READ": "Skill"
+        case "SKILL_CREATE": "Create Skill"
+        case "SESSION_SEARCH": "History Search"
+        case "TASK_LEDGER": "Task Ledger"
+        case "USER_PROFILE_UPDATE": "Profile Update"
+        case "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE": "Proactive Loops"
+        case "MEDIA_LIBRARY": "Media Library"
+        case "DOCTOR": "System Doctor"
+        case "AUDIT_LOG": "Audit Log"
+        default: tag.replacingOccurrences(of: "_", with: " ").capitalized
+        }
     }
 }
