@@ -583,6 +583,30 @@ public final class OpenRouterClient: Sendable {
         }
     }
 
+    /// Computes the effective `max_tokens` for OpenAI/OpenRouter requests so reasoning models
+    /// do not exhaust the entire output budget on thinking tokens and return empty `content`.
+    public static func effectiveMaxTokens(
+        requested: Int?,
+        reasoningEffort: ResolvedReasoningEffort?
+    ) -> Int? {
+        guard let requested else { return nil }
+        guard let effort = reasoningEffort, effort != .none else {
+            return requested
+        }
+        let minBudget: Int
+        switch effort {
+        case .none:
+            return requested
+        case .minimal, .low:
+            minBudget = 4096
+        case .medium:
+            minBudget = 8192
+        case .high, .max:
+            minBudget = 16384
+        }
+        return max(requested, minBudget)
+    }
+
     /// Sends a chat completion request to the selected model (OpenAI-compatible `/chat/completions` or native Anthropic `/messages`).
     public func completeChat(
         config: AIRoutingConfig,
@@ -590,7 +614,7 @@ public final class OpenRouterClient: Sendable {
         model: String? = nil,
         messages: [ChatMessage],
         temperature: Double? = nil,
-        maxTokens: Int? = 512,
+        maxTokens: Int? = 4096,
         enablePromptCache: Bool = false,
         promptCacheKey: String? = nil,
         reasoningEffort: ResolvedReasoningEffort? = nil,
@@ -619,7 +643,7 @@ public final class OpenRouterClient: Sendable {
         model: String? = nil,
         messages: [ChatMessage],
         temperature: Double? = nil,
-        maxTokens: Int? = 512,
+        maxTokens: Int? = 4096,
         enablePromptCache: Bool = false,
         tools: [NativeToolDefinition]? = nil,
         promptCacheKey: String? = nil,
@@ -693,7 +717,7 @@ public final class OpenRouterClient: Sendable {
                 model: baseModel,
                 messages: messages,
                 temperature: temperature ?? config.temperature,
-                maxTokens: maxTokens ?? 512,
+                maxTokens: maxTokens ?? 4096,
                 enablePromptCache: enablePromptCache,
                 tools: tools,
                 reasoningEffort: reasoningEffort,
@@ -1007,11 +1031,16 @@ public final class OpenRouterClient: Sendable {
             appliedReasoningEffort = built.appliedEffort
         }
 
+        let resolvedMaxTokens = Self.effectiveMaxTokens(
+            requested: maxTokens,
+            reasoningEffort: appliedReasoningEffort
+        )
+
         let payload = ChatRequest(
             model: resolvedModel,
             messages: outgoingMessages,
             temperature: temperature ?? config.temperature,
-            max_tokens: maxTokens,
+            max_tokens: resolvedMaxTokens,
             usage: config.provider == .openRouter ? UsageOption(include: true) : nil,
             tools: outgoingTools,
             parallel_tool_calls: (outgoingTools != nil && config.provider != .ollama) ? true : nil,
