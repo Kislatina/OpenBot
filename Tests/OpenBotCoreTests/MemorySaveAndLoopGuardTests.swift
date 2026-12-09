@@ -150,4 +150,86 @@ struct MemorySaveAndLoopGuardTests {
         #expect(entries.last?.receivedKeys == ["extra", "title"])
         #expect(entries.last?.errorPreview.contains("Missing non-empty 'body'") == true)
     }
+
+    @Test("AgentRuntimeLogger writes readable turn/LLM/tool/guard logs, redacts secrets, and rotates")
+    func agentRuntimeLoggerFormatsRedactsAndRotates() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-runtime-log-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let logURL = tempDir.appendingPathComponent("agent.log")
+        let logger = AgentRuntimeLogger(logFileURL: logURL, maxFileBytes: 16 * 1024)
+
+        logger.logTurnStart(
+            turnID: "t_abc123",
+            chatID: "526866392",
+            source: "telegram",
+            model: "deepseek/deepseek-v4.1-flash-1017",
+            maxSteps: 50,
+            userChars: 120
+        )
+        logger.logLLMStep(
+            turnID: "t_abc123",
+            step: 1,
+            maxSteps: 50,
+            model: "deepseek/deepseek-v4.1-flash-1017",
+            durationSeconds: 1.45,
+            usage: TokenUsage(promptTokens: 3000, completionTokens: 120, costUSD: 0.0005, cachedPromptTokens: 2500),
+            toolNames: ["memory_save"],
+            replyChars: 0
+        )
+        logger.logToolResult(
+            turnID: "t_abc123",
+            step: 1,
+            toolName: "memory_save",
+            durationSeconds: 0.02,
+            payload: #"{"title":"Secret test","token":"sk-live-1234567890abcdef"}"#,
+            output: "[MEMORY_ERROR] Missing non-empty 'body' (Authorization: Bearer supersecret_token_12345)",
+            succeeded: false
+        )
+        logger.logLoopGuard(
+            turnID: "t_abc123",
+            step: 6,
+            verdict: "hardStop",
+            toolName: "memory_save",
+            reason: "MEMORY_SAVE failed 6 times in a row.",
+            isHardStop: true
+        )
+        logger.logTurnEnd(
+            turnID: "t_abc123",
+            chatID: "526866392",
+            status: "circuit_breaker",
+            steps: 6,
+            toolsOK: 0,
+            toolsFail: 6,
+            durationSeconds: 9.8,
+            totalTokens: 3120,
+            totalCostUSD: 0.0005,
+            replyChars: 95
+        )
+
+        let lines = logger.readRecentLines(limit: 20)
+        #expect(lines.count == 5)
+        #expect(lines[0].contains("[TURN_START]") && lines[0].contains("turn=t_abc123"))
+        #expect(lines[1].contains("[LLM_STEP  ]") && lines[1].contains("tools=[memory_save]") && lines[1].contains("cached=2500"))
+        #expect(lines[2].contains("[ERROR] [TOOL_FAIL ]") && lines[2].contains("keys=[title,token]"))
+        #expect(!lines[2].contains("sk-live-1234567890abcdef"))
+        #expect(lines[2].contains("sk-[REDACTED]"))
+        #expect(!lines[2].contains("supersecret_token_12345"))
+        #expect(lines[2].contains("Bearer [REDACTED]"))
+        #expect(lines[3].contains("[ERROR] [LOOP_GUARD]") && lines[3].contains("verdict=hardStop"))
+        #expect(lines[4].contains("[TURN_END  ]") && lines[4].contains("status=circuit_breaker"))
+
+        // Verify size-based rotation creates agent.log.1
+        for i in 0..<120 {
+            logger.logTurnError(
+                turnID: "t_rot\(i)",
+                chatID: "526866392",
+                step: 1,
+                durationSeconds: 0.5,
+                errorDescription: String(repeating: "x", count: 200)
+            )
+        }
+        #expect(FileManager.default.fileExists(atPath: logger.backupFileURL.path))
+    }
 }
