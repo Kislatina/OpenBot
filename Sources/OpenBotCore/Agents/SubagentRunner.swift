@@ -235,6 +235,7 @@ public final class SubagentRunner: @unchecked Sendable {
         "MEDIA_QUERY",
         "DOC_QUERY",
         "SESSION_SEARCH",
+        "SESSION_RECENT",
         "SKILL_READ",
         "VM_EXEC",
         "HOST_EXEC",

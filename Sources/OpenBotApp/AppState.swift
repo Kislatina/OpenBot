@@ -450,6 +450,7 @@ public final class AppState {
         reloadUserProfile()
         reloadCronInboxAndLedger()
         reloadSkills()
+        syncDailyAnalysisLoops()
         refreshPromptCacheSnapshot()
         evaluateTestCommandLocally()
         configureDoctorAndEventBus()
@@ -1932,7 +1933,7 @@ public final class AppState {
             "CALL_OWNER", "VOICE_RETRANSCRIBE", "HOST_EXEC", "VM_EXEC", "PRIMARY_TG", "CONNECTOR_QUERY", "MEDIA_QUERY", "DOC_QUERY",
             "TG_SEND_MEDIA", "TG_SEND_MESSAGE", "MEDIA_LIBRARY",
             "SKILL_READ", "SKILL_CREATE", "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE",
-            "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "DELEGATE_TASK",
+            "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "SESSION_RECENT", "DELEGATE_TASK",
             "TASK_LEDGER", "USER_PROFILE_UPDATE", "MEMORY_READ", "MEMORY_SEARCH", "MEMORY_SAVE",
             "TG_REACT", "WEB_SEARCH", "WEB_FETCH", "WEB_WATCH", "DOCTOR", "AUDIT_LOG"
         ]
@@ -2766,6 +2767,14 @@ public final class AppState {
                     continue
                 }
 
+                // 8b. Cross-chat chronological listing (`[[SESSION_RECENT]]`)
+                if let rawSessionRecent = extractBlock(named: "SESSION_RECENT", from: reply), step < effectiveMaxToolSteps {
+                    let recentFeedback = handleSessionRecentPayload(rawSessionRecent)
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: recentFeedback))
+                    continue
+                }
+
                 // 9. Background Subagent Delegation (`[[DELEGATE_TASK]]`)
                 if let rawDelegate = extractBlock(named: "DELEGATE_TASK", from: reply), step < effectiveMaxToolSteps {
                     let delegateFeedback = handleSubagentDelegationPayload(rawDelegate, chatID: chatID)
@@ -3227,6 +3236,7 @@ public final class AppState {
         {"action": "create", "title": "Follow up on Q2 budget", "details": "Waiting for Alice's numbers", "priority": "high", "direction": "waiting_on_other", "counterparty": "Alice", "due_in_hours": 24}
         [[/TASK_LEDGER]]
         Supported actions: `"create"` (optional `"direction"`: `"owner_commitment"` | `"waiting_on_other"`, optional `"counterparty"`), `"update"` (`status`: `open|in_progress|waiting|done|cancelled`), `"complete"`, `"cancel"`, `"list"` (`include_completed`: bool), `"delete"`. Whenever you see proof that a tracked promise was fulfilled, close it with `"complete"`.
+        Casual future-tense statements are commitments too ("I'll send it tonight", "let me check the price and tell you", "I'll call tomorrow"): record them IMMEDIATELY with an inferred due_at and the counterparty — never wait for the owner to say "remind me". The twice-daily Daily Analysis sweep re-audits every window, so a missed capture gets recorded and followed through there (read skill `system-daily-capture-audit`).
 
         NATIVE WEB RESEARCH (`[[WEB_SEARCH]]` / `[[WEB_FETCH]]`) & PROACTIVE WEBSITE MONITORING (`[[WEB_WATCH]]`):
         Search the public web or read a web page directly (no terminal or VM needed) — ideal for autonomous preparation, shipping rates, schedules, documentation, or quick facts:
@@ -3249,6 +3259,11 @@ public final class AppState {
         {"query": "keywords", "window": "7d", "limit": 8, "context_window": 1}
         [[/SESSION_SEARCH]]
         (`window` optional: e.g. `"24h"`, `"7d"`, `"30d"`; `source` optional: `"telegram"`, `"proactive_loop"`, `"subagent"`).
+        - When you need COMPLETE coverage of a recent time window across ALL chats (daily audits, "what did we discuss today?", hunting missed promises), use `[[SESSION_RECENT]]` — a chronological listing that needs no keywords:
+        [[SESSION_RECENT]]
+        {"window": "12h", "limit": 200}
+        [[/SESSION_RECENT]]
+        (`window` optional: `"12h"`/`"24h"`/`"7d"`; `limit` default 100, max 500; `source` optional.)
 
         BACKGROUND SUBAGENT DELEGATION (`delegate_task`):
         For long research, multi-chat Telegram analysis, deep memory/profile building, or heavy tasks that shouldn't block or clutter the main chat, IMMEDIATELY delegate to an isolated background worker (max depth \(subagentRunner.maxSpawnDepth), max \(subagentRunner.maxConcurrentRuns) concurrent) so you remain 100% free and responsive if the owner messages you urgently:
@@ -6242,6 +6257,10 @@ public final class AppState {
             }
             return ("[SESSION_SEARCH_ERROR] Session search query invalid or SQLite store unavailable.", false, false)
 
+        case "SESSION_RECENT":
+            let res = handleSessionRecentPayload(payload)
+            return (res, !res.hasPrefix("[SESSION_RECENT_ERROR]"), false)
+
         case "DELEGATE_TASK":
             let res = handleSubagentDelegationPayload(payload, chatID: chatID)
             return (res, !res.hasPrefix("[DELEGATE_ERROR]"), false)
@@ -6708,6 +6727,7 @@ public final class AppState {
               let verifiedOwnerID = OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID) else {
             return
         }
+        syncDailyAnalysisLoops()
         let dueLoops = proactiveLoopScheduler.claimDueLoops(
             now: Date(),
             quietHours: config.realtimeVoice.quietHours,
@@ -7154,6 +7174,33 @@ public final class AppState {
             if let webhookPayload, !webhookPayload.isEmpty {
                 triggerSections.append("\n[WEBHOOK_PAYLOAD]\n\(String(webhookPayload.prefix(4000)))")
             }
+            // Daily Analysis sweeps get a deterministic snapshot of everything recorded since
+            // the previous successful sweep. After sleep/off gaps the window expands
+            // automatically from lastRunAt, so a catch-up run audits the full gap exactly once.
+            if DailyAnalysisLoopFactory.isDailyAnalysisLoop(loop) {
+                let windowStart = loop.lastRunAt ?? startedAt.addingTimeInterval(-16 * 3600)
+                let windowFormatter = DateFormatter()
+                windowFormatter.dateFormat = "yyyy-MM-dd HH:mm"
+                if let store = sessionMemoryStore {
+                    let windowMessages = store.messagesAcrossChats(
+                        since: windowStart,
+                        limit: 200,
+                        excludingLoopTriggers: true
+                    )
+                    triggerSections.append("""
+                    \n[SWEEP WINDOW]
+                    Window start: \(windowFormatter.string(from: windowStart)) (previous sweep completion, or the last 16 hours on the first run). If the Mac was asleep or off, this window already covers the whole gap — audit it once, without duplicating items recorded earlier.
+
+                    [RECENT OWNER CONVERSATIONS IN WINDOW]
+                    \(SessionMemoryStore.formatRecentMessages(windowMessages, since: windowStart))
+                    """)
+                } else {
+                    triggerSections.append("""
+                    \n[SWEEP WINDOW]
+                    Window start: \(windowFormatter.string(from: windowStart)) (previous sweep completion, or the last 16 hours on the first run). The local session store is unavailable for a snapshot — run [[SESSION_RECENT]] {"window": "16h", "limit": 200} yourself before auditing.
+                    """)
+                }
+            }
             let triggerMessage = triggerSections.joined(separator: "\n")
             await executeMainAgentTurn(
                 chatID: targetChatID,
@@ -7274,6 +7321,10 @@ public final class AppState {
             [[SESSION_SEARCH]]
             {"query": "keywords", "window": "7d", "limit": 8, "context_window": 1}
             [[/SESSION_SEARCH]]
+            For complete chronological coverage of a recent window across all chats (no keywords), use:
+            [[SESSION_RECENT]]
+            {"window": "12h", "limit": 200}
+            [[/SESSION_RECENT]]
             """)
         }
 
@@ -7400,7 +7451,7 @@ public final class AppState {
                 "media_query", "doc_query", "companion_directive", "companion_config",
                 "loop_create", "loop_list", "loop_update", "loop_delete",
                 "task_ledger", "memory_search", "memory_read", "memory_save",
-                "user_profile_update", "session_search", "web_search", "web_fetch",
+                "user_profile_update", "session_search", "session_recent", "web_search", "web_fetch",
                 "web_watch", "doctor", "audit_log", "skill_read", "skill_create"
             ]
             let subagentNativeTools: [NativeToolDefinition]? = aiConfig.nativeToolCallingEnabled
@@ -7531,6 +7582,20 @@ public final class AppState {
                                     } else {
                                         return "[SESSION_SEARCH_ERROR] Invalid [[SESSION_SEARCH]] payload."
                                     }
+
+                                case "SESSION_RECENT":
+                                    if let sessionStore {
+                                        let recentQuery = SessionRecentQuery.parse(from: payload)
+                                        let recentSince = recentQuery.resolvedSince()
+                                        let recentMessages = sessionStore.messagesAcrossChats(
+                                            since: recentSince,
+                                            source: recentQuery.source,
+                                            chatID: recentQuery.chatID,
+                                            limit: recentQuery.limit
+                                        )
+                                        return "[SESSION_RECENT_RESULT]\n\(SessionMemoryStore.formatRecentMessages(recentMessages, since: recentSince))"
+                                    }
+                                    return "[SESSION_RECENT_ERROR] Local SQLite session store is unavailable."
 
                                 case "SKILL_READ":
                                     guard skillsEnabled else {
@@ -8768,6 +8833,136 @@ public final class AppState {
     public func runProactiveLoopNow(id: String) async {
         guard let loop = proactiveLoopScheduler.claimForManualRun(id: id) else { return }
         await executeProactiveLoop(loop)
+    }
+
+    // MARK: - Daily Analysis (Twice-Daily Capture Audit)
+
+    /// Executes `[[SESSION_RECENT]]` payloads for all dispatch paths (legacy text loop,
+    /// unified dispatcher, subagent executor). Deterministic cross-chat listing since a
+    /// window start — no keyword guessing, unlike FTS5 search.
+    private func handleSessionRecentPayload(_ payload: String) -> String {
+        guard let store = sessionMemoryStore else {
+            return "[SESSION_RECENT_ERROR] Local SQLite session store is unavailable."
+        }
+        let query = SessionRecentQuery.parse(from: payload)
+        let since = query.resolvedSince()
+        let messages = store.messagesAcrossChats(
+            since: since,
+            source: query.source,
+            chatID: query.chatID,
+            limit: query.limit
+        )
+        return "[SESSION_RECENT_RESULT]\n" + SessionMemoryStore.formatRecentMessages(messages, since: since)
+    }
+
+    /// Called when the owner toggles Daily Analysis on/off in Settings: persists config and
+    /// reconciles the system loops (create/re-enable when turned on, pause when turned off).
+    public func applyDailyAnalysisEnabledToggle() {
+        saveConfig()
+        let enabled = config.dailyAnalysis.enabled
+        syncDailyAnalysisLoops(
+            forceRecreateMissing: enabled,
+            forceEnableExisting: enabled,
+            updatePrompts: true
+        )
+    }
+
+    /// Called when the owner changes a Daily Analysis sweep time in Settings. Updates the
+    /// seeded loops' schedules in place without touching their pause state or prompts.
+    public func applyDailyAnalysisTimeChange() {
+        saveConfig()
+        syncDailyAnalysisLoops()
+    }
+
+    /// Reconciles the two built-in Daily Analysis system loops with `config.dailyAnalysis`.
+    ///
+    /// Semantics:
+    /// - Feature disabled -> system loops are paused (never deleted, history preserved).
+    /// - First run with a known owner chat -> both loops are seeded once (`loopsSeeded`).
+    ///   Manually deleting a seeded loop afterwards is respected; toggling the feature
+    ///   off/on in Settings recreates missing loops.
+    /// - Configured times diverging from a loop's schedule -> schedule updated in place.
+    /// - Pausing a system loop in Proactive Loops is respected (only an explicit settings
+    ///   toggle-on re-enables it). Duplicate marker loops beyond the first are disabled.
+    /// - A loop bound to a stale owner chat ID is recreated against the current owner.
+    private func syncDailyAnalysisLoops(
+        forceRecreateMissing: Bool = false,
+        forceEnableExisting: Bool = false,
+        updatePrompts: Bool = false
+    ) {
+        let analysisConfig = config.dailyAnalysis
+        let systemLoops = proactiveLoopScheduler.allLoops(includeDisabled: true)
+            .filter { DailyAnalysisLoopFactory.isDailyAnalysisLoop($0) }
+
+        guard analysisConfig.enabled else {
+            var changed = false
+            for loop in systemLoops where loop.enabled {
+                _ = try? proactiveLoopScheduler.setEnabled(id: loop.id, enabled: false)
+                changed = true
+            }
+            if changed {
+                proactiveLoops = proactiveLoopScheduler.allLoops()
+            }
+            return
+        }
+
+        guard let ownerChatID = resolveOwnerChatID(), !ownerChatID.isEmpty else { return }
+
+        var changed = false
+        var attemptedSeedCreation = false
+        for entry in DailyAnalysisLoopFactory.makeRequests(config: analysisConfig) {
+            let kind = entry.kind
+            var loopsForKind = systemLoops
+                .filter { DailyAnalysisLoopFactory.systemKind(of: $0) == kind }
+                .sorted { $0.createdAt < $1.createdAt }
+
+            for duplicate in loopsForKind.dropFirst() where duplicate.enabled {
+                _ = try? proactiveLoopScheduler.setEnabled(id: duplicate.id, enabled: false)
+                changed = true
+            }
+
+            var recreateAfterOwnerMismatch = false
+            if let primary = loopsForKind.first {
+                if primary.ownerChatID != ownerChatID {
+                    _ = try? proactiveLoopScheduler.deleteLoop(id: primary.id)
+                    loopsForKind = []
+                    recreateAfterOwnerMismatch = true
+                    changed = true
+                } else {
+                    let expected = DailyAnalysisLoopFactory.expectedSchedule(for: kind, config: analysisConfig)
+                    if primary.schedule != expected || (updatePrompts && primary.prompt != entry.request.prompt) {
+                        _ = try? proactiveLoopScheduler.updateLoop(
+                            id: primary.id,
+                            prompt: updatePrompts ? entry.request.prompt : nil,
+                            schedule: primary.schedule != expected ? expected : nil
+                        )
+                        changed = true
+                    }
+                    if forceEnableExisting && !primary.enabled {
+                        _ = try? proactiveLoopScheduler.setEnabled(id: primary.id, enabled: true)
+                        changed = true
+                    }
+                }
+            }
+
+            if loopsForKind.isEmpty && (forceRecreateMissing || recreateAfterOwnerMismatch || !analysisConfig.loopsSeeded) {
+                do {
+                    _ = try proactiveLoopScheduler.createLoop(from: entry.request, ownerChatID: ownerChatID)
+                    changed = true
+                } catch {
+                    statusBanner = "Daily Analysis: could not create the \(kind.rawValue) system loop (\(error.localizedDescription))"
+                }
+                attemptedSeedCreation = true
+            }
+        }
+
+        if attemptedSeedCreation && !config.dailyAnalysis.loopsSeeded {
+            config.dailyAnalysis.loopsSeeded = true
+            try? configStore.save(config)
+        }
+        if changed {
+            proactiveLoops = proactiveLoopScheduler.allLoops()
+        }
     }
 
     // MARK: - Zero-Trust External Guest Access & Isolated Guest Loop
@@ -10132,6 +10327,7 @@ public final class AppState {
         case "SKILL_READ": "Skill"
         case "SKILL_CREATE": "Create Skill"
         case "SESSION_SEARCH": "History Search"
+        case "SESSION_RECENT": "Recent History"
         case "TASK_LEDGER": "Task Ledger"
         case "USER_PROFILE_UPDATE": "Profile Update"
         case "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE": "Proactive Loops"

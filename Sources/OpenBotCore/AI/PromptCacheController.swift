@@ -152,6 +152,7 @@ public enum ToolResultPruner {
         "[TG_SEND_MEDIA_RESULT]",
         "[SKILL_CONTENT",
         "[SESSION_SEARCH_RESULT]",
+        "[SESSION_RECENT_RESULT]",
         "[LOOP_LIST_RESULT]",
         "[TASK_LEDGER_RESULT]",
         "[NO_AGENT_PRECHECK_OUTPUT]",

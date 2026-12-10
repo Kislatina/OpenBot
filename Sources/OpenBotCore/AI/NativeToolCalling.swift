@@ -518,6 +518,18 @@ public enum OpenBotToolRegistry {
                 )
             ),
             NativeToolDefinition(
+                name: "session_recent",
+                description: "List recorded conversations across all chats since a time window, chronological, no keywords needed. Use for complete 'what was discussed today/since X' coverage and audits.",
+                parameters: .objectSchema(
+                    properties: [
+                        "window": .prop("string", description: "Lookback window such as 12h, 24h, 7d (default 24h)."),
+                        "limit": .prop("integer", description: "Max messages to return (default 100, max 500)."),
+                        "source": .prop("string", description: "Optional source filter such as telegram or direct_chat.")
+                    ],
+                    required: []
+                )
+            ),
+            NativeToolDefinition(
                 name: "web_search",
                 description: "Search the public web for up-to-date facts, news, or documentation.",
                 parameters: .objectSchema(
