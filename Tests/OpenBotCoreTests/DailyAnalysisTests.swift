@@ -89,6 +89,20 @@ struct DailyAnalysisTests {
         #expect(DailyAnalysisLoopFactory.isDailyAnalysisLoop(userLoop) == false)
     }
 
+    @Test("Built-in system-daily-capture-audit skill documents sources, recording, follow-through, and silent reporting")
+    func systemSkillDocumentsAudit() throws {
+        let skill = try #require(SystemSkillsCatalog.skill(withID: "system-daily-capture-audit"))
+        #expect(skill.isEnabled)
+        #expect(skill.instructions.contains("SESSION_RECENT"))
+        #expect(skill.instructions.contains("task_ledger"))
+        #expect(skill.instructions.contains("user_profile_update"))
+        #expect(skill.instructions.contains("Follow through"))
+        #expect(skill.instructions.contains("[[NO_ACTION]][[/NO_ACTION]]"))
+        #expect(skill.instructions.contains("catch-up"))
+        #expect(!skill.instructions.lowercased().contains("nova poshta"))
+        #expect(!skill.instructions.lowercased().contains("timur"))
+    }
+
     @Test("Seeded Daily Analysis loops claim once at their configured times via the scheduler")
     func schedulerIntegration() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("openbot-daily-\(UUID().uuidString)", isDirectory: true)

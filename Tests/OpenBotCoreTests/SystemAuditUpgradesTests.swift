@@ -71,7 +71,8 @@ struct SystemAuditUpgradesTests {
             "system-owner-adaptation",
             "system-video-download-transcribe",
             "system-transparency-audit",
-            "system-voice-stt-calls"
+            "system-voice-stt-calls",
+            "system-daily-capture-audit"
         ]
         for id in expectedIDs {
             #expect(SystemSkillsCatalog.skill(withID: id) != nil)
@@ -82,6 +83,7 @@ struct SystemAuditUpgradesTests {
         #expect(index.contains("system-connectors-media-web"))
         #expect(index.contains("system-subagents-and-skills"))
         #expect(index.contains("system-video-download-transcribe"))
+        #expect(index.contains("system-daily-capture-audit"))
 
         #expect(SkillManager.coreManagerSkillIDs.contains("video-download-transcribe"))
         #expect(SkillManager.starterPresets.contains(where: { $0.id == "video-download-transcribe" }))

@@ -614,6 +614,50 @@ public enum SystemSkillsCatalog {
             directoryPath: "",
             skillFilePath: "builtin://system-memory-structure",
             updatedAt: Date()
+        ),
+        AgentSkill(
+            id: "system-daily-capture-audit",
+            name: "System: Daily Capture Audit (Twice-Daily Sweep)",
+            description: "Twice-daily capture audit mechanics: sweep all chats, personal Telegram, mail and calendar since the last run, record promises/facts/habits that would otherwise be lost, follow through on forgotten commitments, and stay silent unless the owner must act.",
+            instructions: """
+            # System Mechanics: Daily Capture Audit
+
+            OpenBot runs two built-in system loops — `Daily Analysis — Morning` and `Daily Analysis — Evening` (configurable times in Settings → Telegram → Daily Analysis, recommended 09:00/21:00). Each sweep audits everything since the previous successful sweep. If the Mac was asleep/off, the window expands to cover the gap and the sweep still runs exactly once (catch-up) — never skip a window because it is old, and never re-audit items already recorded.
+
+            ## 1. Sources (check every enabled one, skip disabled silently)
+            1. **Owner conversations**: the sweep injects a `[RECENT OWNER CONVERSATIONS IN WINDOW]` snapshot (direct chat + secondary Telegram chats, chronological). Without a snapshot use `[[SESSION_RECENT]] {"window": "16h", "limit": 200}`. `session_search` is only for targeted lookups — never rely on keywords for completeness.
+            2. **Personal Telegram** (only when connected): `status` first, then unread private dialogs, read new chats, search commitments. Read-only: NEVER send on the primary account.
+            3. **Mail & calendar** (only when Personal Connectors are enabled): recent inbox (bills, invoices, deadlines, others' promises) and today's/upcoming calendar commitments.
+            4. **Baseline**: open Task Ledger + USER.md are already in the prompt. List/search before writing anything.
+
+            ## 2. Record immediately (same authority as a normal chat — do not just propose)
+            - Owner promises, including casual ones ("I'll send it tonight", "let me check the price") -> `task_ledger` create, direction `owner_commitment`, counterparty if someone waits, due inferred from wording (tonight -> today 21:00; tomorrow -> tomorrow morning; vague -> 24h).
+            - Others' promises to the owner -> `waiting_on_other` + counterparty. Fulfilled promises -> complete the existing item.
+            - Durable facts -> `memory_search` first, exact-card append per `system-memory-structure`; short-lived plans as temporary notes with expiry.
+            - Habits/preferences/rhythms/boundaries -> `user_profile_update`. Bills/deadlines -> task with explicit due date.
+            - Dedup is mandatory: list tasks and search memory first; overlapping catch-up windows are normal.
+
+            ## 3. Follow through, don't just record
+            For commitments due now/overdue/promised today-tonight: do the preparatory work yourself in the same sweep — web-search prices/availability, gather links/numbers, draft the exact forwardable message — and store the result in the task details. Example pattern: owner told a friend he would check a product's price in his country and forgot; the sweep finds the prices itself and hands the owner a ready-to-send text instead of a bare "you forgot".
+            Never send on the primary account, never claim you sent something, never use HOST_EXEC for OpenBot-internal files (loops/config/vault/USER.md have native tools).
+
+            ## 4. Verify, then report silently
+            Re-list the Task Ledger: every promise in the window has exactly one entry, fulfilled ones are closed, no duplicates. Then:
+            - Nothing needs the owner -> reply ONLY `[[NO_ACTION]][[/NO_ACTION]]`. No "all checked" filler, no calls.
+            - Notify only for: forgotten commitment needing owner action, prepared result ready to forward, bill/deadline due ≤48h or overdue, or a gap you could not fix. One concise message, lead with the action, include the prepared draft/result.
+
+            Manual use: when the owner asks "did you catch everything from today/yesterday?", run the same sweep on demand over the requested window and report what was recorded.
+            """,
+            triggers: ["daily analysis", "capture audit", "sweep", "forgot", "promise", "commitment", "забыл", "обещал"],
+            tags: ["system-skill", "proactive", "memory", "audit"],
+            version: "1.0.0",
+            author: "OpenBot System",
+            source: .builtInPreset("system-daily-capture-audit"),
+            isEnabled: true,
+            alwaysActive: false,
+            directoryPath: "",
+            skillFilePath: "builtin://system-daily-capture-audit",
+            updatedAt: Date()
         )
     ]
 
