@@ -2151,6 +2151,84 @@ public struct ProactiveCompanionConfig: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Daily Analysis (Twice-Daily Capture Audit) Config
+
+/// Built-in twice-daily "Daily Analysis" sweep: two seeded agent-turn loops (morning and
+/// evening) that audit everything the owner communicated since the previous sweep across
+/// OpenBot chats, personal Telegram (when connected), mail and calendar (when enabled),
+/// record anything that should have been recorded (promises -> Task Ledger, facts ->
+/// Obsidian Vault, habits -> USER.md), proactively prepare forgotten commitments, and stay
+/// silent unless the owner needs to act. Times are user-configurable in Settings.
+public struct DailyAnalysisConfig: Codable, Equatable, Sendable {
+    /// Recommended default sweep times (local Mac time).
+    public static let recommendedMorningHour = 9
+    public static let recommendedMorningMinute = 0
+    public static let recommendedEveningHour = 21
+    public static let recommendedEveningMinute = 0
+
+    public var enabled: Bool
+    public var morningHour: Int
+    public var morningMinute: Int
+    public var eveningHour: Int
+    public var eveningMinute: Int
+    /// Internal one-time seeding marker. Once the two system loops have been created,
+    /// manually deleting one of them (in Proactive Loops) is respected; toggling Daily
+    /// Analysis off and on again recreates missing loops.
+    public var loopsSeeded: Bool
+
+    public init(
+        enabled: Bool = true,
+        morningHour: Int = DailyAnalysisConfig.recommendedMorningHour,
+        morningMinute: Int = DailyAnalysisConfig.recommendedMorningMinute,
+        eveningHour: Int = DailyAnalysisConfig.recommendedEveningHour,
+        eveningMinute: Int = DailyAnalysisConfig.recommendedEveningMinute,
+        loopsSeeded: Bool = false
+    ) {
+        self.enabled = enabled
+        self.morningHour = min(max(morningHour, 0), 23)
+        self.morningMinute = min(max(morningMinute, 0), 59)
+        self.eveningHour = min(max(eveningHour, 0), 23)
+        self.eveningMinute = min(max(eveningMinute, 0), 59)
+        self.loopsSeeded = loopsSeeded
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        let morningHour = try c.decodeIfPresent(Int.self, forKey: .morningHour) ?? Self.recommendedMorningHour
+        self.morningHour = min(max(morningHour, 0), 23)
+        let morningMinute = try c.decodeIfPresent(Int.self, forKey: .morningMinute) ?? Self.recommendedMorningMinute
+        self.morningMinute = min(max(morningMinute, 0), 59)
+        let eveningHour = try c.decodeIfPresent(Int.self, forKey: .eveningHour) ?? Self.recommendedEveningHour
+        self.eveningHour = min(max(eveningHour, 0), 23)
+        let eveningMinute = try c.decodeIfPresent(Int.self, forKey: .eveningMinute) ?? Self.recommendedEveningMinute
+        self.eveningMinute = min(max(eveningMinute, 0), 59)
+        self.loopsSeeded = try c.decodeIfPresent(Bool.self, forKey: .loopsSeeded) ?? false
+    }
+
+    /// Resolved morning sweep time. Always equals the configured morning time.
+    public var resolvedMorningTime: (hour: Int, minute: Int) {
+        (hour: morningHour, minute: morningMinute)
+    }
+
+    /// Resolved evening sweep time. When both sweeps are configured for the exact same
+    /// minute, the evening sweep shifts one hour later so the two runs never collide.
+    public var resolvedEveningTime: (hour: Int, minute: Int) {
+        if eveningHour == morningHour && eveningMinute == morningMinute {
+            let total = (eveningHour * 60 + eveningMinute + 60) % (24 * 60)
+            return (hour: total / 60, minute: total % 60)
+        }
+        return (hour: eveningHour, minute: eveningMinute)
+    }
+
+    /// Short user-facing summary, e.g. "09:00 and 21:00".
+    public var timesSummary: String {
+        let morning = resolvedMorningTime
+        let evening = resolvedEveningTime
+        return String(format: "%02d:%02d and %02d:%02d", morning.hour, morning.minute, evening.hour, evening.minute)
+    }
+}
+
 // MARK: - Bidirectional Telegram Media Exchange & Library Config
 
 public struct MediaExchangeConfig: Codable, Equatable, Sendable {
@@ -2259,6 +2337,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
     public var guestAccess: GuestAccessConfig
     public var security: CoreSecurityConfig
     public var proactiveCompanion: ProactiveCompanionConfig
+    public var dailyAnalysis: DailyAnalysisConfig
     public var mediaExchange: MediaExchangeConfig
     public var directChatDisplay: DirectChatDisplaySettings
 
@@ -2283,6 +2362,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         guestAccess: GuestAccessConfig = GuestAccessConfig(),
         security: CoreSecurityConfig = CoreSecurityConfig(),
         proactiveCompanion: ProactiveCompanionConfig = ProactiveCompanionConfig(),
+        dailyAnalysis: DailyAnalysisConfig = DailyAnalysisConfig(),
         mediaExchange: MediaExchangeConfig = MediaExchangeConfig(),
         directChatDisplay: DirectChatDisplaySettings = DirectChatDisplaySettings()
     ) {
@@ -2306,6 +2386,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.guestAccess = guestAccess
         self.security = security
         self.proactiveCompanion = proactiveCompanion
+        self.dailyAnalysis = dailyAnalysis
         self.mediaExchange = mediaExchange
         self.directChatDisplay = directChatDisplay
     }
@@ -2332,6 +2413,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         self.guestAccess = try container.decodeIfPresent(GuestAccessConfig.self, forKey: .guestAccess) ?? GuestAccessConfig()
         self.security = try container.decodeIfPresent(CoreSecurityConfig.self, forKey: .security) ?? CoreSecurityConfig()
         self.proactiveCompanion = try container.decodeIfPresent(ProactiveCompanionConfig.self, forKey: .proactiveCompanion) ?? ProactiveCompanionConfig()
+        self.dailyAnalysis = try container.decodeIfPresent(DailyAnalysisConfig.self, forKey: .dailyAnalysis) ?? DailyAnalysisConfig()
         self.mediaExchange = try container.decodeIfPresent(MediaExchangeConfig.self, forKey: .mediaExchange) ?? MediaExchangeConfig()
         self.directChatDisplay = try container.decodeIfPresent(DirectChatDisplaySettings.self, forKey: .directChatDisplay) ?? DirectChatDisplaySettings()
     }
