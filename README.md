@@ -1,39 +1,80 @@
 # OpenBot
 
-An open-source personal proactive AI agent for macOS (native Swift / SwiftUI with Liquid Glass design) featuring a modular plugin architecture, Obsidian-format long-term memory, Telegram account integration, independent LLM and Realtime Voice routing, a Linux VM sandbox, local Apple Silicon speech-to-text, modular `SKILL.md` skills, and built-in terminal command risk evaluation.
+**OpenBot** is an open-source, personal, *proactive* AI agent for macOS. It is a native Swift / SwiftUI app (Liquid Glass design) that lives on your Mac, remembers what matters to you, talks to you through Telegram or voice, and can act on your behalf — safely, with every risky command evaluated before it runs.
 
-> Detailed architecture, local/server sync matrix, and roadmap are documented in [OPENBOT_PLAN.nn](./OPENBOT_PLAN.nn).
+Unlike a plain chat client, OpenBot does not wait for prompts only: it keeps long-term memory, watches events and schedules, and reaches out when something needs your attention.
 
-## Features (MVP)
+## Highlights
 
-- **Native macOS App (SwiftUI + Liquid Glass)** — minimalist interface built strictly following Apple Human Interface Guidelines.
-- **Split AI Routing & Decision Models** — connect your primary model via **OpenRouter** (or Anthropic / OpenAI / Ollama), independently configure a **Realtime Voice** provider (xAI Grok Realtime, OpenAI Realtime, Gemini Live), and optionally use zero-output-token **Decision Models** (Gemini Decisions API / GPT-6 Luna / Custom) for fast action gating.
-- **Telegram Integration**:
-  - Dedicated **secondary agent account** (private chat, live task progress showing the last 3 commands, proactive messages, and voice calls).
-  - Optional **primary account** plugin (read-only context with chat allowlist/blocklist filtering).
-- **Long-Term Memory Plugin (Obsidian Vault)** — Markdown notes with YAML frontmatter, `#tags`, `[[wikilinks]]`, backlinks, and an interactive knowledge graph.
-- **Linux VM Sandbox Plugin** — isolated Linux VM powered by Apple `Virtualization.framework` with VirtioFS `/workspace`, NAT networking, a vsock guest agent, and preinstalled developer tools.
-- **Local Voice STT Plugin** — 100% offline transcription of voice messages (`.ogg`/`.opus`, `.m4a`, `.wav`) on Apple Silicon with auto-install for NVIDIA Parakeet TDT 0.6B v3 (MLX).
-- **Modular Skills System (`SKILL.md`)** — install, create, enable, and invoke agent skills from the app or directly in Telegram (`/skills`, `/use`, `/<skill-id>`).
-- **Mail, Calendar & Notes Plugin** — connect Apple Mail, Apple Calendar (native EventKit), Apple Notes, Gmail, and Google Calendar (OAuth 2.0 PKCE with Keychain token storage) with read-only defaults, live preview, Telegram commands (`/mail`, `/calendar`, `/notes`), and on-demand agent queries (`[[CONNECTOR_QUERY]]`).
-- **Built-in Security (Core, non-removable)** — risk evaluation for every terminal and host command (instant heuristics + LLM/Decision auditor) before execution.
-- **Secure Secret Storage** — all API keys and Telegram API Hashes are stored exclusively in macOS Keychain.
+- **Native macOS app** — SwiftUI with Liquid Glass, built to Apple Human Interface Guidelines (macOS 26+).
+- **Flexible AI routing** — main model via **OpenRouter** (or Anthropic / OpenAI / Ollama), a separate **Realtime Voice** provider (xAI Grok Realtime, OpenAI Realtime, Gemini Live), and optional cheap **Decision Models** (Gemini Decisions API / GPT-6 Luna / custom) for fast action gating.
+- **Reasoning control** — per-model reasoning levels, an *Auto* optimization goal chosen by the Decision Model, and automatic **fallback model** failover on provider errors.
+- **Telegram integration** — a dedicated *agent account* (private chat, live task progress, proactive messages, voice calls) and an optional read-only *primary account* context plugin with allowlist/blocklist filtering.
+- **Direct in-app chat** — independent context, visible thinking, tool trace, attachments, subagent inspector, and a mid-session steering queue to redirect the agent while it works.
+- **Long-term memory (Obsidian vault)** — Markdown notes with YAML frontmatter, `#tags`, `[[wikilinks]]`, backlinks, semantic search, an interactive knowledge graph, and a structure guard (one entity = one card).
+- **Proactive companion** — scheduler, event trigger bus, webhooks, cron inbox, web monitors, and a task ledger so the agent can follow up on its own.
+- **Skills (`SKILL.md`)** — install, create, enable and invoke modular skills from the app or from Telegram (`/skills`, `/use`, `/<skill-id>`); includes system skills and reflection-based skill improvement.
+- **Subagents** — delegated parallel tasks with native tool calls, loop recovery and circuit breakers.
+- **Linux VM sandbox** — isolated VM via Apple `Virtualization.framework` with VirtioFS `/workspace`, NAT, a vsock guest agent and preinstalled dev tools.
+- **Local voice STT** — fully offline transcription of voice messages (`.ogg`/`.opus`, `.m4a`, `.wav`) on Apple Silicon using NVIDIA Parakeet TDT 0.6B v3 (MLX), with auto-install.
+- **Personal connectors** — Apple Mail, Calendar (EventKit), Notes, Gmail and Google Calendar (OAuth 2.0 PKCE, tokens in Keychain), read-only by default.
+- **Documents, media & web** — Office document handling, media library and processing, social post extraction, web research and monitoring.
+- **Built-in security (core, non-removable)** — every terminal/host command passes risk evaluation (instant heuristics + LLM/Decision auditor), permission storage, and guest-access guards.
+- **Secure secrets** — API keys and Telegram API hashes live only in macOS Keychain.
+- **Diagnostics** — rotating, secret-redacting runtime logs and a System Doctor.
+
+## Architecture
+
+The project is a Swift Package with three targets:
+
+| Target | Role |
+| --- | --- |
+| `OpenBotCore` | Library with all agent logic, plugins and storage |
+| `OpenBotApp` | SwiftUI macOS app (views, design system, app state) |
+| `OpenBotCoreTests` | Unit tests for the core |
+
+Main modules in `Sources/OpenBotCore`:
+
+| Module | Responsibility |
+| --- | --- |
+| `AI` | OpenRouter client, native tool calling, reasoning policy, Decision models, realtime voice, prompt cache |
+| `Agents` | Subagent runner |
+| `Chat` | Command router, direct chat models, steering queue |
+| `Memory` | Obsidian vault, semantic search, session memory, task ledger, user profile |
+| `Proactive` / `Scheduler` | Companion engine, event bus, loop scheduler, webhooks, audit and backup |
+| `Telegram` | Account manager, agent daemon, live progress, primary-account context |
+| `Connectors` | Apple and Google mail/calendar/notes |
+| `Skills` | Skill model, manager, catalog, reflection |
+| `Security` | Command risk evaluator, host executor, permissions, guest guard |
+| `VM` / `Voice` | Linux sandbox, local speech-to-text |
+| `Documents` / `Media` / `Web` | Office docs, media pipeline, web research and monitors |
+| `Storage` / `Diagnostics` / `Plugins` / `Models` | Config and Keychain, logging and doctor, plugin registry, shared models |
 
 ## Quick Start
 
 Requirements: macOS 26+, Swift 6.2+ / Xcode 26+.
 
 ```bash
-swift test
-swift run OpenBotApp
+swift test              # run the test suite
+swift run OpenBotApp    # launch the app from sources
 ```
 
-To build and sign the standalone `OpenBot.app` bundle:
+Build and sign the standalone `OpenBot.app` bundle:
 
 ```bash
 ./scripts/build-app.sh
 ```
 
+On first launch, open the app and configure an AI provider key (stored in Keychain), then optionally connect Telegram, the memory vault, the VM sandbox and connectors from the **Plugins** screen.
+
+## Contributing
+
+See [AGENTS.md](./AGENTS.md): granular Conventional Commits, stage only your own files (never `git add -A`), English-only docs/UI/comments, and `swift test` green before pushing.
+
 ## Repository Security
 
-No secrets, API keys, Telegram session files, or local memory vaults are stored inside the repository; all sensitive paths are excluded via `.gitignore`. All secrets live in macOS Keychain, and local configs/sessions are stored in `~/Library/Application Support/OpenBot/`.
+No secrets, API keys, Telegram session files or local memory vaults are stored in the repository; sensitive paths are excluded via `.gitignore`. Secrets live in macOS Keychain, and local configs/sessions in `~/Library/Application Support/OpenBot/`.
+
+## License
+
+See [LICENSE](./LICENSE).
