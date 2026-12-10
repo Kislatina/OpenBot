@@ -35,6 +35,7 @@ struct TelegramView: View {
 
             secondaryAccountSection
             guestAccessSection
+            dailyAnalysisSection
             proactiveLoopsSection
             primaryContextSection
             liveProgressSection
@@ -455,6 +456,114 @@ struct TelegramView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Daily Analysis (Twice-Daily Capture Audit)
+
+    private var dailyAnalysisSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Daily Analysis",
+            footer: "Built-in twice-daily capture audit. Each sweep reviews everything since the previous sweep across your OpenBot chats (plus personal Telegram, mail and calendar when enabled), records promises, facts and habits that would otherwise be lost, prepares forgotten commitments, and stays silent unless you need to act. If the Mac is asleep or off, one catch-up sweep runs at the next opportunity. The two system loops appear in Proactive Loops below; deleting one is respected — turn this off and on again to recreate it.",
+            trailing: {
+                OBTag(text: "System")
+            }
+        ) {
+            OBRow(
+                title: "Enable Daily Analysis",
+                subtitle: "Recommended: sweep at \(state.config.dailyAnalysis.timesSummary) — record what the day contained before it is forgotten"
+            ) {
+                Toggle("Enable Daily Analysis", isOn: $bindable.config.dailyAnalysis.enabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.dailyAnalysis.enabled) { _, _ in
+                        state.applyDailyAnalysisEnabledToggle()
+                    }
+            }
+
+            if state.config.dailyAnalysis.enabled {
+                OBDivider()
+
+                OBRow(
+                    title: "Morning Sweep",
+                    subtitle: dailyLoopStatusSubtitle(for: .morning, fallbackTime: "Sweep the overnight window every morning")
+                ) {
+                    DatePicker("Morning sweep time", selection: morningTimeBinding, displayedComponents: [.hourAndMinute])
+                        .labelsHidden()
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Evening Sweep",
+                    subtitle: dailyLoopStatusSubtitle(for: .evening, fallbackTime: "Sweep today's conversations every evening")
+                ) {
+                    DatePicker("Evening sweep time", selection: eveningTimeBinding, displayedComponents: [.hourAndMinute])
+                        .labelsHidden()
+                }
+            } else {
+                OBDivider()
+                OBRow(
+                    title: "Daily Analysis is off",
+                    subtitle: "The system sweep loops are paused. Turn this on to resume recording promises, facts and habits twice a day."
+                ) {
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private func dailyLoopStatusSubtitle(for kind: DailyAnalysisLoopFactory.SweepKind, fallbackTime: String) -> String {
+        guard let loop = state.proactiveLoops.first(where: { DailyAnalysisLoopFactory.systemKind(of: $0) == kind }) else {
+            return fallbackTime
+        }
+        guard loop.enabled else {
+            return "Paused in Proactive Loops · \(fallbackTime)"
+        }
+        if let nextRunAt = loop.nextRunAt {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            return "Next sweep \(formatter.string(from: nextRunAt)) · Runs: \(loop.runCount)"
+        }
+        return fallbackTime
+    }
+
+    private func timeDate(hour: Int, minute: Int) -> Date {
+        Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date()
+    }
+
+    private var morningTimeBinding: Binding<Date> {
+        Binding(
+            get: {
+                timeDate(
+                    hour: state.config.dailyAnalysis.morningHour,
+                    minute: state.config.dailyAnalysis.morningMinute
+                )
+            },
+            set: { newValue in
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+                state.config.dailyAnalysis.morningHour = comps.hour ?? 9
+                state.config.dailyAnalysis.morningMinute = comps.minute ?? 0
+                state.applyDailyAnalysisTimeChange()
+            }
+        )
+    }
+
+    private var eveningTimeBinding: Binding<Date> {
+        Binding(
+            get: {
+                timeDate(
+                    hour: state.config.dailyAnalysis.eveningHour,
+                    minute: state.config.dailyAnalysis.eveningMinute
+                )
+            },
+            set: { newValue in
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+                state.config.dailyAnalysis.eveningHour = comps.hour ?? 21
+                state.config.dailyAnalysis.eveningMinute = comps.minute ?? 0
+                state.applyDailyAnalysisTimeChange()
+            }
+        )
     }
 
     // MARK: - Proactive Loops & Scheduled Tasks
