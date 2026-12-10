@@ -217,6 +217,80 @@ public struct SessionSearchQuery: Equatable, Sendable {
     }
 }
 
+/// Payload for `[[SESSION_RECENT]]`: deterministic chronological listing of recorded
+/// conversations across ALL chats since a window start (no keyword matching required).
+/// Used by the twice-daily Daily Analysis audit so completeness does not depend on the
+/// LLM guessing search keywords for FTS5.
+public struct SessionRecentQuery: Equatable, Sendable {
+    public let windowHours: Double
+    public let limit: Int
+    public let source: String?
+    public let chatID: String?
+
+    public init(
+        windowHours: Double = 24,
+        limit: Int = 100,
+        source: String? = nil,
+        chatID: String? = nil
+    ) {
+        self.windowHours = windowHours > 0 ? windowHours : 24
+        self.limit = min(max(limit, 1), 500)
+        self.source = source?.isEmpty == false ? source : nil
+        self.chatID = chatID?.isEmpty == false ? chatID : nil
+    }
+
+    public func resolvedSince(now: Date = Date()) -> Date {
+        now.addingTimeInterval(-windowHours * 3600.0)
+    }
+
+    public static func parse(from rawBlock: String) -> SessionRecentQuery {
+        var cleaned = rawBlock.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("```") {
+            if let nl = cleaned.firstIndex(of: "\n") {
+                cleaned = String(cleaned[cleaned.index(after: nl)...])
+            }
+            if cleaned.hasSuffix("```") {
+                cleaned = String(cleaned.dropLast(3))
+            }
+            cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !cleaned.isEmpty else { return SessionRecentQuery() }
+
+        if let data = cleaned.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let limit = (json["limit"] as? Int) ?? (json["max_results"] as? Int) ?? 100
+            let source = (json["source"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let chatID = ((json["chat_id"] as? String) ?? (json["chatID"] as? String))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let windowHours: Double
+            if let hrs = json["window_hours"] as? Double, hrs > 0 {
+                windowHours = hrs
+            } else if let hrsInt = json["window_hours"] as? Int, hrsInt > 0 {
+                windowHours = Double(hrsInt)
+            } else if let windowStr = (json["window"] as? String) ?? (json["since"] as? String),
+                      let parsed = SessionSearchQuery.parseWindowString(windowStr) {
+                windowHours = parsed
+            } else {
+                windowHours = 24
+            }
+
+            return SessionRecentQuery(
+                windowHours: windowHours,
+                limit: limit,
+                source: source,
+                chatID: chatID
+            )
+        }
+
+        // Plain-text shorthand: a bare window such as `12h`, `7d`, or `24`.
+        if let parsed = SessionSearchQuery.parseWindowString(cleaned) {
+            return SessionRecentQuery(windowHours: parsed)
+        }
+        return SessionRecentQuery()
+    }
+}
+
 // MARK: - SQLite FTS5 Session Memory Store
 
 public enum SessionMemoryStoreError: Error, LocalizedError, Sendable {
@@ -411,6 +485,65 @@ public final class SessionMemoryStore: @unchecked Sendable {
 
         sqlite3_bind_text(stmt, 1, chatID, -1, sqliteTransient)
         sqlite3_bind_int(stmt, 2, Int32(max(1, limit)))
+
+        var results: [PersistedSessionMessage] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            results.append(readMessageRow(stmt))
+        }
+        return results
+    }
+
+    /// Lists recorded messages across ALL chats created at or after `since`, in chronological
+    /// order. Unlike FTS5 `search`, this is deterministic and needs no keywords — the basis for
+    /// complete "what was discussed since the last sweep" audits. Archived messages are included
+    /// so cleared chats are still auditable. When `excludingLoopTriggers` is true, proactive loop
+    /// trigger user messages (`[PROACTIVE LOOP TRIGGERED ...]`) are omitted.
+    public func messagesAcrossChats(
+        since: Date,
+        source: String? = nil,
+        chatID: String? = nil,
+        limit: Int = 100,
+        excludingLoopTriggers: Bool = false
+    ) -> [PersistedSessionMessage] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return [] }
+
+        var whereClauses = ["created_at >= ?"]
+        if source?.isEmpty == false { whereClauses.append("source = ?") }
+        if chatID?.isEmpty == false { whereClauses.append("chat_id = ?") }
+        if excludingLoopTriggers { whereClauses.append("content NOT LIKE ?") }
+
+        let sql = """
+        SELECT id, session_id, chat_id, role, content, source, is_archived, created_at
+        FROM (
+            SELECT id, session_id, chat_id, role, content, source, is_archived, created_at
+            FROM messages
+            WHERE \(whereClauses.joined(separator: " AND "))
+            ORDER BY id DESC
+            LIMIT ?
+        )
+        ORDER BY id ASC;
+        """
+
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            return []
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var bindIndex: Int32 = 1
+        sqlite3_bind_double(stmt, bindIndex, since.timeIntervalSince1970); bindIndex += 1
+        if let source, !source.isEmpty {
+            sqlite3_bind_text(stmt, bindIndex, source, -1, sqliteTransient); bindIndex += 1
+        }
+        if let chatID, !chatID.isEmpty {
+            sqlite3_bind_text(stmt, bindIndex, chatID, -1, sqliteTransient); bindIndex += 1
+        }
+        if excludingLoopTriggers {
+            sqlite3_bind_text(stmt, bindIndex, "[PROACTIVE LOOP TRIGGERED%", -1, sqliteTransient); bindIndex += 1
+        }
+        sqlite3_bind_int(stmt, bindIndex, Int32(min(max(limit, 1), 500)))
 
         var results: [PersistedSessionMessage] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
@@ -754,6 +887,24 @@ public final class SessionMemoryStore: @unchecked Sendable {
                     lines.append("   Context (\(ctx.role)): \(preview)")
                 }
             }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Formats a chronological cross-chat listing for `[[SESSION_RECENT]]` results and for
+    /// injection into Daily Analysis sweep prompts. Content is preview-truncated per message.
+    public static func formatRecentMessages(_ messages: [PersistedSessionMessage], since: Date) -> String {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd HH:mm"
+        let header = "Recorded conversations since \(df.string(from: since)) (\(messages.count) message(s), chronological):"
+        guard !messages.isEmpty else {
+            return header + "\n(No messages recorded in this window.)"
+        }
+        var lines: [String] = [header]
+        for message in messages {
+            let ts = df.string(from: message.createdAt)
+            let preview = String(message.content.replacingOccurrences(of: "\n", with: " ").prefix(600))
+            lines.append("[\(ts)] (\(message.source) · chat \(message.chatID) · \(message.role.uppercased())) \(preview)")
         }
         return lines.joined(separator: "\n")
     }

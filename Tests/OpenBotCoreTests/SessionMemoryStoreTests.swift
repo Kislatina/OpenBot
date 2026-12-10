@@ -126,4 +126,76 @@ struct SessionMemoryStoreTests {
         #expect(plain?.windowHours == nil)
         #expect(plain?.limit == 8)
     }
+
+    @Test("messagesAcrossChats lists cross-chat history since a date chronologically, including archived, with filters")
+    func testMessagesAcrossChats() throws {
+        let dbURL = makeTempDBURL()
+        defer { try? FileManager.default.removeItem(at: dbURL.deletingLastPathComponent()) }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = try SessionMemoryStore(databaseURL: dbURL)
+        store.recordMessage(chatID: "1001", role: "user", content: "Old message before the window", source: "telegram", createdAt: now.addingTimeInterval(-90000))
+        store.recordMessage(chatID: "1001", role: "user", content: "I will send the invoice tonight", source: "telegram", createdAt: now.addingTimeInterval(-3600))
+        store.recordMessage(chatID: "app-direct-chat", role: "user", content: "Let me check the price and send it tomorrow", source: "direct_chat", createdAt: now.addingTimeInterval(-1800))
+        store.recordMessage(chatID: "1001", role: "assistant", content: "Noted, I will track that promise.", source: "telegram", createdAt: now.addingTimeInterval(-1700))
+        store.recordMessage(chatID: "1001", role: "user", content: "[PROACTIVE LOOP TRIGGERED: Daily Analysis — Morning]\nExecute this task", source: "telegram", createdAt: now.addingTimeInterval(-600))
+        store.archiveActiveMessages(chatID: "app-direct-chat")
+
+        // Default: everything since 12h ago across chats, chronological, archived included.
+        let since = now.addingTimeInterval(-12 * 3600)
+        let all = store.messagesAcrossChats(since: since)
+        #expect(all.count == 4)
+        #expect(all[0].content.contains("invoice tonight"))
+        #expect(all[1].chatID == "app-direct-chat")
+        #expect(all[1].isArchived == true)
+        #expect(all[3].content.hasPrefix("[PROACTIVE LOOP TRIGGERED"))
+
+        // Loop-trigger exclusion (used when injecting sweep snapshots).
+        let audited = store.messagesAcrossChats(since: since, excludingLoopTriggers: true)
+        #expect(audited.count == 3)
+        #expect(!audited.contains { $0.content.hasPrefix("[PROACTIVE LOOP TRIGGERED") })
+
+        // Source filter.
+        let directOnly = store.messagesAcrossChats(since: since, source: "direct_chat")
+        #expect(directOnly.count == 1)
+        #expect(directOnly[0].content.contains("check the price"))
+
+        // Limit keeps the most recent messages, still chronological.
+        let limited = store.messagesAcrossChats(since: since, limit: 2, excludingLoopTriggers: true)
+        #expect(limited.count == 2)
+        #expect(limited[0].content.contains("check the price"))
+        #expect(limited[1].content.contains("track that promise"))
+
+        // Formatter renders window, count, source/chat/role and preview.
+        let formatted = SessionMemoryStore.formatRecentMessages(audited, since: since)
+        #expect(formatted.contains("3 message(s)"))
+        #expect(formatted.contains("direct_chat"))
+        #expect(formatted.contains("invoice tonight"))
+        let emptyFormatted = SessionMemoryStore.formatRecentMessages([], since: since)
+        #expect(emptyFormatted.contains("No messages recorded"))
+    }
+
+    @Test("SessionRecentQuery parses JSON, plain windows, defaults, and clamps limit")
+    func testSessionRecentQueryParsing() {
+        let parsed = SessionRecentQuery.parse(from: #"{"window": "12h", "limit": 250, "source": "direct_chat"}"#)
+        #expect(parsed.windowHours == 12.0)
+        #expect(parsed.limit == 250)
+        #expect(parsed.source == "direct_chat")
+        #expect(parsed.chatID == nil)
+
+        let clamped = SessionRecentQuery.parse(from: #"{"window_hours": 6, "limit": 99999}"#)
+        #expect(clamped.windowHours == 6.0)
+        #expect(clamped.limit == 500)
+
+        let plain = SessionRecentQuery.parse(from: "7d")
+        #expect(plain.windowHours == 168.0)
+        #expect(plain.limit == 100)
+
+        let empty = SessionRecentQuery.parse(from: "   ")
+        #expect(empty.windowHours == 24.0)
+        #expect(empty.limit == 100)
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(SessionRecentQuery(windowHours: 2).resolvedSince(now: now) == now.addingTimeInterval(-7200))
+    }
 }
