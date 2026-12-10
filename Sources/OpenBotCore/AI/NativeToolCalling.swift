@@ -580,6 +580,18 @@ public enum OpenBotToolRegistry {
                 )
             ),
             NativeToolDefinition(
+                name: "tg_send_message",
+                description: "Send a Telegram text message to the owner immediately during the current turn. Use this to send multiple separate messages in one turn (e.g. a quick heads-up before a long task, splitting a link/code/summary into separate messages, or delivering an intermediate update while continuing work), OR to send a silent message without notification sound (`silent: true`, e.g. at night or for low-priority FYI updates). You may call `tg_send_message` multiple times per turn. If all needed messages have already been sent via `tg_send_message`, end the turn with `[[NO_ACTION]][[/NO_ACTION]]`.",
+                parameters: .objectSchema(
+                    properties: [
+                        "text": .prop("string", description: "Message text to send to the owner."),
+                        "silent": .prop("boolean", description: "If true, sends the message silently without notification sound in Telegram (default: false)."),
+                        "reply_to_message_id": .prop("string", description: "Optional Telegram message ID to reply to.")
+                    ],
+                    required: ["text"]
+                )
+            ),
+            NativeToolDefinition(
                 name: "tg_react",
                 description: "React to the owner's latest Telegram message with a single emoji instead of (or in addition to) a text reply. Set `silent: true` when the emoji reaction alone is the complete response and no text message should be sent.",
                 parameters: .objectSchema(
@@ -830,5 +842,68 @@ public struct TelegramReactRequest: Equatable, Sendable {
         }
 
         return TelegramReactRequest(emoji: emoji, messageID: messageID, silent: silent)
+    }
+}
+
+/// Parsed payload for `tg_send_message` / `[[TG_SEND_MESSAGE]]` tool calls.
+public struct TelegramSendMessageRequest: Equatable, Sendable {
+    public let text: String
+    public let silent: Bool
+    public let replyToMessageID: String?
+
+    public init(text: String, silent: Bool = false, replyToMessageID: String? = nil) {
+        self.text = text
+        self.silent = silent
+        self.replyToMessageID = replyToMessageID
+    }
+
+    public static func parse(from raw: String) -> TelegramSendMessageRequest {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let data = trimmed.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return TelegramSendMessageRequest(text: trimmed, silent: false, replyToMessageID: nil)
+        }
+
+        let text = ((json["text"] as? String)
+            ?? (json["message"] as? String)
+            ?? (json["content"] as? String)
+            ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        func parseBool(_ key: String) -> Bool? {
+            if let b = json[key] as? Bool { return b }
+            if let n = json[key] as? NSNumber { return n.boolValue }
+            if let s = json[key] as? String {
+                let lower = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if ["true", "1", "yes"].contains(lower) { return true }
+                if ["false", "0", "no"].contains(lower) { return false }
+            }
+            return nil
+        }
+
+        let silent = parseBool("silent") ?? parseBool("disable_notification") ?? false
+
+        var replyToMessageID: String?
+        for key in ["reply_to_message_id", "reply_to", "message_id"] {
+            if let s = json[key] as? String {
+                let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    replyToMessageID = clean
+                    break
+                }
+            } else if let n = json[key] as? Int {
+                replyToMessageID = String(n)
+                break
+            } else if let n = json[key] as? NSNumber {
+                replyToMessageID = n.stringValue
+                break
+            }
+        }
+
+        return TelegramSendMessageRequest(
+            text: text,
+            silent: silent,
+            replyToMessageID: replyToMessageID
+        )
     }
 }

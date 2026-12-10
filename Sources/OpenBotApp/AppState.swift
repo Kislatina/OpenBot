@@ -218,6 +218,8 @@ public final class AppState {
     private var lastOwnerMessageIDByChat: [String: String] = [:]
     private var guestChatHistories: [Int64: [ChatMessage]] = [:]
     private var incomingChatTasks: [String: Task<Void, Never>] = [:]
+    private var steeringQueue = MidSessionSteeringQueue()
+    private var steeringIngestTasks: [String: Task<Void, Never>] = [:]
     private var pendingAlbumBuffers: [String: [IncomingTelegramMessage]] = [:]
     private var pendingAlbumTasks: [String: Task<Void, Never>] = [:]
     private var lastInboxPruneAt: Date = .distantPast
@@ -1187,6 +1189,41 @@ public final class AppState {
     }
 
     private func enqueueIncomingBatch(_ batch: [IncomingTelegramMessage], chatID: String) {
+        guard let first = batch.first else { return }
+
+        // Mid-session smart steering: if an interactive owner turn is already running for this chat
+        // and the incoming message is a regular follow-up (not a slash command), preprocess it on a
+        // per-chat serial ingest task and inject it into the active turn at the next safe checkpoint
+        // (after tool execution or after thinking finishes) without aborting current work.
+        let isOwnerFollowUp: Bool = {
+            guard isVerifiedOwner(first), steeringQueue.isTurnActive(chatID: chatID) else {
+                return false
+            }
+            if batch.count == 1, !first.hasMedia {
+                let trimmed = first.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if ChatCommandRouter.parse(
+                    trimmed,
+                    availableSkills: config.skillsPlugin.enabled ? skills : []
+                ) != nil {
+                    return false
+                }
+            }
+            return true
+        }()
+
+        if isOwnerFollowUp {
+            let previousIngest = steeringIngestTasks[chatID]
+            let ingestTask = Task { @MainActor [weak self] in
+                if let previousIngest {
+                    await previousIngest.value
+                }
+                guard let self else { return }
+                await self.ingestMidSessionTelegramBatch(batch, chatID: chatID)
+            }
+            steeringIngestTasks[chatID] = ingestTask
+            return
+        }
+
         let previousTask = incomingChatTasks[chatID]
         let nextTask = Task { @MainActor [weak self] in
             if let previousTask {
@@ -1198,54 +1235,18 @@ public final class AppState {
         incomingChatTasks[chatID] = nextTask
     }
 
-    private func handleIncomingTelegramMessages(_ batch: [IncomingTelegramMessage]) async {
-        guard let msg = batch.first else { return }
-        // Hard zero-trust gate: non-owners NEVER reach owner commands, memory, tools, or runAgentLoop.
-        guard isVerifiedOwner(msg) else {
-            for item in batch {
-                await handleIncomingGuestMessage(item)
-            }
-            return
-        }
+    private struct PreparedTelegramBatchContent {
+        var userText: String
+        var visualAttachments: [ChatMediaAttachment]
+        var sttFailureReason: String?
+    }
 
-        // If the Python daemon had a stale owner_filter (e.g. edited at runtime), sync it immediately.
-        if !msg.isOwner {
-            syncOwnerIdentityToDaemonAndStore()
-        }
-
-        // Persist the verified owner's numeric chat ID for proactive loops and guest notifications.
-        if config.secondaryTelegram.lastOwnerChatID != msg.chatID {
-            config.secondaryTelegram.lastOwnerChatID = msg.chatID
-            try? configStore.save(config)
-        }
-
-        // Periodically prune expired unsaved ephemeral inbox files (at most once per hour)
-        if config.mediaExchange.enabled, Date().timeIntervalSince(lastInboxPruneAt) > 3600 {
-            lastInboxPruneAt = Date()
-            _ = mediaLibraryStore.pruneExpiredInbox(
-                retentionDays: config.mediaExchange.inboxRetentionDays,
-                inboxDirectoryPath: config.mediaExchange.inboxDirectoryPath
-            )
-        }
-
-        // Combine captions/texts across the batch (for albums, usually only the first item has caption)
+    /// Extracts combined text, voice transcripts, and visual media frames from an owner Telegram batch.
+    private func prepareIncomingTelegramBatchContent(_ batch: [IncomingTelegramMessage]) async -> PreparedTelegramBatchContent {
         let combinedCaptions = batch
             .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         var userText = combinedCaptions.joined(separator: "\n")
-
-        // Chat slash commands (`/help`, `/new`, `/clear`, `/skills`, `/use`, `/status`, `/model`, `/<skill-id>`, etc.)
-        if batch.count == 1,
-           !msg.hasMedia,
-           let parsedCommand = ChatCommandRouter.parse(
-               userText,
-               availableSkills: config.skillsPlugin.enabled ? skills : []
-           ) {
-            await handleTelegramChatCommand(parsedCommand, chatID: msg.chatID)
-            return
-        }
-
-        // Process all media items in the message / album (voice, photo, video, video_note, GIF, audio, document, sticker)
         var sttFailureReason: String?
         var turnVisualAttachments: [ChatMediaAttachment] = []
         var mediaDescriptorLines: [String] = []
@@ -1396,6 +1397,200 @@ public final class AppState {
             let mediaBlock = mediaDescriptorLines.joined(separator: "\n")
             userText = userText.isEmpty ? mediaBlock : "\(userText)\n\n\(mediaBlock)"
         }
+
+        return PreparedTelegramBatchContent(
+            userText: userText,
+            visualAttachments: turnVisualAttachments,
+            sttFailureReason: sttFailureReason
+        )
+    }
+
+    /// Preprocesses an owner message that arrived mid-session and enqueues it for injection
+    /// into the active turn; if the active turn finished while preprocessing, starts a normal follow-up turn.
+    private func ingestMidSessionTelegramBatch(_ batch: [IncomingTelegramMessage], chatID: String) async {
+        let prepared = await prepareIncomingTelegramBatchContent(batch)
+        guard !prepared.userText.isEmpty || !prepared.visualAttachments.isEmpty else {
+            if let reason = prepared.sttFailureReason {
+                _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: reason)
+            }
+            return
+        }
+
+        if steeringQueue.isTurnActive(chatID: chatID) {
+            steeringQueue.enqueue(
+                MidSessionSteeringItem(
+                    text: prepared.userText,
+                    attachments: prepared.visualAttachments,
+                    sourceMessageID: batch.last?.messageID
+                ),
+                chatID: chatID
+            )
+            return
+        }
+
+        // The active turn finished while we were preprocessing media/voice; run as a normal follow-up turn.
+        enqueuePreparedTelegramFollowUpTurn(
+            chatID: chatID,
+            userText: prepared.userText,
+            visualAttachments: prepared.visualAttachments
+        )
+    }
+
+    private func enqueuePreparedTelegramFollowUpTurn(
+        chatID: String,
+        userText: String,
+        visualAttachments: [ChatMediaAttachment]
+    ) {
+        let previousTask = incomingChatTasks[chatID]
+        let nextTask = Task { @MainActor [weak self] in
+            if let previousTask {
+                await previousTask.value
+            }
+            guard let self else { return }
+            await self.startPreparedOwnerTelegramTurn(
+                chatID: chatID,
+                userText: userText,
+                visualAttachments: visualAttachments
+            )
+        }
+        incomingChatTasks[chatID] = nextTask
+    }
+
+    private func startPreparedOwnerTelegramTurn(
+        chatID: String,
+        userText: String,
+        visualAttachments: [ChatMediaAttachment]
+    ) async {
+        let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
+        if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+            _ = try? await telegramDaemon.sendMessage(
+                chatID: chatID,
+                text: "I'm online, but no AI API key (\(config.ai.provider.displayName)) is configured in OpenBot. Add one in the \"AI & Calls\" tab."
+            )
+            return
+        }
+
+        await telegramDaemon.sendTyping(chatID: chatID)
+        appendChatHistory(chatID: chatID, role: "user", content: userText)
+
+        let vmAvailable = isVMShellAvailable
+        let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: chatID)
+        var historyMessages = telegramChatHistories[chatID] ?? []
+        if !visualAttachments.isEmpty, let lastIdx = historyMessages.indices.last, historyMessages[lastIdx].role == "user" {
+            let last = historyMessages[lastIdx]
+            historyMessages[lastIdx] = ChatMessage(
+                role: last.role,
+                content: last.content,
+                toolCalls: last.toolCalls,
+                toolCallID: last.toolCallID,
+                toolName: last.toolName,
+                attachments: visualAttachments
+            )
+        }
+        let workingMessages: [ChatMessage] = [ChatMessage(role: "system", content: systemPrompt)] + historyMessages
+
+        await runAgentLoop(
+            chatID: chatID,
+            workingMessages: workingMessages,
+            allowOutgoingCall: true,
+            vmAvailable: vmAvailable,
+            initialReporter: nil,
+            emptyFallbackReply: "Done.",
+            errorPrefix: "AI reply error"
+        )
+    }
+
+    private func scheduleFollowUpTurnFromStragglers(
+        chatID: String,
+        stragglers: [MidSessionSteeringItem]
+    ) {
+        guard !stragglers.isEmpty else { return }
+        let combinedText = stragglers
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+        let attachments = stragglers.flatMap(\.attachments)
+        guard !combinedText.isEmpty || !attachments.isEmpty else { return }
+        let effectiveText = combinedText.isEmpty ? "[Owner attached \(attachments.count) visual item(s).]" : combinedText
+
+        if chatID == Self.directChatID {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let directAttachments: [DirectChatAttachment] = attachments.compactMap { att in
+                    guard let data = Data(base64Encoded: att.base64Data) else { return nil }
+                    let ext = att.mimeType.contains("png") ? "png" : "jpg"
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("openbot-steer-\(UUID().uuidString).\(ext)")
+                    guard (try? data.write(to: url)) != nil else { return nil }
+                    return DirectChatAttachment(fileName: att.label ?? url.lastPathComponent, mimeType: att.mimeType, filePath: url.path)
+                }
+                self.isDirectChatResponding = true
+                self.directChatTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    defer {
+                        self.isDirectChatResponding = false
+                        self.directChatTask = nil
+                        self.directChatActiveSkillIDs = self.activeChatSkills[Self.directChatID] ?? []
+                        self.directChatStore.save(self.directChatMessages)
+                    }
+                    await self.processDirectChatTurn(userText: effectiveText, attachments: directAttachments)
+                }
+            }
+            return
+        }
+
+        enqueuePreparedTelegramFollowUpTurn(
+            chatID: chatID,
+            userText: effectiveText,
+            visualAttachments: attachments
+        )
+    }
+
+    private func handleIncomingTelegramMessages(_ batch: [IncomingTelegramMessage]) async {
+        guard let msg = batch.first else { return }
+        // Hard zero-trust gate: non-owners NEVER reach owner commands, memory, tools, or runAgentLoop.
+        guard isVerifiedOwner(msg) else {
+            for item in batch {
+                await handleIncomingGuestMessage(item)
+            }
+            return
+        }
+
+        // If the Python daemon had a stale owner_filter (e.g. edited at runtime), sync it immediately.
+        if !msg.isOwner {
+            syncOwnerIdentityToDaemonAndStore()
+        }
+
+        // Persist the verified owner's numeric chat ID for proactive loops and guest notifications.
+        if config.secondaryTelegram.lastOwnerChatID != msg.chatID {
+            config.secondaryTelegram.lastOwnerChatID = msg.chatID
+            try? configStore.save(config)
+        }
+
+        // Periodically prune expired unsaved ephemeral inbox files (at most once per hour)
+        if config.mediaExchange.enabled, Date().timeIntervalSince(lastInboxPruneAt) > 3600 {
+            lastInboxPruneAt = Date()
+            _ = mediaLibraryStore.pruneExpiredInbox(
+                retentionDays: config.mediaExchange.inboxRetentionDays,
+                inboxDirectoryPath: config.mediaExchange.inboxDirectoryPath
+            )
+        }
+
+        // Chat slash commands (`/help`, `/new`, `/clear`, `/skills`, `/use`, `/status`, `/model`, `/<skill-id>`, etc.)
+        if batch.count == 1,
+           !msg.hasMedia,
+           let parsedCommand = ChatCommandRouter.parse(
+               msg.text.trimmingCharacters(in: .whitespacesAndNewlines),
+               availableSkills: config.skillsPlugin.enabled ? skills : []
+           ) {
+            await handleTelegramChatCommand(parsedCommand, chatID: msg.chatID)
+            return
+        }
+
+        // Process all text, voice, and media items in the message / album
+        let preparedBatch = await prepareIncomingTelegramBatchContent(batch)
+        let userText = preparedBatch.userText
+        let turnVisualAttachments = preparedBatch.visualAttachments
+        let sttFailureReason = preparedBatch.sttFailureReason
 
         if userText.isEmpty {
             _ = try? await telegramDaemon.sendMessage(
@@ -1699,6 +1894,21 @@ public final class AppState {
             userChars: userGoal.count
         )
         var reactedEmojisThisTurn: [String] = []
+        var sentMessagesViaToolCount = 0
+        var steeringInjectionsThisTurn = 0
+        let maxSteeringInjectionsPerTurn = 6
+        let didBeginSteeringTurn = !silentWhenNoAction && !isDryRun
+        if didBeginSteeringTurn {
+            steeringQueue.beginTurn(chatID: chatID)
+        }
+        defer {
+            if didBeginSteeringTurn {
+                let stragglers = steeringQueue.endTurn(chatID: chatID)
+                if !stragglers.isEmpty {
+                    scheduleFollowUpTurnFromStragglers(chatID: chatID, stragglers: stragglers)
+                }
+            }
+        }
         var usedSkillIDs = Set(activeChatSkills[chatID] ?? [])
         var loopGuard = AgentLoopGuard(
             repeatCallThreshold: 3,
@@ -1720,7 +1930,7 @@ public final class AppState {
 
         let allKnownTextToolTags: [String] = [
             "CALL_OWNER", "VOICE_RETRANSCRIBE", "HOST_EXEC", "VM_EXEC", "PRIMARY_TG", "CONNECTOR_QUERY", "MEDIA_QUERY", "DOC_QUERY",
-            "TG_SEND_MEDIA", "MEDIA_LIBRARY",
+            "TG_SEND_MEDIA", "TG_SEND_MESSAGE", "MEDIA_LIBRARY",
             "SKILL_READ", "SKILL_CREATE", "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE",
             "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "DELEGATE_TASK",
             "TASK_LEDGER", "USER_PROFILE_UPDATE", "MEMORY_READ", "MEMORY_SEARCH", "MEMORY_SAVE",
@@ -1843,7 +2053,7 @@ public final class AppState {
                     ? ToolBlockParser.extractAll(from: reply, knownTags: allKnownTextToolTags)
                     : []
 
-                if hasNativeCalls || (isDirect && !extractedTextCalls.isEmpty) || extractedTextCalls.count >= 2 || extractedTextCalls.contains(where: { ["DOCTOR", "AUDIT_LOG", "TG_SEND_MEDIA", "MEDIA_LIBRARY"].contains($0.tag) }) {
+                if hasNativeCalls || (isDirect && !extractedTextCalls.isEmpty) || extractedTextCalls.count >= 2 || extractedTextCalls.contains(where: { ["DOCTOR", "AUDIT_LOG", "TG_SEND_MEDIA", "TG_SEND_MESSAGE", "MEDIA_LIBRARY"].contains($0.tag) }) {
                     struct PendingDispatchItem {
                         let callID: String?
                         let rawName: String
@@ -1999,6 +2209,10 @@ public final class AppState {
                             succeeded: succeeded
                         ))
 
+                        if item.tag == "TG_SEND_MESSAGE", succeeded, !isDryRun {
+                            sentMessagesViaToolCount += 1
+                        }
+
                         if item.tag == "TG_REACT", succeeded, !isDryRun {
                             let reactReq = TelegramReactRequest.parse(from: item.payload)
                             if !reactReq.emoji.isEmpty {
@@ -2046,7 +2260,7 @@ public final class AppState {
                         }
                     }
 
-                    if silentReactRequested && !isDryRun {
+                    if silentReactRequested && !isDryRun && steeringQueue.pendingCount(chatID: chatID) == 0 {
                         if let reporter {
                             await reporter.finishSilently()
                         }
@@ -2073,6 +2287,23 @@ public final class AppState {
                     }
                     if let loopBreakerInjection {
                         workingMessages.append(ChatMessage(role: "user", content: loopBreakerInjection))
+                    }
+                    // Safe Checkpoint A: inject any owner follow-up messages that arrived while tools were running
+                    if didBeginSteeringTurn,
+                       steeringInjectionsThisTurn < maxSteeringInjectionsPerTurn,
+                       let drained = steeringQueue.drain(chatID: chatID, checkpoint: .afterTools) {
+                        steeringInjectionsThisTurn += 1
+                        appendChatHistory(
+                            chatID: chatID,
+                            role: "user",
+                            content: drained.combinedHistoryText,
+                            source: isDirect ? "direct_chat" : "telegram"
+                        )
+                        workingMessages.append(ChatMessage(
+                            role: "user",
+                            content: drained.formattedInjectionMessage,
+                            attachments: drained.attachments.isEmpty ? nil : drained.attachments
+                        ))
                     }
                     continue
                 }
@@ -2702,17 +2933,53 @@ public final class AppState {
                     return finalText.isEmpty ? "Dry-run completed: no alert would have fired." : finalText
                 }
 
+                // Safe Checkpoint B: if the owner sent a follow-up message while the model was thinking
+                // (before we send any final reply), incorporate it and continue the same turn without aborting.
+                if didBeginSteeringTurn,
+                   step < effectiveMaxToolSteps,
+                   steeringInjectionsThisTurn < maxSteeringInjectionsPerTurn,
+                   let drained = steeringQueue.drain(chatID: chatID, checkpoint: .beforeFinalReply) {
+                    steeringInjectionsThisTurn += 1
+                    appendChatHistory(
+                        chatID: chatID,
+                        role: "user",
+                        content: drained.combinedHistoryText,
+                        source: isDirect ? "direct_chat" : "telegram"
+                    )
+                    workingMessages.append(ChatMessage(
+                        role: "user",
+                        content: drained.formattedInjectionMessage,
+                        attachments: drained.attachments.isEmpty ? nil : drained.attachments
+                    ))
+                    continue
+                }
+
                 let reactedOnlyThisTurn = !reactedEmojisThisTurn.isEmpty
                     && !trajectorySteps.isEmpty
                     && trajectorySteps.allSatisfy { $0.toolName == "TG_REACT" }
+                let alreadyMessagedViaTool = sentMessagesViaToolCount > 0
 
-                // Silent completion:
+                // Silent / already-delivered completion:
                 // - Background companion runs when nothing requires notifying the owner
                 // - Interactive turns when the model explicitly signals [[NO_ACTION]] / [[NO_REPLY]]
                 // - Interactive turns where the model only reacted via tg_react and left no text reply
+                // - Interactive turns where the model already sent one or more messages via tg_send_message and left no extra closing reply
                 if (silentWhenNoAction && (explicitSilent || finalText.isEmpty))
                     || explicitSilent
-                    || (finalText.isEmpty && reactedOnlyThisTurn) {
+                    || (finalText.isEmpty && reactedOnlyThisTurn)
+                    || (finalText.isEmpty && alreadyMessagedViaTool) {
+                    if isDirect, alreadyMessagedViaTool, let activeID = activeDirectAssistantMessageID {
+                        // Remove the empty placeholder bubble since all messages were delivered as separate bubbles
+                        if let idx = directChatMessages.firstIndex(where: { $0.id == activeID }),
+                           directChatMessages[idx].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                           directChatMessages[idx].toolSteps.isEmpty {
+                            directChatMessages.remove(at: idx)
+                        } else {
+                            finalizeActiveDirectChatMessage(content: "")
+                        }
+                        activeDirectAssistantMessageID = nil
+                        directChatStore.save(directChatMessages)
+                    }
                     if let reporter {
                         await reporter.finishSilently()
                     }
@@ -2724,7 +2991,7 @@ public final class AppState {
                     agentRuntimeLogger.logTurnEnd(
                         turnID: turnID,
                         chatID: chatID,
-                        status: "silent",
+                        status: alreadyMessagedViaTool ? "ok" : "silent",
                         steps: lastStepExecuted,
                         toolsOK: trajectorySteps.filter(\.succeeded).count,
                         toolsFail: trajectorySteps.filter { !$0.succeeded }.count,
@@ -2993,8 +3260,20 @@ public final class AppState {
         TOOL SYNTAX RULE:
         Always invoke tools strictly with the `[[TOOL_NAME]]...[[/TOOL_NAME]]` delimiters shown above. Never emit XML, DSML (`<|DSML|...>`), `<function_calls>`, or `<tool_call>` tags.
 
-        TELEGRAM REACTIONS (`tg_react` / `[[TG_REACT]]`) & SILENT TURNS (`[[NO_ACTION]][[/NO_ACTION]]`):
-        You can react to the owner's messages with a standard Telegram emoji (e.g. 👀, 👍, 🔥, ❤️, ✅, 🤝, 🎉) when it feels natural (for example 👀 while acknowledging something, or 👍/🔥 when confirming):
+        TELEGRAM REACTIONS (`tg_react` / `[[TG_REACT]]`), MULTI-MESSAGE & SILENT DELIVERY (`tg_send_message` / `[[TG_SEND_MESSAGE]]`), & SILENT TURNS (`[[NO_ACTION]][[/NO_ACTION]]`):
+        - **Sending Multiple or Silent Messages (`tg_send_message` / `[[TG_SEND_MESSAGE]]`)**:
+          You can send one or more separate Telegram messages during a single turn (for example: a brief heads-up before a long task, splitting a link/code/summary into separate clean messages, or delivering an intermediate update while continuing work), AND you can send **silent messages** (delivered without notification sound in Telegram) by setting `"silent": true`:
+          [[TG_SEND_MESSAGE]]
+          {"text": "Working on it — downloading the reel now.", "silent": true}
+          [[/TG_SEND_MESSAGE]]
+          - You may call `tg_send_message` multiple times in a single turn whenever splitting your reply into separate messages feels more natural or helpful.
+          - Use `"silent": true` whenever a notification sound would be intrusive (e.g. late-night updates, low-priority FYI notes, quick intermediate status pings, or whenever the owner asks for a silent message).
+          - Optional `"reply_to_message_id"` replies to a specific Telegram message.
+          - If you have already sent everything via `tg_send_message` and do not need an additional closing message, end the turn with `[[NO_ACTION]][[/NO_ACTION]]`.
+        - **Mid-Session Owner Updates (`[MID_SESSION_USER_UPDATE]`)**:
+          The owner may send follow-up messages while you are thinking or running tools (for example, forwarding a link right after asking about it, or adding a constraint mid-task). They will be injected cleanly as `[MID_SESSION_USER_UPDATE]` at the next safe checkpoint without aborting your turn. Seamlessly incorporate the new context/request while keeping the work you already completed.
+        - **Emoji Reactions (`tg_react` / `[[TG_REACT]]`)**:
+          You can react to the owner's messages with a standard Telegram emoji (e.g. 👀, 👍, 🔥, ❤️, ✅, 🤝, 🎉) when it feels natural (for example 👀 while acknowledging something, or 👍/🔥 when confirming):
         [[TG_REACT]]
         {"emoji": "🔥", "silent": true}
         [[/TG_REACT]]
@@ -5986,6 +6265,52 @@ public final class AppState {
         case "MEMORY_SAVE":
             let res = handleMemorySavePayload(payload)
             return (res, !res.hasPrefix("[MEMORY_ERROR]"), false)
+
+        case "TG_SEND_MESSAGE":
+            if isDryRun {
+                return ("[TG_SEND_MESSAGE_DRY_RUN] Skipped sending message in dry-run mode.", true, false)
+            }
+            let req = TelegramSendMessageRequest.parse(from: payload)
+            guard !req.text.isEmpty else {
+                return ("[TG_SEND_MESSAGE_ERROR] Message text must not be empty.", false, false)
+            }
+            if chatID == Self.directChatID {
+                let prefix = req.silent ? "🔇 " : ""
+                let bubble = DirectChatMessage(role: .assistant, content: "\(prefix)\(req.text)")
+                if let activeID = activeDirectAssistantMessageID,
+                   let idx = directChatMessages.firstIndex(where: { $0.id == activeID }) {
+                    directChatMessages.insert(bubble, at: idx)
+                } else {
+                    directChatMessages.append(bubble)
+                }
+                directChatStore.save(directChatMessages)
+                appendChatHistory(chatID: chatID, role: "assistant", content: req.text, source: "direct_chat")
+                let modeLabel = req.silent ? "silent" : "normal"
+                return (
+                    "[TG_SEND_MESSAGE_OK] Sent \(modeLabel) message in Direct Chat. You may send additional messages, continue working, or finish with [[NO_ACTION]][[/NO_ACTION]] if no extra closing reply is needed.",
+                    true,
+                    false
+                )
+            }
+            do {
+                let sentID = try await telegramDaemon.sendMessage(
+                    chatID: chatID,
+                    text: req.text,
+                    silent: req.silent,
+                    replyToMessageID: req.replyToMessageID
+                )
+                appendChatHistory(chatID: chatID, role: "assistant", content: req.text, source: "telegram")
+                syncTelegramCallConfig(chatID: chatID)
+                let modeLabel = req.silent ? "silent (no sound)" : "normal"
+                let idNote = sentID.isEmpty ? "" : " (message_id: \(sentID))"
+                return (
+                    "[TG_SEND_MESSAGE_OK] Sent \(modeLabel) Telegram message\(idNote). You may continue working, send additional messages, or end the turn with [[NO_ACTION]][[/NO_ACTION]] if no extra closing reply is needed.",
+                    true,
+                    false
+                )
+            } catch {
+                return ("[TG_SEND_MESSAGE_ERROR] \(error.localizedDescription)", false, false)
+            }
 
         case "TG_REACT":
             if isDryRun {
@@ -9432,6 +9757,7 @@ public final class AppState {
                 return
             }
             if case .clearHistory = parsed {
+                steeringQueue.clearPending(chatID: Self.directChatID)
                 telegramChatHistories[Self.directChatID] = []
                 sessionMemoryStore?.archiveActiveMessages(chatID: Self.directChatID)
                 promptCacheController.invalidate(chatID: Self.directChatID)
@@ -9448,7 +9774,31 @@ public final class AppState {
             }
         }
 
-        guard !isDirectChatResponding else { return }
+        // Smart mid-session steering in Direct Chat: queue follow-up input for the active turn
+        // instead of dropping it or aborting current work.
+        if isDirectChatResponding {
+            let userMsg = DirectChatMessage(
+                role: .user,
+                content: trimmed,
+                attachments: attachments
+            )
+            directChatMessages.append(userMsg)
+            directChatStore.save(directChatMessages)
+
+            let mediaAttachments: [ChatMediaAttachment] = attachments.compactMap { att in
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: att.filePath)) else { return nil }
+                return ChatMediaAttachment(
+                    mimeType: att.mimeType,
+                    base64Data: data.base64EncodedString(),
+                    label: att.fileName
+                )
+            }
+            steeringQueue.enqueue(
+                MidSessionSteeringItem(text: trimmed, attachments: mediaAttachments),
+                chatID: Self.directChatID
+            )
+            return
+        }
 
         let userMsg = DirectChatMessage(
             role: .user,
@@ -9786,6 +10136,8 @@ public final class AppState {
         case "USER_PROFILE_UPDATE": "Profile Update"
         case "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE": "Proactive Loops"
         case "MEDIA_LIBRARY": "Media Library"
+        case "TG_SEND_MEDIA": "Telegram Media"
+        case "TG_SEND_MESSAGE": "Telegram Message"
         case "DOCTOR": "System Doctor"
         case "AUDIT_LOG": "Audit Log"
         default: tag.replacingOccurrences(of: "_", with: " ").capitalized

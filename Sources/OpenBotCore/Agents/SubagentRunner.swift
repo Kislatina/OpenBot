@@ -259,6 +259,7 @@ public final class SubagentRunner: @unchecked Sendable {
         "DOCTOR",
         "MEDIA_LIBRARY",
         "TG_SEND_MEDIA",
+        "TG_SEND_MESSAGE",
         "VOICE_RETRANSCRIBE",
         "TG_REACT",
         "NO_ACTION",

@@ -639,15 +639,29 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
     // MARK: - TelegramMessagingTransport
 
     public func sendMessage(chatID: String, text: String) async throws -> String {
+        try await sendMessage(chatID: chatID, text: text, silent: false, replyToMessageID: nil)
+    }
+
+    public func sendMessage(
+        chatID: String,
+        text: String,
+        silent: Bool,
+        replyToMessageID: String? = nil
+    ) async throws -> String {
         if let interceptor = localChatMessageInterceptor,
            let localMessageID = await interceptor(chatID, text) {
             return localMessageID
         }
-        let resp = try await sendCommand([
+        var payload: [String: Any] = [
             "cmd": "send_message",
             "chat_id": chatID,
-            "text": text
-        ])
+            "text": text,
+            "silent": silent
+        ]
+        if let replyToMessageID, !replyToMessageID.isEmpty {
+            payload["reply_to_message_id"] = replyToMessageID
+        }
+        let resp = try await sendCommand(payload)
         if let msgID = resp["message_id"] as? String {
             return msgID
         }
@@ -3829,7 +3843,10 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
                     if cmd == "send_message":
                         peer = int(req["chat_id"]) if str(req["chat_id"]).lstrip("-").isdigit() else req["chat_id"]
-                        msg = await client.send_message(peer, str(req["text"]))
+                        silent = bool(req.get("silent", False))
+                        reply_to_raw = req.get("reply_to_message_id")
+                        reply_to = int(reply_to_raw) if reply_to_raw is not None and str(reply_to_raw).strip().isdigit() else None
+                        msg = await client.send_message(peer, str(req["text"]), silent=silent, reply_to=reply_to)
                         try:
                             await client(UpdateStatusRequest(offline=False))
                         except Exception:

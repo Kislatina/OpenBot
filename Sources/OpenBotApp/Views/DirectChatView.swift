@@ -837,8 +837,25 @@ struct DirectChatView: View {
                         }
                     }
 
-                // Send / Stop button
+                // Send / Queue / Stop button
+                let canSend = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
                 if state.isDirectChatResponding {
+                    if canSend {
+                        Button {
+                            submitDraft()
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 32, height: 32)
+                                .background(
+                                    RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                        .fill(OBColor.accent)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Queue follow-up for the current turn (Return)")
+                    }
                     Button {
                         state.stopDirectChatResponse()
                     } label: {
@@ -854,7 +871,6 @@ struct DirectChatView: View {
                     .buttonStyle(.plain)
                     .help("Stop generating")
                 } else {
-                    let canSend = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
                     Button {
                         submitDraft()
                     } label: {
