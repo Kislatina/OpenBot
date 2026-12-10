@@ -1,176 +1,176 @@
 ---
 nn: 2
-title: OpenBot — 20 идей для продукта
+title: OpenBot — 20 Product Ideas
 font: sans
 width: wide
 ---
 
-# OpenBot — 20 идей для продукта
+# OpenBot — 20 Product Ideas
 
-Двадцать практичных расширений для проактивного персонального агента. Идеи опираются на текущие основы OpenBot: Telegram, память, голос, навыки, VM, коннекторы, документы, веб и безопасность.
+Twenty practical extensions for a proactive personal agent. The ideas build on the current Telegram, memory, voice, skills, VM, connectors, documents, web, and security foundations.
 
-::: tip Как читать этот список
-Начните с идей с приоритетом **P0**, которые принесут пользу сразу, затем переходите к идеям **P1**, чтобы сделать OpenBot более проактивным и надёжным. Сложность — примерная инженерная оценка: **S** = небольшая, **M** = средняя, **L** = большая.
+::: tip How to read this list
+Start with ideas marked **P0** for immediate user value, then use **P1** ideas to make OpenBot more proactive and dependable. Complexity is a rough engineering estimate: **S** = small, **M** = medium, **L** = large.
 :::
 
 ```stats
-Идеи | 20 | +20
-Кандидаты P0 | 6 | высокий эффект
-Кандидаты P1 | 10 | сильные отличия
-Кандидаты P2 | 4 | стратегические ставки
+Ideas | 20 | +20
+P0 candidates | 6 | high impact
+P1 candidates | 10 | strong differentiators
+P2 candidates | 4 | strategic bets
 ```
 
 ```mermaid
 flowchart LR
-    A[Сигналы] --> B[Понять]
-    B --> C[Спланировать]
-    C --> D[Безопасно выполнить]
-    D --> E[Учиться]
+    A[Signals] --> B[Understand]
+    B --> C[Plan]
+    C --> D[Act safely]
+    D --> E[Learn]
     E --> B
-    A --> A1[Календарь]
-    A --> A2[Сообщения]
-    A --> A3[Файлы и веб]
+    A --> A1[Calendar]
+    A --> A2[Messages]
+    A --> A3[Files and web]
     D --> D1[Telegram]
-    D --> D2[VM-песочница]
-    D --> D3[Коннекторы]
+    D --> D2[VM sandbox]
+    D --> D3[Connectors]
 ```
 
-## 20 идей
+## The 20 ideas
 
 ```table sort search total
-ID | Идея | Польза для пользователя | Приоритет | Сложность | Первый этап
-01 | Ежедневный брифинг и вечерний обзор | Превращает разрозненные сигналы в полезную привычку | P0 | M | Утренний дайджест с календарём, задачами, погодой и непрочитанными элементами
-02 | Персональный командный центр | Даёт единое место для всего, что требует внимания | P0 | M | Команда Telegram `/today` и панель в приложении
-03 | Входящие подтверждения рискованных действий | Делает автоматизацию надёжной | P0 | M | Очередь предлагаемых действий с подтверждением, редактированием и отклонением
-04 | Центр качества и приватности памяти | Не даёт устаревшим или чувствительным данным накапливаться | P0 | M | TTL памяти, уверенность, источник и удаление одним нажатием
-05 | Надёжное выполнение задач с контрольными точками | Делает длительные задачи восстанавливаемыми | P0 | L | Долговечное состояние задачи, повторы, пауза, продолжение и итоговый отчёт
-06 | Конструктор автоматизаций на естественном языке | Позволяет создавать рабочие процессы без кода | P0 | L | Мастер «Когда X, сделай Y» на базе навыков и планировщика
-07 | Рабочее пространство для многошагового исследования | Превращает веб-исследование в повторно используемые знания | P1 | M | Источники, утверждения, заметки и экспорт в Obsidian
-08 | Папки для наблюдения за документами | Автоматически обрабатывает отчёты и файлы | P1 | M | Наблюдение за папкой, классификация, извлечение, резюме и теги
-09 | Универсальная сортировка входящих | Снижает перегрузку сообщениями и уведомлениями | P1 | L | Приоритеты и предлагаемые ответы во всех коннекторах
-10 | Ответы на основе персонального графа знаний | Упрощает использование долгосрочной памяти | P1 | M | Ответы со связанными заметками, происхождением и путями графа
-11 | Разговорный режим с приоритетом голоса | Делает Telegram похожим на настоящего помощника | P1 | M | Прерываемый голосовой диалог с краткосрочным контекстом
-12 | Помощник на встречах | Фиксирует решения, а не только расшифровки | P1 | L | Запись, локальная расшифровка, извлечение решений и задач
-13 | Конвейер создания контента для соцсетей | Превращает медиааналитику в готовые черновики | P1 | M | Поиск, резюме, адаптация, подтверждение и планирование публикаций
-14 | Безопасные сценарии для гостей | Позволяет доверенным гостям запрашивать ограниченную помощь | P1 | M | Возможности для каждого гостя, квоты, срок действия и журнал аудита
-15 | Маршрутизатор с резервной локальной моделью | Сохраняет полезность бота при сбоях или росте расходов | P1 | M | Маршрутизация между локальной, основной и фоновой моделями с учётом состояния
-16 | Маркетплейс навыков и управление версиями | Делает установку и обновление расширений безопаснее | P1 | M | Подписанные манифесты, проверка совместимости, откат и журнал изменений
-17 | Персональная аналитика и еженедельный обзор | Показывает, действительно ли помощник помогает | P2 | M | Динамика задач, сэкономленного времени, ошибок и подтверждений
-18 | Контекстные проактивные подсказки | Доставляет напоминания в подходящий момент | P2 | L | Триггеры на основе уверенности, тихие часы и откладывание
-19 | Семейные или командные пространства | Разделяет личный, общий и гостевой контекст | P2 | L | Изолированные области памяти, роли, бюджеты и общие навыки
-20 | Зашифрованная синхронизация с режимом offline-first | Делает агента устойчивым на разных устройствах | P2 | L | Зашифрованный журнал событий с разрешением конфликтов и восстановлением
+ID | Idea | User value | Priority | Complexity | First milestone
+01 | Daily briefing and evening review | Turns scattered signals into a useful routine | P0 | M | Morning digest with calendar, tasks, weather, and unread items
+02 | Personal command center | Gives one place to see what needs attention | P0 | M | Telegram `/today` plus an app dashboard
+03 | Approval inbox for risky actions | Makes automation trustworthy | P0 | M | Queue proposed actions with approve, edit, and reject
+04 | Memory quality and privacy center | Prevents stale or sensitive memory from accumulating | P0 | M | Memory TTL, confidence, source, and one-click deletion
+05 | Reliable task execution with checkpoints | Makes long jobs recoverable | P0 | L | Durable task state, retries, pause, resume, and final report
+06 | Natural-language automation builder | Lets users create workflows without code | P0 | L | “When X, do Y” wizard backed by skills and scheduler
+07 | Multi-step research workspace | Converts web research into reusable knowledge | P1 | M | Sources, claims, notes, and export to Obsidian
+08 | Document watch folders | Keeps reports and files processed automatically | P1 | M | Watch a folder, classify files, extract, summarize, and tag
+09 | Universal inbox triage | Reduces message and notification overload | P1 | L | Priority labels and suggested replies across connectors
+10 | Personal knowledge graph answers | Makes long-term memory easier to use | P1 | M | Answer with linked notes, provenance, and graph paths
+11 | Voice-first conversational mode | Makes Telegram feel like a real assistant | P1 | M | Interruptible voice dialogue with short-term context
+12 | Meeting copilot | Captures decisions instead of just transcripts | P1 | L | Record, transcribe locally, extract decisions and tasks
+13 | Social content pipeline | Turns media intelligence into publishable drafts | P1 | M | Discover, summarize, adapt, approve, and schedule posts
+14 | Secure guest workflows | Lets trusted guests request bounded help | P1 | M | Per-guest capabilities, quotas, expiry, and audit trail
+15 | Local model fallback router | Keeps the bot useful during outages or cost spikes | P1 | M | Health-aware routing between local, primary, and background models
+16 | Skill marketplace and versioning | Makes extensions safer to install and update | P1 | M | Signed manifests, compatibility checks, rollback, and changelog
+17 | Personal analytics and weekly review | Shows whether the assistant actually helps | P2 | M | Trends for tasks, time saved, errors, and approvals
+18 | Contextual proactive nudges | Delivers reminders at the right moment | P2 | L | Confidence-based triggers with quiet hours and snooze
+19 | Family or team spaces | Separates personal, shared, and guest context | P2 | L | Scoped memories, roles, budgets, and shared skills
+20 | Offline-first encrypted sync | Makes the agent resilient across devices | P2 | L | Encrypted event log with conflict resolution and recovery
 ```
 
-## Что должна включать каждая идея
+## What each idea should include
 
-### P0 — Сделать основу надёжной
+### P0 — Make the core dependable
 
-1. **Ежедневный брифинг и вечерний обзор**
+1. **Daily briefing and evening review**
 
-   Объединять события календаря, открытые задачи, важные сообщения, элементы памяти и подготовку к завтрашнему дню в два коротких дайджеста. Вечерний обзор должен спрашивать, что изменилось, что осталось заблокированным и что можно делегировать.
+   Combine calendar events, open tasks, important messages, memory items, and tomorrow's preparation into two concise digests. The evening review should ask what changed, what remains blocked, and what can be delegated.
 
-2. **Персональный командный центр**
+2. **Personal command center**
 
-   Добавить команду `/today` и соответствующий экран SwiftUI с активными задачами, ожидающими подтверждения действиями, запланированными циклами, недавними сбоями и следующим полезным действием.
+   Add a `/today` command and a matching SwiftUI view with active tasks, pending approvals, scheduled loops, recent failures, and the next useful action.
 
-3. **Входящие подтверждения рискованных действий**
+3. **Approval inbox for risky actions**
 
-   Представлять каждый внешний побочный эффект как компактное предложение: намерение, точные изменения, затронутые сервисы, предполагаемая стоимость и срок действия. Поддержать варианты «подтвердить один раз», «подтвердить похожие», «изменить» и «отклонить».
+   Present every external side effect as a compact proposal: intent, exact changes, affected services, estimated cost, and expiry. Support approve once, approve similar, edit, and reject.
 
-4. **Центр качества и приватности памяти**
+4. **Memory quality and privacy center**
 
-   Добавить для каждого элемента памяти источник, уверенность, дату последнего подтверждения, метку чувствительности и политику хранения. Добавить команды «забыть это», массовый экспорт и автоматическое удаление временных фактов.
+   Give every memory item a source, confidence, last-confirmed date, sensitivity label, and retention policy. Add “forget this,” bulk export, and automatic expiry for temporary facts.
 
-5. **Надёжное выполнение задач с контрольными точками**
+5. **Reliable task execution with checkpoints**
 
-   Хранить планы задач и результаты шагов независимо от сессии чата. Повторять временно неудачные операции, обращаться за помощью только при необходимости и формировать итоговый отчёт с пропущенными шагами и артефактами.
+   Store task plans and step results independently of a chat session. Retry transient errors, ask for help only when needed, and produce a final report with skipped steps and artifacts.
 
-6. **Конструктор автоматизаций на естественном языке**
+6. **Natural-language automation builder**
 
-   Превращать фразу вроде «Каждую пятницу проверяй непрочитанные счета и напоминай обо всём просроченном» в понятные триггер, разрешения, расписание и тестовый запуск до активации.
+   Turn a sentence such as “Every Friday, review unread invoices and remind me about anything overdue” into a visible trigger, permissions, schedule, and test run before activation.
 
-### P1 — Расширить возможности помощника
+### P1 — Expand the assistant's reach
 
-7. **Рабочее пространство для многошагового исследования**
+7. **Multi-step research workspace**
 
-   Хранить поисковые запросы, источники, извлечённые утверждения, противоречия и выводы вместе. Экспортировать готовый краткий отчёт в Markdown, Obsidian или документный формат.
+   Keep search queries, sources, extracted claims, contradictions, and conclusions together. Export a clean brief to Markdown, Obsidian, or a document format.
 
-8. **Папки для наблюдения за документами**
+8. **Document watch folders**
 
-   Следить за выбранными папками с новыми PDF, сканами, таблицами и презентациями. Извлекать текст, находить дубликаты, составлять резюме, добавлять теги и перемещать файлы только после подтверждения.
+   Monitor selected folders for new PDFs, scans, spreadsheets, and presentations. Extract text, detect duplicates, summarize, tag, and optionally move files only after approval.
 
-9. **Универсальная сортировка входящих**
+9. **Universal inbox triage**
 
-   Объединять почту, Telegram, приглашения календаря и заметки в одну очередь сортировки. Предлагать метки, срочность, черновики ответов и даты напоминаний, не отправляя ничего автоматически.
+   Normalize mail, Telegram, calendar invitations, and notes into one triage queue. Suggest labels, urgency, response drafts, and follow-up dates without sending automatically.
 
-10. **Ответы на основе персонального графа знаний**
+10. **Personal knowledge graph answers**
 
-   Позволить ответам показывать «почему я так думаю» через связанные заметки, фрагменты источников, даты и уверенность. Добавить команды для поиска забытых связей и противоречащих друг другу фактов.
+    Let answers show “why I think this” through linked notes, source snippets, dates, and confidence. Add commands for finding forgotten connections and conflicting facts.
 
-11. **Разговорный режим с приоритетом голоса**
+11. **Voice-first conversational mode**
 
-   Поддержать перебивание, прерывание, быстрые подтверждения и короткий стиль устных ответов. Обеспечить плавное переключение между голосовым режимом реального времени и локальной расшифровкой.
+    Support barge-in, interruption, fast confirmations, and a short spoken response style. Fall back gracefully between realtime voice and local transcription.
 
-12. **Помощник на встречах**
+12. **Meeting copilot**
 
-   При включённой настройке записывать аудио локально, по возможности различать говорящих, извлекать решения, ответственных, сроки и нерешённые вопросы, а затем запрашивать подтверждение перед созданием задач или отправкой резюме.
+    Capture audio locally when enabled, identify speakers where possible, extract decisions, owners, deadlines, and unresolved questions, then request approval before creating tasks or sending summaries.
 
-13. **Конвейер создания контента для соцсетей**
+13. **Social content pipeline**
 
-   Использовать существующие возможности медиааналитики для повторяемого процесса: находить темы, извлекать фрагменты или цитаты, создавать варианты, проверять утверждения, получать подтверждение и планировать публикацию.
+    Use the existing media intelligence capabilities to create a repeatable pipeline: discover topics, extract clips or quotes, draft variants, check claims, obtain approval, and schedule publication.
 
-14. **Безопасные сценарии для гостей**
+14. **Secure guest workflows**
 
-   Расширить гостевой доступ явными наборами возможностей: «только отвечать», «записать время» или «просмотреть этот общий документ». Добавить бюджеты на пользователя, ограничения частоты, срок действия и полное представление аудита.
+    Extend guest access with explicit capability bundles such as “answer only,” “book a time,” or “inspect this shared document.” Add per-user budgets, rate limits, expiry, and a complete audit view.
 
-15. **Маршрутизатор с резервной локальной моделью**
+15. **Local model fallback router**
 
-   Направлять задачи с учётом чувствительности, задержки, качества и стоимости. Использовать локальные модели для приватного резюмирования и классификации, основную модель — для сложного рассуждения, а фоновую — для дешёвых запланированных задач.
+    Route tasks by sensitivity, latency, quality, and cost. Use local models for private summarization and classification, the primary model for complex reasoning, and a background model for cheap scheduled work.
 
-16. **Маркетплейс навыков и управление версиями**
+16. **Skill marketplace and versioning**
 
-   Оформить навыки как пакеты с подписанными метаданными, минимальной версией OpenBot, заявленными разрешениями, тестами, каналами обновлений и откатом одним нажатием.
+    Treat skills as packages with signed metadata, minimum OpenBot version, declared permissions, test cases, update channels, and one-click rollback.
 
-### P2 — Создать долговечную платформу
+### P2 — Create a durable platform
 
-17. **Персональная аналитика и еженедельный обзор**
+17. **Personal analytics and weekly review**
 
-   Отслеживать полезные результаты, а не метрики слежки: выполненные задачи, предотвращённые отвлечения, задержку подтверждений, повторяющиеся сбои, примерное сэкономленное время и лучшие возможности для автоматизации.
+    Track useful outcomes rather than surveillance metrics: completed tasks, avoided interruptions, approval latency, recurring failures, estimated time saved, and top automation opportunities.
 
-18. **Контекстные проактивные подсказки**
+18. **Contextual proactive nudges**
 
-   Запускать предложения на основе времени, локальных сигналов наподобие местоположения, свободных окон в календаре, открытых файлов и незавершённых задач. Для каждой подсказки нужны уверенность, тихие часы, откладывание и объяснение.
+    Trigger suggestions from time, location-like local signals, calendar gaps, open files, and unfinished tasks. Every nudge needs confidence, quiet hours, snooze, and an explanation.
 
-19. **Семейные или командные пространства**
+19. **Family or team spaces**
 
-   Добавить изолированные пространства с отдельными памятями, коннекторами, ролями, бюджетами и журналами аудита. Сделать общий доступ явным и не допускать утечки личного контекста в общие разговоры.
+    Add isolated spaces with separate memories, connectors, roles, budgets, and audit logs. Make sharing explicit and prevent private context from leaking into shared conversations.
 
-20. **Зашифрованная синхронизация с режимом offline-first**
+20. **Offline-first encrypted sync**
 
-   Синхронизировать зашифрованные события, а не исходные базы данных. Поддержать ключи устройств, воспроизводимую историю, разрешение конфликтов, выборочную синхронизацию и восстановление без раскрытия секретов серверу.
+    Sync encrypted events rather than raw databases. Support device keys, replayable history, conflict resolution, selective sync, and a recovery flow that does not expose secrets to the server.
 
-## Рекомендуемый порядок разработки
+## Suggested build order
 
-```flow Порядок разработки
-Доверие | Входящие подтверждения + управление памятью | active
-Надёжность | Долговечные задачи + командный центр | next
-Эффект | Брифинги + конструктор автоматизаций | next
-Охват | Исследования, входящие, документы, голос | later
-Платформа | Навыки, аналитика, пространства, синхронизация | later
+```flow Build order
+Trust | Approval inbox + memory controls | active
+Reliability | Durable tasks + command center | next
+Leverage | Briefings + automation builder | next
+Reach | Research, inbox, documents, voice | later
+Platform | Skills, analytics, spaces, sync | later
 ```
 
 ::: success
-Моя главная рекомендация: сначала реализовать **03. Входящие подтверждения**, **04. Центр качества памяти** и **05. Надёжное выполнение задач**. Они повысят безопасность и надёжность почти каждой будущей функции.
+My strongest recommendation: build **03 Approval inbox**, **04 Memory quality center**, and **05 Reliable task execution** first. They improve the safety and dependability of nearly every future feature.
 :::
 
-## Первые три среза
+## First three slices
 
-- [ ] Создать общую модель `ActionProposal` для предпросмотра, подтверждения, срока действия и аудита.
-- [ ] Добавить к записям памяти метаданные происхождения и срока хранения.
-- [ ] Сохранять планы задач и контрольные точки шагов независимо от сессий Telegram.
-- [ ] Добавить `/today` как первый пользовательский экран-агрегатор.
-- [ ] Написать сквозные тесты для отклонения подтверждения, повтора, истечения срока и удаления памяти.
+- [ ] Create a shared `ActionProposal` model for preview, approval, expiry, and audit.
+- [ ] Add provenance and retention metadata to memory records.
+- [ ] Persist task plans and step checkpoints independently from Telegram sessions.
+- [ ] Add `/today` as the first user-facing aggregation surface.
+- [ ] Write end-to-end tests for approval denial, retry, expiry, and memory deletion.
 
 ```nn:note by=OpenBot-AI at=2026-12-10T00:00:00+01:00
-Эти идеи намеренно основаны на возможностях, заметных в текущем репозитории: Telegram, проактивные циклы, память, навыки, выполнение в VM, коннекторы, работа с документами, веб-исследования, социальные медиа, голос и средства безопасности.
+These ideas are intentionally grounded in the capabilities visible in the current repository: Telegram, proactive loops, memory, skills, VM execution, connectors, document office, web research, social media, voice, and security controls.
 ```
