@@ -235,7 +235,14 @@ struct TelegramAgentDaemonTests {
         let visibleBefore = await transport.visibleMessages()
         #expect(visibleBefore.count == 4)
 
-        try await Task.sleep(nanoseconds: 150_000_000)
+        // Poll instead of a fixed sleep: under full-suite parallel load the 50ms deletion
+        // timer can fire well after a fixed 150ms window, which made this test flaky.
+        var polls = 0
+        while polls < 40 {
+            if await deleter.pendingCount() == 0 { break }
+            polls += 1
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
 
         let visibleAfter = await transport.visibleMessages()
         #expect(visibleAfter.map(\.id) == [finalID])
