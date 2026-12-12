@@ -59,7 +59,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .overview: "home status dashboard start stop"
         case .chat: "chat direct agent talk message conversation subagents thinking photos commands"
-        case .cronInbox: "cron inbox tasks schedule proactive background"
+        case .cronInbox: "activity history tasks reminders loops schedules daily analysis proactive background"
         case .aiAndCalls: "ai model llm openrouter decision realtime voice calls"
         case .localVoice: "stt speech transcription parakeet mlx dictation"
         case .memory: "obsidian vault notes graph user.md"
@@ -7231,7 +7231,7 @@ public final class AppState {
         switch loop.actionMode {
         case .simpleReminder:
             do {
-                var body = "⏰ \(loop.name)\n\n\(loop.prompt)"
+                var body = loop.name == loop.prompt ? "⏰ \(loop.name)" : "⏰ \(loop.name)\n\n\(loop.prompt)"
                 if let preCheckOutput, !preCheckOutput.isEmpty {
                     body += "\n\nPre-check output:\n\(preCheckOutput)"
                 }
@@ -8118,6 +8118,7 @@ public final class AppState {
         subagentRuns = subagentRunner.allRecords()
     }
 
+    @discardableResult
     public func createLedgerTask(
         title: String,
         details: String = "",
@@ -8126,17 +8127,17 @@ public final class AppState {
         remindAtDueDate: Bool = false,
         source: String = "manual",
         chatID: String? = nil
-    ) {
+    ) -> Bool {
         guard let store = taskLedgerStore else {
             statusBanner = "Task Ledger database is unavailable."
-            return
+            return false
         }
         do {
             var reminder: ProactiveLoop?
             if remindAtDueDate {
                 guard let dueAt, dueAt > Date(), let owner = resolveOwnerChatID() else {
                     statusBanner = "Set a future due date and configure your Telegram owner ID."
-                    return
+                    return false
                 }
                 reminder = try proactiveLoopScheduler.createLoop(
                     from: ProactiveLoopCreateRequest(name: title, prompt: title, schedule: .oneShot(fireAt: dueAt),
@@ -8161,8 +8162,10 @@ public final class AppState {
             proactiveLoops = proactiveLoopScheduler.allLoops()
             taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
             statusBanner = "Added task \"\(item.title)\" (\(item.id))."
+            return true
         } catch {
             statusBanner = "Failed to create task: \(error.localizedDescription)"
+            return false
         }
     }
 

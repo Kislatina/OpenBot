@@ -26,3 +26,21 @@ func activityMatches() {
     loop.runCount = 1
     #expect(loop.isFinished)
 }
+
+@Test("Moving a reminder preserves its task link across restarts")
+func persistentActivitySchedule() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("loops.json")
+    let scheduler = ProactiveLoopScheduler(storageURL: file)
+    let due = Date().addingTimeInterval(3600)
+    let task = TaskLedgerItem(title: "Review proposal", dueAt: due)
+    let reminder = try scheduler.createLoop(from: .init(name: task.title, prompt: task.title,
+        schedule: .oneShot(fireAt: due), actionMode: .simpleReminder), ownerChatID: "42")
+    try scheduler.updateLoop(id: reminder.id, schedule: .oneShot(fireAt: due.addingTimeInterval(-900)),
+                             ledgerTaskID: task.id)
+    let rows = ActivityItem.merge(tasks: [task], loops: ProactiveLoopScheduler(storageURL: file).allLoops())
+    #expect(rows.count == 1)
+    #expect(rows.first?.schedules.first?.ledgerTaskID == task.id)
+}

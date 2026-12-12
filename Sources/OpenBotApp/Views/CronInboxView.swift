@@ -1204,13 +1204,15 @@ struct CronInboxView: View {
                 Button("Add Task") {
                     let trimmed = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else { return }
-                    state.createLedgerTask(
+                    guard state.createLedgerTask(
                         title: trimmed,
                         details: newTaskDetails,
                         priority: newTaskPriority,
                         dueAt: hasDueDate ? newTaskDueDate : nil,
                         remindAtDueDate: hasDueDate && remindAtDueDate
-                    )
+                    ) else { return }
+                    ledgerFilter = .active
+                    searchText = ""
                     newTaskTitle = ""
                     newTaskDetails = ""
                     newTaskPriority = .normal
