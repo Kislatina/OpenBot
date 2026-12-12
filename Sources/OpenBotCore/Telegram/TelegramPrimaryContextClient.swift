@@ -2085,9 +2085,19 @@ public actor TelegramPrimaryContextClient {
 
             def resolve_target(target_str: str):
                 t_cf = target_str.strip().casefold()
+                # Ledger counterparties often use the display form "Name (@handle)".
+                if t_cf.endswith(")") and "(@" in t_cf:
+                    handle = t_cf.rsplit("(@", 1)[1][:-1]
+                    if handle and handle.replace("_", "").isalnum():
+                        t_cf = "@" + handle
                 t_no_at = t_cf.lstrip("@")
 
                 def find_in(collection):
+                    if t_cf.lstrip("-").isdigit():
+                        return next(((d, f) for d, f in collection if str(d.id) == t_cf), None)
+                    if t_cf.startswith("@"):
+                        return next(((d, f) for d, f in collection if t_no_at and
+                                     (getattr(d.entity, "username", None) or "").casefold() == t_no_at), None)
                     for d, f in collection:
                         uname = (getattr(d.entity, "username", None) or "").casefold()
                         title = (d.name or "").strip().casefold()

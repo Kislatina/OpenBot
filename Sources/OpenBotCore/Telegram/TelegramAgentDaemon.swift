@@ -3354,13 +3354,18 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
             processed_message_keys: set[tuple[int, int]] = set()
 
-            def forward_context(msg):
+            async def forward_context(msg):
                 header = getattr(msg, "fwd_from", None)
                 if not header:
                     return None
                 forward = getattr(msg, "forward", None)
                 peer = getattr(header, "from_id", None)
                 entity = getattr(forward, "sender", None) or getattr(forward, "chat", None)
+                if not entity and peer and not getattr(header, "from_name", None):
+                    try:
+                        entity = await asyncio.wait_for(client.get_entity(peer), timeout=2)
+                    except Exception:
+                        pass  # Retain only the peer ID Telegram disclosed.
                 source = {
                     "name": getattr(header, "from_name", None) or getattr(entity, "title", None)
                             or (format_sender_name(entity) if entity else None) or "unknown",
@@ -3388,7 +3393,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         if target and target.chat_id == chat_id and target.id == target_id:
                             context.update(
                                 author="assistant" if target.out else "owner",
-                                forwarded_from=forward_context(target),
+                                forwarded_from=await forward_context(target),
                                 text=(target.raw_text or "")[:4096],
                                 media=type(target.media).__name__ if target.media else None,
                                 unavailable=False,
@@ -3571,7 +3576,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         "media_download_skipped_reason": media_download_skipped_reason,
                         "is_owner": True,
                         "reply_context": await owner_reply_context(msg, chat_id),
-                        "forward_context": json.dumps(forward_context(msg), ensure_ascii=False) if getattr(msg, "fwd_from", None) else None,
+                        "forward_context": json.dumps(await forward_context(msg), ensure_ascii=False) if getattr(msg, "fwd_from", None) else None,
                     })
                 except Exception as exc:
                     prefix = "Error handling unread backlog message" if is_catchup else "Error handling incoming message"
