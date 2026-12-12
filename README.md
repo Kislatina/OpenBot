@@ -75,7 +75,7 @@ Use **+** beside **Agents** to create a specialist. Set its name, color, instruc
 
 Select a specialist to chat directly or ask OpenBot to delegate by name. A delegated run gets the task and explicit context from OpenBot. Its report goes to both conversations. A direct specialist message stays in that specialist's thread. Each specialist handles one job at a time, with up to three background jobs across the app. Profiles and transcripts live under `~/Library/Application Support/OpenBot/Agents/`.
 
-Hover below the MacBook camera to expand the companion. On other displays it sits below the menu bar. Click a face in the grid to change focus. Tap or swipe the large character, pull it down to compose, or choose **Open chat**. Image drops go to the main draft and wait for you to send. Turn the panel off in the sidebar or under **Navigate**. The characters respect Reduce Motion.
+The companion sits in the menu bar. The active agent appears to the left of the MacBook camera and the other agents appear to its right. On displays without a cutout the group sits in the center. Hover to expand, then select an agent or open its chat. Tap or swipe the large character to interact. Pull it down or use the speech bubble to compose a message. The home button returns to activity. Image drops go to the main draft and wait for you to send. The sidebar and **Navigate** menu both include a switch for the companion. The characters respect Reduce Motion.
 
 ### Optional ChatGPT sign-in
 
