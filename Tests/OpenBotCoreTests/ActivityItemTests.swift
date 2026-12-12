@@ -44,3 +44,21 @@ func persistentActivitySchedule() throws {
     #expect(rows.count == 1)
     #expect(rows.first?.schedules.first?.ledgerTaskID == task.id)
 }
+
+@Test("Day filters include multiple linked runs and deadlines in local time, excluding paused loops")
+func scheduleDays() throws {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = try #require(TimeZone(identifier: "Europe/Bratislava"))
+    let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 29)))
+    let next = try #require(calendar.date(byAdding: .day, value: 1, to: start))
+    let task = TaskLedgerItem(title: "Review", dueAt: start)
+    var loop = ProactiveLoop(name: "Read", prompt: "Read", schedule: .interval(seconds: 3600), ownerChatID: "42")
+    loop.nextRunAt = next
+    loop.enabled = true
+    let row = ActivityItem(task: task, schedules: [loop])
+    #expect(row.occurs(on: start, calendar: calendar))
+    #expect(row.occurs(on: next, calendar: calendar))
+    #expect(!row.occurs(on: start.addingTimeInterval(-1), calendar: calendar))
+    loop.enabled = false
+    #expect(!ActivityItem(task: task, schedules: [loop]).occurs(on: next, calendar: calendar))
+}
