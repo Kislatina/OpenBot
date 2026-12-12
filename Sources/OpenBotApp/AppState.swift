@@ -3498,6 +3498,7 @@ public final class AppState {
                 : "Your long-term memory (Obsidian Vault) currently contains \(memoryGraph.notes.count) note(s), including: \(recentTitles)."
             parts.append("""
             LONG-TERM MEMORY (OBSIDIAN VAULT — NATIVE TOOLS):
+            \(config.proactiveCompanion.autoPrepareCommitments ? CommitmentRecall.instructions : "")
             \(titlesLine)
             You HAVE direct native read/search/write access to the Obsidian Vault — NEVER use [[HOST_EXEC]] (`cat`, `ls`, `find`, `grep`) to inspect or edit files in `OpenBotVault` or `USER.md`!
             - Read a specific note (or `USER.md`) directly:
@@ -5936,7 +5937,8 @@ public final class AppState {
 
         let hasPrimaryTG = config.primaryTelegramPlugin.enabled && primaryTGState.isConnected
         let hasConnectors = !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
-        let openTasksSummary = taskLedgerStore?.formatPromptSummary(limit: 15)
+        let openTasksSummary = (taskLedgerStore?.formatPromptSummary(limit: 15) ?? "")
+            + commitmentContext(taskLedgerStore?.listTasks(limit: 15) ?? [])
         let activeDirectives = overrideDirectives ?? proactiveCompanionEngine.activeDirectives(for: trigger)
 
         let companionPrompt = ProactiveCompanionEngine.buildCompanionPrompt(
@@ -7251,6 +7253,9 @@ public final class AppState {
             // the previous successful sweep. After sleep/off gaps the window expands
             // automatically from lastRunAt, so a catch-up run audits the full gap exactly once.
             if DailyAnalysisLoopFactory.isDailyAnalysisLoop(loop) {
+                if config.proactiveCompanion.autoPrepareCommitments {
+                    triggerSections.append(CommitmentRecall.instructions + commitmentContext(taskLedgerStore?.listTasks(limit: 15) ?? []))
+                }
                 let windowStart = loop.lastRunAt ?? startedAt.addingTimeInterval(-16 * 3600)
                 let windowFormatter = DateFormatter()
                 windowFormatter.dateFormat = "yyyy-MM-dd HH:mm"
@@ -8159,6 +8164,7 @@ public final class AppState {
         Task: \(item.title)
         Details: \(item.details.isEmpty ? "(none)" : item.details)
 
+        \(commitmentContext([item]))
         The owner requested an interactive follow-up on this Task Ledger item from OpenBot. Review its status, execute any safe read-only checks if helpful, and send a concise action update in Telegram.
         """
         statusBanner = "Following up on \"\(item.title)\" in Telegram..."
@@ -8167,6 +8173,11 @@ public final class AppState {
             userMessage: prompt,
             allowOutgoingCall: false
         )
+    }
+
+    private func commitmentContext(_ tasks: [TaskLedgerItem]) -> String {
+        guard config.memoryVaultPlugin.enabled, config.proactiveCompanion.autoPrepareCommitments else { return "" }
+        return CommitmentRecall.context(tasks: tasks, notes: memoryGraph.notes)
     }
 
     private func handleTaskLedgerToolPayload(_ raw: String, chatID: String) -> String {
@@ -8193,7 +8204,7 @@ public final class AppState {
                     taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
                     let dirLabel = direction == .waitingOnOther ? "waiting_on_other" : "owner_commitment"
                     let whoPart = item.counterparty.map { ", counterparty: \($0)" } ?? ""
-                    return "[TASK_LEDGER_RESULT] Created task `\(item.id)`: \"\(item.title)\" (\(dirLabel)\(whoPart), priority: \(item.priority.rawValue))."
+                    return "[TASK_LEDGER_RESULT] Created task `\(item.id)`: \"\(item.title)\" (\(dirLabel)\(whoPart), priority: \(item.priority.rawValue))." + commitmentContext([item])
 
                 case .updateStatus(let id, let status, let details):
                     let updated = try store.updateStatus(id: id, status: status, appendedDetails: details)
@@ -8377,10 +8388,7 @@ public final class AppState {
                 return "[MEMORY_SEARCH_RESULTS query=\"\(query)\"] No matching notes found."
             }
             let formatted = matches.map { note -> String in
-                let snippet = note.content
-                    .replacingOccurrences(of: "\n", with: " ")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                return "- **\(note.title)**: \(String(snippet.prefix(260)))"
+                return "- **\(note.title)**: \(CommitmentRecall.snippet(note))"
             }.joined(separator: "\n")
             return "[MEMORY_SEARCH_RESULTS query=\"\(query)\" count=\(matches.count)]\n\(formatted)"
         } catch {

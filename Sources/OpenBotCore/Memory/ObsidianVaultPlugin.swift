@@ -358,7 +358,9 @@ public final class ObsidianVaultPlugin: Sendable {
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             return lhs.note.updatedAt > rhs.note.updatedAt
         }
-        return Array(scored.prefix(cappedLimit).map(\.note))
+        let resources = CommitmentRecall.resources(query: trimmed, notes: candidates).prefix(2)
+        let promoted = Set(resources.map(\.fileURL))
+        return Array((Array(resources) + scored.map(\.note).filter { !promoted.contains($0.fileURL) }).prefix(cappedLimit))
     }
 
     /// Memory Gardener: archives expired temporary notes (`expires_at <= now`) into `Archive/Expired/`
