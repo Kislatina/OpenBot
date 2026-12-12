@@ -44,7 +44,7 @@ struct ResidentEditor: View {
                 }
                 Section("Instructions") {
                     TextField("What should this agent do?", text: $draft.instructions, axis: .vertical)
-                        .lineLimit(4...8)
+                        .labelsHidden().lineLimit(4...8)
                 }
                 if state.config.skillsPlugin.enabled && state.skills.contains(where: \.isEnabled) {
                     DisclosureGroup("Skills (\(draft.skillIDs.count))") {
