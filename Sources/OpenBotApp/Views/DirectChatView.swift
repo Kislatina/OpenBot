@@ -349,9 +349,9 @@ struct DirectChatView: View {
                     }
                     if agent == nil {
                         if let host = state.pendingDirectChatHostApproval {
-                            pendingHostApprovalCard(command: host.command, assessment: host.assessment)
+                            pendingHostApprovalCard(command: host.command, assessment: host.assessment).frame(maxWidth: 480)
                         } else if let loop = state.pendingDirectChatLoopApproval {
-                            pendingLoopApprovalCard(request: loop)
+                            pendingLoopApprovalCard(request: loop).frame(maxWidth: 440)
                         }
                     }
                     Color.clear.frame(height: 1).id("end")
@@ -428,7 +428,7 @@ struct DirectChatView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: OBRadius.control).fill(OBColor.positive))
+                        .background(Capsule().fill(OBColor.positive))
                 }
                 .buttonStyle(.plain)
 
@@ -441,8 +441,8 @@ struct DirectChatView: View {
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(RoundedRectangle(cornerRadius: OBRadius.control).fill(OBColor.surfaceSubtle(scheme)))
-                            .overlay(RoundedRectangle(cornerRadius: OBRadius.control).strokeBorder(OBColor.border(scheme), lineWidth: 0.75))
+                            .background(Capsule().fill(OBColor.surfaceSubtle(scheme)))
+                            .overlay(Capsule().strokeBorder(OBColor.border(scheme), lineWidth: 0.75))
                     }
                     .buttonStyle(.plain)
                 }
@@ -455,7 +455,7 @@ struct DirectChatView: View {
                         .foregroundStyle(OBColor.critical)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: OBRadius.control).fill(OBColor.critical.opacity(0.10)))
+                        .background(Capsule().fill(OBColor.critical.opacity(0.10)))
                 }
                 .buttonStyle(.plain)
             }
@@ -467,7 +467,7 @@ struct DirectChatView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .strokeBorder(OBColor.warning.opacity(0.45), lineWidth: 1)
+                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
         )
     }
 
@@ -489,19 +489,19 @@ struct DirectChatView: View {
                 Button("Approve Once") {
                     state.resolvePendingDirectChatApproval(decision: "yes")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent).buttonBorderShape(.capsule)
                 .controlSize(.small)
 
                 Button("Always Allow") {
                     state.resolvePendingDirectChatApproval(decision: "always")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass).buttonBorderShape(.capsule)
                 .controlSize(.small)
 
                 Button("Cancel") {
                     state.resolvePendingDirectChatApproval(decision: "no")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass).buttonBorderShape(.capsule)
                 .controlSize(.small)
             }
         }
@@ -512,7 +512,7 @@ struct DirectChatView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .strokeBorder(OBColor.warning.opacity(0.45), lineWidth: 1)
+                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
         )
     }
 
@@ -830,94 +830,20 @@ private struct DirectChatMessageRow: View {
 
                     if !message.content.isEmpty {
                         Text(message.content)
-                            .font(.system(size: display.compactMode ? 13 : 15))
-                            .foregroundStyle(.primary)
+                            .font(.system(size: display.compactMode ? 13 : 14))
+                            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
                             .textSelection(.enabled)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, display.compactMode ? 8 : 10)
-                            .background(
-                                RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                                    .fill(Color.primary.opacity(scheme == .dark ? 0.08 : 0.045))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                                    .strokeBorder(Color.clear, lineWidth: 0.75)
-                            )
-                    }
-
-                    if display.showTimestamps {
-                        Text(Self.timeFormatter.string(from: message.timestamp))
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, display.compactMode ? 7 : 9)
+                            .background(scheme == .dark ? Color(white: 0.93) : Color(white: 0.15), in: .rect(cornerRadius: 16))
+                            .help(display.showTimestamps ? Self.timeFormatter.string(from: message.timestamp) : "")
                     }
                 }
-            }
+                .frame(maxWidth: 560, alignment: .trailing)
+            }.frame(maxWidth: .infinity, alignment: .trailing)
 
         case .assistant:
-            VStack(alignment: .leading, spacing: display.compactMode ? 7 : 10) {
-                // Assistant header row
-                HStack(spacing: 7) {
-                    AgentFace(tint: agent?.tint ?? .pearl, mood: message.isWorking ? .working : .idle,
-                              size: 26, live: message.isWorking)
-                    Text(agent?.name ?? "Chief")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-
-                    if message.isWorking {
-                        HStack(spacing: 5) {
-                            ProgressView()
-                                .controlSize(.mini)
-                                .scaleEffect(0.75)
-                            Text(message.activePhaseLabel ?? "Working...")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(OBColor.accent)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2.5)
-                        .background(
-                            Capsule()
-                                .fill(OBColor.accent.opacity(scheme == .dark ? 0.14 : 0.09))
-                        )
-                    }
-
-                    Spacer()
-
-                    if !message.content.isEmpty && !message.isWorking {
-                        let playing = ReplySpeaker.shared.playing == message.id
-                        Button {
-                            ReplySpeaker.shared.toggle(message.content, id: message.id)
-                        } label: {
-                            Image(systemName: playing ? "stop.circle.fill" : "speaker.wave.2")
-                                .foregroundStyle(playing ? Color.accentColor : .secondary)
-                                .frame(width: 26, height: 24)
-                        }.buttonStyle(.plain)
-                            .help(playing ? "Stop reading" : "Read aloud")
-                            .accessibilityLabel(playing ? "Stop reading" : "Read aloud")
-                    }
-                    if !message.content.isEmpty && (isHovered || copied) {
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(message.content, forType: .string)
-                            copied = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                                copied = false
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 10.5))
-                                Text(copied ? "Copied" : "Copy")
-                                    .font(.system(size: 10.5, weight: .medium))
-                            }
-                            .foregroundStyle(copied ? OBColor.positive : .secondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(OBColor.surfaceSubtle(scheme)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
+            VStack(alignment: .leading, spacing: display.compactMode ? 6 : 9) {
                 // Thinking / Reasoning blocks
                 if display.showThinking && !message.thinkingBlocks.isEmpty {
                     VStack(spacing: 6) {
@@ -976,54 +902,87 @@ private struct DirectChatMessageRow: View {
                 // Assistant reply body
                 if !message.content.isEmpty {
                     ChatReply(text: message.content)
-                        .lineSpacing(4)
-                        .font(.system(size: display.compactMode ? 13 : 15))
+                        .lineSpacing(3)
+                        .font(.system(size: display.compactMode ? 13 : 14))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, display.compactMode ? 7 : 9)
+                        .background(.primary.opacity(scheme == .dark ? 0.065 : 0.055), in: .rect(cornerRadius: 16))
+                        .frame(maxWidth: message.content.contains("\u{60}\u{60}\u{60}") ? .infinity : 560, alignment: .leading)
+                        .contextMenu { replyActions }
                 }
-
-                // Footer metadata (tokens, cost, model, timestamp)
-                if !message.isWorking && (display.showTokenMetrics || display.showTimestamps) {
+                if message.isWorking {
+                    ChatProgress(agent: agent, phase: message.activePhaseLabel ?? "Thinking")
+                }
+                if display.showTokenMetrics, let usage = message.usage, !message.isWorking {
+                    let cost = DirectChatSessionMetrics.formatUSD(usage.costUSD)
+                    Text("\(usage.promptTokens.formatted()) in · \(usage.cachedPromptTokens.formatted()) cached · \(usage.completionTokens.formatted()) out · \(usage.isEstimated ? "~" : "")\(cost)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .padding(.leading, 8).help(message.modelID ?? "")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomTrailing) {
+                if !message.content.isEmpty && !message.isWorking && (isHovered || copied || playing) {
                     HStack(spacing: 8) {
-                        if display.showTokenMetrics, let usage = message.usage {
-                            Text("\(DirectChatSessionMetrics.formatTokens(usage.promptTokens)) in · \(DirectChatSessionMetrics.formatTokens(usage.completionTokens)) out")
-                                .font(.system(size: 10.5).monospacedDigit())
-                                .foregroundStyle(.tertiary)
-
-                            if usage.cachedPromptTokens > 0 {
-                                Text("(\(DirectChatSessionMetrics.formatTokens(usage.cachedPromptTokens)) cached)")
-                                    .font(.system(size: 10.5).monospacedDigit())
-                                    .foregroundStyle(OBColor.positive.opacity(0.85))
-                            }
-
-                            Text("·")
-                                .foregroundStyle(.quaternary)
-
-                            Text(message.modelID?.hasPrefix("ChatGPT") == true ? "ChatGPT" : "\(usage.isEstimated ? "~" : "")\(DirectChatSessionMetrics.formatUSD(usage.costUSD))")
-                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-
                         if display.showTimestamps {
-                            if display.showTokenMetrics && message.usage != nil {
-                                Text("·")
-                                    .foregroundStyle(.quaternary)
-                            }
-                            Text(Self.timeFormatter.string(from: message.timestamp))
-                                .font(.system(size: 10.5).monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                            Text(Self.timeFormatter.string(from: message.timestamp)).font(.caption2)
                         }
-
-                        Spacer()
+                        replyActions
                     }
-                    .padding(.top, 2)
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                    .padding(.horizontal, 10).frame(height: 29)
+                    .glassEffect(.regular, in: .capsule)
                 }
             }
             .contentShape(Rectangle())
-            .onHover { hovering in
-                isHovered = hovering
+            .onHover { isHovered = $0 }
+        }
+    }
+
+    private var playing: Bool { ReplySpeaker.shared.playing == message.id }
+
+    @ViewBuilder private var replyActions: some View {
+        Button(playing ? "Stop reading" : "Read aloud", systemImage: playing ? "stop.fill" : "speaker.wave.2") {
+            ReplySpeaker.shared.toggle(message.content, id: message.id)
+        }.help(playing ? "Stop reading" : "Read aloud")
+        Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(message.content, forType: .string)
+            copied = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+        }.help("Copy reply")
+    }
+}
+
+private struct ChatProgress: View {
+    let agent: ResidentAgent?
+    let phase: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("reduceAnimations") private var reduced = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            let face = ChatCharacter(agent: agent, size: 29, active: true)
+            if reduceMotion || reduced {
+                face
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 24)) { time in
+                    let t = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3)
+                    let spread = min(1, max(0, 1.7 - abs(t - 1.5) * 2))
+                    ZStack {
+                        face.scaleEffect(1 - spread * 0.68).opacity(1 - spread)
+                        ForEach(-1...1, id: \.self) { i in
+                            Circle().fill(face.color).frame(width: 8, height: 8)
+                                .scaleEffect(0.8 + 0.2 * sin(t * 9 + Double(i) * 2))
+                                .offset(x: CGFloat(i) * 12 * spread).opacity(spread)
+                        }
+                    }.frame(width: 34, height: 32)
+                }
             }
+            Text(phase).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                .lineLimit(1).contentTransition(.opacity)
         }
     }
 

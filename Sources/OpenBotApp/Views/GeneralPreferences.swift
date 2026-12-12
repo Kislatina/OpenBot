@@ -29,8 +29,8 @@ enum TranscriptWidth: String, CaseIterable {
     var points: CGFloat {
         switch self {
         case .narrow: 590
-        case .medium: 720
-        case .wide: 960
+        case .medium: 840
+        case .wide: 1080
         }
     }
 }
