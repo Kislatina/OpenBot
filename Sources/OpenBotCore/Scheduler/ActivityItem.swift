@@ -12,6 +12,15 @@ public struct ActivityItem: Identifiable, Sendable {
         ([task?.dueAt].compactMap { $0 } + schedules.filter(\.enabled).compactMap(\.nextRunAt)).min()
     }
 
+    /// Includes every linked schedule's next run, even if the task is due on a different day.
+    public func occurs(on day: Date, calendar: Calendar = .current) -> Bool {
+        if let due = task?.dueAt, calendar.isDate(due, inSameDayAs: day) { return true }
+        return schedules.contains { loop in
+            guard loop.enabled, let next = loop.nextRunAt else { return false }
+            return calendar.isDate(next, inSameDayAs: day)
+        }
+    }
+
     public func matches(_ search: String) -> Bool {
         let fields = [title, id, task?.details ?? ""] + schedules.flatMap { [$0.id, $0.name, $0.prompt] }
         return search.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(search) }
