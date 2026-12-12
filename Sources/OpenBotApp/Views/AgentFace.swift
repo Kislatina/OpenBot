@@ -108,6 +108,7 @@ struct AgentFace: View {
     var size: CGFloat = 88
     var live = true
     var playful = false
+    var greetingStart: Date?
     var onPull: (() -> Void)?
     @GestureState private var pull = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -118,17 +119,21 @@ struct AgentFace: View {
 
     var body: some View {
         let moving = live && !reduced
-        TimelineView(.animation(minimumInterval: size > 40 ? 1/48 : 1/24, paused: !moving)) { clock in
+        let margin = greetingStart == nil ? 0 : size * 0.3
+        TimelineView(.animation(minimumInterval: greetingStart == nil ? (size > 40 ? 1/48 : 1/24) : nil, paused: !moving)) { clock in
             let now = clock.date
             let elapsed = moving ? max(0, now.timeIntervalSince(appeared)) : 3
             let sinceTap = max(0, now.timeIntervalSince(touched))
             let pose = FacePose(age: elapsed, gaze: moving ? anchor.gaze : .zero,
                                 mood: mood, taps: taps, sinceTap: moving ? sinceTap : 10,
                                 tint: tint, small: size < 18)
-            Canvas { context, bounds in
-                context.scaleBy(x: bounds.width / 100, y: bounds.height / 100)
-                pose.draw(in: &context)
+            let greeting = moving ? greetingStart.map { now.timeIntervalSince($0) } : nil
+            Canvas { context, _ in
+                context.translateBy(x: margin, y: margin)
+                context.scaleBy(x: size / 100, y: size / 100)
+                pose.draw(in: &context, greeting: greeting)
             }
+            .padding(-margin)
         }
         .frame(width: size, height: size)
         .background { if moving { CursorAnchor(anchor: anchor).allowsHitTesting(false) } }
@@ -166,7 +171,33 @@ private struct FacePose {
     let tint: ResidentAgent.Tint
     let small: Bool
 
-    func draw(in c: inout GraphicsContext) {
+    private func drawHands(in context: GraphicsContext, time: Double, base: Color, bottom: Color) {
+        guard time > 0.12, time < 1.65 else { return }
+        func ease(_ value: Double) -> Double {
+            let t = min(1, max(0, value))
+            return t * t * (3 - 2 * t)
+        }
+        let reach = ease((time - 0.12) / 0.27) * ease((1.65 - time) / 0.3)
+        let lift = ease((time - 0.2) / 0.32) * ease((1.47 - time) / 0.3)
+        let wave = sin(16 * (time - 0.5)) * lift
+        for side in [-1.0, 1.0] {
+            var hand = context
+            let raised = side > 0 ? lift : 0
+            let wrist = CGPoint(x: side * (32 + 21 * reach), y: 22 - 28 * raised)
+            var arm = Path()
+            arm.move(to: CGPoint(x: side * 33, y: 12))
+            arm.addQuadCurve(to: wrist, control: CGPoint(x: side * (42 + 12 * reach), y: 28 - 13 * raised))
+            hand.stroke(arm, with: .color(bottom), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+            hand.translateBy(x: wrist.x, y: wrist.y)
+            hand.rotate(by: .radians(side * 0.45 + raised * (0.53 * wave - 0.35)))
+            var mitten = Path(roundedRect: CGRect(x: -8, y: -19, width: 16, height: 23), cornerRadius: 8)
+            mitten.addEllipse(in: CGRect(x: -7 * side - 4, y: -10, width: 8, height: 10))
+            hand.fill(mitten, with: .linearGradient(Gradient(colors: [base, bottom]),
+                startPoint: CGPoint(x: 0, y: -19), endPoint: CGPoint(x: 0, y: 4)))
+        }
+    }
+
+    func draw(in c: inout GraphicsContext, greeting: Double?) {
         let working = mood == .working || mood == .receiving
         let startled = sinceTap < 0.14
         let annoyed = taps == 2 && sinceTap < 1.05
@@ -187,6 +218,7 @@ private struct FacePose {
         case .waiting: bottom = base.mix(with: .orange, by: 0.55)
         default: bottom = base.mix(with: .black, by: tint == .pearl ? 0.15 : 0.06)
         }
+        if let greeting { drawHands(in: c, time: greeting, base: base, bottom: bottom) }
         c.fill(disk, with: .linearGradient(Gradient(colors: [base, base, bottom]),
             startPoint: CGPoint(x: 15, y: -47), endPoint: CGPoint(x: -10, y: 47)))
 
