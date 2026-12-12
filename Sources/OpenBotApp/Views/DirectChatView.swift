@@ -28,6 +28,7 @@ struct DirectChatView: View {
         nonmutating set { state.mainAttachments = newValue }
     }
     @State private var isDropTargeted: Bool = false
+    @State private var showOptions = false
     @State private var showDisplaySettings: Bool = false
     @State private var showSubagentPane: Bool = false
     @State private var previewAttachment: DirectChatAttachment? = nil
@@ -185,6 +186,8 @@ struct DirectChatView: View {
     private var displaySettingsPopover: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
+                Button("Back", systemImage: "chevron.left") { showDisplaySettings = false }
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
                 Text("Chat display")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
@@ -243,19 +246,20 @@ struct DirectChatView: View {
         }.joined(separator: "\n\n")
     }
 
+    private func option(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
+                Text(title)
+                Spacer()
+            }.padding(.horizontal, 12).frame(height: 34)
+        }.buttonStyle(WorkspaceHoverButton())
+    }
+
     private var conversationBar: some View {
         ZStack {
             Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture())
-            Menu {
-                if let agent {
-                    Button("Edit Agent…", systemImage: "person.crop.circle.badge.pencil") { state.editingResident = agent }
-                }
-                Button("Chat display…", systemImage: "slider.horizontal.3") { showDisplaySettings = true }
-                Button("Subagent inspector", systemImage: "sidebar.right") { showSubagentPane.toggle() }
-                Divider()
-                Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
-                    .disabled(working || messages.isEmpty)
-            } label: {
+            Button { showOptions.toggle() } label: {
                 HStack(spacing: 7) {
                     ChatCharacter(agent: agent, size: 17, active: working)
                     Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -264,9 +268,35 @@ struct DirectChatView: View {
                     .background(.primary.opacity(0.025), in: Capsule(style: .circular))
                     .overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.07)))
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .buttonStyle(WorkspaceHoverButton())
             .help("Conversation options")
-            .popover(isPresented: $showDisplaySettings) { displaySettingsPopover }
+            .popover(isPresented: $showOptions, arrowEdge: .bottom) {
+                if showDisplaySettings {
+                    displaySettingsPopover
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let agent {
+                            option("Edit agent", "pencil") {
+                                showOptions = false
+                                state.editingResident = agent
+                            }
+                        }
+                        option("Chat display", "slider.horizontal.3") { showDisplaySettings = true }
+                        option("Background tasks", "sidebar.right") {
+                            showOptions = false
+                            showSubagentPane.toggle()
+                        }
+                        if !messages.isEmpty {
+                            Divider().padding(4)
+                            option("New chat", "square.and.pencil") {
+                                showOptions = false
+                                confirmNew = true
+                            }.disabled(working)
+                        }
+                    }.frame(width: 210).padding(8)
+                }
+            }
+            .onChange(of: showOptions) { if !showOptions { showDisplaySettings = false } }
             HStack {
                 Spacer()
                 if !messages.isEmpty {
