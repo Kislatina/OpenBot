@@ -137,6 +137,14 @@ public final class AppState {
     private let toolDiagnosticLogger = ToolDiagnosticLogger()
     private let agentRuntimeLogger = AgentRuntimeLogger()
     private let subagentRunner: SubagentRunner
+    private let residentStore: ResidentAgentStore
+    private(set) var residents: [ResidentAgent] = []
+    private(set) var residentMessages: [UUID: [DirectChatMessage]] = [:]
+    private(set) var rosterError: String?
+    var selectedResidentID: UUID?
+    var editingResident: ResidentAgent?
+    var drafts: [String: String] = [:]
+    var mainAttachments: [DirectChatAttachment] = []
     private let guestAccessStore: GuestAccessStore
     private let guestSecurityGuard: GuestSecurityGuard
     public let systemDoctor: SystemDoctorService
@@ -386,6 +394,8 @@ public final class AppState {
         guestAccessStore: GuestAccessStore = GuestAccessStore()
     ) {
         self.configStore = configStore
+        self.residentStore = ResidentAgentStore(directory: configStore.configURL.deletingLastPathComponent()
+            .appendingPathComponent("Agents", isDirectory: true))
         self.secretStore = secretStore
         self.openRouterClient = openRouterClient
         self.decisionClient = decisionClient
@@ -490,6 +500,15 @@ public final class AppState {
 
         // Load persisted in-app direct chat transcript & wire local loopback interceptor on TelegramAgentDaemon
         self.directChatMessages = self.directChatStore.load()
+        do {
+            residents = try residentStore.load()
+            for agent in residents {
+                residentMessages[agent.id] = residentStore.transcript(for: agent.id).load()
+            }
+        } catch {
+            rosterError = "Could not load saved agents. \(error.localizedDescription)"
+            statusBanner = rosterError
+        }
         self.telegramDaemon.isLocalChatID = { chatID in
             chatID == AppState.directChatID
         }
@@ -3514,6 +3533,12 @@ public final class AppState {
             "Owner presence & rhythm: \(proactiveCompanionEngine.formatPresenceRhythmForPrompt(macPresence: ownerPresenceState)).",
             proactiveFlagNote
         ]
+        if chatID == Self.directChatID && !residents.isEmpty {
+            dynamicParts.append("Prefer these saved specialists for matching tasks. Use their exact name as delegate_task role. Their listed tools replace the default tools. Supply relevant context explicitly.")
+            for agent in residents {
+                dynamicParts.append("\(agent.name) • \(agent.scope.title) • \(agent.instructions.prefix(240))")
+            }
+        }
         if let ledgerSummary = taskLedgerStore?.formatPromptSummary(limit: 10), !ledgerSummary.isEmpty {
             dynamicParts.append(ledgerSummary)
         }
@@ -7402,11 +7427,87 @@ public final class AppState {
         return toolParts.joined(separator: "\n\n")
     }
 
-    private func handleSubagentDelegationPayload(_ raw: String, chatID: String) -> String {
-        switch SubagentTaskRequest.parse(from: raw) {
+    var selectedResident: ResidentAgent? {
+        residents.first { $0.id == selectedResidentID }
+    }
+
+    func openChat(_ agent: ResidentAgent?) {
+        selectedResidentID = agent?.id
+        selectedSection = .chat
+    }
+
+    func saveResident(_ draft: ResidentAgent) throws {
+        guard rosterError == nil else { throw SubagentError.invalidRequest(rosterError ?? "") }
+        let profile = try draft.validated(among: residents)
+        var updated = residents
+        if let index = updated.firstIndex(where: { $0.id == profile.id }) {
+            updated[index] = profile
+        } else {
+            updated.append(profile)
+        }
+        try residentStore.save(updated)
+        residents = updated
+        openChat(profile)
+    }
+
+    func deleteResident(_ agent: ResidentAgent) throws {
+        guard activeRun(for: agent) == nil else { throw SubagentError.invalidRequest("Stop the agent first.") }
+        let updated = residents.filter { $0.id != agent.id }
+        try residentStore.save(updated)
+        residents = updated
+        clearResidentChat(agent)
+        if selectedResidentID == agent.id { openChat(nil) }
+    }
+
+    func clearResidentChat(_ agent: ResidentAgent) {
+        guard activeRun(for: agent) == nil else { return }
+        residentStore.transcript(for: agent.id).clear()
+        residentMessages[agent.id] = nil
+        drafts[agent.chatID] = nil
+    }
+
+    func activeRun(for agent: ResidentAgent) -> SubagentRunRecord? {
+        subagentRuns.first { $0.parentChatID == agent.chatID && $0.status == .running }
+    }
+
+    @discardableResult
+    func sendToResident(_ agent: ResidentAgent, text: String) -> Bool {
+        let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !task.isEmpty, residents.contains(agent) else { return false }
+        guard task.count <= 4000 else {
+            statusBanner = "Specialist messages can contain up to 4,000 characters."
+            return false
+        }
+        let result = handleSubagentDelegationPayload(task, chatID: agent.chatID, target: agent)
+        if result.hasPrefix("[SUBAGENT_ERROR]") {
+            statusBanner = result.replacingOccurrences(of: "[SUBAGENT_ERROR] ", with: "")
+            return false
+        }
+        return true
+    }
+
+    private func appendResidentMessage(_ message: DirectChatMessage, to agent: ResidentAgent) {
+        residentMessages[agent.id, default: []].append(message)
+        residentStore.transcript(for: agent.id).save(residentMessages[agent.id] ?? [])
+    }
+
+    private func handleSubagentDelegationPayload(_ raw: String, chatID origin: String, target: ResidentAgent? = nil) -> String {
+        let parsed = target.map { Result<SubagentTaskRequest, SubagentError>.success($0.request(task: raw)) }
+            ?? SubagentTaskRequest.parse(from: raw)
+        switch parsed {
         case .failure(let error):
             return "[SUBAGENT_ERROR] \(error.localizedDescription)"
-        case .success(let request):
+        case .success(let input):
+            let agent = target ?? residents.first {
+                origin == Self.directChatID && $0.name.lowercased() == input.role.lowercased()
+            }
+            if let agent, activeRun(for: agent) != nil {
+                return "[SUBAGENT_ERROR] \(agent.name) is already working."
+            }
+            let request = agent?.request(task: input.task, context: input.context) ?? input
+            let chatID = agent?.chatID ?? origin
+            // Delegation gets only the context supplied by the parent, never a private transcript.
+            let history = target.map { ResidentAgent.context(from: residentMessages[$0.id] ?? []) } ?? []
             let apiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
             let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
             let aiConfig = config.ai
@@ -7460,10 +7561,14 @@ public final class AppState {
                     allowOutgoingCall: false,
                     skillsEnabled: skillsEnabled,
                     allowSelfCreateSkills: allowSelfCreateSkills
-                ).filter { subagentAllowedNativeTools.contains($0.name.lowercased()) }
+                ).filter {
+                    agent?.scope.allows($0.name, vmAvailable: vmAvailable)
+                        ?? subagentAllowedNativeTools.contains($0.name.lowercased())
+                }
                 : nil
 
-            let toolInstructions = buildSubagentToolInstructions(vmAvailable: vmAvailable)
+            let toolInstructions = agent?.scope.toolInstructions(vmAvailable: vmAvailable)
+                ?? buildSubagentToolInstructions(vmAvailable: vmAvailable)
 
             let runner = subagentRunner
             let reqRole = request.role
@@ -7489,15 +7594,16 @@ public final class AppState {
                             decisionAPIKey: decisionKey ?? (decisionConfig.provider == .openRouterDecisions && aiConfig.provider == .openRouter ? apiKey : nil),
                             model: resolvedModel,
                             userPrompt: userPrompt,
-                            conversationTurns: 1,
+                            conversationTurns: history.count + 1,
                             hasAttachments: false,
-                            hasTools: true,
+                            hasTools: !toolInstructions.isEmpty,
                             isBackgroundTask: true,
                             decisionClient: dClient
                         )
                         return try await SubagentRunner.runToolLoop(
-                            systemPrompt: systemPrompt,
+                            systemPrompt: systemPrompt + (agent.map { "\n" + $0.prompt(vmAvailable: vmAvailable) } ?? ""),
                             userPrompt: userPrompt,
+                            history: history,
                             maxSteps: aiConfig.maxSubagentToolSteps,
                             onEvent: { event, runningUsage in
                                 _ = runner.appendEventToMatchingActive(
@@ -7525,6 +7631,9 @@ public final class AppState {
                                 return completion
                             },
                             handleTool: { tag, payload in
+                                if let agent, !agent.scope.allows(tag, vmAvailable: vmAvailable) {
+                                    return "[TOOL_ERROR] \(tag) is unavailable to this specialist."
+                                }
                                 switch tag {
                                 case "PRIMARY_TG":
                                     if !primaryTGConfig.enabled {
@@ -7814,20 +7923,38 @@ public final class AppState {
                             case .running:
                                 return
                             }
+                            if let agent, self.residents.contains(where: { $0.id == agent.id }) {
+                                self.appendResidentMessage(DirectChatMessage(
+                                    role: .assistant,
+                                    content: finished.status == .cancelled ? "Stopped." : (finished.result ?? ""),
+                                    subagentIDs: [finished.id], usage: finished.usage,
+                                    modelID: request.model ?? aiConfig.primaryModel,
+                                    errorMessage: finished.status == .failed ? finished.error : nil
+                                ), to: agent)
+                            }
+                            if target != nil { return }
                             self.sessionMemoryStore?.recordMessage(
-                                chatID: finished.parentChatID,
+                                chatID: origin,
                                 role: "assistant",
                                 content: reportBody,
                                 source: "subagent"
                             )
+                            if origin == Self.directChatID {
+                                self.directChatMessages.append(DirectChatMessage(role: .assistant, content: reportBody, subagentIDs: [finished.id]))
+                                self.directChatStore.save(self.directChatMessages)
+                                return
+                            }
                             _ = try? await self.telegramDaemon.sendMessage(
-                                chatID: finished.parentChatID,
+                                chatID: origin,
                                 text: reportBody
                             )
                         }
                     }
                 )
                 subagentRuns = subagentRunner.allRecords()
+                if let agent {
+                    self.appendResidentMessage(DirectChatMessage(role: .user, content: request.task), to: agent)
+                }
                 let skillsSummary = record.boundSkillIDs.isEmpty ? "none" : record.boundSkillIDs.joined(separator: ", ")
                 return "[SUBAGENT_LAUNCHED id=\(record.id) role=\"\(record.role)\" skills=\"\(skillsSummary)\" depth=\(record.depth)] Background worker started. Inform the user briefly that the worker is running in the background and will report back when finished."
             } catch {
