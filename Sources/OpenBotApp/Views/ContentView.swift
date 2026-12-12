@@ -161,7 +161,7 @@ struct ContentView: View {
                 ForEach(matches) { item in
                     SidebarDestination(section: item)
                         .padding(.vertical, 3)
-                        .badge(item == .cronInbox ? state.taskLedgerItems.filter { $0.status.isActive }.count : 0)
+                        .badge(item == .cronInbox ? state.activeActivityCount : 0)
                         .tag(item.rawValue)
                 }
             }

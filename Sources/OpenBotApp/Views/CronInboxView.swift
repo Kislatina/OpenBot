@@ -23,12 +23,14 @@ struct CronInboxView: View {
 
     enum LedgerFilter: String, CaseIterable, Identifiable {
         case active = "Active"
+        case scheduled = "Scheduled"
+        case paused = "Paused"
         case done = "Done"
         case all = "All"
         var id: String { rawValue }
     }
 
-    @State private var activeTab: InboxTab = .cronInbox
+    @State private var activeTab: InboxTab = .taskLedger
     @State private var runFilter: RunStatusFilter = .all
     @State private var ledgerFilter: LedgerFilter = .active
     @State private var searchText: String = ""
@@ -41,6 +43,8 @@ struct CronInboxView: View {
     @State private var newTaskTitle: String = ""
     @State private var newTaskDetails: String = ""
     @State private var newTaskPriority: TaskLedgerPriority = .normal
+    @State private var remindAtDueDate = false
+    @State private var confirmPauseAll = false
     @State private var hasDueDate: Bool = false
     @State private var newTaskDueDate: Date = Date().addingTimeInterval(3600 * 24)
 
@@ -85,26 +89,20 @@ struct CronInboxView: View {
         return filteredRuns.first
     }
 
-    private var filteredTasks: [TaskLedgerItem] {
-        state.taskLedgerItems.filter { item in
-            let matchesFilter: Bool
+    private var filteredTasks: [ActivityItem] {
+        state.activityItems.filter { item in
+            guard item.matches(searchText) else { return false }
             switch ledgerFilter {
-            case .active: matchesFilter = item.status.isActive
-            case .done: matchesFilter = !item.status.isActive
-            case .all: matchesFilter = true
+            case .active: return item.isActive
+            case .scheduled: return item.schedules.contains(where: \.enabled)
+            case .paused: return item.isPaused
+            case .done: return !item.isActive && (item.task != nil || !item.isPaused)
+            case .all: return true
             }
-            guard matchesFilter else { return false }
-            guard !searchText.isEmpty else { return true }
-            let q = searchText.lowercased()
-            return item.title.lowercased().contains(q)
-                || item.details.lowercased().contains(q)
-                || item.id.lowercased().contains(q)
         }
     }
 
-    private var activeTaskCount: Int {
-        state.taskLedgerItems.filter { $0.status.isActive }.count
-    }
+    private var activeTaskCount: Int { state.activeActivityCount }
 
     private var activeMonitorCount: Int {
         state.webMonitors.filter(\.enabled).count
@@ -126,6 +124,7 @@ struct CronInboxView: View {
             }
         }
         .background(OBColor.canvas(scheme))
+        .onChange(of: activeTab) { _, _ in searchText = "" }
         .onAppear {
             state.reloadCronInboxAndLedger()
             state.refreshWebMonitors()
@@ -149,8 +148,8 @@ struct CronInboxView: View {
         ) {
             OBSegmentedControl(
                 options: [
-                    OBSegmentedOption(value: InboxTab.cronInbox, title: "Inbox"),
                     OBSegmentedOption(value: InboxTab.taskLedger, title: "Tasks", badge: activeTaskCount > 0 ? "\(activeTaskCount)" : nil),
+                    OBSegmentedOption(value: InboxTab.cronInbox, title: "History"),
                     OBSegmentedOption(value: InboxTab.webWatch, title: "Watch", badge: activeMonitorCount > 0 ? "\(activeMonitorCount)" : nil),
                     OBSegmentedOption(value: InboxTab.companion, title: "Companion"),
                 ],
@@ -191,12 +190,122 @@ struct CronInboxView: View {
         }
     }
 
+    // MARK: - Daily Analysis (Twice-Daily Capture Audit)
+
+    private var dailyAnalysisSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Daily Analysis",
+            footer: "Built-in twice-daily capture audit. Each sweep reviews everything since the previous sweep across your OpenBot chats (plus personal Telegram, mail and calendar when enabled), records promises, facts and habits that would otherwise be lost, prepares forgotten commitments, and stays silent unless you need to act. If the Mac is asleep or off, one catch-up sweep runs at the next opportunity. Manage individual runs under Tasks → Scheduled.",
+            trailing: {
+                OBTag(text: "System")
+            }
+        ) {
+            OBRow(
+                title: "Enable Daily Analysis",
+                subtitle: "Recommended: sweep at \(state.config.dailyAnalysis.timesSummary) — record what the day contained before it is forgotten"
+            ) {
+                Toggle("Enable Daily Analysis", isOn: $bindable.config.dailyAnalysis.enabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: state.config.dailyAnalysis.enabled) { _, _ in
+                        state.applyDailyAnalysisEnabledToggle()
+                    }
+            }
+
+            if state.config.dailyAnalysis.enabled {
+                OBDivider()
+
+                OBRow(
+                    title: "Morning Sweep",
+                    subtitle: dailyLoopStatusSubtitle(for: .morning, fallbackTime: "Sweep the overnight window every morning")
+                ) {
+                    DatePicker("Morning sweep time", selection: morningTimeBinding, displayedComponents: [.hourAndMinute])
+                        .labelsHidden()
+                }
+
+                OBDivider()
+
+                OBRow(
+                    title: "Evening Sweep",
+                    subtitle: dailyLoopStatusSubtitle(for: .evening, fallbackTime: "Sweep today's conversations every evening")
+                ) {
+                    DatePicker("Evening sweep time", selection: eveningTimeBinding, displayedComponents: [.hourAndMinute])
+                        .labelsHidden()
+                }
+            } else {
+                OBDivider()
+                OBRow(
+                    title: "Daily Analysis is off",
+                    subtitle: "The system sweep loops are paused. Turn this on to resume recording promises, facts and habits twice a day."
+                ) {
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private func dailyLoopStatusSubtitle(for kind: DailyAnalysisLoopFactory.SweepKind, fallbackTime: String) -> String {
+        guard let loop = state.proactiveLoops.first(where: { DailyAnalysisLoopFactory.systemKind(of: $0) == kind }) else {
+            return fallbackTime
+        }
+        guard loop.enabled else {
+            return "Paused in Tasks · \(fallbackTime)"
+        }
+        if let nextRunAt = loop.nextRunAt {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            return "Next sweep \(formatter.string(from: nextRunAt)) · Runs: \(loop.runCount)"
+        }
+        return fallbackTime
+    }
+
+    private func timeDate(hour: Int, minute: Int) -> Date {
+        Calendar.current.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date()
+    }
+
+    private var morningTimeBinding: Binding<Date> {
+        Binding(
+            get: {
+                timeDate(
+                    hour: state.config.dailyAnalysis.morningHour,
+                    minute: state.config.dailyAnalysis.morningMinute
+                )
+            },
+            set: { newValue in
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+                state.config.dailyAnalysis.morningHour = comps.hour ?? 9
+                state.config.dailyAnalysis.morningMinute = comps.minute ?? 0
+                state.applyDailyAnalysisTimeChange()
+            }
+        )
+    }
+
+    private var eveningTimeBinding: Binding<Date> {
+        Binding(
+            get: {
+                timeDate(
+                    hour: state.config.dailyAnalysis.eveningHour,
+                    minute: state.config.dailyAnalysis.eveningMinute
+                )
+            },
+            set: { newValue in
+                let comps = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+                state.config.dailyAnalysis.eveningHour = comps.hour ?? 21
+                state.config.dailyAnalysis.eveningMinute = comps.minute ?? 0
+                state.applyDailyAnalysisTimeChange()
+            }
+        )
+    }
+
     // MARK: - Built-in Proactive Companion Panel
 
     private var companionContent: some View {
         @Bindable var bindable = state
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                dailyAnalysisSection
+
                 // Live Status Card
                 HStack(alignment: .center, spacing: 14) {
                     Image(systemName: "sparkles")
@@ -872,13 +981,36 @@ struct CronInboxView: View {
     // MARK: - Task Ledger View
 
     private var taskLedgerContent: some View {
-        VStack(spacing: 0) {
+        @Bindable var bindable = state
+        return VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Toggle("Proactive messages", isOn: $bindable.config.secondaryTelegram.allowProactiveMessages)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .onChange(of: state.config.secondaryTelegram.allowProactiveMessages) { _, _ in state.saveConfig() }
+                Text(!state.config.secondaryTelegram.allowProactiveMessages ? "Scheduled delivery off"
+                     : !state.telegramAgentState.isRunning ? "Telegram offline"
+                     : "\(state.proactiveLoops.filter(\.enabled).count) schedules enabled")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Pause All Schedules") { confirmPauseAll = true }
+                    .buttonStyle(.obSecondary(compact: true))
+                    .disabled(!state.proactiveLoops.contains(where: \.enabled))
+                    .confirmationDialog("Pause all schedules, including daily analysis?", isPresented: $confirmPauseAll) {
+                        Button("Pause All", role: .destructive) { state.pauseAllProactiveLoops() }
+                    }
+            }
+            .font(.callout)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .background(OBColor.surface(scheme))
+
             HStack(spacing: 12) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
-                    TextField("Search active tasks, promises, and follow-ups...", text: $searchText)
+                    TextField("Search tasks, schedules or IDs", text: $searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                 }
@@ -911,7 +1043,7 @@ struct CronInboxView: View {
                         .foregroundStyle(.secondary)
                     Text("No Tasks in This View")
                         .font(.system(size: 16, weight: .semibold))
-                    Text("Track open commitments, promises, and multi-session follow-ups in SQLite. The agent also updates this ledger automatically via [[TASK_LEDGER]] or /tasks.")
+                    Text("Try another filter or create a task with an optional reminder.")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -928,7 +1060,16 @@ struct CronInboxView: View {
                 ScrollView {
                     LazyVStack(spacing: 10) {
                         ForEach(filteredTasks) { item in
-                            taskRowCard(item)
+                            VStack(spacing: 0) {
+                                if let task = item.task { taskRowCard(task) }
+                                ForEach(item.schedules) { loop in
+                                    if item.task != nil || loop.id != item.schedules.first?.id { Divider() }
+                                    ActivityScheduleRow(loop: loop, task: item.task)
+                                }
+                            }
+                            .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
+                            .overlay(RoundedRectangle(cornerRadius: OBRadius.card)
+                                .stroke(item.task?.isOverdue == true ? OBColor.critical.opacity(0.4) : OBColor.border(scheme)))
                         }
                     }
                     .padding(20)
@@ -1016,18 +1157,13 @@ struct CronInboxView: View {
             }
         }
         .padding(14)
-        .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.card)
-                .stroke(item.isOverdue ? OBColor.critical.opacity(0.4) : OBColor.border(scheme), lineWidth: 1)
-        )
     }
 
     // MARK: - New Task Modal
 
     private var newTaskModal: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add Task to Ledger")
+            Text("New Task")
                 .font(.system(size: 16, weight: .semibold))
 
             TextField("Task or commitment title", text: $newTaskTitle)
@@ -1052,6 +1188,10 @@ struct CronInboxView: View {
             Toggle("Set due date", isOn: $hasDueDate)
             if hasDueDate {
                 DatePicker("Due", selection: $newTaskDueDate)
+                Toggle("Send a Telegram reminder when due", isOn: $remindAtDueDate)
+                if remindAtDueDate && !state.config.secondaryTelegram.allowProactiveMessages {
+                    Text("Enable proactive messages in Tasks for delivery.").foregroundStyle(.secondary)
+                }
             }
 
             HStack {
@@ -1068,16 +1208,19 @@ struct CronInboxView: View {
                         title: trimmed,
                         details: newTaskDetails,
                         priority: newTaskPriority,
-                        dueAt: hasDueDate ? newTaskDueDate : nil
+                        dueAt: hasDueDate ? newTaskDueDate : nil,
+                        remindAtDueDate: hasDueDate && remindAtDueDate
                     )
                     newTaskTitle = ""
                     newTaskDetails = ""
                     newTaskPriority = .normal
+                    remindAtDueDate = false
                     hasDueDate = false
                     showNewTaskSheet = false
                 }
                 .buttonStyle(.obPrimary(compact: true))
-                .disabled(newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                          || (hasDueDate && remindAtDueDate && newTaskDueDate <= Date()))
             }
         }
         .padding(20)
