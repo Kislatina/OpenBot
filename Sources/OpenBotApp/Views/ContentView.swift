@@ -15,9 +15,9 @@ struct ContentView: View {
         @Bindable var state = state
         NavigationSplitView {
             sidebarContent
-                .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 272)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 310)
         } detail: {
-            ZStack(alignment: .bottomTrailing) {
+            ZStack(alignment: .topTrailing) {
                 detailContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -32,7 +32,7 @@ struct ContentView: View {
                         reduceMotion
                             ? .opacity
                             : .asymmetric(
-                                insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.96)),
+                                insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)),
                                 removal: .opacity
                             )
                     )
@@ -118,7 +118,7 @@ struct ContentView: View {
                         Text("Agents")
                         Spacer()
                         Button { state.editingResident = ResidentAgent() } label: {
-                            Image(systemName: "plus").frame(width: 20, height: 20)
+                            Image(systemName: "plus").frame(width: 22, height: 22).background(.quaternary, in: Circle())
                         }.buttonStyle(.plain).help("Create agent").disabled(state.rosterError != nil)
                     }
                 }
@@ -138,8 +138,8 @@ struct ContentView: View {
 
     private func agentRow(_ agent: ResidentAgent?) -> some View {
         let mood = state.mood(for: agent)
-        return HStack(spacing: 8) {
-            AgentFace(tint: agent?.tint ?? .pearl, mood: mood, size: 33, live: mood == .working)
+        return HStack(spacing: 10) {
+            AgentFace(tint: agent?.tint ?? .pearl, mood: mood, size: 31, live: mood == .working)
             VStack(alignment: .leading, spacing: 2) {
                 Text(agent?.name ?? "OpenBot").font(.system(size: 13, weight: .medium))
                 Text(mood == .working ? state.phase(for: agent) : agent?.scope.title ?? "Main agent")
@@ -159,7 +159,7 @@ struct ContentView: View {
         if !matches.isEmpty {
             Section(name) {
                 ForEach(matches) { item in
-                    Label(item.title, systemImage: item.systemImage)
+                    SidebarDestination(section: item)
                         .padding(.vertical, 3)
                         .badge(item == .cronInbox ? state.taskLedgerItems.filter { $0.status.isActive }.count : 0)
                         .tag(item.rawValue)
@@ -173,7 +173,7 @@ struct ContentView: View {
             OBIconView(icon: .search, size: 13)
                 .foregroundStyle(.secondary)
 
-            TextField("Search", text: $sidebarQuery)
+            TextField("Search agents and settings", text: $sidebarQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
 
@@ -190,16 +190,10 @@ struct ContentView: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                .fill(OBColor.surfaceSubtle(scheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
-        )
+        .padding(.horizontal, 11)
+        .frame(height: 32)
+        .background(.quaternary.opacity(0.55), in: Capsule())
+        .overlay(Capsule().strokeBorder(.separator.opacity(0.45), lineWidth: 0.5))
     }
 
     private func filtered(_ sections: [SidebarSection]) -> [SidebarSection] {
@@ -271,14 +265,7 @@ struct ContentView: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .fill(OBColor.surface(scheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-        )
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
 
     private var footerSubtitle: String {
@@ -319,5 +306,39 @@ struct ContentView: View {
         case .security:
             SecurityView()
         }
+    }
+}
+
+private struct SidebarDestination: View {
+    let section: SidebarSection
+    @State private var hovered = false
+
+    private var glyph: HoverIcon.Glyph {
+        switch section {
+        case .overview: .home
+        case .cronInbox: .activity
+        case .memory: .brain
+        case .skills: .sparkles
+        case .extensions: .plug
+        case .aiAndCalls: .cpu
+        case .localVoice: .voice
+        case .telegram: .telegram
+        case .agentVM: .terminal
+        case .security: .security
+        case .chat: .stack
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HoverIcon(glyph: glyph, size: 18, active: hovered)
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 22)
+            Text(section.title).font(.body.weight(.medium))
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 24)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
     }
 }

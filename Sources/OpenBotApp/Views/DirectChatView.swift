@@ -89,9 +89,15 @@ struct DirectChatView: View {
                     if let agent {
                         Button("Edit Agent", systemImage: "person.crop.circle.badge.pencil") { state.editingResident = agent }
                     }
-                    Button("Display", systemImage: "slider.horizontal.3") { showDisplaySettings.toggle() }
+                    Button { showDisplaySettings.toggle() } label: {
+                        HoverIcon(glyph: .sliders, size: 19, active: showDisplaySettings)
+                    }
+                        .accessibilityLabel("Chat display")
+                        .help("Chat display")
                         .popover(isPresented: $showDisplaySettings) { displaySettingsPopover }
-                    Button("Activity", systemImage: "sidebar.right") { showSubagentPane.toggle() }
+                    Toggle("Subagent inspector", systemImage: "sidebar.right", isOn: $showSubagentPane)
+                        .toggleStyle(.button)
+                        .help("Subagent inspector")
                     Button("New Chat", systemImage: "square.and.pencil") { confirmNew = true }
                         .disabled(working || messages.isEmpty)
                 }
@@ -180,7 +186,7 @@ struct DirectChatView: View {
     private var displaySettingsPopover: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Display Elements")
+                Text("Chat display")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Button("Reset") {
@@ -195,31 +201,35 @@ struct DirectChatView: View {
             Text("\(metrics.totalTokens.formatted()) tokens  ·  \(DirectChatSessionMetrics.formatUSD(metrics.costUSD))")
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
-            VStack(alignment: .leading, spacing: 9) {
-                displayToggle("Thinking & Reasoning", keyPath: \.showThinking)
-                displayToggle("Auto-expand Thinking", keyPath: \.autoExpandThinking)
+            VStack(spacing: 11) {
+                displayToggle("Thinking", .brain, keyPath: \.showThinking)
+                displayToggle("Expand automatically", .sparkles, keyPath: \.autoExpandThinking)
                     .disabled(!display.showThinking)
                     .opacity(display.showThinking ? 1 : 0.45)
-                displayToggle("Tool Calls & Outputs", keyPath: \.showToolCalls)
-                displayToggle("Subagent Cards", keyPath: \.showSubagentCards)
-                displayToggle("Tokens & Cost (USD)", keyPath: \.showTokenMetrics)
-                displayToggle("Timestamps", keyPath: \.showTimestamps)
-                displayToggle("Compact Layout", keyPath: \.compactMode)
+                displayToggle("Commands and results", .terminal, keyPath: \.showToolCalls)
+                displayToggle("Subagents", .stack, keyPath: \.showSubagentCards)
+                Divider()
+                displayToggle("Tokens and cost", .activity, keyPath: \.showTokenMetrics)
+                displayToggle("Timestamps", .clock, keyPath: \.showTimestamps)
+                displayToggle("Compact layout", .sliders, keyPath: \.compactMode)
             }
         }
-        .padding(14)
-        .frame(width: 248)
+        .padding(17)
+        .frame(width: 292)
     }
 
-    private func displayToggle(_ title: String, keyPath: WritableKeyPath<DirectChatDisplaySettings, Bool>) -> some View {
+    private func displayToggle(_ title: String, _ icon: HoverIcon.Glyph, keyPath: WritableKeyPath<DirectChatDisplaySettings, Bool>) -> some View {
         Toggle(isOn: Binding(
             get: { state.config.directChatDisplay[keyPath: keyPath] },
             set: { newValue in
                 state.updateDirectChatDisplaySettings { $0[keyPath: keyPath] = newValue }
             }
         )) {
-            Text(title)
-                .font(.system(size: 12.5))
+            HStack(spacing: 10) {
+                HoverIcon(glyph: icon, size: 16).foregroundStyle(.secondary)
+                Text(title).font(.body)
+                Spacer(minLength: 6)
+            }
         }
         .toggleStyle(.switch)
         .controlSize(.small)
@@ -640,9 +650,12 @@ struct DirectChatView: View {
                 .foregroundStyle(.secondary).font(.system(size: 12, weight: .medium))
             }
             .padding(.horizontal, 13).padding(.top, 17).padding(.bottom, 12)
-            .background(scheme == .dark ? Color(white: 0.15) : Color.white, in: .rect(cornerRadius: 23))
-            .overlay(RoundedRectangle(cornerRadius: 23).strokeBorder(Color.primary.opacity(isComposerFocused ? 0.19 : 0.12)))
-            .shadow(color: .black.opacity(scheme == .dark ? 0.13 : 0.065), radius: 11, y: 4)
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .overlay {
+                RoundedRectangle(cornerRadius: 24)
+                    .strokeBorder(Color.accentColor.opacity(isComposerFocused ? 0.42 : 0), lineWidth: 1)
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: isComposerFocused)
         }
         .frame(maxWidth: 720).padding(.horizontal, 24)
     }
@@ -1334,22 +1347,16 @@ private struct SubagentSplitInspectorView: View {
                 .overlay(OBColor.divider(scheme))
 
             if subagents.isEmpty {
-                VStack(spacing: 10) {
-                    Spacer()
-                    Image(systemName: "square.stack.3d.up.slash")
-                        .font(.system(size: 24))
-                        .foregroundStyle(.tertiary)
-                    Text("No subagents launched yet")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Text("When OpenBot delegates background work, you can inspect its live thinking, tool calls, and output right here.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 260)
-                    Spacer()
+                ContentUnavailableView {
+                    Label {
+                        Text("No subagents yet")
+                    } icon: {
+                        HoverIcon(glyph: .stack, size: 38).foregroundStyle(.secondary)
+                    }
+                } description: {
+                    Text("When OpenBot delegates a task, its progress and results appear here.")
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 12)
             } else {
                 // Subagent tabs strip
                 if subagents.count > 1 {
@@ -1397,7 +1404,7 @@ private struct SubagentSplitInspectorView: View {
                 }
             }
         }
-        .background(OBColor.canvas(scheme))
+        .background(.regularMaterial)
     }
 
     private func subagentDetailBody(_ rec: SubagentRunRecord) -> some View {
