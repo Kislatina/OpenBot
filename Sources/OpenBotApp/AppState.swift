@@ -180,7 +180,7 @@ public final class AppState {
     }
 
     // Navigation
-    public var selectedSection: SidebarSection = .overview
+    public var selectedSection: SidebarSection = .chat
     public var selectedExtensionTab: ExtensionTab = .catalog
 
     // Persisted Config

@@ -3,8 +3,7 @@ import OpenBotCore
 import SwiftUI
 
 // MARK: - Color Tokens
-// Strictly neutral monochrome grounds + one precision cobalt accent (matching OpenBot's orb)
-// + semantic status tones only where status carries meaning. Zero violet/lavender anywhere.
+// Neutral window surfaces keep the agent colors and status indicators distinct.
 
 enum OBColor {
     /// Single brand accent derived from the OpenBot icon orb.
@@ -90,9 +89,9 @@ enum OBSpace {
 }
 
 enum OBRadius {
-    static let hero: CGFloat = 14
-    static let card: CGFloat = 12
-    static let control: CGFloat = 8
+    static let hero: CGFloat = 22
+    static let card: CGFloat = 16
+    static let control: CGFloat = 10
     static let badge: CGFloat = 6
 }
 
@@ -566,7 +565,7 @@ struct OBPageHeader<Trailing: View>: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 25, weight: .semibold))
                     .tracking(-0.35)
                     .foregroundStyle(.primary)
 
@@ -727,10 +726,8 @@ struct OBSection<Trailing: View, Content: View>: View {
         VStack(alignment: .leading, spacing: OBSpace.sm) {
             HStack(alignment: .firstTextBaseline, spacing: OBSpace.sm) {
                 Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                    .tracking(0.5)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
 
                 Spacer()
 

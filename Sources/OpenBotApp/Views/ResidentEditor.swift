@@ -1,0 +1,86 @@
+import OpenBotCore
+import SwiftUI
+
+struct ResidentEditor: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.dismiss) private var dismiss
+    @State var draft: ResidentAgent
+    @State private var confirmDelete = false
+    @State private var error: String?
+
+    private var existing: Bool { state.residents.contains { $0.id == draft.id } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                AgentFace(tint: draft.tint, size: 78, playful: true)
+                VStack(alignment: .leading, spacing: 9) {
+                    TextField("Agent name", text: $draft.name)
+                        .font(.title2.weight(.semibold)).textFieldStyle(.plain)
+                    HStack(spacing: 10) {
+                        ForEach(ResidentAgent.Tint.allCases, id: \.self) { tint in
+                            Button { draft.tint = tint } label: {
+                                Circle().fill(tint.color).frame(width: 19, height: 19)
+                                    .overlay {
+                                        if draft.tint == tint {
+                                            Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.black)
+                                        }
+                                    }
+                            }.buttonStyle(.plain).accessibilityLabel(tint.rawValue)
+                        }
+                    }
+                }
+            }.padding(.horizontal, 24).padding(.top, 14)
+            Form {
+                Section {
+                    Picker("Tools", selection: $draft.scope) {
+                        ForEach(ResidentAgent.Scope.allCases, id: \.self) { scope in
+                            Text(scope.title).tag(scope)
+                        }
+                    }
+                    TextField("Model ID", text: $draft.model, prompt: Text(state.config.ai.primaryModel))
+                } footer: {
+                    Text("Uses the primary provider. Leave the model empty to follow its default. Linux commands require the VM and shell access.")
+                }
+                Section("Instructions") {
+                    TextField("What should this agent do?", text: $draft.instructions, axis: .vertical)
+                        .lineLimit(4...8)
+                }
+                if state.config.skillsPlugin.enabled && state.skills.contains(where: \.isEnabled) {
+                    DisclosureGroup("Skills (\(draft.skillIDs.count))") {
+                        ForEach(state.skills.filter(\.isEnabled)) { skill in
+                            Toggle(skill.name, isOn: Binding(
+                                get: { draft.skillIDs.contains(skill.id) },
+                                set: { enabled in
+                                    draft.skillIDs.removeAll { $0 == skill.id }
+                                    if enabled { draft.skillIDs.append(skill.id) }
+                                }))
+                        }
+                    }
+                }
+            }.formStyle(.grouped)
+            if let error { Text(error).foregroundStyle(.red).padding(.horizontal) }
+            HStack {
+                if existing {
+                    Button("Delete…", role: .destructive) { confirmDelete = true }
+                        .disabled(state.activeRun(for: draft) != nil)
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(existing ? "Save" : "Create Agent") {
+                    do { try state.saveResident(draft); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.padding(20)
+        }
+        .frame(width: 470, height: 526)
+        .confirmationDialog("Delete this agent and its local chat?", isPresented: $confirmDelete) {
+            Button("Delete Agent", role: .destructive) {
+                do { try state.deleteResident(draft); dismiss() }
+                catch { self.error = error.localizedDescription }
+            }
+        }
+    }
+}
