@@ -13,7 +13,7 @@ Unlike a plain chat client, OpenBot does not wait for prompts only: it keeps lon
 - **Direct in-app chat** — independent context, visible thinking, tool trace, attachments, subagent inspector, and a mid-session steering queue to redirect the agent while it works.
 - **Long-term memory (Obsidian vault)** — Markdown notes with YAML frontmatter, `#tags`, `[[wikilinks]]`, backlinks, semantic search, an interactive knowledge graph, and a structure guard (one entity = one card).
 - **Proactive companion** — scheduler, event trigger bus, webhooks, cron inbox, web monitors, and a task ledger so the agent can follow up on its own.
-- **Daily Analysis (twice-daily capture audit)** — built-in morning/evening system loops (Settings → Telegram → Daily Analysis, recommended 09:00/21:00, fully configurable) that sweep everything since the previous run across OpenBot chats plus personal Telegram, mail and calendar when enabled, record missed promises/facts/habits into the Task Ledger, vault and `USER.md`, proactively prepare forgotten commitments (e.g. research ahead so a ready-to-forward draft waits for you), stay silent unless action is needed, and catch up exactly once after sleep/off periods.
+- **Daily Analysis (twice-daily capture audit)** — built-in morning/evening system loops (Activity → Companion → Daily Analysis, recommended 09:00/21:00, fully configurable) that sweep everything since the previous run across OpenBot chats plus personal Telegram, mail and calendar when enabled, record missed promises/facts/habits into the Task Ledger, vault and `USER.md`, proactively prepare forgotten commitments (e.g. research ahead so a ready-to-forward draft waits for you), stay silent unless action is needed, and catch up exactly once after sleep/off periods.
 - **Skills (`SKILL.md`)** — install, create, enable and invoke modular skills from the app or from Telegram (`/skills`, `/use`, `/<skill-id>`); includes system skills and reflection-based skill improvement.
 - **Saved specialists** — separate local conversations, scoped tools, model overrides, skills and named delegation.
 - **Notch companion** — a floating agent switcher with live task status, quick replies and image drops.
@@ -66,6 +66,12 @@ Build and sign the standalone `OpenBot.app` bundle:
 ```bash
 ./scripts/build-app.sh
 ```
+
+## Activity
+
+**Tasks** combines commitments, reminders and recurring schedules. Search by title or ID, filter by schedule status, and expand the menu on a reminder to change its time or quiet hours. A deadline and its reminder can have different times. Completing or cancelling a task pauses its linked reminders. When reopening a task, resume any reminder you still need.
+
+Enable **Proactive messages** in Tasks for automatic Telegram delivery. Use **History** to review runs, **Watch** for website monitors and **Companion** to configure daily analysis and automatic preparation of drafts. The DM watcher checks up to 20 recent messages per changed dialog in the private chat sample, subject to the primary account filters and limits.
 
 ## Chat and agents
 

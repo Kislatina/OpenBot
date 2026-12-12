@@ -622,7 +622,7 @@ public enum SystemSkillsCatalog {
             instructions: """
             # System Mechanics: Daily Capture Audit
 
-            OpenBot runs two built-in system loops — `Daily Analysis — Morning` and `Daily Analysis — Evening` (configurable times in Settings → Telegram → Daily Analysis, recommended 09:00/21:00). Each sweep audits everything since the previous successful sweep. If the Mac was asleep/off, the window expands to cover the gap and the sweep still runs exactly once (catch-up) — never skip a window because it is old, and never re-audit items already recorded.
+            OpenBot runs two built-in system loops — `Daily Analysis — Morning` and `Daily Analysis — Evening` (configurable times in Activity → Companion → Daily Analysis, recommended 09:00/21:00). Each sweep audits everything since the previous successful sweep. If the Mac was asleep/off, the window expands to cover the gap and the sweep still runs exactly once (catch-up) — never skip a window because it is old, and never re-audit items already recorded.
 
             ## 1. Sources (check every enabled one, skip disabled silently)
             1. **Owner conversations**: the sweep injects a `[RECENT OWNER CONVERSATIONS IN WINDOW]` snapshot (direct chat + secondary Telegram chats, chronological). Without a snapshot use `[[SESSION_RECENT]] {"window": "16h", "limit": 200}`. `session_search` is only for targeted lookups — never rely on keywords for completeness.
