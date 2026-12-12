@@ -14,6 +14,7 @@ struct MemoryVaultView: View {
     @State private var newNoteTags: String = "openbot"
     @State private var newNoteLinks: String = "Memory Index"
     @State private var newNoteBody: String = ""
+    @State private var showSource = false
     @State private var showGraphMode: Bool = false
 
     private var filteredNotes: [MemoryNote] {
@@ -58,6 +59,7 @@ struct MemoryVaultView: View {
             }
         }
         .background(canvas)
+        .onChange(of: state.config.memoryVaultPlugin.enabled) { state.saveConfig() }
         .sheet(isPresented: $showNewNoteSheet) {
             newNoteModal
         }
@@ -87,15 +89,6 @@ struct MemoryVaultView: View {
             )
 
             Button {
-                state.selectedNoteID = "USER"
-                showGraphMode = false
-            } label: {
-                Image(systemName: "person.crop.circle").accessibilityLabel("Open USER.md")
-            }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
-            .help("Open USER.md")
-
-            Button {
                 showNewNoteSheet = true
             } label: {
                 Image(systemName: "plus").accessibilityLabel("New note")
@@ -104,6 +97,10 @@ struct MemoryVaultView: View {
             .help("New note")
 
             Menu {
+                Button("Open USER.md") {
+                    state.selectedNoteID = "USER"
+                    showGraphMode = false
+                }
                 Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
 
                 Divider()
@@ -218,10 +215,11 @@ struct MemoryVaultView: View {
                         }
                     }
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 6)
                 .tag(note.id)
             }
-            .listStyle(.inset)
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
         }
     }
 
@@ -232,109 +230,52 @@ struct MemoryVaultView: View {
         if let note = selectedNote {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(note.title)
-                            .font(.system(size: 20, weight: .semibold))
-                            .tracking(-0.3)
-
+                    HStack(alignment: .top, spacing: 12) {
+                        Text(note.title).font(.system(size: 24, weight: .semibold))
+                            .textSelection(.enabled)
                         Spacer()
-
-                        Text(note.fileURL.lastPathComponent)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                        Button(showSource ? "Read" : "Source", systemImage: showSource ? "book" : "chevron.left.forwardslash.chevron.right") {
+                            showSource.toggle()
+                        }.buttonStyle(.borderless).help(note.fileURL.lastPathComponent)
                     }
-
                     if !note.tags.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(note.tags, id: \.self) { tag in
-                                OBTag(text: "#\(tag)")
-                            }
-                        }
+                        Text(note.tags.map { "#" + $0 }.joined(separator: "   "))
+                            .font(.callout).foregroundStyle(.secondary)
                     }
-
-                    Text(note.content)
-                        .font(.system(size: 13, design: .monospaced))
-                        .lineSpacing(4)
-                        .textSelection(.enabled)
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                                .fill(OBColor.surface(scheme))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                                .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-                        )
+                    if showSource {
+                        Text(verbatim: note.content).font(.system(size: 13, design: .monospaced))
+                            .lineSpacing(4).textSelection(.enabled)
+                    } else {
+                        WorkspaceReader(source: note.content, title: note.title)
+                    }
 
                     let incoming = state.memoryGraph.backlinks(for: note.id)
-                    HStack(alignment: .top, spacing: 20) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Outgoing Links (\(note.outgoingLinks.count))")
-                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .textCase(.uppercase)
-                                .tracking(0.4)
-
-                            if note.outgoingLinks.isEmpty {
-                                Text("No outgoing [[wikilinks]]")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.tertiary)
-                            } else {
-                                ForEach(note.outgoingLinks, id: \.self) { target in
-                                    Button("[[\(target)]]") {
-                                        state.selectedNoteID = target
-                                    }
-                                    .buttonStyle(.link)
-                                    .font(.system(size: 12.5))
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Rectangle()
-                            .fill(OBColor.divider(scheme))
-                            .frame(width: 1)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Backlinks (\(incoming.count))")
-                                .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .textCase(.uppercase)
-                                .tracking(0.4)
-
-                            if incoming.isEmpty {
-                                Text("No backlinks yet")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.tertiary)
-                            } else {
-                                ForEach(incoming, id: \.self) { source in
-                                    Button("← \(source)") {
-                                        state.selectedNoteID = source
-                                    }
-                                    .buttonStyle(.link)
-                                    .font(.system(size: 12.5))
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !incoming.isEmpty || !note.outgoingLinks.isEmpty {
+                        Divider().padding(.top, 12)
+                        linkGroup("Linked notes", note.outgoingLinks.map { $0 })
+                        linkGroup("Referenced by", incoming.map { $0 })
                     }
-                    .padding(16)
-                    .background(
-                        RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                            .fill(OBColor.surface(scheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-                    )
                 }
-                .padding(24)
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(30)
             }
+            .id(note.id)
             .background(canvas)
         } else {
             ContentUnavailableView("Select a Note", systemImage: "doc.text")
                 .background(canvas)
+        }
+    }
+
+    @ViewBuilder private func linkGroup(_ title: String, _ links: [String]) -> some View {
+        if !links.isEmpty {
+            VStack(alignment: .leading, spacing: 9) {
+                Text(title).font(.headline).foregroundStyle(.secondary)
+                ForEach(links, id: \.self) { link in
+                    Button(link, systemImage: "arrow.up.right") { state.selectedNoteID = link }
+                        .buttonStyle(.link)
+                }
+            }
         }
     }
 

@@ -41,6 +41,7 @@ struct SkillsView: View {
     @State private var draftTags: String = ""
     @State private var draftInstructions: String = ""
     @State private var draftAlwaysActive: Bool = false
+    @State private var editing = false
     @State private var isDirty: Bool = false
 
     private let catalogColumns = [
@@ -98,6 +99,7 @@ struct SkillsView: View {
             installSkillSheet
         }
         .onChange(of: state.selectedSkillID) { _, _ in
+            editing = false
             syncDraftFromSelected()
         }
         .onAppear {
@@ -303,149 +305,136 @@ struct SkillsView: View {
         if let skill = selectedSkill {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    HStack(alignment: .center, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(skill.name)
-                                .font(.system(size: 20, weight: .semibold))
-                                .tracking(-0.3)
-                                .lineLimit(2)
-
-                            HStack(spacing: 8) {
-                                OBTag(text: "/\(skill.id)", monospaced: true)
-                                Text("\(skill.source.displayName) · v\(skill.version)")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        Spacer(minLength: 12)
-
-                        HStack(spacing: 8) {
-                            Toggle("Enabled", isOn: Binding(
-                                get: { skill.isEnabled },
-                                set: { state.setSkillEnabled(skill.id, enabled: $0) }
-                            ))
-                            .toggleStyle(.switch)
-                            .controlSize(.small)
-                            .labelsHidden()
-                            .help(skill.isEnabled ? "Disable skill" : "Enable skill")
-
-                            Button {
+                    HStack(spacing: 12) {
+                        Toggle("Enabled", isOn: Binding(
+                            get: { skill.isEnabled },
+                            set: { state.setSkillEnabled(skill.id, enabled: $0) }
+                        )).toggleStyle(.switch).controlSize(.small)
+                        Spacer()
+                        Button(editing ? "Cancel" : "Edit", systemImage: editing ? "xmark" : "pencil") {
+                            syncDraftFromSelected()
+                            editing.toggle()
+                        }.buttonStyle(.borderless)
+                        Menu {
+                            Button("Reveal SKILL.md in Finder", systemImage: "folder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: skill.skillFilePath)])
-                            } label: {
-                                Label("SKILL.md", systemImage: "doc.text")
                             }
-                            .buttonStyle(.obSecondary(compact: true))
-
-                            Button(role: .destructive) {
-                                state.deleteSkill(id: skill.id)
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                            .buttonStyle(.obDestructive(compact: true))
-                        }
+                            Button("Delete Skill", role: .destructive) { state.deleteSkill(id: skill.id) }
+                        } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26) }
+                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
                     }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(skill.name).font(.system(size: 24, weight: .semibold))
+                        Text("/\(skill.id)  ·  \(skill.source.displayName)  ·  v\(skill.version)")
+                            .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    if !editing {
+                        Text(skill.description).foregroundStyle(.secondary).lineSpacing(3)
+                        Divider()
+                        WorkspaceReader(source: skill.instructions, title: skill.name)
+                    } else {
+                        OBSection("Skill Definition") {
+                            VStack(alignment: .leading, spacing: 14) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Name")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    TextField("Skill name", text: $draftName)
+                                        .textFieldStyle(.roundedBorder)
+                                        .onChange(of: draftName) { _, _ in isDirty = true }
+                                }
+                                .frame(maxWidth: .infinity)
 
-                    OBSection("Skill Definition") {
-                        HStack(alignment: .top, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Name")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                TextField("Skill name", text: $draftName)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Triggers (comma-separated)")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    TextField("review, git diff, audit", text: $draftTriggers, axis: .vertical)
+                                        .textFieldStyle(.roundedBorder)
+                                        .onChange(of: draftTriggers) { _, _ in isDirty = true }
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+
+                            OBDivider()
+
+                            OBFieldGroup(label: "Description (when the agent should apply this skill)") {
+                                TextField("Short description...", text: $draftDescription, axis: .vertical)
                                     .textFieldStyle(.roundedBorder)
-                                    .onChange(of: draftName) { _, _ in isDirty = true }
+                                    .onChange(of: draftDescription) { _, _ in isDirty = true }
                             }
-                            .frame(maxWidth: .infinity)
 
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Triggers (comma-separated)")
-                                    .font(.system(size: 12, weight: .medium))
+                            OBDivider()
+
+                            HStack(alignment: .center, spacing: 16) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Tags (comma-separated)")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                    TextField("dev, productivity", text: $draftTags)
+                                        .textFieldStyle(.roundedBorder)
+                                        .onChange(of: draftTags) { _, _ in isDirty = true }
+                                }
+                                .frame(maxWidth: .infinity)
+
+                                Toggle("Always active in prompt", isOn: $draftAlwaysActive)
+                                    .toggleStyle(.switch)
+                                    .padding(.top, 18)
+                                    .onChange(of: draftAlwaysActive) { _, _ in isDirty = true }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+
+                            OBDivider()
+
+                            OBFieldGroup(label: "Instructions (Markdown)") {
+                                TextEditor(text: $draftInstructions)
+                                    .font(.system(size: 12.5, design: .monospaced))
+                                    .scrollContentBackground(.hidden)
+                                    .frame(minHeight: 260)
+                                    .padding(10)
+                                    .background(OBColor.consoleBackground, in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
+                                    )
+                                    .onChange(of: draftInstructions) { _, _ in isDirty = true }
+                            }
+
+                            OBDivider()
+
+                            HStack {
+                                Text("Telegram invocation: /\(skill.id) [prompt] or /use \(skill.id)")
+                                    .font(.system(size: 11.5, design: .monospaced))
                                     .foregroundStyle(.secondary)
-                                TextField("review, git diff, audit", text: $draftTriggers)
-                                    .textFieldStyle(.roundedBorder)
-                                    .onChange(of: draftTriggers) { _, _ in isDirty = true }
+
+                                Spacer()
+
+                                Button("Save Changes") {
+                                    var updated = skill
+                                    updated.name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    updated.description = draftDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    updated.triggers = splitCSV(draftTriggers)
+                                    updated.tags = splitCSV(draftTags)
+                                    updated.alwaysActive = draftAlwaysActive
+                                    updated.instructions = draftInstructions
+                                    state.saveEditedSkill(updated)
+                                    isDirty = false
+                                    editing = false
+                                }
+                                .buttonStyle(.obPrimary)
+                                .disabled(!isDirty)
                             }
-                            .frame(maxWidth: .infinity)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-
-                        OBDivider()
-
-                        OBFieldGroup(label: "Description (when the agent should apply this skill)") {
-                            TextField("Short description...", text: $draftDescription)
-                                .textFieldStyle(.roundedBorder)
-                                .onChange(of: draftDescription) { _, _ in isDirty = true }
-                        }
-
-                        OBDivider()
-
-                        HStack(alignment: .center, spacing: 16) {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Tags (comma-separated)")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(.secondary)
-                                TextField("dev, productivity", text: $draftTags)
-                                    .textFieldStyle(.roundedBorder)
-                                    .onChange(of: draftTags) { _, _ in isDirty = true }
-                            }
-                            .frame(maxWidth: .infinity)
-
-                            Toggle("Always active in prompt", isOn: $draftAlwaysActive)
-                                .toggleStyle(.switch)
-                                .padding(.top, 18)
-                                .onChange(of: draftAlwaysActive) { _, _ in isDirty = true }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-
-                        OBDivider()
-
-                        OBFieldGroup(label: "Instructions (Markdown)") {
-                            TextEditor(text: $draftInstructions)
-                                .font(.system(size: 12.5, design: .monospaced))
-                                .scrollContentBackground(.hidden)
-                                .frame(minHeight: 260)
-                                .padding(10)
-                                .background(OBColor.consoleBackground, in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                                        .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-                                )
-                                .onChange(of: draftInstructions) { _, _ in isDirty = true }
-                        }
-
-                        OBDivider()
-
-                        HStack {
-                            Text("Telegram invocation: /\(skill.id) [prompt] or /use \(skill.id)")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-
-                            Spacer()
-
-                            Button("Save Changes") {
-                                var updated = skill
-                                updated.name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
-                                updated.description = draftDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-                                updated.triggers = splitCSV(draftTriggers)
-                                updated.tags = splitCSV(draftTags)
-                                updated.alwaysActive = draftAlwaysActive
-                                updated.instructions = draftInstructions
-                                state.saveEditedSkill(updated)
-                                isDirty = false
-                            }
-                            .buttonStyle(.obPrimary)
-                            .disabled(!isDirty)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
                     }
                 }
-                .padding(24)
+                .frame(maxWidth: 680, alignment: .leading).padding(30)
             }
+            .id(skill.id)
             .background(canvas)
         } else {
             ContentUnavailableView(
