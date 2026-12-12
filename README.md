@@ -15,7 +15,8 @@ Unlike a plain chat client, OpenBot does not wait for prompts only: it keeps lon
 - **Proactive companion** — scheduler, event trigger bus, webhooks, cron inbox, web monitors, and a task ledger so the agent can follow up on its own.
 - **Daily Analysis (twice-daily capture audit)** — built-in morning/evening system loops (Settings → Telegram → Daily Analysis, recommended 09:00/21:00, fully configurable) that sweep everything since the previous run across OpenBot chats plus personal Telegram, mail and calendar when enabled, record missed promises/facts/habits into the Task Ledger, vault and `USER.md`, proactively prepare forgotten commitments (e.g. research ahead so a ready-to-forward draft waits for you), stay silent unless action is needed, and catch up exactly once after sleep/off periods.
 - **Skills (`SKILL.md`)** — install, create, enable and invoke modular skills from the app or from Telegram (`/skills`, `/use`, `/<skill-id>`); includes system skills and reflection-based skill improvement.
-- **Subagents** — delegated parallel tasks with native tool calls, loop recovery and circuit breakers.
+- **Saved specialists** — separate local conversations, scoped tools, model overrides, skills and named delegation.
+- **Notch companion** — a floating agent switcher with live task status, quick replies and image drops.
 - **Linux VM sandbox** — isolated VM via Apple `Virtualization.framework` with VirtioFS `/workspace`, NAT, a vsock guest agent and preinstalled dev tools.
 - **Local voice STT** — fully offline transcription of voice messages (`.ogg`/`.opus`, `.m4a`, `.wav`) on Apple Silicon using NVIDIA Parakeet TDT 0.6B v3 (MLX), with auto-install.
 - **Personal connectors** — Apple Mail, Calendar (EventKit), Notes, Gmail and Google Calendar (OAuth 2.0 PKCE, tokens in Keychain), read-only by default.
@@ -38,8 +39,8 @@ Main modules in `Sources/OpenBotCore`:
 
 | Module | Responsibility |
 | --- | --- |
-| `AI` | OpenRouter client, native tool calling, reasoning policy, Decision models, realtime voice, prompt cache |
-| `Agents` | Subagent runner |
+| `AI` | OpenRouter client, ChatGPT via Codex, native tool calling, reasoning policy, Decision models, realtime voice, prompt cache |
+| `Agents` | Subagent runner, persistent profiles and tool scopes |
 | `Chat` | Command router, direct chat models, steering queue |
 | `Memory` | Obsidian vault, semantic search, session memory, task ledger, user profile |
 | `Proactive` / `Scheduler` | Companion engine, event bus, loop scheduler, webhooks, audit and backup |
@@ -66,7 +67,23 @@ Build and sign the standalone `OpenBot.app` bundle:
 ./scripts/build-app.sh
 ```
 
-On first launch, open the app and configure an AI provider key (stored in Keychain), then optionally connect Telegram, the memory vault, the VM sandbox and connectors from the **Plugins** screen.
+## Chat and agents
+
+OpenBot starts in the main chat. Use **Models & Calls** to set up a primary provider. The main conversation is independent of Telegram. Drop images into a draft, type `/` for commands, or open the toolbar inspector to see background work.
+
+Use **+** beside **Agents** to create a specialist. Set its name, color, instructions, tool scope, optional model ID and enabled skills. Scout starts with web search and page reading. Orbit uses the Linux guest when VM shell access is enabled. Both use the primary provider. Profiles stay available between launches and only run when given work.
+
+Select a specialist to chat directly or ask OpenBot to delegate by name. A delegated run gets the task and explicit context from OpenBot. Its report goes to both conversations. A direct specialist message stays in that specialist's thread. Each specialist handles one job at a time, with up to three background jobs across the app. Profiles and transcripts live under `~/Library/Application Support/OpenBot/Agents/`.
+
+Hover below the MacBook camera to expand the companion. On other displays it sits below the menu bar. Click a face in the grid to change focus. Tap or swipe the large character, pull it down to compose, or choose **Open chat**. Image drops go to the main draft and wait for you to send. Turn the panel off in the sidebar or under **Navigate**. The characters respect Reduce Motion.
+
+### Optional ChatGPT sign-in
+
+Install the official [Codex CLI](https://developers.openai.com/codex/cli/) in `/opt/homebrew/bin` or `/usr/local/bin`. Choose **Models & Calls → ChatGPT for main chat → Sign In** and finish in the browser. The [Codex app server](https://developers.openai.com/codex/app-server/) manages login with a separate OpenBot Codex home and macOS Keychain. Sign out from the same section.
+
+The composer switches between the primary provider and ChatGPT. ChatGPT uses the default model available through Codex. The usage bars show the Codex windows and reset times reported by your account. The main chat sends its working context, including instructions, relevant memory, images and tool results, to the selected provider. Each ChatGPT request uses an ephemeral thread. OpenBot handles tool requests through its existing dispatcher. If ChatGPT fails, the chat reports the error without switching providers.
+
+Decision, specialists, Telegram and background jobs keep their existing providers and may require separate API keys. Configure those under **Models & Calls**.
 
 ## Contributing
 
