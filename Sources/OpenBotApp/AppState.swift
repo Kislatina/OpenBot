@@ -1454,10 +1454,11 @@ public final class AppState {
             return
         }
 
+        let prompt = IncomingTelegramMessage.ownerPrompt(prepared.userText, batch: batch)
         if steeringQueue.isTurnActive(chatID: chatID) {
             steeringQueue.enqueue(
                 MidSessionSteeringItem(
-                    text: prepared.userText,
+                    text: prompt,
                     attachments: prepared.visualAttachments,
                     sourceMessageID: batch.last?.messageID
                 ),
@@ -1469,7 +1470,7 @@ public final class AppState {
         // The active turn finished while we were preprocessing media/voice; run as a normal follow-up turn.
         enqueuePreparedTelegramFollowUpTurn(
             chatID: chatID,
-            userText: prepared.userText,
+            userText: prompt,
             visualAttachments: prepared.visualAttachments
         )
     }
@@ -1799,7 +1800,8 @@ public final class AppState {
 
         await telegramDaemon.sendTyping(chatID: msg.chatID)
 
-        appendChatHistory(chatID: msg.chatID, role: "user", content: userText)
+        let prompt = IncomingTelegramMessage.ownerPrompt(userText, batch: batch)
+        appendChatHistory(chatID: msg.chatID, role: "user", content: prompt)
 
         let vmAvailable = isVMShellAvailable
         let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: msg.chatID)

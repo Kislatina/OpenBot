@@ -5,6 +5,20 @@ import Testing
 @Suite("TelegramAgentDaemon Tests")
 struct TelegramAgentDaemonTests {
 
+    @Test("Reply context anchors the owner prompt without changing command or approval text")
+    func ownerReplyContext() {
+        let context = #"{"message_id":77,"author":"assistant","text":"Deadline today","selected_quote":"today"}"#
+        let message = IncomingTelegramMessage(
+            chatID: "42", senderID: 42, senderUsername: nil, senderName: nil,
+            messageID: "81", text: "Why?", replyContextJSON: context
+        )
+        let prompt = IncomingTelegramMessage.ownerPrompt(message.text, batch: [message, message])
+        #expect(prompt.components(separatedBy: context).count == 2)
+        #expect(prompt.hasSuffix("Why?"))
+        #expect(message.text == "Why?")
+        #expect(IncomingTelegramMessage.ownerPrompt("Hello", batch: []) == "Hello")
+    }
+
     @Test("Daemon script supports marking voice message contents as read and compiles in Python")
     func testDaemonScriptReadMessageContents() throws {
         let daemon = TelegramAgentDaemon()
