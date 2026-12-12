@@ -369,9 +369,14 @@ struct KnowledgeGraphCanvasView: View {
                 fitToView(animated: false)
             }
         }
-        .overlay(alignment: .topLeading) { sidebarOverlay(d) }
+        .overlay(alignment: .leading) {
+            VStack(alignment: .leading, spacing: 0) {
+                sidebarOverlay(d)
+                Spacer(minLength: 0)
+                infoCardOverlay(d).layoutPriority(1)
+            }
+        }
         .overlay(alignment: .topTrailing) { controlsOverlay }
-        .overlay(alignment: .bottomLeading) { infoCardOverlay(d) }
         .clipped()
         .onAppear {
             sim.sync(with: graph)
@@ -808,7 +813,7 @@ struct KnowledgeGraphCanvasView: View {
                 height: -center.y * newScale
             )
         }
-        if animated {
+        if animated && !reduceMotion {
             withAnimation(.smooth(duration: 0.5)) { apply() }
         } else {
             apply()
@@ -843,61 +848,63 @@ struct KnowledgeGraphCanvasView: View {
                 .padding(.horizontal, 4)
                 .padding(.bottom, 2)
 
-                ForEach(d.groups, id: \.self) { group in
-                    let idx = d.groups.firstIndex(of: group) ?? 0
-                    let c = Self.palette[idx % Self.palette.count]
-                    let isSelected = activeFolderFilter == group
-
-                    Button {
-                        withAnimation(OBMotion.resolve(OBMotion.hover, reduceMotion: reduceMotion)) {
-                            activeFolderFilter = isSelected ? nil : group
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(c)
-                                .frame(width: 7.5, height: 7.5)
-
-                            Text(group)
-                                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-
-                            Spacer(minLength: 8)
-
-                            Text("\(d.groupCounts[group] ?? 0)")
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
-                                .fill(
-                                    isSelected
-                                        ? (isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.07))
-                                        : Color.clear
-                                )
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                ViewThatFits(in: .vertical) {
+                    folderRows(d).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { folderRows(d) }
+                        .scrollBounceBehavior(.basedOnSize)
                 }
             }
         }
         .frame(width: 192)
         .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .fill(OBColor.surface(colorScheme).opacity(0.94))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .strokeBorder(OBColor.border(colorScheme), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.08), radius: 12, y: 4)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
         .padding(16)
+    }
+
+    private func folderRows(_ d: Derived) -> some View {
+        VStack(spacing: 4) {
+            ForEach(d.groups, id: \.self) { group in
+                let idx = d.groups.firstIndex(of: group) ?? 0
+                let c = Self.palette[idx % Self.palette.count]
+                let isSelected = activeFolderFilter == group
+
+                Button {
+                    withAnimation(OBMotion.resolve(OBMotion.hover, reduceMotion: reduceMotion)) {
+                        activeFolderFilter = isSelected ? nil : group
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(c)
+                            .frame(width: 7.5, height: 7.5)
+
+                        Text(group)
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.84))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Spacer(minLength: 8)
+
+                        Text("\(d.groupCounts[group] ?? 0)")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                            .fill(
+                                isSelected
+                                    ? (isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.07))
+                                    : Color.clear
+                            )
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
     private var controlsOverlay: some View {
@@ -925,15 +932,7 @@ struct KnowledgeGraphCanvasView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: OBRadius.control + 2, style: .continuous)
-                .fill(OBColor.surface(colorScheme).opacity(0.94))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.control + 2, style: .continuous)
-                .strokeBorder(OBColor.border(colorScheme), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(isDark ? 0.24 : 0.07), radius: 10, y: 3)
+        .glassEffect(.regular, in: .capsule)
         .padding(16)
     }
 
@@ -1039,7 +1038,7 @@ struct KnowledgeGraphCanvasView: View {
             )
             .shadow(color: Color.black.opacity(isDark ? 0.34 : 0.10), radius: 14, y: 5)
             .padding(16)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         } else {
             HStack(spacing: 12) {
                 Text("Click to inspect")
