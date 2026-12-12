@@ -108,7 +108,7 @@ struct AgentFace: View {
     var size: CGFloat = 88
     var live = true
     var playful = false
-    var showsHands = false
+    var handsSince: Date?
     var onPull: (() -> Void)?
     @GestureState private var pull = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -126,12 +126,13 @@ struct AgentFace: View {
             let pose = FacePose(age: elapsed, gaze: moving ? anchor.gaze : .zero,
                                 mood: mood, taps: taps, sinceTap: moving ? sinceTap : 10,
                                 tint: tint, small: size < 18)
+            let hands = handsSince.map { FacePose.Hands(elapsed: moving ? now.timeIntervalSince($0) : 0) }
             Canvas { context, bounds in
                 context.translateBy(x: (bounds.width - size) / 2, y: 0)
                 context.scaleBy(x: size / 100, y: size / 100)
-                pose.draw(in: &context, hands: showsHands ? .init() : nil)
+                pose.draw(in: &context, hands: hands)
             }
-            .padding(.horizontal, showsHands ? -size * 0.24 : 0)
+            .padding(.horizontal, hands == nil ? 0 : -size * 0.32)
         }
         .frame(width: size, height: size)
         .background { if moving { CursorAnchor(anchor: anchor).allowsHitTesting(false) } }
@@ -160,7 +161,7 @@ struct AgentFace: View {
     }
 }
 
-struct FacePose {
+private struct FacePose {
     let age: Double
     let gaze: CGPoint
     let mood: AgentMood
@@ -170,18 +171,23 @@ struct FacePose {
     let small: Bool
 
     struct Hands {
-        var reach: Double = 0
-        var wave: Double = 0
+        let elapsed: TimeInterval
 
         func draw(in context: GraphicsContext) {
+            func ease(_ value: Double) -> Double {
+                let t = min(1, max(0, value))
+                return t * t * (3 - 2 * t)
+            }
+            let lift = ease((elapsed - 0.18) / 0.24) * ease((1.12 - elapsed) / 0.24)
+            let wave = lift > 0 ? sin((elapsed - 0.42) * 20) * lift : 0
+            let palm = Path(ellipseIn: CGRect(x: -13, y: -13, width: 26, height: 26))
             for side in [-1.0, 1.0] {
                 var hand = context
-                let right = side > 0
-                hand.translateBy(x: side * (54 + 18 * reach) + (right ? 6 * wave : 0),
-                                 y: 32 - (right ? 38 : 17) * reach + (right ? 15 : 5) * wave)
-                hand.rotate(by: .radians(right ? -0.5 * reach + 0.45 * wave : 0))
-                let radius = 13 + 3 * reach
-                let palm = Path(ellipseIn: CGRect(x: -radius, y: -13, width: radius * 2, height: 26 + 2 * reach))
+                if side > 0 {
+                    hand.translateBy(x: 54 + 10 * lift + 3 * wave, y: 32 - 46 * lift + 10 * wave)
+                } else {
+                    hand.translateBy(x: -54, y: 32)
+                }
                 hand.fill(palm, with: .linearGradient(Gradient(colors: [.white, Color(white: 0.72)]),
                     startPoint: CGPoint(x: 0, y: -14), endPoint: CGPoint(x: 0, y: 14)))
             }

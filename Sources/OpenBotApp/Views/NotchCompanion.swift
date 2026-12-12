@@ -157,8 +157,6 @@ private struct NotchView: View {
             if controller.dashboardMounted {
                 dashboard
                     .frame(height: layout.frame(expanded: true).height)
-                    .scaleEffect(revealed || reduced ? 1 : 0.58, anchor: .top)
-                    .offset(y: revealed || reduced ? 0 : -14)
                     .opacity(revealed ? 1 : 0)
                     .allowsHitTesting(open)
                     .accessibilityHidden(!open)
@@ -281,11 +279,6 @@ private struct NotchView: View {
                         focusCard
                         if !others.isEmpty { roster }
                     }
-                    .overlay {
-                        if agent == nil && !reduced {
-                            NotchGreeting(start: controller.openedAt, mood: mood)
-                        }
-                    }
                 }
             }
             .frame(height: 95)
@@ -333,7 +326,8 @@ private struct NotchView: View {
 
     private var focusCard: some View {
         HStack(spacing: agent == nil ? 23 : 15) {
-            AgentFace(tint: tint, mood: mood, size: 63, playful: true, showsHands: agent == nil, onPull: compose)
+            AgentFace(tint: tint, mood: mood, size: 63, playful: true,
+                      handsSince: agent == nil ? controller.openedAt : nil, onPull: compose)
                 .id(focusID)
                 .overlay(alignment: .topLeading) {
                     if mood != .idle { statusMark(size: 16).allowsHitTesting(false) }
