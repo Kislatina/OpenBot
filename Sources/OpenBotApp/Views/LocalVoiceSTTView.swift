@@ -10,7 +10,7 @@ struct LocalVoiceSTTView: View {
     var body: some View {
         OBPageContainer {
             OBPageHeader(
-                title: "Voice",
+                title: "Transcription",
                 subtitle: SidebarSection.localVoice.subtitle,
                 icon: "waveform"
             ) {

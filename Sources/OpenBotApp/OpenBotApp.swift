@@ -4,8 +4,6 @@ import SwiftUI
 struct OpenBotApp: App {
     @State private var appState = AppState()
 
-
-
     var body: some Scene {
         Window("OpenBot", id: "main") {
             ContentView()

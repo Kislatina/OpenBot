@@ -60,6 +60,7 @@ struct ContentView: View {
                 }
             }
             .navigationTitle(current == .chat ? state.selectedResident?.name ?? "Chief" : current.title)
+            .navigationSubtitle(settings ? current.subtitle : "")
             .toolbar {
                 if current != .chat && ![.general, .speech, .usage, .notifications].contains(current) {
                     ToolbarItem(placement: .primaryAction) {
@@ -81,7 +82,7 @@ struct ContentView: View {
             ResidentEditor(draft: profile)
         }
         .onChange(of: showCompanion, initial: true) {
-            guard !settings else { return }
+            guard !settings || !showCompanion else { return }
             if showCompanion {
                 NotchController.shared.install(state: state) { openWindow(id: "main") }
             } else {
@@ -111,8 +112,17 @@ struct ContentView: View {
             sidebarSearchField.padding(.horizontal, 12).padding(.vertical, 9)
             List(selection: selection) {
                 if settings {
+                    if sidebarQuery.isEmpty || !filtered([.overview]).isEmpty {
+                        HStack(spacing: 10) {
+                            AgentFace(tint: .pearl, size: 38)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("OpenBot").font(.headline)
+                                Text("Overview").foregroundStyle(.secondary)
+                            }
+                        }.padding(.vertical, 5).tag(SidebarSection.overview.rawValue)
+                    }
                     group("", [.general, .notifications, .speech, .usage])
-                    group("How OpenBot works", [.overview, .aiAndCalls, .localVoice])
+                    group("How OpenBot works", [.aiAndCalls, .localVoice])
                     group("Connections & access", [.extensions, .telegram, .agentVM, .security])
                 } else {
                     Section {
