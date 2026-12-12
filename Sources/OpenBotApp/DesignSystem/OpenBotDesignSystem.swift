@@ -613,32 +613,15 @@ struct OBWorkspaceHeader<Trailing: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: icon).font(.title2).foregroundStyle(.secondary)
-
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 7) {
-                        Text(title)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-
-                        if let badge, !badge.isEmpty {
-                            OBTag(text: badge, tint: badgeTint, monospaced: true)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
-
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                    Text(title).font(.system(size: 19, weight: .semibold)).lineLimit(1)
+                    if let badge, !badge.isEmpty {
+                        Text(badge).font(.caption).monospacedDigit()
+                            .foregroundStyle(badgeTint ?? .secondary).lineLimit(1)
                     }
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(0)
+                .help(subtitle ?? title)
+                Spacer(minLength: 4)
 
                 HStack(spacing: 8) {
                     trailing()
@@ -646,8 +629,8 @@ struct OBWorkspaceHeader<Trailing: View>: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 22)
+            .frame(height: 62)
             .background(OBColor.canvas(scheme))
 
             Rectangle()

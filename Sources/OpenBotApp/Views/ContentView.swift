@@ -36,13 +36,6 @@ struct ContentView: View {
                 HStack(spacing: 0) {
                     ConversationSidebar()
                     detail
-                        .overlay(alignment: .bottomTrailing) {
-                            if current != .chat {
-                                Button("Save configuration", systemImage: "checkmark") { state.saveConfig() }
-                                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
-                                    .help("Save configuration (⌘S)").padding(12)
-                            }
-                        }
                 }
                 .ignoresSafeArea(.container, edges: .top)
                 .background(theme.canvas(scheme))
