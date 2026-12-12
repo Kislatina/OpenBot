@@ -13,7 +13,7 @@ struct TelegramAgentDaemonTests {
                                     forwardContextJSON: author)
         }
         let prompt = IncomingTelegramMessage.ownerPrompt("yes", batch: batch)
-        #expect(batch.allSatisfy(\.isForwarded))
+        #expect(batch.allSatisfy { $0.isForwarded })
         #expect(prompt.contains("Item 1: Alice"))
         #expect(prompt.contains("Item 2: Bob"))
         #expect(prompt.contains("original"))
