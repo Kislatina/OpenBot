@@ -167,21 +167,16 @@ struct CronInboxView: View {
                 Button {
                     showNewTaskSheet = true
                 } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "plus").accessibilityLabel("New task")
-                    }
+                    Image(systemName: "plus").accessibilityLabel("New task")
                 }
                 .buttonStyle(.glassProminent).buttonBorderShape(.circle).help("New task")
             } else if activeTab == .webWatch {
                 Button {
                     showNewMonitorSheet = true
                 } label: {
-                    HStack(spacing: 5) {
-                        OBIconView(icon: .plus, size: 12)
-                        Text("New Monitor")
-                    }
+                    Image(systemName: "plus").accessibilityLabel("New monitor")
                 }
-                .buttonStyle(.obPrimary(compact: true))
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle).help("New monitor")
             }
 
             Button {
@@ -190,8 +185,8 @@ struct CronInboxView: View {
             } label: {
                 OBIconView(icon: .refresh, size: 13)
             }
-            .buttonStyle(.obSecondary(compact: true))
-            .help("Reload Activity from SQLite")
+            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .help("Refresh schedule")
             .accessibilityLabel("Reload Activity")
         }
     }

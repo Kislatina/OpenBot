@@ -71,12 +71,12 @@ struct MemoryVaultView: View {
         return OBWorkspaceHeader(
             icon: "brain.head.profile",
             iconTint: state.config.memoryVaultPlugin.enabled ? OBColor.positive : nil,
-            title: "Obsidian Vault",
+            title: "Memory",
             badge: state.config.memoryVaultPlugin.enabled
                 ? "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links"
                 : "Paused",
             badgeTint: state.config.memoryVaultPlugin.enabled ? nil : OBColor.warning,
-            subtitle: state.config.memoryVaultPlugin.vaultPath
+            subtitle: "Local notes and connections"
         ) {
             OBSegmentedControl(
                 options: [
@@ -90,23 +90,18 @@ struct MemoryVaultView: View {
                 state.selectedNoteID = "USER"
                 showGraphMode = false
             } label: {
-                HStack(spacing: 5) {
-                    OBIconView(icon: .user, size: 12.5)
-                    Text("USER.md")
-                }
+                Image(systemName: "person.crop.circle").accessibilityLabel("Open USER.md")
             }
-            .buttonStyle(.obSecondary(compact: true))
-            .help("Open owner dialectical profile (USER.md)")
+            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .help("Open USER.md")
 
             Button {
                 showNewNoteSheet = true
             } label: {
-                HStack(spacing: 5) {
-                    OBIconView(icon: .plus, size: 12)
-                    Text("New Note")
-                }
+                Image(systemName: "plus").accessibilityLabel("New note")
             }
-            .buttonStyle(.obPrimary(compact: true))
+            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+            .help("New note")
 
             Menu {
                 Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
@@ -145,14 +140,7 @@ struct MemoryVaultView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                            .fill(OBColor.surfaceSubtle(scheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-                    )
+                    .glassEffect(.regular.interactive(), in: .circle)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -343,10 +331,10 @@ struct MemoryVaultView: View {
                 }
                 .padding(24)
             }
-            .background(OBColor.canvas(scheme))
+            .background(canvas)
         } else {
             ContentUnavailableView("Select a Note", systemImage: "doc.text")
-                .background(OBColor.canvas(scheme))
+                .background(canvas)
         }
     }
 

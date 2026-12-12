@@ -118,7 +118,7 @@ struct SkillsView: View {
             title: "Skills",
             badge: state.config.skillsPlugin.enabled ? "\(activeCount)/\(state.skills.count) active" : "Paused",
             badgeTint: state.config.skillsPlugin.enabled ? nil : OBColor.warning,
-            subtitle: state.config.skillsPlugin.skillsDirectoryPath
+            subtitle: "Agent instructions and slash commands"
         ) {
             OBSegmentedControl(
                 options: ViewMode.allCases.map { m in
@@ -130,12 +130,10 @@ struct SkillsView: View {
             Button {
                 showCreateSheet = true
             } label: {
-                HStack(spacing: 5) {
-                    OBIconView(icon: .plus, size: 12)
-                    Text("Create")
-                }
+                Image(systemName: "plus").accessibilityLabel("Create skill")
             }
-            .buttonStyle(.obPrimary(compact: true))
+            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
+            .help("Create skill")
 
             Menu {
                 Button {
@@ -176,14 +174,7 @@ struct SkillsView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                            .fill(OBColor.surfaceSubtle(scheme))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-                    )
+                    .glassEffect(.regular.interactive(), in: .circle)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
