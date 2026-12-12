@@ -33,6 +33,7 @@ struct CronInboxView: View {
 
     @State private var activeTab: InboxTab = .taskLedger
     @State private var runFilter: RunStatusFilter = .all
+    @State private var selectedDay: Date?
     @State private var ledgerFilter: LedgerFilter = .all
     @State private var searchText: String = ""
 
@@ -90,7 +91,7 @@ struct CronInboxView: View {
         return filteredRuns.first
     }
 
-    private var filteredTasks: [ActivityItem] {
+    private var matchingTasks: [ActivityItem] {
         state.activityItems.filter { item in
             guard item.matches(searchText) else { return false }
             switch ledgerFilter {
@@ -101,6 +102,11 @@ struct CronInboxView: View {
             case .all: return true
             }
         }
+    }
+
+    private var filteredTasks: [ActivityItem] {
+        guard let selectedDay else { return matchingTasks }
+        return matchingTasks.filter { $0.occurs(on: selectedDay) }
     }
 
     private var activeTaskCount: Int { state.activeActivityCount }
@@ -162,11 +168,10 @@ struct CronInboxView: View {
                     showNewTaskSheet = true
                 } label: {
                     HStack(spacing: 5) {
-                        OBIconView(icon: .plus, size: 12)
-                        Text("New Task")
+                        Image(systemName: "plus").accessibilityLabel("New task")
                     }
                 }
-                .buttonStyle(.obPrimary(compact: true))
+                .buttonStyle(.glassProminent).buttonBorderShape(.circle).help("New task")
             } else if activeTab == .webWatch {
                 Button {
                     showNewMonitorSheet = true
@@ -313,7 +318,7 @@ struct CronInboxView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(state.config.proactiveCompanion.enabled ? Color.green : Color.secondary)
                         .frame(width: 36, height: 36)
-                        .background(OBColor.canvas(scheme), in: RoundedRectangle(cornerRadius: 8))
+                        .background(canvas, in: RoundedRectangle(cornerRadius: 8))
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
@@ -731,7 +736,7 @@ struct CronInboxView: View {
             }
         }
         .padding(11)
-        .background(OBColor.canvas(scheme), in: RoundedRectangle(cornerRadius: 8))
+        .background(canvas, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(OBColor.border(scheme), lineWidth: 1))
     }
 
@@ -840,7 +845,7 @@ struct CronInboxView: View {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
         }
-        .background(OBColor.canvas(scheme))
+        .background(canvas)
     }
 
     private var cronRunInspector: some View {
@@ -976,7 +981,7 @@ struct CronInboxView: View {
             }
             .padding(24)
         }
-        .background(OBColor.canvas(scheme))
+        .background(canvas)
     }
 
     // MARK: - Task Ledger View
@@ -984,6 +989,9 @@ struct CronInboxView: View {
     private var taskLedgerContent: some View {
         @Bindable var bindable = state
         return VStack(spacing: 0) {
+            ScheduleWeek(items: matchingTasks, selection: $selectedDay)
+                .padding(.horizontal, 18).padding(.vertical, 12)
+
             HStack(spacing: 10) {
                 Toggle("Proactive messages", isOn: $bindable.config.secondaryTelegram.allowProactiveMessages)
                     .toggleStyle(.switch)
@@ -994,8 +1002,9 @@ struct CronInboxView: View {
                      : "\(state.proactiveLoops.filter(\.enabled).count) schedules enabled")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Pause All Schedules") { confirmPauseAll = true }
-                    .buttonStyle(.obSecondary(compact: true))
+                Button("Pause all schedules", systemImage: "pause.fill") { confirmPauseAll = true }
+                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+                    .help("Pause all schedules")
                     .disabled(!state.proactiveLoops.contains(where: \.enabled))
                     .confirmationDialog("Pause all schedules, including daily analysis?", isPresented: $confirmPauseAll) {
                         Button("Pause All", role: .destructive) { state.pauseAllProactiveLoops() }
@@ -1017,7 +1026,7 @@ struct CronInboxView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(OBColor.surfaceSubtle(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control))
+                .background(OBColor.surfaceSubtle(scheme), in: Capsule())
                 .frame(maxWidth: 340)
 
                 Spacer()
@@ -1213,6 +1222,7 @@ struct CronInboxView: View {
                         remindAtDueDate: hasDueDate && remindAtDueDate
                     ) else { return }
                     ledgerFilter = .active
+                    selectedDay = nil
                     searchText = ""
                     newTaskTitle = ""
                     newTaskDetails = ""
@@ -1535,5 +1545,58 @@ struct CronInboxView: View {
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH:mm"
         return df.string(from: date)
+    }
+}
+
+private struct ScheduleWeek: View {
+    let items: [ActivityItem]
+    @Binding var selection: Date?
+    @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: context.date)
+            let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+            HStack(spacing: 5) {
+                dayButton(nil, title: "Any date", detail: items.count.formatted())
+                ForEach(days, id: \.self) { day in
+                    let count = items.filter { $0.occurs(on: day, calendar: calendar) }.count
+                    dayButton(day, title: day == today ? "Today" : day.formatted(.dateTime.weekday(.abbreviated)),
+                              detail: day.formatted(.dateTime.day()), count: count)
+                }
+            }
+            .onChange(of: today, initial: true) {
+                if let selection, !days.contains(selection) { self.selection = nil }
+            }
+        }
+        .help("Filter by task deadline or next enabled run")
+    }
+
+    private func dayButton(_ day: Date?, title: String, detail: String, count: Int? = nil) -> some View {
+        let active = selection == day
+        return Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) {
+                selection = active ? nil : day
+            }
+        } label: {
+            VStack(spacing: 3) {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Text(detail).font(.system(size: 18, weight: .medium, design: .rounded)).monospacedDigit()
+                Circle().fill(Color.accentColor).frame(width: 4, height: 4).opacity((count ?? 0) > 0 ? 1 : 0)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 7)
+            .background {
+                if active {
+                    Capsule().fill(Color.accentColor.opacity(0.08)).glassEffect(.regular, in: .capsule)
+                        .matchedGeometryEffect(id: "date", in: highlight)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityValue("\(count ?? items.count) items")
     }
 }
