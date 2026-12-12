@@ -82,83 +82,88 @@ struct ConversationSidebar: View {
     @State private var query = ""
     @State private var hovered: String?
     @FocusState private var focused: Bool
-    private var agents: [ResidentAgent?] { [nil] + state.residents.map { Optional($0) } }
     private var currentID: String {
         state.selectedSection == .chat ? state.selectedResident?.chatID ?? AppState.directChatID : state.selectedSection.rawValue
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 7) {
-                Spacer()
-                Button {
-                    searching.toggle()
-                    if !searching { query = "" }
-                } label: { Image(systemName: searching ? "xmark" : "magnifyingglass").frame(width: 35, height: 35).background(.primary.opacity(0.055), in: Circle()).overlay(Circle().strokeBorder(.primary.opacity(0.07))) }
-                    .keyboardShortcut("f").help("Search agents").accessibilityLabel("Search agents")
-                Button { state.editingResident = ResidentAgent() } label: {
-                    Image(systemName: "plus").frame(width: 35, height: 35).background(.primary.opacity(0.055), in: Circle()).overlay(Circle().strokeBorder(.primary.opacity(0.07)))
-                }.disabled(state.rosterError != nil).help("Create agent").accessibilityLabel("Create agent")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary.opacity(0.85))
-            .frame(height: 52).padding(.horizontal, 12)
-            if searching {
-                TextField("Search agents", text: $query).textFieldStyle(.plain)
-                    .padding(.horizontal, 12).frame(height: 32).background(.quaternary, in: Capsule())
-                    .padding(.horizontal, 12).padding(.bottom, 8)
-                    .focused($focused).onAppear { focused = true }
-                    .onExitCommand { query = ""; searching = false }
-            }
+            HStack(spacing: 5) {
+                Spacer(minLength: 72)
+                if searching {
+                    TextField("Find", text: $query)
+                        .textFieldStyle(.plain).focused($focused)
+                        .padding(.leading, 11).padding(.trailing, 6).frame(height: 32)
+                        .background(.thinMaterial, in: Capsule())
+                        .transition(.scale(scale: 0.1, anchor: .trailing).combined(with: .opacity))
+                        .onAppear { focused = true }
+                        .onExitCommand { toggleSearch() }
+                }
+                HStack(spacing: 1) {
+                    Button(action: toggleSearch) {
+                        Image(systemName: searching ? "xmark" : "magnifyingglass")
+                            .frame(width: 28, height: 28)
+                    }.keyboardShortcut("f").help("Search agents").accessibilityLabel("Search agents")
+                    Button { state.editingResident = ResidentAgent() } label: {
+                        Image(systemName: "plus").frame(width: 28, height: 28)
+                    }.disabled(state.rosterError != nil).help("Create agent").accessibilityLabel("Create agent")
+                }
+                .buttonStyle(WorkspaceHoverButton())
+                .padding(3).background(.primary.opacity(0.055), in: Capsule())
+                .overlay(Capsule().strokeBorder(.primary.opacity(0.06)))
+            }.frame(height: 52).padding(.horizontal, 10)
+            agentButton(nil, large: true).padding(.horizontal, 10)
+            Divider().padding(14)
             ScrollView {
                 VStack(spacing: 4) {
-                    if query.isEmpty {
-                        HStack(spacing: 4) {
-                            ForEach(Array(agents.prefix(3)), id: \.self?.id) { agent in
-                                agentButton(agent, large: true)
-                            }
-                            if agents.count < 3 { Spacer(minLength: 0) }
-                        }.padding(.bottom, 7)
-                    }
-                    ForEach(agents.dropFirst(query.isEmpty ? 3 : 0).filter { agent in
-                        query.isEmpty || (agent?.name ?? "Chief").localizedCaseInsensitiveContains(query)
-                            || (agent?.scope.title ?? "Main agent").localizedCaseInsensitiveContains(query)
-                    }, id: \.self?.id) { agent in
+                    ForEach(state.residents.filter {
+                        query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+                            || $0.scope.title.localizedCaseInsensitiveContains(query)
+                    }) { agent in
                         agentButton(agent, large: false)
+                    }
+                    if !query.isEmpty && !state.residents.contains(where: {
+                        $0.name.localizedCaseInsensitiveContains(query) || $0.scope.title.localizedCaseInsensitiveContains(query)
+                    }) {
+                        Text("No matching specialists").foregroundStyle(.secondary)
                     }
                     if let error = state.rosterError { Text(error).font(.caption).foregroundStyle(.red) }
                 }.padding(.horizontal, 10).padding(.top, 6)
             }
-            HStack(spacing: 4) {
+            VStack(spacing: 3) {
                 ForEach([SidebarSection.cronInbox, .skills, .memory], id: \.self) { section in
-                    Button {
-                        state.selectedSection = section
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: section.systemImage).font(.system(size: 16))
-                            Text(section.title).font(.system(size: 11, weight: .medium))
-                        }.frame(maxWidth: .infinity).frame(height: 53)
-                            .background { highlight(section.rawValue) }.contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .accessibilityAddTraits(currentID == section.rawValue ? .isSelected : [])
-                        .onHover { hovered = $0 ? section.rawValue : nil }
+                    Button { state.selectedSection = section } label: {
+                        navigationLabel(section.title, section.systemImage)
+                            .background { highlight(section.rawValue) }
+                    }
+                    .accessibilityAddTraits(currentID == section.rawValue ? .isSelected : [])
+                    .onHover { hovered = $0 ? section.rawValue : nil }
                 }
-            }.padding(.horizontal, 10).padding(.bottom, 12)
-            Button { openWindow(id: "preferences") } label: {
-                HStack(spacing: 9) {
-                    Text(NSFullUserName().split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased())
-                        .font(.system(size: 10, weight: .medium)).frame(width: 29, height: 29)
-                        .background(.primary.opacity(0.09), in: Circle())
-                    Text(NSFullUserName()).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                    Spacer()
-                    Image(systemName: "gearshape").foregroundStyle(.secondary)
-                }.padding(.horizontal, 15).frame(height: 46).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("Settings (⌘,)").accessibilityLabel("Settings")
+                Divider().padding(6)
+                Button { openWindow(id: "preferences") } label: {
+                    navigationLabel("Settings", "gearshape").foregroundStyle(.secondary)
+                        .background { highlight("preferences") }
+                }.onHover { hovered = $0 ? "preferences" : nil }.help("Settings (⌘,)")
+            }.buttonStyle(.plain).padding(10)
         }
-        .padding(.bottom, 5)
-        .frame(width: 272)
+        .frame(width: 248)
         .background(scheme == .dark ? Color(red: 0.097, green: 0.098, blue: 0.093) : Color.black.opacity(0.045))
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: currentID)
+    }
+
+    private func toggleSearch() {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+            searching.toggle()
+            if !searching { query = "" }
+        }
+    }
+
+    private func navigationLabel(_ text: String, _ symbol: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).frame(width: 20)
+            Text(text).font(.system(size: 13, weight: .medium))
+            Spacer()
+        }.padding(.horizontal, 12).frame(height: 36).contentShape(Rectangle())
     }
 
     @ViewBuilder private func highlight(_ id: String) -> some View {
@@ -181,7 +186,7 @@ struct ConversationSidebar: View {
                     VStack(spacing: 8) {
                         face
                         Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                    }.frame(width: 81, height: 92)
+                    }.frame(maxWidth: .infinity).frame(height: 102)
                 } else {
                     HStack(spacing: 9) {
                         face
@@ -207,5 +212,21 @@ struct ConversationSidebar: View {
         let messages = agent.map { state.residentMessages[$0.id] ?? [] } ?? state.directChatMessages
         return messages.last(where: { !$0.content.isEmpty && $0.role != .system })?.content
             ?? agent?.scope.title ?? "Main agent"
+    }
+}
+
+struct WorkspaceHoverButton: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        LabelView(configuration: configuration)
+    }
+    private struct LabelView: View {
+        let configuration: ButtonStyle.Configuration
+        @State private var hovering = false
+        var body: some View {
+            configuration.label.contentShape(Rectangle())
+                .background(.primary.opacity(configuration.isPressed ? 0.18 : hovering ? 0.1 : 0), in: Capsule())
+                .onHover { hovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: hovering)
+        }
     }
 }

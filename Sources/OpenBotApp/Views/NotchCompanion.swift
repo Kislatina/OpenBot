@@ -124,28 +124,19 @@ private struct NotchView: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Bindable var controller: NotchController
     @State private var revealed = false
-    @State private var focusID: UUID?
     @FocusState private var typing: Bool
     @State private var justFinished = false
     @State private var hoverTask: Task<Void, Never>?
     private var layout: NotchGeometry { controller.geometry }
-    private var others: [ResidentAgent?] {
-        let profiles: [ResidentAgent?] = [nil] + state.residents.map(Optional.some)
-        return profiles.filter { $0?.id != focusID }
-    }
-
-    private var activeRun: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
-    private var busy: Bool { agent == nil ? state.isDirectChatResponding : activeRun != nil }
-
-    private var agent: ResidentAgent? { state.residents.first { $0.id == focusID } }
-    private var name: String { agent?.name ?? "OpenBot" }
-    private var activity: AgentMood { state.mood(for: agent) }
+    private var busy: Bool { state.isDirectChatResponding }
+    private let name = "Chief"
+    private var activity: AgentMood { state.mood(for: nil) }
     private var mood: AgentMood {
         if controller.dragging { return .receiving }
         return activity == .success && !justFinished ? .idle : activity
     }
-    private var tint: ResidentAgent.Tint { agent?.tint ?? .pearl }
-    private var chatKey: String { agent?.chatID ?? AppState.directChatID }
+    private var tint: ResidentAgent.Tint { .pearl }
+    private var chatKey: String { AppState.directChatID }
 
     var body: some View {
         let open = controller.expanded
@@ -190,7 +181,6 @@ private struct NotchView: View {
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { justFinished = false }
         }
-        .onChange(of: focusID) { justFinished = false }
         .onChange(of: controller.expanded) { _, value in
             if !value { typing = false }
             let opening = controller.openedAt
@@ -201,11 +191,8 @@ private struct NotchView: View {
                 if !value, controller.openedAt == opening { controller.finishCollapse() }
             }
         }
-        .onChange(of: state.selectedResidentID, initial: true) { focusID = state.selectedResidentID }
-        .onChange(of: state.residents) { if agent == nil { focusID = nil } }
         .onExitCommand { controller.collapse() }
         .onDrop(of: [.image, .fileURL], isTargeted: $controller.dragging) { providers in
-            focusID = nil
             controller.expand()
             compose()
             return state.addDroppedImages(providers)
@@ -222,28 +209,12 @@ private struct NotchView: View {
                 }
                 .frame(width: layout.wing)
             Color.clear.frame(width: layout.gap)
-            miniatures.frame(width: layout.wing)
+            Color.clear.frame(width: layout.wing)
         }
         .frame(width: layout.frame(expanded: false).width, height: layout.height)
         .contentShape(Rectangle())
         .onTapGesture { controller.expand() }
-        .accessibilityLabel("Show agents")
-    }
-
-    private var miniatures: some View {
-        let visible = Array(others.prefix(4))
-        let diameter = visible.count <= 2 ? min(14, layout.height * 0.51) : (layout.height - 7) / 2
-        return VStack(spacing: 1) {
-            ForEach(0..<((visible.count + 1) / 2), id: \.self) { row in
-                HStack(spacing: 1) {
-                    ForEach((row * 2)..<min(row * 2 + 2, visible.count), id: \.self) { index in
-                        let item = visible[index]
-                        AgentFace(tint: item?.tint ?? .pearl, mood: state.mood(for: item),
-                                  size: diameter, live: state.mood(for: item) == .working)
-                    }
-                }
-            }
-        }
+        .accessibilityLabel("Show Chief")
     }
 
     private func statusMark(size: CGFloat) -> some View {
@@ -258,9 +229,6 @@ private struct NotchView: View {
 
     private var previousStep: String? {
         guard busy else { return nil }
-        if let run = activeRun {
-            return run.events.dropLast().last(where: { $0.kind == .toolResult })?.title
-        }
         return state.directChatMessages.last(where: \.isWorking)?.toolSteps.last(where: { $0.finishedAt != nil })?.toolName
     }
 
@@ -275,10 +243,7 @@ private struct NotchView: View {
                 } else if controller.composing {
                     composer
                 } else {
-                    HStack(spacing: 7) {
-                        focusCard
-                        if !others.isEmpty { roster }
-                    }
+                    focusCard
                 }
             }
             .frame(height: 95)
@@ -325,10 +290,9 @@ private struct NotchView: View {
     private let tile = Color(white: 0.092)
 
     private var focusCard: some View {
-        HStack(spacing: agent == nil ? 23 : 15) {
+        HStack(spacing: 23) {
             AgentFace(tint: tint, mood: mood, size: 63, playful: true,
-                      handsSince: agent == nil ? controller.openedAt : nil, onPull: compose)
-                .id(focusID)
+                      handsSince: controller.openedAt, onPull: compose)
                 .overlay(alignment: .topLeading) {
                     if mood != .idle { statusMark(size: 16).allowsHitTesting(false) }
                 }
@@ -337,7 +301,7 @@ private struct NotchView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text(name).font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
-                    Text(state.phase(for: agent))
+                    Text(state.phase(for: nil))
                         .font(.system(size: 14, weight: .medium))
                         .lineLimit(2)
                         .contentTransition(.opacity)
@@ -355,44 +319,6 @@ private struct NotchView: View {
         .background(tile, in: .rect(cornerRadius: 15))
     }
 
-    private var roster: some View {
-        let items = others
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 7), count: min(2, items.count))
-        return ScrollView {
-            LazyVGrid(columns: columns, spacing: 7) {
-                ForEach(items.indices, id: \.self) { index in
-                    chip(items[index])
-                }
-            }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .defaultScrollAnchor(.center, for: .alignment)
-        .padding(.horizontal, 12).padding(.vertical, 11)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(tile, in: .rect(cornerRadius: 15))
-    }
-
-    private func chip(_ item: ResidentAgent?) -> some View {
-        let color = (item?.tint ?? .pearl).color
-        let phase = state.phase(for: item)
-        let title = item?.name ?? "OpenBot"
-        let status = state.mood(for: item)
-        return Button {
-            focusID = item?.id
-        } label: {
-            HStack(spacing: 5) {
-                AgentFace(tint: item?.tint ?? .pearl, mood: status, size: 19, live: status == .working)
-                Text(status == .working ? phase : title)
-                    .font(.system(size: 11, weight: .medium)).lineLimit(1)
-                    .foregroundStyle(color)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 7).frame(height: 31)
-            .background(Color.black.mix(with: color, by: 0.1), in: .rect(cornerRadius: 15.5, style: .circular))
-            .overlay(RoundedRectangle(cornerRadius: 15.5, style: .circular).strokeBorder(color.opacity(0.32), lineWidth: 0.8))
-        }.help("\(title) · \(phase)")
-    }
-
     private var composer: some View {
         let key = chatKey
         return VStack(alignment: .leading, spacing: 8) {
@@ -406,13 +332,13 @@ private struct NotchView: View {
             HStack(spacing: 8) {
                 AgentFace(tint: tint, mood: mood, size: 18, live: false)
                 Text(name).font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                if agent == nil && !state.mainAttachments.isEmpty {
+                if !state.mainAttachments.isEmpty {
                     Button { openChat() } label: {
                         Label("\(state.mainAttachments.count)", systemImage: "photo")
                     }
                 }
                 Spacer()
-                if !busy || agent == nil {
+                Group {
                     Button { send() } label: {
                         Image(systemName: "arrow.up.circle.fill").font(.title2)
                     }.help("Send message")
@@ -424,12 +350,11 @@ private struct NotchView: View {
     }
 
     private func stop() {
-        if let run = activeRun { state.cancelSubagent(id: run.id) }
-        else { state.stopDirectChatResponse() }
+        state.stopDirectChatResponse()
     }
 
     private func openChat() {
-        state.openChat(agent)
+        state.openChat(nil)
         controller.openApp()
     }
 
@@ -440,14 +365,9 @@ private struct NotchView: View {
 
     private func send() {
         let text = state.drafts[chatKey] ?? ""
-        if let agent {
-            guard !busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            guard state.sendToResident(agent, text: text) else { openChat(); return }
-        } else {
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !state.mainAttachments.isEmpty else { return }
-            state.sendDirectChatMessage(text: text, attachments: state.mainAttachments)
-            state.mainAttachments = []
-        }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !state.mainAttachments.isEmpty else { return }
+        state.sendDirectChatMessage(text: text, attachments: state.mainAttachments)
+        state.mainAttachments = []
         state.drafts[chatKey] = ""
         controller.collapse()
     }
