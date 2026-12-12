@@ -142,6 +142,7 @@ public final class AppState {
     private(set) var residents: [ResidentAgent] = []
     private(set) var residentMessages: [UUID: [DirectChatMessage]] = [:]
     private(set) var rosterError: String?
+    private var residentTurnIDs: [UUID: String] = [:]
     var selectedResidentID: UUID?
     var editingResident: ResidentAgent?
     var drafts: [String: String] = [:]
@@ -1546,13 +1547,8 @@ public final class AppState {
                 }
                 self.isDirectChatResponding = true
                 self.directChatTask = Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    defer {
-                        self.isDirectChatResponding = false
-                        self.directChatTask = nil
-                        self.directChatActiveSkillIDs = self.activeChatSkills[Self.directChatID] ?? []
-                        self.directChatStore.save(self.directChatMessages)
-                    }
+                    guard let self, !Task.isCancelled else { return }
+                    defer { if !Task.isCancelled { self.finishDirectTurn() } }
                     await self.processDirectChatTurn(userText: effectiveText, attachments: directAttachments)
                 }
             }
@@ -1855,7 +1851,6 @@ public final class AppState {
         """
     }
 
-    @discardableResult
     private func chatCompletion(
         viaChatGPT: Bool, apiKey: String?, model: String? = nil, messages: [ChatMessage],
         maxTokens: Int? = nil, enablePromptCache: Bool = false, tools: [NativeToolDefinition]? = nil,
@@ -2031,6 +2026,7 @@ public final class AppState {
                     promptCacheKey: "openbot-chat-\(chatID)",
                     reasoningEffort: turnReasoning.effectiveEffort
                 )
+                try Task.checkCancellation()
                 promptCacheController.recordProviderUsage(completion.usage)
                 refreshPromptCacheSnapshot(for: chatID)
                 let reply = completion.text
@@ -3136,10 +3132,12 @@ public final class AppState {
                 totalCostUSD: loopGuard.cumulativeCostUSD,
                 replyChars: 0
             )
-            if chatID == Self.directChatID {
+            // The Stop action already settled the placeholder. A newer turn may now own the chat.
+            if chatID == Self.directChatID && !Task.isCancelled {
                 finalizeActiveDirectChatMessage(content: "Stopped.", errorMessage: nil)
             }
         } catch {
+            if chatID == Self.directChatID && Task.isCancelled { return nil }
             agentRuntimeLogger.logTurnError(
                 turnID: turnID,
                 chatID: chatID,
@@ -7481,6 +7479,7 @@ public final class AppState {
     func clearResidentChat(_ agent: ResidentAgent) {
         guard activeRun(for: agent) == nil else { return }
         residentStore.transcript(for: agent.id).clear()
+        residentTurnIDs[agent.id] = nil
         residentMessages[agent.id] = nil
         drafts[agent.chatID] = nil
     }
@@ -7942,7 +7941,8 @@ public final class AppState {
                             case .running:
                                 return
                             }
-                            if let agent, self.residents.contains(where: { $0.id == agent.id }) {
+                            if let agent, self.residentTurnIDs[agent.id] == finished.id {
+                                self.residentTurnIDs[agent.id] = nil
                                 self.appendResidentMessage(DirectChatMessage(
                                     role: .assistant,
                                     content: finished.status == .cancelled ? "Stopped." : (finished.result ?? ""),
@@ -7972,6 +7972,7 @@ public final class AppState {
                 )
                 subagentRuns = subagentRunner.allRecords()
                 if let agent {
+                    residentTurnIDs[agent.id] = record.id
                     self.appendResidentMessage(DirectChatMessage(role: .user, content: request.task), to: agent)
                 }
                 let skillsSummary = record.boundSkillIDs.isEmpty ? "none" : record.boundSkillIDs.joined(separator: ", ")
@@ -9994,6 +9995,8 @@ public final class AppState {
         activeChatSkills.removeValue(forKey: Self.directChatID)
         directChatActiveSkillIDs = []
         directChatMessages = []
+        drafts[Self.directChatID] = nil
+        mainAttachments = []
         directChatStore.clear()
     }
 
@@ -10151,15 +10154,17 @@ public final class AppState {
 
         isDirectChatResponding = true
         directChatTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                self.isDirectChatResponding = false
-                self.directChatTask = nil
-                self.directChatActiveSkillIDs = self.activeChatSkills[Self.directChatID] ?? []
-                self.directChatStore.save(self.directChatMessages)
-            }
+            guard let self, !Task.isCancelled else { return }
+            defer { if !Task.isCancelled { self.finishDirectTurn() } }
             await self.processDirectChatTurn(userText: trimmed, attachments: attachments)
         }
+    }
+
+    private func finishDirectTurn() {
+        isDirectChatResponding = false
+        directChatTask = nil
+        directChatActiveSkillIDs = activeChatSkills[Self.directChatID] ?? []
+        directChatStore.save(directChatMessages)
     }
 
     private func processDirectChatTurn(userText rawUserText: String, attachments: [DirectChatAttachment]) async {
