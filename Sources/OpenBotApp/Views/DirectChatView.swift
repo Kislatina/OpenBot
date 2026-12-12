@@ -134,6 +134,9 @@ struct DirectChatView: View {
             }
             .sheet(item: $previewAttachment) { DirectChatImageLightbox(attachment: $0) }
             .onAppear { if state.chatGPT.enabled { state.chatGPT.refresh() } }
+            .onDisappear {
+                if let id = ReplySpeaker.shared.playing, !id.hasPrefix("sample:") { ReplySpeaker.shared.stop() }
+            }
             .onChange(of: chatKey, initial: true) {
                 ReplySpeaker.shared.stop()
                 nearBottom = true
