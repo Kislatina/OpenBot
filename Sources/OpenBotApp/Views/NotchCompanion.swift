@@ -21,7 +21,8 @@ final class NotchController {
     var composing = false
     var dragging = false
     private var panel: NSPanel?
-    private var resizeTask: Task<Void, Never>?
+    private(set) var openedAt = Date.distantPast
+    private(set) var dashboardMounted = false
     private var monitor: Task<Void, Never>?
     private var showWindow: (() -> Void)?
 
@@ -61,12 +62,13 @@ final class NotchController {
             safeTop: screen.safeAreaInsets.top, menuHeight: NSStatusBar.system.thickness
         )
         if geometry != layout { geometry = layout }
-        panel?.setFrame(layout.frame(expanded: expanded), display: true)
+        panel?.setFrame(layout.frame(expanded: dashboardMounted), display: true)
     }
 
     func hide() {
         collapse()
         panel?.orderOut(nil)
+        finishCollapse()
     }
 
     func openApp() {
@@ -76,10 +78,15 @@ final class NotchController {
     }
 
     func expand() {
-        guard !expanded else { return }
-        resizeTask?.cancel()
+        guard !expanded, panel?.isVisible == true else { return }
+        // Give SwiftUI room to animate without moving the top edge of the notch.
+        if !dashboardMounted {
+            dashboardMounted = true
+            place()
+            panel?.contentView?.layoutSubtreeIfNeeded()
+        }
+        openedAt = .now
         expanded = true
-        place()
         monitor = Task { [weak self] in
             var outside = 0
             while let self, self.expanded, !Task.isCancelled {
@@ -103,12 +110,12 @@ final class NotchController {
         dragging = false
         panel?.resignKey()
         expanded = false
-        resizeTask?.cancel()
-        resizeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(290))
-            guard !Task.isCancelled else { return }
-            self?.place()
-        }
+    }
+
+    func finishCollapse() {
+        guard !expanded, dashboardMounted else { return }
+        dashboardMounted = false
+        place()
     }
 }
 
@@ -116,6 +123,7 @@ private struct NotchView: View {
     @Environment(AppState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Bindable var controller: NotchController
+    @State private var revealed = false
     @State private var focusID: UUID?
     @FocusState private var typing: Bool
     @State private var justFinished = false
@@ -141,19 +149,29 @@ private struct NotchView: View {
 
     var body: some View {
         let open = controller.expanded
-        let size = layout.frame(expanded: open).size
-        ZStack(alignment: .top) {
-            Color.black
-            if open {
-                dashboard.transition(.opacity.combined(with: .scale(scale: reduced ? 1 : 0.8, anchor: .top)))
-            } else {
-                compact.transition(.opacity)
+        let size = layout.frame(expanded: revealed).size
+        let radius: CGFloat = revealed ? 22 : 11
+        return Color.black
+        .frame(width: size.width, height: size.height)
+        .overlay(alignment: .top) {
+            if controller.dashboardMounted {
+                dashboard
+                    .frame(height: layout.frame(expanded: true).height)
+                    .offset(y: revealed || reduced ? 0 : -14)
+                    .opacity(revealed ? 1 : 0)
+                    .allowsHitTesting(open)
+                    .accessibilityHidden(!open)
+                    .transition(.identity)
             }
         }
-        .frame(width: size.width, height: size.height)
-        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: open ? 22 : 11, bottomTrailingRadius: open ? 22 : 11))
+        .overlay(alignment: .top) {
+            compact
+                .opacity(revealed ? 0 : 1)
+                .allowsHitTesting(!open)
+                .accessibilityHidden(open)
+        }
+        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(reduced ? .easeOut(duration: 0.12) : .spring(duration: 0.33, bounce: 0.14), value: open)
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
         .onHover { inside in
@@ -176,6 +194,13 @@ private struct NotchView: View {
         .onChange(of: focusID) { justFinished = false }
         .onChange(of: controller.expanded) { _, value in
             if !value { typing = false }
+            let opening = controller.openedAt
+            let motion = Animation.timingCurve(0.22, 0.8, 0.25, 1, duration: value ? 0.38 : 0.3)
+            withAnimation(reduced ? nil : motion, completionCriteria: .removed) {
+                revealed = value
+            } completion: {
+                if !value, controller.openedAt == opening { controller.finishCollapse() }
+            }
         }
         .onChange(of: state.selectedResidentID, initial: true) { focusID = state.selectedResidentID }
         .onChange(of: state.residents) { if agent == nil { focusID = nil } }
@@ -192,7 +217,7 @@ private struct NotchView: View {
     private var compact: some View {
         let diameter = min(24, layout.height - 6)
         return HStack(spacing: 0) {
-            AgentFace(tint: tint, mood: mood, size: diameter)
+            AgentFace(tint: tint, mood: mood, size: diameter, live: !revealed)
                 .overlay(alignment: .topLeading) {
                     if mood != .idle { statusMark(size: diameter * 0.32) }
                 }
