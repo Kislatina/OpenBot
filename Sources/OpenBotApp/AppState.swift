@@ -9,7 +9,10 @@ import SwiftUI
 #endif
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
+    case general
     case overview
+
+    var isWorkspace: Bool { [.chat, .cronInbox, .memory, .skills].contains(self) }
     case chat
     case cronInbox
     case aiAndCalls
@@ -25,11 +28,12 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
     public var title: String {
         switch self {
+        case .general: "General"
         case .overview: "Overview"
         case .chat: "Chat"
-        case .cronInbox: "Activity"
+        case .cronInbox: "Schedule"
         case .aiAndCalls: "Models & Calls"
-        case .localVoice: "Voice"
+        case .localVoice: "Transcription"
         case .memory: "Memory"
         case .skills: "Skills"
         case .extensions: "Extensions"
@@ -41,9 +45,10 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
     public var systemImage: String {
         switch self {
+        case .general: "gearshape"
         case .overview: "house.fill"
         case .chat: "bubble.left.and.text.bubble.right.fill"
-        case .cronInbox: "tray.and.arrow.down.fill"
+        case .cronInbox: "calendar"
         case .aiAndCalls: "cpu"
         case .localVoice: "waveform"
         case .memory: "brain.head.profile"
@@ -57,8 +62,9 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
 
     public var searchKeywords: String {
         switch self {
+        case .general: "appearance theme width motion notch"
         case .overview: "home status dashboard start stop"
-        case .chat: "chat direct agent talk message conversation subagents thinking photos commands"
+        case .chat: "chief chat direct agent talk message conversation subagents thinking photos commands"
         case .cronInbox: "activity history tasks reminders loops schedules daily analysis proactive background"
         case .aiAndCalls: "ai model llm openrouter decision realtime voice calls"
         case .localVoice: "stt speech transcription parakeet mlx dictation"
@@ -182,6 +188,7 @@ public final class AppState {
     }
 
     // Navigation
+    var settingsSection: SidebarSection = .general
     public var selectedSection: SidebarSection = .chat
     public var selectedExtensionTab: ExtensionTab = .catalog
 

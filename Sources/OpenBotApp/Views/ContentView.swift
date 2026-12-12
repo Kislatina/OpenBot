@@ -2,12 +2,16 @@ import OpenBotCore
 import SwiftUI
 
 struct ContentView: View {
+    var settings = false
+    private var current: SidebarSection { settings ? state.settingsSection : state.selectedSection }
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.openWindow) private var openWindow
     @AppStorage("showCompanion") private var showCompanion = true
+    @AppStorage("appearance") private var theme = Appearance.system
+    @AppStorage("reduceAnimations") private var reduced = false
     @State private var sidebarQuery: String = ""
     @State private var toastDismissTask: Task<Void, Never>?
 
@@ -55,9 +59,9 @@ struct ContentView: View {
                     }
                 }
             }
-            .navigationTitle(state.selectedSection == .chat ? state.selectedResident?.name ?? "OpenBot" : state.selectedSection.title)
+            .navigationTitle(current == .chat ? state.selectedResident?.name ?? "Chief" : current.title)
             .toolbar {
-                if state.selectedSection != .chat {
+                if current != .chat && ![.general].contains(current) {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             state.saveConfig()
@@ -69,11 +73,15 @@ struct ContentView: View {
                 }
             }
         }
+        .preferredColorScheme(theme.scheme)
+        .environment(\.appearanceCanvas, theme.canvas(scheme))
+        .transaction { if reduced || reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
         .navigationSplitViewStyle(.balanced)
-        .sheet(item: $state.editingResident) { profile in
+        .sheet(item: settings ? .constant(nil) : $state.editingResident) { profile in
             ResidentEditor(draft: profile)
         }
         .onChange(of: showCompanion, initial: true) {
+            guard !settings else { return }
             if showCompanion {
                 NotchController.shared.install(state: state) { openWindow(id: "main") }
             } else {
@@ -86,11 +94,14 @@ struct ContentView: View {
 
     private var selection: Binding<String?> {
         Binding(get: {
-            state.selectedSection == .chat ? state.selectedResident?.chatID ?? AppState.directChatID
-                : state.selectedSection.rawValue
+            current == .chat ? state.selectedResident?.chatID ?? AppState.directChatID
+                : current.rawValue
         }, set: { value in
             guard let value else { return }
-            if let section = SidebarSection(rawValue: value) { state.selectedSection = section }
+            if let section = SidebarSection(rawValue: value) {
+                if settings { state.settingsSection = section }
+                else { state.selectedSection = section }
+            }
             else { state.openChat(state.residents.first { $0.chatID == value }) }
         })
     }
@@ -99,40 +110,52 @@ struct ContentView: View {
         VStack(spacing: 0) {
             sidebarSearchField.padding(.horizontal, 12).padding(.vertical, 9)
             List(selection: selection) {
-                Section {
-                    if !filtered([.chat]).isEmpty || "OpenBot".localizedCaseInsensitiveContains(sidebarQuery) {
-                        agentRow(nil)
+                if settings {
+                    group("", [.general])
+                    group("How OpenBot works", [.overview, .aiAndCalls, .localVoice])
+                    group("Connections & access", [.extensions, .telegram, .agentVM, .security])
+                } else {
+                    Section {
+                        if !filtered([.chat]).isEmpty || "OpenBot".localizedCaseInsensitiveContains(sidebarQuery) {
+                            agentRow(nil)
+                        }
+                        ForEach(state.residents.filter {
+                            sidebarQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(sidebarQuery)
+                                || $0.scope.title.localizedCaseInsensitiveContains(sidebarQuery)
+                        }) { agent in
+                            agentRow(agent)
+                                .contextMenu {
+                                    Button("Edit Agent…") { state.editingResident = agent }
+                                }
+                        }
+                        if let error = state.rosterError { Text(error).font(.caption).foregroundStyle(.red) }
+                    } header: {
+                        HStack {
+                            Text("Agents")
+                            Spacer()
+                            Button { state.editingResident = ResidentAgent() } label: {
+                                Image(systemName: "plus").frame(width: 22, height: 22).background(.quaternary, in: Circle())
+                            }.buttonStyle(.plain).help("Create agent").disabled(state.rosterError != nil)
+                        }
                     }
-                    ForEach(state.residents.filter {
-                        sidebarQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(sidebarQuery)
-                            || $0.scope.title.localizedCaseInsensitiveContains(sidebarQuery)
-                    }) { agent in
-                        agentRow(agent)
-                            .contextMenu {
-                                Button("Edit Agent…") { state.editingResident = agent }
-                            }
-                    }
-                    if let error = state.rosterError { Text(error).font(.caption).foregroundStyle(.red) }
-                } header: {
-                    HStack {
-                        Text("Agents")
-                        Spacer()
-                        Button { state.editingResident = ResidentAgent() } label: {
-                            Image(systemName: "plus").frame(width: 22, height: 22).background(.quaternary, in: Circle())
-                        }.buttonStyle(.plain).help("Create agent").disabled(state.rosterError != nil)
-                    }
+                    group("Workspace", [.cronInbox, .skills, .memory])
                 }
-                group("Workspace", [.overview, .cronInbox, .memory, .skills, .extensions])
-                group("Settings", [.aiAndCalls, .localVoice, .telegram, .agentVM, .security])
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
-            HStack(spacing: 8) {
-                Image(systemName: "macbook").foregroundStyle(.secondary)
-                Toggle("Notch companion", isOn: $showCompanion)
-                    .toggleStyle(.switch).controlSize(.small)
-            }.padding(.horizontal, 17).padding(.vertical, 10)
-            sidebarFooter.padding(.horizontal, 10).padding(.bottom, 10)
+            if !settings {
+                Button {
+                    openWindow(id: "preferences")
+                } label: {
+                    HStack {
+                        Label("Settings", systemImage: "gearshape")
+                        Spacer()
+                        Text("⌘,").foregroundStyle(.secondary)
+                    }.padding(.horizontal, 10).frame(height: 32)
+                }
+                .buttonStyle(.glass)
+                .padding(12)
+            }
         }
     }
 
@@ -141,8 +164,8 @@ struct ContentView: View {
         return HStack(spacing: 10) {
             AgentFace(tint: agent?.tint ?? .pearl, mood: mood, size: 31, live: mood == .working)
             VStack(alignment: .leading, spacing: 2) {
-                Text(agent?.name ?? "OpenBot").font(.system(size: 13, weight: .medium))
-                Text(mood == .working ? state.phase(for: agent) : agent?.scope.title ?? "Main agent")
+                Text(agent?.name ?? "Chief").font(.system(size: 13, weight: .medium))
+                Text(mood == .working ? state.phase(for: agent) : agent?.scope.title ?? "OpenBot · Main agent")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }.lineLimit(1)
             Spacer(minLength: 0)
@@ -159,7 +182,11 @@ struct ContentView: View {
         if !matches.isEmpty {
             Section(name) {
                 ForEach(matches) { item in
-                    SidebarDestination(section: item)
+                    HStack(spacing: 10) {
+                        Image(systemName: item.systemImage).font(.system(size: 16)).frame(width: 22)
+                        Text(item.title).font(.system(size: 14, weight: current == item ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                    }.frame(minHeight: 27).contentShape(Rectangle())
                         .padding(.vertical, 3)
                         .badge(item == .cronInbox ? state.activeActivityCount : 0)
                         .tag(item.rawValue)
@@ -173,7 +200,7 @@ struct ContentView: View {
             OBIconView(icon: .search, size: 13)
                 .foregroundStyle(.secondary)
 
-            TextField("Search agents and settings", text: $sidebarQuery)
+            TextField(settings ? "Search settings" : "Search agents and workspace", text: $sidebarQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
 
@@ -205,84 +232,12 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Persistent Live Agent Footer
-
-    private var sidebarFooter: some View {
-        let isOnline = state.telegramAgentState.isRunning
-        let isLinked = state.secondaryTGState.isConnected
-        let dotColor: Color = isOnline ? OBColor.positive : (isLinked ? OBColor.warning : .secondary)
-
-        return HStack(spacing: 10) {
-            Button {
-                state.selectedSection = .telegram
-            } label: {
-                HStack(spacing: 9) {
-                    OBStatusDot(color: dotColor, isLive: isOnline, size: 7)
-
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(isOnline ? "Telegram online" : (isLinked ? "Telegram standby" : "Telegram"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-
-                        Text(footerSubtitle)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-
-                    Spacer(minLength: 4)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if isLinked {
-                Button {
-                    if isOnline {
-                        state.stopTelegramAgent()
-                    } else {
-                        state.startTelegramAgent()
-                    }
-                } label: {
-                    OBIconView(icon: isOnline ? .stop : .play, size: 11.5)
-                        .foregroundStyle(.primary)
-                        .frame(width: 26, height: 26)
-                        .background(
-                            Circle()
-                                .fill(OBColor.surfaceSubtle(scheme))
-                        )
-                        .overlay(
-                            Circle()
-                                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help(isOnline ? "Stop Telegram Agent" : "Start Telegram Agent")
-                .accessibilityLabel(isOnline ? "Stop Telegram Agent" : "Start Telegram Agent")
-            }
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
-    }
-
-    private var footerSubtitle: String {
-        if state.telegramAgentState.isRunning {
-            return state.telegramAgentState.label
-        }
-        if state.secondaryTGState.isConnected {
-            return "Ready to start"
-        }
-        return "Configure Telegram"
-    }
-
     // MARK: - Detail Router
 
     @ViewBuilder
     private var detailContent: some View {
-        switch state.selectedSection {
+        switch current {
+        case .general: GeneralPreferences()
         case .overview:
             OverviewView()
         case .chat:
@@ -306,39 +261,5 @@ struct ContentView: View {
         case .security:
             SecurityView()
         }
-    }
-}
-
-private struct SidebarDestination: View {
-    let section: SidebarSection
-    @State private var hovered = false
-
-    private var glyph: HoverIcon.Glyph {
-        switch section {
-        case .overview: .home
-        case .cronInbox: .activity
-        case .memory: .brain
-        case .skills: .sparkles
-        case .extensions: .plug
-        case .aiAndCalls: .cpu
-        case .localVoice: .voice
-        case .telegram: .telegram
-        case .agentVM: .terminal
-        case .security: .security
-        case .chat: .stack
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            HoverIcon(glyph: glyph, size: 18, active: hovered)
-                .foregroundStyle(Color.accentColor)
-                .frame(width: 22)
-            Text(section.title).font(.body.weight(.medium))
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 24)
-        .contentShape(Rectangle())
-        .onHover { hovered = $0 }
     }
 }

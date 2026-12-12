@@ -6,9 +6,13 @@ import UniformTypeIdentifiers
 // MARK: - Direct In-App Chat View
 
 struct DirectChatView: View {
+    @Environment(\.openWindow) private var openWindow
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Environment(\.appearanceCanvas) private var canvas
+    @AppStorage("transcriptWidth") private var width = TranscriptWidth.medium
 
     private var draftText: String {
         get { state.drafts[chatKey] ?? "" }
@@ -26,7 +30,7 @@ struct DirectChatView: View {
     @State private var nearBottom = true
     private var agent: ResidentAgent? { state.selectedResident }
     private var chatKey: String { agent?.chatID ?? AppState.directChatID }
-    private var name: String { agent?.name ?? "OpenBot" }
+    private var name: String { agent?.name ?? "Chief" }
     private var messages: [DirectChatMessage] {
         if let agent { return state.residentMessages[agent.id] ?? [] }
         return state.directChatMessages
@@ -83,7 +87,7 @@ struct DirectChatView: View {
     var body: some View {
         mainChatColumn
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(scheme == .dark ? Color(white: 0.105) : .white)
+            .background(canvas)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let agent {
@@ -241,9 +245,9 @@ struct DirectChatView: View {
         VStack(spacing: 0) {
             if messages.isEmpty && !working {
                 Spacer(minLength: 10)
-                AgentFace(tint: agent?.tint ?? .pearl, size: 110, playful: true).id(chatKey)
-                Text(agent == nil ? "What’s on your mind?" : "Ask \(name)")
-                    .font(.system(size: 28, weight: .semibold)).tracking(-0.75)
+                AgentFace(tint: agent?.tint ?? .pearl, size: 88, playful: true).id(chatKey)
+                Text(agent == nil ? "What shall we work on?" : "Ask \(name)")
+                    .font(.system(size: 32, weight: .medium, design: .serif)).tracking(-0.75)
                     .lineLimit(1).minimumScaleFactor(0.7)
                 if let agent {
                     Text(agent.instructions.isEmpty ? agent.scope.title : agent.instructions)
@@ -318,7 +322,7 @@ struct DirectChatView: View {
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .frame(maxWidth: 720).padding(.horizontal, 28).padding(.top, 28)
+                .frame(maxWidth: width.points).padding(.horizontal, 28).padding(.top, 28)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -605,7 +609,7 @@ struct DirectChatView: View {
                             }
                             Button {
                                 if state.chatGPT.account != nil { state.chatGPT.enabled = true }
-                                else { state.selectedSection = .aiAndCalls }
+                                else { state.settingsSection = .aiAndCalls; openWindow(id: "preferences") }
                             } label: {
                                 Label("ChatGPT", systemImage: state.chatGPT.enabled ? "checkmark" : "bubble.left")
                             }
@@ -613,7 +617,7 @@ struct DirectChatView: View {
                                 Text("Codex · \(window.usedPercent)% used")
                             }
                             Divider()
-                            Button("Models & Usage…") { state.selectedSection = .aiAndCalls }
+                            Button("Models & Calls…") { state.settingsSection = .aiAndCalls; openWindow(id: "preferences") }
                         } label: {
                             Text(shortModelName(model)).lineLimit(1).truncationMode(.middle)
                         }.menuStyle(.borderlessButton).frame(maxWidth: 180).fixedSize(horizontal: false, vertical: true)
@@ -657,7 +661,7 @@ struct DirectChatView: View {
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: isComposerFocused)
         }
-        .frame(maxWidth: 720).padding(.horizontal, 24)
+        .frame(maxWidth: width.points).padding(.horizontal, 24)
     }
 
     private func submitDraft() {
@@ -817,7 +821,7 @@ private struct DirectChatMessageRow: View {
                 HStack(spacing: 7) {
                     AgentFace(tint: agent?.tint ?? .pearl, mood: message.isWorking ? .working : .idle,
                               size: 26, live: message.isWorking)
-                    Text(agent?.name ?? "OpenBot")
+                    Text(agent?.name ?? "Chief")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(.primary)
 

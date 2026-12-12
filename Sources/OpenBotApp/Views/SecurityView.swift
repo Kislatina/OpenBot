@@ -226,7 +226,7 @@ struct SecurityView: View {
 
                         if result.verdict == .handoverToHuman {
                             Button("Take Over Linux VM Control") {
-                                state.selectedSection = .agentVM
+                                state.settingsSection = .agentVM
                                 state.takeOverVMControl(reason: "Login / 2FA required per Decision Guard")
                             }
                             .buttonStyle(.obPrimary)

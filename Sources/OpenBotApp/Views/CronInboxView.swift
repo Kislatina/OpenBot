@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CronInboxView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.appearanceCanvas) private var canvas
     @Environment(\.colorScheme) private var scheme
 
     enum InboxTab: String, CaseIterable, Identifiable {
@@ -32,7 +33,7 @@ struct CronInboxView: View {
 
     @State private var activeTab: InboxTab = .taskLedger
     @State private var runFilter: RunStatusFilter = .all
-    @State private var ledgerFilter: LedgerFilter = .active
+    @State private var ledgerFilter: LedgerFilter = .all
     @State private var searchText: String = ""
 
     @State private var selectedRunID: Int64?
@@ -123,7 +124,7 @@ struct CronInboxView: View {
                 companionContent
             }
         }
-        .background(OBColor.canvas(scheme))
+        .background(canvas)
         .onChange(of: activeTab) { _, _ in searchText = "" }
         .onAppear {
             state.reloadCronInboxAndLedger()
@@ -141,14 +142,14 @@ struct CronInboxView: View {
 
     private var headerBar: some View {
         OBWorkspaceHeader(
-            icon: "tray.and.arrow.down.fill",
-            title: "Activity",
+            icon: "calendar",
+            title: "Schedule",
             badge: activeTaskCount > 0 ? "\(activeTaskCount) active" : nil,
             subtitle: "\(state.proactiveRunHistory.count) runs · \(state.subagentRuns.filter { $0.status == .running }.count) running subagents"
         ) {
             OBSegmentedControl(
                 options: [
-                    OBSegmentedOption(value: InboxTab.taskLedger, title: "Tasks", badge: activeTaskCount > 0 ? "\(activeTaskCount)" : nil),
+                    OBSegmentedOption(value: InboxTab.taskLedger, title: "Tasks & Loops"),
                     OBSegmentedOption(value: InboxTab.cronInbox, title: "History"),
                     OBSegmentedOption(value: InboxTab.webWatch, title: "Watch", badge: activeMonitorCount > 0 ? "\(activeMonitorCount)" : nil),
                     OBSegmentedOption(value: InboxTab.companion, title: "Companion"),

@@ -3,6 +3,7 @@ import OpenBotCore
 import SwiftUI
 
 struct OverviewView: View {
+    @Environment(\.openWindow) private var openWindow
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
 
@@ -65,7 +66,7 @@ struct OverviewView: View {
                     .buttonStyle(.obPrimary)
                 } else {
                     Button("Connect Telegram") {
-                        state.selectedSection = .telegram
+                        state.settingsSection = .telegram
                     }
                     .buttonStyle(.obPrimary)
                 }
@@ -90,13 +91,14 @@ struct OverviewView: View {
                     Divider()
 
                     Button {
-                        state.selectedSection = .telegram
+                        state.settingsSection = .telegram
                     } label: {
                         Label("Telegram Settings", systemImage: "paperplane")
                     }
 
                     Button {
                         state.selectedSection = .memory
+                openWindow(id: "main")
                     } label: {
                         Label("Open Memory Vault", systemImage: "brain.head.profile")
                     }
@@ -156,7 +158,7 @@ struct OverviewView: View {
                 statusDot: telegramStatusDot,
                 isLive: state.telegramAgentState.isRunning
             ) {
-                state.selectedSection = .telegram
+                state.settingsSection = .telegram
             }
 
             OBDivider(inset: 54)
@@ -167,7 +169,7 @@ struct OverviewView: View {
                 value: state.config.ai.primaryModel,
                 statusDot: (state.hasAIKey || state.config.ai.provider == .ollama) ? OBColor.positive : OBColor.warning
             ) {
-                state.selectedSection = .aiAndCalls
+                state.settingsSection = .aiAndCalls
             }
 
             OBDivider(inset: 54)
@@ -178,7 +180,7 @@ struct OverviewView: View {
                 value: voiceStatusValue,
                 statusDot: (state.realtimeValidation.isReady || state.sttEnvironment.isReadyToTranscribe) ? OBColor.positive : nil
             ) {
-                state.selectedSection = .localVoice
+                state.settingsSection = .localVoice
             }
 
             OBDivider(inset: 54)
@@ -189,6 +191,7 @@ struct OverviewView: View {
                 value: "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links"
             ) {
                 state.selectedSection = .memory
+                openWindow(id: "main")
             }
 
             OBDivider(inset: 54)
@@ -199,6 +202,7 @@ struct OverviewView: View {
                 value: skillsStatusValue
             ) {
                 state.selectedSection = .skills
+                openWindow(id: "main")
             }
 
             OBDivider(inset: 54)
@@ -208,7 +212,7 @@ struct OverviewView: View {
                 title: "Extensions",
                 value: extensionsStatusValue
             ) {
-                state.selectedSection = .extensions
+                state.settingsSection = .extensions
             }
 
             OBDivider(inset: 54)
@@ -220,7 +224,7 @@ struct OverviewView: View {
                 valueColor: state.config.security.commandRiskCheckEnabled ? .secondary : OBColor.critical,
                 statusDot: state.config.security.commandRiskCheckEnabled ? OBColor.positive : OBColor.critical
             ) {
-                state.selectedSection = .security
+                state.settingsSection = .security
             }
         }
     }
@@ -279,7 +283,7 @@ struct OverviewView: View {
             if isRunning {
                 state.openVMDisplayWindow()
             } else {
-                state.selectedSection = .agentVM
+                state.settingsSection = .agentVM
             }
         } label: {
             HStack(spacing: 18) {

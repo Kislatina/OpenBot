@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SkillsView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.appearanceCanvas) private var canvas
     @Environment(\.colorScheme) private var scheme
 
     private enum ViewMode: String, CaseIterable {
@@ -73,7 +74,7 @@ struct SkillsView: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
-                .background(OBColor.canvas(scheme))
+                .background(canvas)
 
                 Rectangle()
                     .fill(OBColor.divider(scheme))
@@ -89,7 +90,7 @@ struct SkillsView: View {
                 chatCommandsContent
             }
         }
-        .background(OBColor.canvas(scheme))
+        .background(canvas)
         .sheet(isPresented: $showCreateSheet) {
             createSkillSheet
         }
@@ -303,7 +304,7 @@ struct SkillsView: View {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
         }
-        .background(OBColor.canvas(scheme))
+        .background(canvas)
     }
 
     @ViewBuilder
@@ -454,14 +455,14 @@ struct SkillsView: View {
                 }
                 .padding(24)
             }
-            .background(OBColor.canvas(scheme))
+            .background(canvas)
         } else {
             ContentUnavailableView(
                 "Select a Skill",
                 systemImage: "wand.and.stars",
                 description: Text("Choose a skill from the sidebar to inspect or edit its SKILL.md.")
             )
-            .background(OBColor.canvas(scheme))
+            .background(canvas)
         }
     }
 

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MemoryVaultView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.appearanceCanvas) private var canvas
     @Environment(\.colorScheme) private var scheme
 
     @State private var searchText: String = ""
@@ -56,7 +57,7 @@ struct MemoryVaultView: View {
                 }
             }
         }
-        .background(OBColor.canvas(scheme))
+        .background(canvas)
         .sheet(isPresented: $showNewNoteSheet) {
             newNoteModal
         }

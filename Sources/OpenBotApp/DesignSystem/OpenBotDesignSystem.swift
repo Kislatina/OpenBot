@@ -20,14 +20,14 @@ enum OBColor {
     /// Primary window canvas — deep, calm, distraction-free.
     static func canvas(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.055, green: 0.059, blue: 0.068)
-            : Color(red: 0.962, green: 0.965, blue: 0.972)
+            ? Color(white: 0.095)
+            : Color(white: 0.974)
     }
 
     /// Elevated card surface — clean contrast step above canvas.
     static func surface(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.095, green: 0.100, blue: 0.114)
+            ? Color(white: 0.14)
             : Color.white
     }
 
@@ -119,6 +119,7 @@ enum OBMotion {
 extension SidebarSection {
     var subtitle: String {
         switch self {
+        case .general: "Appearance and conversation layout"
         case .overview: "System status, agent controls, and workspace overview"
         case .chat: "Direct in-app conversation with independent context, live thinking, tools, and subagents"
         case .cronInbox: "Background proactive runs, interactive chat continuation, and Task Ledger"
@@ -135,6 +136,7 @@ extension SidebarSection {
 
     var shortcutDigit: KeyEquivalent {
         switch self {
+        case .general: "g"
         case .overview: "1"
         case .chat: "2"
         case .cronInbox: "3"
@@ -312,23 +314,11 @@ struct OBSegmentedControl<Selection: Hashable>: View {
                     .frame(height: compact ? 26 : 30)
                     .background {
                         if isSelected {
-                            RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
-                                .fill(scheme == .dark ? Color.white.opacity(0.13) : Color.white)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
-                                        .strokeBorder(
-                                            scheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08),
-                                            lineWidth: 0.75
-                                        )
-                                )
-                                .shadow(
-                                    color: Color.black.opacity(scheme == .dark ? 0.22 : 0.06),
-                                    radius: 2,
-                                    y: 1
-                                )
+                            Capsule().fill(.primary.opacity(0.035))
+                                .glassEffect(.regular, in: .capsule)
                                 .matchedGeometryEffect(id: "ob-seg-pill", in: pillNamespace)
                         } else if isHovered {
-                            RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
+                            Capsule()
                                 .fill(scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.035))
                         }
                     }
@@ -342,11 +332,11 @@ struct OBSegmentedControl<Selection: Hashable>: View {
         }
         .padding(3)
         .background(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+            Capsule()
                 .fill(scheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.045))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+            Capsule()
                 .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
         )
         .fixedSize(horizontal: true, vertical: false)
@@ -519,6 +509,7 @@ struct OBBrandMark: View {
 struct OBPageContainer<Content: View>: View {
     var maxWidth: CGFloat = OBSpace.pageMaxWidth
     @ViewBuilder var content: () -> Content
+    @Environment(\.appearanceCanvas) private var canvas
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -532,7 +523,7 @@ struct OBPageContainer<Content: View>: View {
             .padding(.top, 20)
             .padding(.bottom, 36)
         }
-        .background(OBColor.canvas(scheme))
+        .background(canvas)
         .scrollIndicators(.automatic)
     }
 }
@@ -615,12 +606,12 @@ struct OBWorkspaceHeader<Trailing: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                OBIconBadge(systemImage: icon, size: 30, iconSize: 13.5, tint: iconTint)
+                Image(systemName: icon).font(.title2).foregroundStyle(.secondary)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 7) {
                         Text(title)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 17, weight: .semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -649,8 +640,8 @@ struct OBWorkspaceHeader<Trailing: View>: View {
                 .layoutPriority(1)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background(OBColor.surface(scheme))
+            .padding(.vertical, 14)
+            .background(OBColor.canvas(scheme))
 
             Rectangle()
                 .fill(OBColor.border(scheme))
@@ -1059,11 +1050,11 @@ private struct OBButtonBody: View {
             .padding(.horizontal, compact ? 11 : 14)
             .frame(minHeight: compact ? 28 : 32)
             .background(
-                RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                Capsule()
                     .fill(backgroundColor)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+                Capsule()
                     .strokeBorder(borderColor, lineWidth: 1)
             )
             .opacity(isEnabled ? 1.0 : 0.45)
