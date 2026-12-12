@@ -1194,7 +1194,7 @@ public final class AppState {
             }
             // `/btw <question>` runs immediately in parallel without waiting for or polluting the main conversation thread
             let trimmed = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !msg.hasMedia, case .btw(let question) = ChatCommandRouter.parse(trimmed) {
+            if !msg.isForwarded, !msg.hasMedia, case .btw(let question) = ChatCommandRouter.parse(trimmed) {
                 Task { @MainActor [weak self] in
                     await self?.handleBtwSideQuestion(chatID: msg.chatID, question: question)
                 }
@@ -1237,7 +1237,7 @@ public final class AppState {
             guard isVerifiedOwner(first), steeringQueue.isTurnActive(chatID: chatID) else {
                 return false
             }
-            if batch.count == 1, !first.hasMedia {
+            if batch.count == 1, !first.isForwarded, !first.hasMedia {
                 let trimmed = first.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if ChatCommandRouter.parse(
                     trimmed,
@@ -1611,7 +1611,7 @@ public final class AppState {
 
         // Chat slash commands (`/help`, `/new`, `/clear`, `/skills`, `/use`, `/status`, `/model`, `/<skill-id>`, etc.)
         if batch.count == 1,
-           !msg.hasMedia,
+           !msg.isForwarded, !msg.hasMedia,
            let parsedCommand = ChatCommandRouter.parse(
                msg.text.trimmingCharacters(in: .whitespacesAndNewlines),
                availableSkills: config.skillsPlugin.enabled ? skills : []
@@ -1635,7 +1635,7 @@ public final class AppState {
         }
 
         // Check if this chat is waiting for confirmation of a privileged proactive loop (`agent_turn` or call escalation)
-        if let pendingLoop = pendingLoopCreations[msg.chatID] {
+        if !batch.contains(where: \.isForwarded), let pendingLoop = pendingLoopCreations[msg.chatID] {
             if Date().timeIntervalSince(pendingLoop.createdAt) > 300 {
                 pendingLoopCreations.removeValue(forKey: msg.chatID)
             } else {
@@ -1704,7 +1704,7 @@ public final class AppState {
         }
 
         // Check if this chat is waiting for confirmation of a command on the user's Mac
-        if let pending = pendingHostCommands[msg.chatID] {
+        if !batch.contains(where: \.isForwarded), let pending = pendingHostCommands[msg.chatID] {
             let isExpired = Date().timeIntervalSince(pending.createdAt) > 300
             if isExpired {
                 pendingHostCommands.removeValue(forKey: msg.chatID)

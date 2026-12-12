@@ -5,6 +5,21 @@ import Testing
 @Suite("TelegramAgentDaemon Tests")
 struct TelegramAgentDaemonTests {
 
+    @Test("Forward attribution survives albums and reply context")
+    func forwardedAlbum() {
+        let batch = ["Alice", "Bob"].map { author in
+            IncomingTelegramMessage(chatID: "1", senderID: 1, senderUsername: nil, senderName: nil,
+                                    messageID: author, text: "yes", replyContextJSON: "original",
+                                    forwardContextJSON: author)
+        }
+        let prompt = IncomingTelegramMessage.ownerPrompt("yes", batch: batch)
+        #expect(batch.allSatisfy(\.isForwarded))
+        #expect(prompt.contains("Item 1: Alice"))
+        #expect(prompt.contains("Item 2: Bob"))
+        #expect(prompt.contains("original"))
+        #expect(prompt.contains("Forwarded content:"))
+    }
+
     @Test("Reply context anchors the owner prompt without changing command or approval text")
     func ownerReplyContext() {
         let context = #"{"message_id":77,"author":"assistant","text":"Deadline today","selected_quote":"today"}"#
