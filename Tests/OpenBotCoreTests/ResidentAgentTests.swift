@@ -1,0 +1,67 @@
+import Foundation
+import Testing
+@testable import OpenBotCore
+
+@Suite("Persistent specialist profiles")
+struct ResidentAgentTests {
+    @Test func profileIdentityAndHistorySurviveEditing() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ResidentAgentStore(directory: directory)
+        var profiles = try store.load()
+        #expect(profiles.map(\.scope) == [.research, .linux])
+        let first = try #require(profiles.first)
+        store.transcript(for: first.id).save([DirectChatMessage(role: .user, content: "Remember the paper")])
+        profiles[0].name = "Analyst"
+        profiles[0].model = "specialist"
+        profiles[0].skillIDs = ["research"]
+        try store.save(profiles)
+        let reopened = try store.load()
+        #expect(reopened == profiles)
+        #expect(reopened[0].chatID == first.chatID)
+        #expect(store.transcript(for: reopened[0].id).load().first?.content == "Remember the paper")
+        #expect(store.transcript(for: reopened[1].id).load().isEmpty)
+        let request = reopened[0].request(task: "Read it")
+        #expect(request.model == "specialist")
+        #expect(request.skills == ["research"])
+        try store.save([])
+        #expect(try store.load().isEmpty)
+    }
+
+    @Test func rejectsAmbiguousNames() throws {
+        let agents = [ResidentAgent(name: "Reader")]
+        for name in [" ", " Reader ", "reader", "OpenBot", "one\ntwo"] {
+            #expect(throws: SubagentError.self) { try ResidentAgent(name: name).validated(among: agents) }
+        }
+        #expect(try agents[0].validated(among: agents) == agents[0])
+    }
+
+    @Test func capabilitiesAreEnforcedForNativeAndTextTools() {
+        for scope in ResidentAgent.Scope.allCases {
+            for forbidden in ["HOST_EXEC", "primary_tg", "session_search", "memory_read", "DELEGATE_TASK", "unknown"] {
+                #expect(!scope.allows(forbidden, vmAvailable: true))
+            }
+            #expect(!scope.allows("vm_exec", vmAvailable: false))
+            #expect(scope.allows("VM_EXEC", vmAvailable: true) == scope.usesVM)
+            #expect(scope.allows("WEB_SEARCH", vmAvailable: false) == scope.usesWeb)
+            #expect(scope.allows("web_fetch", vmAvailable: true) == scope.usesWeb)
+        }
+    }
+
+    @Test func contextualTurnsKeepRoleOrderAndExcludeInternalOrIncompleteEntries() async throws {
+        let messages: [DirectChatMessage] = [
+            .init(role: .system, content: "private"), .init(role: .user, content: "Hello"),
+            .init(role: .assistant, content: "Hi"), .init(role: .assistant, content: "partial", isWorking: true),
+            .init(role: .assistant, content: "failed", errorMessage: "offline")
+        ]
+        let result = try await SubagentRunner.runToolLoop(
+            systemPrompt: "profile", userPrompt: "Continue", history: ResidentAgent.context(from: messages),
+            complete: { input in
+                #expect(input.map(\.role) == ["system", "user", "assistant", "user"])
+                #expect(input.map(\.content) == ["profile", "Hello", "Hi", "Continue"])
+                return ChatCompletionResult(text: "Done", usage: TokenUsage(promptTokens: 10, completionTokens: 1, costUSD: 0))
+            })
+        #expect(result.text == "Done")
+        #expect(ResidentAgent.context(from: Array(repeating: messages[1], count: 25)).count == 16)
+    }
+}
