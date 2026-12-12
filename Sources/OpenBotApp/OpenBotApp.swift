@@ -4,8 +4,10 @@ import SwiftUI
 struct OpenBotApp: App {
     @State private var appState = AppState()
 
+    @AppStorage("showCompanion") private var showCompanion = true
+
     var body: some Scene {
-        WindowGroup("OpenBot") {
+        Window("OpenBot", id: "main") {
             ContentView()
                 .environment(appState)
                 .tint(OBColor.accent)
@@ -22,6 +24,8 @@ struct OpenBotApp: App {
             }
 
             CommandMenu("Navigate") {
+                Toggle("Show Notch Companion", isOn: $showCompanion)
+                Divider()
                 ForEach(SidebarSection.allCases) { section in
                     Button(section.title) {
                         appState.selectedSection = section

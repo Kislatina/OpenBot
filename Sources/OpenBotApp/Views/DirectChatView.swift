@@ -10,8 +10,14 @@ struct DirectChatView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var draftText: String = ""
-    @State private var pendingAttachments: [DirectChatAttachment] = []
+    private var draftText: String {
+        get { state.drafts[AppState.directChatID] ?? "" }
+        nonmutating set { state.drafts[AppState.directChatID] = newValue }
+    }
+    private var pendingAttachments: [DirectChatAttachment] {
+        get { state.mainAttachments }
+        nonmutating set { state.mainAttachments = newValue }
+    }
     @State private var isDropTargeted: Bool = false
     @State private var showDisplaySettings: Bool = false
     @State private var showSubagentPane: Bool = false
@@ -105,7 +111,7 @@ struct DirectChatView: View {
         }
         .background(OBColor.canvas(scheme))
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
+            state.addDroppedImages(providers)
         }
         .overlay {
             if isDropTargeted {
@@ -824,7 +830,7 @@ struct DirectChatView: View {
                 .help("Paste image from clipboard")
 
                 // Text field
-                TextField("Message OpenBot or type / for commands...", text: $draftText, axis: .vertical)
+                TextField("Message OpenBot or type / for commands...", text: Binding(get: { draftText }, set: { draftText = $0 }), axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13.5))
                     .lineLimit(1...6)
@@ -946,40 +952,6 @@ struct DirectChatView: View {
                 }
             }
         }
-    }
-
-    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        var accepted = false
-        for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                accepted = true
-                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                    let url: URL?
-                    if let data = item as? Data {
-                        url = URL(dataRepresentation: data, relativeTo: nil)
-                    } else {
-                        url = item as? URL
-                    }
-                    guard let url, TelegramMediaKind.isImageFile(path: url.path) else { return }
-                    Task { @MainActor in
-                        if let att = state.prepareDirectChatImageAttachment(from: url) {
-                            pendingAttachments.append(att)
-                        }
-                    }
-                }
-            } else if provider.canLoadObject(ofClass: NSImage.self) {
-                accepted = true
-                provider.loadObject(ofClass: NSImage.self) { obj, _ in
-                    guard let img = obj as? NSImage else { return }
-                    Task { @MainActor in
-                        if let att = state.prepareDirectChatImageAttachment(from: img) {
-                            pendingAttachments.append(att)
-                        }
-                    }
-                }
-            }
-        }
-        return accepted
     }
 
     private func shortModelName(_ modelID: String) -> String {
@@ -1905,4 +1877,41 @@ private struct DirectChatImageLightbox: View {
             }
         }
     }
+}
+
+extension AppState {
+    func addDroppedImages(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                accepted = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let url: URL?
+                    if let data = item as? Data {
+                        url = URL(dataRepresentation: data, relativeTo: nil)
+                    } else {
+                        url = item as? URL
+                    }
+                    guard let url, TelegramMediaKind.isImageFile(path: url.path) else { return }
+                    Task { @MainActor in
+                        if let att = self.prepareDirectChatImageAttachment(from: url) {
+                            self.mainAttachments.append(att)
+                        }
+                    }
+                }
+            } else if provider.canLoadObject(ofClass: NSImage.self) {
+                accepted = true
+                provider.loadObject(ofClass: NSImage.self) { obj, _ in
+                    guard let img = obj as? NSImage else { return }
+                    Task { @MainActor in
+                        if let att = self.prepareDirectChatImageAttachment(from: img) {
+                            self.mainAttachments.append(att)
+                        }
+                    }
+                }
+            }
+        }
+        return accepted
+    }
+
 }

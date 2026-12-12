@@ -6,6 +6,8 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("showCompanion") private var showCompanion = true
     @State private var sidebarQuery: String = ""
     @State private var toastDismissTask: Task<Void, Never>?
 
@@ -65,6 +67,13 @@ struct ContentView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onChange(of: showCompanion, initial: true) {
+            if showCompanion {
+                NotchController.shared.install(state: state) { openWindow(id: "main") }
+            } else {
+                NotchController.shared.hide()
+            }
+        }
     }
 
     // MARK: - Sidebar
