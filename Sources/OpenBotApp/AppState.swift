@@ -740,6 +740,22 @@ public final class AppState {
 
     // MARK: - Telegram (Secondary Core + Primary Context Plugin)
 
+    private var agentPeerID: Int64? {
+        if case .online(_, _, let id?) = telegramAgentState { return id }
+        return telegramManager.secondaryUserID(sessionName: config.secondaryTelegram.sessionDirectoryName)
+    }
+
+    // Apply to every reader, including background scans, resident agents and the warm worker.
+    private var primaryReaderConfig: PrimaryTelegramPluginConfig {
+        var reader = config.primaryTelegramPlugin
+        if let id = agentPeerID {
+            reader.excludedChatFilters.append("peer-id:\(id)")
+        } else if secondaryTGState.isConnected {
+            reader.enabled = false
+        }
+        return reader
+    }
+
     public func restoreTelegramSessions() {
         secondaryTGState = telegramManager.restoreConnectionState(
             role: .secondaryAgent,
@@ -2533,7 +2549,7 @@ public final class AppState {
                         let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
                         let result = await primaryTelegramClient.execute(
                             query: parsedQuery,
-                            config: config.primaryTelegramPlugin,
+                            config: primaryReaderConfig,
                             apiHash: primaryHash,
                             sttConfig: config.localVoiceSTTPlugin,
                             sttPlugin: localSTTPlugin
@@ -5673,7 +5689,7 @@ public final class AppState {
         let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
         let result = await primaryTelegramClient.execute(
             query: PrimaryTelegramQuery(action: .dialogs, limit: 15, unreadOnly: false, chatTypes: ["private"]),
-            config: config.primaryTelegramPlugin,
+            config: primaryReaderConfig,
             apiHash: primaryHash
         )
         guard result.ok else { return nil }
@@ -6114,7 +6130,7 @@ public final class AppState {
             let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
             let result = await primaryTelegramClient.execute(
                 query: query,
-                config: config.primaryTelegramPlugin,
+                config: primaryReaderConfig,
                 apiHash: primaryHash,
                 sttConfig: config.localVoiceSTTPlugin,
                 sttPlugin: localSTTPlugin
@@ -6480,7 +6496,7 @@ public final class AppState {
                         return DoctorCheckResult(subsystem: .primaryTelegram, status: .disabled, summary: "Unavailable")
                     }
                     let (cfg, hash) = await MainActor.run {
-                        (self.config.primaryTelegramPlugin, try? self.secretStore.loadSecret(for: .primaryTelegramAPIHash))
+                        (self.primaryReaderConfig, try? self.secretStore.loadSecret(for: .primaryTelegramAPIHash))
                     }
                     let ok = await self.primaryTelegramClient.reconnectWorker(config: cfg, apiHash: hash)
                     return DoctorCheckResult(
@@ -6595,6 +6611,8 @@ public final class AppState {
             // Wire real-time Primary TG NewMessage events into zero-token EventTriggerBus
             await self.primaryTelegramClient.setRealtimeEventHandler { [weak self] event in
                 guard let self else { return }
+                let agentID = await self.agentPeerID
+                guard let agentID, event.channelID != String(agentID) else { return }
                 _ = await self.eventTriggerBus.ingest(event)
             }
 
@@ -6618,7 +6636,7 @@ public final class AppState {
                 unreadRevalidator: { [weak self] event in
                     guard let self, event.source == .telegramNewMessage else { return true }
                     let (cfg, hash) = await MainActor.run {
-                        (self.config.primaryTelegramPlugin, try? self.secretStore.loadSecret(for: .primaryTelegramAPIHash))
+                        (self.primaryReaderConfig, try? self.secretStore.loadSecret(for: .primaryTelegramAPIHash))
                     }
                     let res = await self.primaryTelegramClient.execute(
                         query: PrimaryTelegramQuery(action: .read, chat: event.channelID, limit: 5, unreadOnly: true),
@@ -6667,7 +6685,7 @@ public final class AppState {
 
         if config.primaryTelegramPlugin.enabled {
             let hash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
-            _ = await primaryTelegramClient.reconnectWorker(config: config.primaryTelegramPlugin, apiHash: hash)
+            _ = await primaryTelegramClient.reconnectWorker(config: primaryReaderConfig, apiHash: hash)
         }
 
         // Run memory compaction quietly after wake
@@ -7529,7 +7547,7 @@ public final class AppState {
             let apiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
             let primaryHash = try? secretStore.loadSecret(for: .primaryTelegramAPIHash)
             let aiConfig = config.ai
-            let primaryTGConfig = config.primaryTelegramPlugin
+            let primaryTGConfig = primaryReaderConfig
             let primaryTGConnected = primaryTGState.isConnected
             let primaryTGLabel = primaryTGState.label
             let connectorsConfig = config.personalConnectorsPlugin

@@ -899,7 +899,7 @@ public actor TelegramPrimaryContextClient {
         config: PrimaryTelegramPluginConfig
     ) throws -> Bool {
         let sessionPath = telethonSessionBasePath(for: config.sessionDirectoryName)
-        let desiredKey = "\(apiID)|\(sessionPath)"
+        let desiredKey = "\(apiID)|\(sessionPath)|\(config.excludedChatFilters)"
         if let proc = workerProcess, proc.isRunning, workerSessionKey == desiredKey {
             return true
         }
@@ -1905,6 +1905,8 @@ public actor TelegramPrimaryContextClient {
             norm = (entry or "").strip().casefold()
             if not norm:
                 return False
+            if norm.startswith("peer-id:") and norm[8:].isdigit():
+                return norm[8:] == chat_id_str
             if is_self and norm in SAVED_ALIASES:
                 return True
             if norm == chat_id_str.casefold():

@@ -1263,6 +1263,11 @@ struct OpenBotCoreTests {
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
 
+        agent = types.SimpleNamespace(id=123, name="Renamed", entity=types.SimpleNamespace(username="agent"))
+        assert not mod.is_dialog_allowed(agent, 999, [], ["@agent"], ["peer-id:123"])
+        assert mod.matches_filter_entry("peer-id:123", "123", "", "", [], False)
+        assert not mod.matches_filter_entry("peer-id:123", "-123", "123", "", [], False)
+
         cutoff = mod.parse_cutoff_dt(1700000000)
         assert cutoff is not None
         older_msg = types.SimpleNamespace(date=datetime.fromtimestamp(1699999999, tz=timezone.utc))
