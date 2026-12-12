@@ -6,13 +6,17 @@ import UniformTypeIdentifiers
 private final class CompanionPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    // The menu bar is the intended destination, outside the standard window work area.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 @MainActor @Observable
 final class NotchController {
     static let shared = NotchController()
-    static let small = CGSize(width: 204, height: 32)
-    static let large = CGSize(width: 526, height: 187)
+    private(set) var geometry = NotchGeometry(screen: .zero, left: nil, right: nil, safeTop: 0, menuHeight: 24)
     private(set) var expanded = false
     var composing = false
     var dragging = false
@@ -31,12 +35,13 @@ final class NotchController {
             window.hasShadow = false
             window.isReleasedWhenClosed = false
             window.hidesOnDeactivate = false
-            window.level = .statusBar
             window.isFloatingPanel = true
+            window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
             window.acceptsMouseMovedEvents = true
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             let host = NSHostingView(rootView: NotchView(controller: self).environment(state))
             host.sizingOptions = []
+            host.safeAreaRegions = []
             window.contentView = host
             panel = window
             NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -51,11 +56,12 @@ final class NotchController {
     private func place() {
         let screens = NSScreen.screens
         guard let screen = screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? screens.first else { return }
-        let top = screen.safeAreaInsets.top > 0
-            ? screen.frame.maxY - screen.safeAreaInsets.top : screen.visibleFrame.maxY
-        let size = expanded ? Self.large : Self.small
-        panel?.setFrame(CGRect(x: screen.frame.midX - size.width / 2, y: top - size.height,
-                               width: size.width, height: size.height), display: true)
+        let layout = NotchGeometry(
+            screen: screen.frame, left: screen.auxiliaryTopLeftArea, right: screen.auxiliaryTopRightArea,
+            safeTop: screen.safeAreaInsets.top, menuHeight: NSStatusBar.system.thickness
+        )
+        if geometry != layout { geometry = layout }
+        panel?.setFrame(layout.frame(expanded: expanded), display: true)
     }
 
     func hide() {
@@ -112,19 +118,31 @@ private struct NotchView: View {
     @Bindable var controller: NotchController
     @State private var focusID: UUID?
     @FocusState private var typing: Bool
+    @State private var justFinished = false
+    @State private var hoverTask: Task<Void, Never>?
+    private var layout: NotchGeometry { controller.geometry }
+    private var others: [ResidentAgent?] {
+        let profiles: [ResidentAgent?] = [nil] + state.residents.map(Optional.some)
+        return profiles.filter { $0?.id != focusID }
+    }
+
     private var activeRun: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
     private var busy: Bool { agent == nil ? state.isDirectChatResponding : activeRun != nil }
 
     private var agent: ResidentAgent? { state.residents.first { $0.id == focusID } }
     private var name: String { agent?.name ?? "OpenBot" }
-    private var mood: AgentMood { controller.dragging ? .receiving : state.mood(for: agent) }
+    private var activity: AgentMood { state.mood(for: agent) }
+    private var mood: AgentMood {
+        if controller.dragging { return .receiving }
+        return activity == .success && !justFinished ? .idle : activity
+    }
     private var tint: ResidentAgent.Tint { agent?.tint ?? .pearl }
     private var chatKey: String { agent?.chatID ?? AppState.directChatID }
 
     var body: some View {
         let open = controller.expanded
-        let size = open ? NotchController.large : NotchController.small
-        ZStack {
+        let size = layout.frame(expanded: open).size
+        ZStack(alignment: .top) {
             Color.black
             if open {
                 dashboard.transition(.opacity.combined(with: .scale(scale: reduced ? 1 : 0.8, anchor: .top)))
@@ -133,12 +151,29 @@ private struct NotchView: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: open ? 26 : 15, bottomTrailingRadius: open ? 26 : 15))
+        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: open ? 22 : 11, bottomTrailingRadius: open ? 22 : 11))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(reduced ? .easeOut(duration: 0.12) : .spring(duration: 0.33, bounce: 0.14), value: open)
         .preferredColorScheme(.dark)
         .foregroundStyle(.white)
-        .onHover { if $0 { controller.expand() } }
+        .onHover { inside in
+            hoverTask?.cancel()
+            guard inside, !controller.expanded else { return }
+            hoverTask = Task {
+                try? await Task.sleep(for: .milliseconds(160))
+                if !Task.isCancelled { controller.expand() }
+            }
+        }
+        .onDisappear { hoverTask?.cancel() }
+        .onChange(of: activity) { previous, current in
+            justFinished = previous == .working && current == .success
+        }
+        .task(id: justFinished) {
+            guard justFinished else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { justFinished = false }
+        }
+        .onChange(of: focusID) { justFinished = false }
         .onChange(of: controller.expanded) { _, value in
             if !value { typing = false }
         }
@@ -155,28 +190,46 @@ private struct NotchView: View {
     }
 
     private var compact: some View {
-        HStack(spacing: 5) {
-            AgentFace(tint: tint, mood: mood, size: 31)
-            Image(systemName: mood.symbol).font(.system(size: 10, weight: .bold))
-                .symbolEffect(.variableColor.iterative, isActive: mood == .working && !reduced)
-                .foregroundStyle(mood == .idle ? .gray : mood.light)
-            Spacer()
-            if state.residents.count > 4 {
-                Text("+\(state.residents.count - 4)").font(.caption2).foregroundStyle(.secondary)
-            }
-            HStack(spacing: -3) {
-                if agent != nil { AgentFace(mood: state.mood(for: nil), size: 20, live: state.isDirectChatResponding) }
-                ForEach(state.residents.filter { $0.id != focusID }.prefix(4)) { item in
-                    AgentFace(tint: item.tint, mood: state.mood(for: item), size: 20, live: false)
-                        .overlay(alignment: .topTrailing) {
-                            if state.activeRun(for: item) != nil { Circle().fill(.cyan).frame(width: 5, height: 5) }
-                        }
+        let diameter = min(24, layout.height - 6)
+        return HStack(spacing: 0) {
+            AgentFace(tint: tint, mood: mood, size: diameter)
+                .overlay(alignment: .topLeading) {
+                    if mood != .idle { statusMark(size: diameter * 0.32) }
+                }
+                .frame(width: layout.wing)
+            Color.clear.frame(width: layout.gap)
+            miniatures.frame(width: layout.wing)
+        }
+        .frame(width: layout.frame(expanded: false).width, height: layout.height)
+        .contentShape(Rectangle())
+        .onTapGesture { controller.expand() }
+        .accessibilityLabel("Show agents")
+    }
+
+    private var miniatures: some View {
+        let visible = Array(others.prefix(4))
+        let diameter = visible.count <= 2 ? min(14, layout.height * 0.51) : (layout.height - 7) / 2
+        return VStack(spacing: 1) {
+            ForEach(0..<((visible.count + 1) / 2), id: \.self) { row in
+                HStack(spacing: 1) {
+                    ForEach((row * 2)..<min(row * 2 + 2, visible.count), id: \.self) { index in
+                        let item = visible[index]
+                        AgentFace(tint: item?.tint ?? .pearl, mood: state.mood(for: item),
+                                  size: diameter, live: state.mood(for: item) == .working)
+                    }
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .contentShape(Rectangle())
-        .onTapGesture { controller.expand() }
+    }
+
+    private func statusMark(size: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(mood.light)
+            Image(systemName: mood == .working ? "ellipsis" : mood.symbol)
+                .font(.system(size: size * 0.65, weight: .heavy))
+                .foregroundStyle(.black)
+        }
+        .frame(width: size, height: size)
     }
 
     private var previousStep: String? {
@@ -188,118 +241,166 @@ private struct NotchView: View {
     }
 
     private var dashboard: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 14) {
-                Button { openChat() } label: { Label("Open chat", systemImage: "arrow.up.forward.app") }
-                Button { compose() } label: { Label("Message", systemImage: "bubble.left") }
-                Spacer()
-                Button {
-                    state.editingResident = ResidentAgent()
-                    controller.openApp()
-                } label: { Image(systemName: "plus") }.help("New specialist")
-                Button { controller.collapse() } label: { Image(systemName: "chevron.up") }.help("Collapse")
-            }
-            .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 9)
-            .foregroundStyle(.white.opacity(0.8))
-            HStack(spacing: 9) {
-                HStack(spacing: 5) {
-                    AgentFace(tint: tint, mood: mood, size: 97, playful: true, onPull: compose)
-                        .id(focusID)
-                        .transition(.scale(scale: reduced ? 1 : 0.65).combined(with: .opacity))
-                        .help("Tap, swipe or pull down to write")
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button { openChat() } label: {
-                            HStack {
-                                Text(name).font(.headline).lineLimit(1)
-                                Image(systemName: "arrow.up.right").font(.caption2)
-                            }
-                        }
-                        if let previous = previousStep {
-                            Text(previous).foregroundStyle(.white.opacity(0.5))
-                                .font(.system(size: 10.5)).lineLimit(1)
-                        }
-                        Label(controller.dragging ? mood.rawValue : state.phase(for: agent), systemImage: mood.symbol)
-                            .foregroundStyle(mood == .idle ? tint.color : mood.light)
-                            .font(.system(size: 12)).lineLimit(2)
-                            .contentTransition(.opacity)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.trailing, 7)
-                .frame(width: 236, height: 92)
-                .animation(reduced ? nil : .spring(duration: 0.35, bounce: 0.2), value: focusID)
-                .background(.white.opacity(0.085), in: .rect(cornerRadius: 18))
-                ScrollView {
-                    LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 6) {
-                        chip(nil)
-                        ForEach(state.residents) { chip($0) }
+        VStack(spacing: 0) {
+            controls.frame(height: layout.height)
+            Group {
+                if controller.dragging {
+                    Label("Drop images into the OpenBot draft", systemImage: "photo.badge.plus")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(tile, in: .rect(cornerRadius: 15))
+                } else if controller.composing {
+                    composer
+                } else {
+                    HStack(spacing: 7) {
+                        focusCard
+                        if !others.isEmpty { roster }
                     }
                 }
-                .frame(height: 86)
             }
-            if controller.dragging {
-                Label("Drop images into the OpenBot draft", systemImage: "photo.badge.plus")
-                    .frame(height: 34).foregroundStyle(.mint)
-            } else {
-                composer
+            .frame(height: 95)
+            .padding(.bottom, 9)
+        }
+        .padding(.horizontal, 9)
+        .buttonStyle(.plain)
+        .frame(width: layout.frame(expanded: true).width)
+        .animation(reduced ? nil : .easeInOut(duration: 0.17), value: controller.composing)
+    }
+
+    private var controls: some View {
+        HStack(spacing: 5) {
+            Button {
+                typing = false
+                controller.composing = false
+            } label: { tab("house.fill", selected: !controller.composing) }
+            .help("Agent activity")
+            Button { compose() } label: { tab("bubble.left.fill", selected: controller.composing) }
+                .help("Message \(name)")
+            Button {
+                state.editingResident = ResidentAgent()
+                controller.openApp()
+            } label: { tab("plus.circle.fill") }.help("New specialist")
+            Spacer(minLength: layout.gap)
+            if busy {
+                Button { stop() } label: { tab("stop.circle.fill") }.help("Stop current task")
+            }
+            Button { openChat() } label: { tab("arrow.up.right.square") }.help("Open chat")
+            Button { controller.collapse() } label: { tab("chevron.up") }.help("Collapse")
+        }
+        .padding(.horizontal, 3)
+    }
+
+    private func tab(_ symbol: String, selected: Bool = false) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white.opacity(selected ? 1 : 0.58))
+            .frame(width: 26, height: 19)
+            .background(.white.opacity(selected ? 0.12 : 0), in: Capsule())
+            .contentShape(Rectangle())
+    }
+
+    private let tile = Color(white: 0.092)
+
+    private var focusCard: some View {
+        HStack(spacing: 15) {
+            AgentFace(tint: tint, mood: mood, size: 63, playful: true, onPull: compose)
+                .id(focusID)
+                .overlay(alignment: .topLeading) {
+                    if mood != .idle { statusMark(size: 16).allowsHitTesting(false) }
+                }
+                .help("Tap, swipe or pull down to write")
+            Button { openChat() } label: {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(name).font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    Text(state.phase(for: agent))
+                        .font(.system(size: 14, weight: .medium))
+                        .lineLimit(2)
+                        .contentTransition(.opacity)
+                    if let previous = previousStep {
+                        Text(previous).foregroundStyle(.white.opacity(0.4))
+                            .font(.system(size: 11)).lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }.help("Open chat with \(name)")
+        }
+        .padding(.horizontal, 17)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(tile, in: .rect(cornerRadius: 15))
+    }
+
+    private var roster: some View {
+        let items = others
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 7), count: min(2, items.count))
+        return ScrollView {
+            LazyVGrid(columns: columns, spacing: 7) {
+                ForEach(items.indices, id: \.self) { index in
+                    chip(items[index])
+                }
             }
         }
-        .padding(.horizontal, 13)
-        .buttonStyle(.plain)
-        .frame(width: NotchController.large.width)
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.center, for: .alignment)
+        .padding(.horizontal, 12).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(tile, in: .rect(cornerRadius: 15))
     }
 
     private func chip(_ item: ResidentAgent?) -> some View {
         let color = (item?.tint ?? .pearl).color
-        let active = agent?.id == item?.id
+        let phase = state.phase(for: item)
+        let title = item?.name ?? "OpenBot"
+        let status = state.mood(for: item)
         return Button {
             focusID = item?.id
-            if controller.composing { typing = true }
         } label: {
             HStack(spacing: 5) {
-                AgentFace(tint: item?.tint ?? .pearl, mood: state.mood(for: item), size: 25, live: false)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item?.name ?? "OpenBot").font(.system(size: 11.5, weight: .semibold))
-                    Text(state.phase(for: item)).font(.system(size: 10)).foregroundStyle(.white.opacity(0.65))
-                }.lineLimit(1)
+                AgentFace(tint: item?.tint ?? .pearl, mood: status, size: 19, live: status == .working)
+                Text(status == .working ? phase : title)
+                    .font(.system(size: 11, weight: .medium)).lineLimit(1)
+                    .foregroundStyle(color)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 6).frame(height: 39)
-            .background(color.opacity(active ? 0.21 : 0.09), in: .rect(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(color.opacity(active ? 0.65 : 0.12)))
-        }
+            .padding(.horizontal, 7).frame(height: 31)
+            .background(Color.black.mix(with: color, by: 0.1), in: .rect(cornerRadius: 15.5, style: .circular))
+            .overlay(RoundedRectangle(cornerRadius: 15.5, style: .circular).strokeBorder(color.opacity(0.32), lineWidth: 0.8))
+        }.help("\(title) · \(phase)")
     }
 
     private var composer: some View {
         let key = chatKey
-        return HStack(spacing: 9) {
-            if agent == nil && !state.mainAttachments.isEmpty {
-                Button { openChat() } label: {
-                    Label("\(state.mainAttachments.count)", systemImage: "photo")
+        return VStack(alignment: .leading, spacing: 8) {
+            TextField("Message \(name)…", text: Binding(
+                get: { state.drafts[key] ?? "" }, set: { state.drafts[key] = $0 }), axis: .vertical)
+                .lineLimit(1...2)
+                .textFieldStyle(.plain).focused($typing)
+                .onAppear { typing = true }
+                .onSubmit { send() }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                AgentFace(tint: tint, mood: mood, size: 18, live: false)
+                Text(name).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                if agent == nil && !state.mainAttachments.isEmpty {
+                    Button { openChat() } label: {
+                        Label("\(state.mainAttachments.count)", systemImage: "photo")
+                    }
+                }
+                Spacer()
+                if !busy || agent == nil {
+                    Button { send() } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.title2)
+                    }.help("Send message")
                 }
             }
-            TextField("Message \(name)…", text: Binding(
-                get: { state.drafts[key] ?? "" }, set: { state.drafts[key] = $0 }))
-                .textFieldStyle(.plain).focused($typing)
-                .onChange(of: typing) { controller.composing = typing }
-                .onSubmit { send() }
-            if busy {
-                Button {
-                    if let run = activeRun { state.cancelSubagent(id: run.id) }
-                    else { state.stopDirectChatResponse() }
-                } label: {
-                    Image(systemName: "stop.circle.fill").font(.title2)
-                }.help("Stop current task")
-            }
-            if !busy || (agent == nil && state.drafts[key]?.isEmpty == false) {
-                Button { send() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2)
-                }.help("Send message")
-            }
         }
-        .padding(.leading, 14).padding(.trailing, 7).frame(height: 34)
-        .background(.white.opacity(0.11), in: Capsule())
+        .padding(.vertical, 11).padding(.horizontal, 14)
+        .background(tile, in: .rect(cornerRadius: 15))
+    }
+
+    private func stop() {
+        if let run = activeRun { state.cancelSubagent(id: run.id) }
+        else { state.stopDirectChatResponse() }
     }
 
     private func openChat() {
