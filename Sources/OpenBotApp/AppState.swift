@@ -9,7 +9,7 @@ import SwiftUI
 #endif
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
-    case general, speech, usage
+    case general, notifications, speech, usage
     case overview
 
     var isWorkspace: Bool { [.chat, .cronInbox, .memory, .skills].contains(self) }
@@ -29,6 +29,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var title: String {
         switch self {
         case .general: "General"
+        case .notifications: "Notifications"
         case .speech: "Voice"
         case .usage: "Usage"
         case .overview: "Overview"
@@ -48,6 +49,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var systemImage: String {
         switch self {
         case .general: "gearshape"
+        case .notifications: "bell"
         case .speech: "waveform.path"
         case .usage: "gauge.with.dots.needle.50percent"
         case .overview: "house.fill"
@@ -67,6 +69,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var searchKeywords: String {
         switch self {
         case .general: "appearance theme width motion notch"
+        case .notifications: "alerts quiet hours briefing companion"
         case .speech: "speech playback speed language"
         case .usage: "tokens cost cache statistics runs"
         case .overview: "home status dashboard start stop"
@@ -8033,7 +8036,12 @@ public final class AppState {
                                     errorMessage: finished.status == .failed ? finished.error : nil
                                 ), to: agent)
                             }
-                            if target != nil { return }
+                            if target != nil {
+                                if finished.status == .completed {
+                                    ReplyAlerts.send(quietHours: self.config.realtimeVoice.quietHours)
+                                }
+                                return
+                            }
                             self.sessionMemoryStore?.recordMessage(
                                 chatID: origin,
                                 role: "assistant",
@@ -10566,6 +10574,9 @@ public final class AppState {
                 modelID: config.ai.primaryModel,
                 errorMessage: errorMessage
             ))
+        }
+        if errorMessage == nil, !content.isEmpty, content != "Stopped." {
+            ReplyAlerts.send(quietHours: config.realtimeVoice.quietHours)
         }
         activeDirectAssistantMessageID = nil
         directChatStore.save(directChatMessages)

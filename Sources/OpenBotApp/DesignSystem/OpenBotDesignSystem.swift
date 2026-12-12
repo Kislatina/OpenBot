@@ -120,6 +120,7 @@ extension SidebarSection {
     var subtitle: String {
         switch self {
         case .general: "Appearance and conversation layout"
+        case .notifications: "Alerts and quiet hours"
         case .speech: "Read replies aloud"
         case .usage: "Local activity and tokens"
         case .overview: "System status, agent controls, and workspace overview"
@@ -139,6 +140,7 @@ extension SidebarSection {
     var shortcutDigit: KeyEquivalent {
         switch self {
         case .general: "g"
+        case .notifications: "n"
         case .speech: "v"
         case .usage: "u"
         case .overview: "1"

@@ -42,7 +42,7 @@ private struct NavigationCommands: Commands {
                 .keyboardShortcut("s")
         }
         CommandMenu("Navigate") {
-            ForEach(SidebarSection.allCases.filter { ![.general, .speech, .usage].contains($0) }) { section in
+            ForEach(SidebarSection.allCases.filter { ![.general, .speech, .notifications, .usage].contains($0) }) { section in
                 Button(section.title) {
                     if section.isWorkspace {
                         appState.selectedSection = section
