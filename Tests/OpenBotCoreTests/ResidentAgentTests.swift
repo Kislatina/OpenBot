@@ -46,6 +46,16 @@ struct ResidentAgentTests {
         #expect(try store.load() == recreated)
     }
 
+    @Test func coordinationIsRestrictedToChief() throws {
+        let tools = OpenBotToolRegistry.buildTools(vmAvailable: true, allowOutgoingCall: false, skillsEnabled: true)
+        #expect(!tools.contains { $0.name == "manage_agents" })
+        let chief = OpenBotToolRegistry.buildTools(vmAvailable: false, allowOutgoingCall: false,
+                                                   skillsEnabled: true, manageAgents: true)
+        #expect(chief.contains { $0.name == "manage_agents" })
+        #expect(SkillManager.coreManagerSkillIDs.contains("agent-coordination"))
+        #expect(SubagentRunner.defaultToolTags.contains("MANAGE_AGENTS"))
+    }
+
     @Test func rejectsAmbiguousNames() throws {
         let agents = [ResidentAgent(name: "Reader")]
         for name in [" ", " Reader ", "reader", "Chief", "OpenBot", "one\ntwo"] {
@@ -56,7 +66,7 @@ struct ResidentAgentTests {
 
     @Test func capabilitiesAreEnforcedForNativeAndTextTools() {
         for scope in ResidentAgent.Scope.allCases {
-            for forbidden in ["HOST_EXEC", "primary_tg", "session_search", "memory_read", "DELEGATE_TASK", "unknown"] {
+            for forbidden in ["HOST_EXEC", "primary_tg", "session_search", "memory_read", "DELEGATE_TASK", "MANAGE_AGENTS", "unknown"] {
                 #expect(!scope.allows(forbidden, vmAvailable: true))
             }
             #expect(!scope.allows("vm_exec", vmAvailable: false))

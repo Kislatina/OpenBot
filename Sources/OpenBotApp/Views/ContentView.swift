@@ -52,6 +52,17 @@ struct ContentView: View {
         .environment(\.appearanceCanvas, theme.canvas(scheme))
         .transaction { if reduced || reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
         .navigationSplitViewStyle(.balanced)
+        .confirmationDialog("Delete this specialist and its local chat?", isPresented: Binding(
+            get: { !settings && state.pendingResidentDeletion != nil },
+            set: { if !$0 { state.pendingResidentDeletion = nil } }
+        ), titleVisibility: .visible, presenting: state.pendingResidentDeletion) { profile in
+            Button("Delete \(profile.name)", role: .destructive) {
+                guard state.residents.contains(profile) else { return }
+                do { try state.deleteResident(profile) }
+                catch { state.statusBanner = error.localizedDescription }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
         .sheet(item: settings ? .constant(nil) : $state.editingResident) { profile in
             ResidentEditor(draft: profile)
         }

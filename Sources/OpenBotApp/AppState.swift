@@ -160,6 +160,7 @@ public final class AppState {
     private var residentTurnIDs: [UUID: String] = [:]
     var selectedResidentID: UUID?
     var editingResident: ResidentAgent?
+    var pendingResidentDeletion: ResidentAgent?
     var drafts: [String: String] = [:]
     var mainAttachments: [DirectChatAttachment] = []
     private let guestAccessStore: GuestAccessStore
@@ -1994,7 +1995,8 @@ public final class AppState {
                 vmAvailable: vmAvailable,
                 allowOutgoingCall: allowOutgoingCall && !isDryRun,
                 skillsEnabled: config.skillsPlugin.enabled,
-                allowSelfCreateSkills: config.skillsPlugin.allowAgentSelfCreateSkills
+                allowSelfCreateSkills: config.skillsPlugin.allowAgentSelfCreateSkills,
+                manageAgents: chatID == Self.directChatID && !isDryRun
             )
             : nil
 
@@ -2002,7 +2004,7 @@ public final class AppState {
             "CALL_OWNER", "VOICE_RETRANSCRIBE", "HOST_EXEC", "VM_EXEC", "PRIMARY_TG", "CONNECTOR_QUERY", "MEDIA_QUERY", "DOC_QUERY",
             "TG_SEND_MEDIA", "TG_SEND_MESSAGE", "MEDIA_LIBRARY",
             "SKILL_READ", "SKILL_CREATE", "LOOP_CREATE", "LOOP_LIST", "LOOP_UPDATE", "LOOP_DELETE",
-            "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "SESSION_RECENT", "DELEGATE_TASK",
+            "COMPANION_DIRECTIVE", "COMPANION_CONFIG", "SESSION_SEARCH", "SESSION_RECENT", "DELEGATE_TASK", "MANAGE_AGENTS",
             "TASK_LEDGER", "USER_PROFILE_UPDATE", "MEMORY_READ", "MEMORY_SEARCH", "MEMORY_SAVE",
             "TG_REACT", "WEB_SEARCH", "WEB_FETCH", "WEB_WATCH", "DOCTOR", "AUDIT_LOG"
         ]
@@ -2846,6 +2848,13 @@ public final class AppState {
                     continue
                 }
 
+                if let payload = extractBlock(named: "MANAGE_AGENTS", from: reply), step < effectiveMaxToolSteps {
+                    let result = manageResidents(payload, chatID: chatID, dryRun: isDryRun)
+                    workingMessages.append(ChatMessage(role: "assistant", content: reply))
+                    workingMessages.append(ChatMessage(role: "user", content: result))
+                    continue
+                }
+
                 // 9. Background Subagent Delegation (`[[DELEGATE_TASK]]`)
                 if let rawDelegate = extractBlock(named: "DELEGATE_TASK", from: reply), step < effectiveMaxToolSteps {
                     let delegateFeedback = handleSubagentDelegationPayload(rawDelegate, chatID: chatID)
@@ -3589,8 +3598,14 @@ public final class AppState {
             "Owner presence & rhythm: \(proactiveCompanionEngine.formatPresenceRhythmForPrompt(macPresence: ownerPresenceState)).",
             proactiveFlagNote
         ]
-        if chatID == Self.directChatID && !residents.isEmpty {
-            dynamicParts.append("Prefer these saved specialists for matching tasks. Use their exact name as delegate_task role. Their listed tools replace the default tools. Supply relevant context explicitly.")
+        if chatID == Self.directChatID {
+            dynamicParts.append("""
+            You are Chief. For saved agents use manage_agents or [[MANAGE_AGENTS]]{"action":"list"}[[/MANAGE_AGENTS]].
+            Actions: list, create (name, optional preset Scout/Orbit and instructions), assign (name, task, optional context),
+            delete (name, requires owner confirmation). Only create or delete on explicit owner request.
+            Relay findings through context. Consult /agent-coordination for handoffs.
+            """)
+            dynamicParts.append("Prefer these saved specialists for matching tasks. Use their exact name with manage_agents assign. Their listed tools replace the default tools. Supply relevant context explicitly.")
             for agent in residents {
                 dynamicParts.append("\(agent.name) • \(agent.scope.title) • \(agent.instructions.prefix(240))")
             }
@@ -6378,9 +6393,13 @@ public final class AppState {
             let res = handleSessionRecentPayload(payload)
             return (res, !res.hasPrefix("[SESSION_RECENT_ERROR]"), false)
 
+        case "MANAGE_AGENTS":
+            let result = manageResidents(payload, chatID: chatID, dryRun: isDryRun || automaticScan)
+            return (result, !result.hasPrefix("[SUBAGENT_ERROR]"), false)
+
         case "DELEGATE_TASK":
             let res = handleSubagentDelegationPayload(payload, chatID: chatID)
-            return (res, !res.hasPrefix("[DELEGATE_ERROR]"), false)
+            return (res, !res.hasPrefix("[SUBAGENT_ERROR]"), false)
 
         case "TASK_LEDGER":
             let res = handleTaskLedgerToolPayload(payload, chatID: chatID)
@@ -7538,7 +7557,45 @@ public final class AppState {
         selectedSection = .chat
     }
 
-    func saveResident(_ draft: ResidentAgent) throws {
+    private func manageResidents(_ payload: String, chatID: String, dryRun: Bool) -> String {
+        guard chatID == Self.directChatID, !dryRun, rosterError == nil,
+              let args = try? JSONDecoder().decode([String: String].self, from: Data(payload.utf8)) else {
+            return "[SUBAGENT_ERROR] Invalid request or roster unavailable."
+        }
+        let name = (args["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let match = residents.first { $0.name.lowercased() == name.lowercased() }
+        switch args["action"] {
+        case "list":
+            return residents.isEmpty ? "No saved specialists." : residents.map {
+                "\($0.name) • \($0.scope.title) • \(activeRun(for: $0) == nil ? "idle" : "busy")"
+            }.joined(separator: "\n")
+        case "create":
+            var draft = ResidentAgent()
+            if let preset = args["preset"] {
+                guard let template = ResidentAgent.presets.first(where: { $0.name.lowercased() == preset.lowercased() })
+                else { return "[SUBAGENT_ERROR] Unknown preset." }
+                draft = template
+            }
+            if !name.isEmpty { draft.name = name }
+            if let instructions = args["instructions"] { draft.instructions = instructions }
+            do {
+                try saveResident(draft, select: false)
+                return "Created \(draft.name)."
+            } catch { return "[SUBAGENT_ERROR] \(error.localizedDescription)" }
+        case "assign":
+            guard let match, let task = args["task"], !task.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return "[SUBAGENT_ERROR] Specify an existing specialist and task." }
+            return launchSubagent(match.request(task: task, context: args["context"]), origin: chatID, target: nil)
+        case "delete":
+            guard let match, activeRun(for: match) == nil, pendingResidentDeletion == nil
+            else { return "[SUBAGENT_ERROR] Choose an idle specialist and resolve any pending deletion." }
+            pendingResidentDeletion = match
+            return "Waiting for local confirmation. Do not retry or report deletion yet."
+        default: return "[SUBAGENT_ERROR] Expected list, create, assign or delete."
+        }
+    }
+
+    func saveResident(_ draft: ResidentAgent, select: Bool = true) throws {
         guard rosterError == nil else { throw SubagentError.invalidRequest(rosterError ?? "") }
         let profile = try draft.validated(among: residents)
         var updated = residents
@@ -7549,7 +7606,7 @@ public final class AppState {
         }
         try residentStore.save(updated)
         residents = updated
-        openChat(profile)
+        if select { openChat(profile) }
     }
 
     func deleteResident(_ agent: ResidentAgent) throws {
@@ -7601,6 +7658,12 @@ public final class AppState {
         case .failure(let error):
             return "[SUBAGENT_ERROR] \(error.localizedDescription)"
         case .success(let input):
+            return launchSubagent(input, origin: origin, target: target)
+        }
+    }
+
+    private func launchSubagent(_ input: SubagentTaskRequest, origin: String, target: ResidentAgent?) -> String {
+        do {
             let agent = target ?? residents.first {
                 origin == Self.directChatID && $0.name.lowercased() == input.role.lowercased()
             }
@@ -7670,6 +7733,7 @@ public final class AppState {
                 }
                 : nil
 
+            let coordination = availableSkills.first { $0.id == "agent-coordination" && $0.isEnabled }?.instructions ?? ""
             let toolInstructions = agent?.scope.toolInstructions(vmAvailable: vmAvailable)
                 ?? buildSubagentToolInstructions(vmAvailable: vmAvailable)
 
@@ -7704,7 +7768,7 @@ public final class AppState {
                             decisionClient: dClient
                         )
                         return try await SubagentRunner.runToolLoop(
-                            systemPrompt: systemPrompt + (agent.map { "\n" + $0.prompt(vmAvailable: vmAvailable) } ?? ""),
+                            systemPrompt: systemPrompt + (agent.map { "\n" + $0.prompt(vmAvailable: vmAvailable) + "\n" + coordination } ?? ""),
                             userPrompt: userPrompt,
                             history: history,
                             maxSteps: aiConfig.maxSubagentToolSteps,

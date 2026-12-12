@@ -241,6 +241,7 @@ public final class SubagentRunner: @unchecked Sendable {
         "HOST_EXEC",
         "CALL_OWNER",
         "DELEGATE_TASK",
+        "MANAGE_AGENTS",
         "TASK_LEDGER",
         "LOOP_CREATE",
         "LOOP_LIST",

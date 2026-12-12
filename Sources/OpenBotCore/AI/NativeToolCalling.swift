@@ -147,9 +147,24 @@ public enum OpenBotToolRegistry {
         vmAvailable: Bool,
         allowOutgoingCall: Bool,
         skillsEnabled: Bool,
-        allowSelfCreateSkills: Bool = true
+        allowSelfCreateSkills: Bool = true,
+        manageAgents: Bool = false
     ) -> [NativeToolDefinition] {
         var tools: [NativeToolDefinition] = []
+        if manageAgents {
+            tools.append(NativeToolDefinition(
+                name: "manage_agents",
+                description: "Manage saved specialists in Chief chat. List first. Deletion requires owner confirmation.",
+                parameters: .objectSchema(properties: [
+                    "action": .prop("string", description: "list, create, assign or delete"),
+                    "name": .prop("string", description: "Exact specialist name"),
+                    "preset": .prop("string", description: "Scout or Orbit. Omit for chat only."),
+                    "instructions": .prop("string", description: "Custom role instructions for creation"),
+                    "task": .prop("string", description: "Assignment with expected result"),
+                    "context": .prop("string", description: "Relevant handoff from another specialist")
+                ], required: ["action"])
+            ))
+        }
 
         if vmAvailable {
             tools.append(NativeToolDefinition(

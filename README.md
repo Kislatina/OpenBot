@@ -16,7 +16,7 @@ Unlike a plain chat client, OpenBot does not wait for prompts only: it keeps lon
 - **Daily Analysis (twice-daily capture audit)** — built-in morning/evening system loops (Activity → Companion → Daily Analysis, recommended 09:00/21:00, fully configurable) that sweep everything since the previous run across OpenBot chats plus personal Telegram, mail and calendar when enabled, record missed promises/facts/habits into the Task Ledger, vault and `USER.md`, proactively prepare forgotten commitments (e.g. research ahead so a ready-to-forward draft waits for you), stay silent unless action is needed, and catch up exactly once after sleep/off periods.
 - **Skills (`SKILL.md`)** — install, create, enable and invoke modular skills from the app or from Telegram (`/skills`, `/use`, `/<skill-id>`); includes system skills and reflection-based skill improvement.
 - **Saved specialists** — separate local conversations, scoped tools, model overrides, skills and named delegation.
-- **Notch companion** — a floating agent switcher with live task status, quick replies and image drops.
+- **Notch companion** — a shortcut to Chief with live task status, quick replies and image drops.
 - **Linux VM sandbox** — isolated VM via Apple `Virtualization.framework` with VirtioFS `/workspace`, NAT, a vsock guest agent and preinstalled dev tools.
 - **Local voice STT** — fully offline transcription of voice messages (`.ogg`/`.opus`, `.m4a`, `.wav`) on Apple Silicon using NVIDIA Parakeet TDT 0.6B v3 (MLX), with auto-install.
 - **Personal connectors** — Apple Mail, Calendar (EventKit), Notes, Gmail and Google Calendar (OAuth 2.0 PKCE, tokens in Keychain), read-only by default.
@@ -77,11 +77,13 @@ Enable **Proactive messages** in Tasks for automatic Telegram delivery. Use **Hi
 
 OpenBot starts in the main chat. Use **Models & Calls** to set up a primary provider. The main conversation is independent of Telegram. Drop images into a draft, type `/` for commands, or open the toolbar inspector to see background work.
 
-Use **+** beside **Agents** to create a specialist. Set its name, color, instructions, tool scope, optional model ID and enabled skills. Scout starts with web search and page reading. Orbit uses the Linux guest when VM shell access is enabled. Both use the primary provider. Profiles stay available between launches and only run when given work.
+Chief is the only agent at first launch. Use **+** in the sidebar to create a specialist from scratch or choose a preset. Set its name, color, instructions, tool scope, optional model ID and enabled skills. Scout starts with web search and page reading. Orbit uses the Linux guest when VM shell access is enabled. Both use the primary provider. Profiles stay available between launches and only run when given work.
 
 Select a specialist to chat directly or ask OpenBot to delegate by name. A delegated run gets the task and explicit context from OpenBot. Its report goes to both conversations. A direct specialist message stays in that specialist's thread. Each specialist handles one job at a time, with up to three background jobs across the app. Profiles and transcripts live under `~/Library/Application Support/OpenBot/Agents/`.
 
-The companion sits in the menu bar. The active agent appears to the left of the MacBook camera and the other agents appear to its right. On displays without a cutout the group sits in the center. Hover to expand, then select an agent or open its chat. Tap or swipe the large character to interact. Pull it down or use the speech bubble to compose a message. The home button returns to activity. Image drops go to the main draft and wait for you to send. The sidebar and **Navigate** menu both include a switch for the companion. The characters respect Reduce Motion.
+The built-in **Agent Coordination** skill teaches Chief to use `manage_agents` in local chat. Chief can list profiles, create a specialist, assign work by name and request deletion. Deletion requires local confirmation and clears the specialist chat. To pass work between specialists, ask Chief to relay the relevant findings after a report arrives.
+
+The menu bar companion always shows Chief. Hover to expand, then pull the character down or use the speech bubble to compose a message. The home button returns to activity. Image drops go to the main draft and wait for you to send. The character respects Reduce Motion.
 
 ### Optional ChatGPT sign-in
 
