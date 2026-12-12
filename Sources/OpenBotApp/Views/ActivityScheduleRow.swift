@@ -5,6 +5,7 @@ struct ActivityScheduleRow: View {
     @Environment(AppState.self) private var state
     let loop: ProactiveLoop
     let task: TaskLedgerItem?
+    @State private var expanded = false
     @State private var editing = false
     @State private var deleting = false
     @State private var running = false
@@ -13,34 +14,45 @@ struct ActivityScheduleRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: loop.isFinished ? "checkmark.circle" : loop.enabled ? "bell" : "pause.circle")
-                .font(.system(size: 16))
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(task == nil ? loop.name : "Reminder")
-                        .font(.system(size: 13, weight: .semibold))
-                    OBTag(text: loop.isFinished ? "Finished" : loop.enabled ? loop.actionMode.displayName : "Paused")
+            VStack(spacing: 3) {
+                if loop.enabled, let next = loop.nextRunAt, !loop.isFinished {
+                    Text(next, style: .time).font(.system(size: 15, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                    Text(next.formatted(.dateTime.month(.abbreviated).day())).font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: loop.isFinished ? "checkmark.circle" : loop.enabled ? "bell" : "pause.circle")
+                    Text(loop.isFinished ? "Finished" : loop.enabled ? "Waiting" : "Paused").font(.caption)
                 }
+            }.frame(width: 84).foregroundStyle(loop.enabled ? Color.primary : Color.secondary)
+            Rectangle().fill(.primary.opacity(0.1)).frame(width: 1, height: 32)
+            VStack(alignment: .leading, spacing: 5) {
+                Button { expanded.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Text(task == nil ? loop.name : "Reminder")
+                            .font(.system(size: 14, weight: .medium)).multilineTextAlignment(.leading)
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2).foregroundStyle(.tertiary)
+                    }
+                }.buttonStyle(.plain).help("Show schedule details")
                 Text(loop.schedule.summary + (loop.respectQuietHours ? " · Quiet hours" : ""))
-                if loop.enabled, let next = loop.nextRunAt {
-                    Text("Next · \(next.formatted(date: .abbreviated, time: .shortened))")
-                }
-                if let last = loop.lastStatus {
-                    Text("\(loop.runCount) runs · \(last)").foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
+                if expanded {
+                    Text("\(loop.actionMode.displayName) · \(loop.runCount) runs")
+                    if let last = loop.lastStatus { Text(last).textSelection(.enabled) }
+                    Text(loop.id).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 if let error = loop.lastError {
-                    Text(error).foregroundStyle(OBColor.critical).lineLimit(2)
+                    Text(error).foregroundStyle(OBColor.critical).lineLimit(expanded ? nil : 2)
                 }
             }
-            .font(.caption)
-            .textSelection(.enabled)
             Spacer(minLength: 4)
             if !loop.isFinished {
-                Button(loop.enabled ? "Pause" : "Resume") {
+                Button(loop.enabled ? "Pause" : "Resume", systemImage: loop.enabled ? "pause.fill" : "play.fill") {
                     state.toggleProactiveLoop(id: loop.id, enabled: !loop.enabled)
                 }
-                .buttonStyle(.obSecondary(compact: true))
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
+                .help(loop.enabled ? "Pause schedule" : "Resume schedule")
                 .disabled(!loop.enabled && task?.status.isActive == false)
             }
             Menu {
@@ -56,12 +68,12 @@ struct ActivityScheduleRow: View {
                 Divider()
                 Button("Delete Schedule…", role: .destructive) { deleting = true }
             } label: {
-                Image(systemName: "ellipsis.circle").font(.system(size: 15))
+                Image(systemName: "ellipsis").font(.system(size: 15))
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
             .frame(width: 24)
         }
-        .padding(14)
+        .padding(.vertical, 16).padding(.horizontal, 8)
         .help(loop.id)
         .sheet(isPresented: $editing) {
             ScheduleEditor(loop: loop, taskID: task?.id)

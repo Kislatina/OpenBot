@@ -155,7 +155,7 @@ struct CronInboxView: View {
         ) {
             OBSegmentedControl(
                 options: [
-                    OBSegmentedOption(value: InboxTab.taskLedger, title: "Tasks & Loops"),
+                    OBSegmentedOption(value: InboxTab.taskLedger, title: "Agenda"),
                     OBSegmentedOption(value: InboxTab.cronInbox, title: "History"),
                     OBSegmentedOption(value: InboxTab.webWatch, title: "Watch", badge: activeMonitorCount > 0 ? "\(activeMonitorCount)" : nil),
                     OBSegmentedOption(value: InboxTab.companion, title: "Companion"),
@@ -987,29 +987,6 @@ struct CronInboxView: View {
             ScheduleWeek(items: matchingTasks, selection: $selectedDay)
                 .padding(.horizontal, 18).padding(.vertical, 12)
 
-            HStack(spacing: 10) {
-                Toggle("Proactive messages", isOn: $bindable.config.secondaryTelegram.allowProactiveMessages)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .onChange(of: state.config.secondaryTelegram.allowProactiveMessages) { _, _ in state.saveConfig() }
-                Text(!state.config.secondaryTelegram.allowProactiveMessages ? "Scheduled delivery off"
-                     : !state.telegramAgentState.isRunning ? "Telegram offline"
-                     : "\(state.proactiveLoops.filter(\.enabled).count) schedules enabled")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Pause all schedules", systemImage: "pause.fill") { confirmPauseAll = true }
-                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
-                    .help("Pause all schedules")
-                    .disabled(!state.proactiveLoops.contains(where: \.enabled))
-                    .confirmationDialog("Pause all schedules, including daily analysis?", isPresented: $confirmPauseAll) {
-                        Button("Pause All", role: .destructive) { state.pauseAllProactiveLoops() }
-                    }
-            }
-            .font(.callout)
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            .background(OBColor.surface(scheme))
-
             HStack(spacing: 12) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
@@ -1026,20 +1003,28 @@ struct CronInboxView: View {
 
                 Spacer()
 
-                OBSegmentedControl(
-                    options: LedgerFilter.allCases.map { f in
-                        OBSegmentedOption(value: f, title: f.rawValue)
-                    },
-                    selection: $ledgerFilter
-                )
+                Picker("Show", selection: $ledgerFilter) {
+                    ForEach(LedgerFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
+                }.frame(width: 140)
+                Menu {
+                    Toggle("Proactive messages", isOn: $bindable.config.secondaryTelegram.allowProactiveMessages)
+                    Button("Pause All Schedules…", role: .destructive) { confirmPauseAll = true }
+                        .disabled(!state.proactiveLoops.contains(where: \.enabled))
+                } label: {
+                    Label(!state.config.secondaryTelegram.allowProactiveMessages ? "Delivery off"
+                        : !state.telegramAgentState.isRunning ? "Telegram offline" : "Delivery on",
+                          systemImage: state.config.secondaryTelegram.allowProactiveMessages ? "bell" : "bell.slash")
+                }.fixedSize()
+                .onChange(of: state.config.secondaryTelegram.allowProactiveMessages) { state.saveConfig() }
+                .confirmationDialog("Pause all schedules, including daily analysis?", isPresented: $confirmPauseAll) {
+                    Button("Pause All", role: .destructive) { state.pauseAllProactiveLoops() }
+                }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 24)
             .padding(.vertical, 10)
-            .background(OBColor.surface(scheme))
-
-            Rectangle()
-                .fill(OBColor.divider(scheme))
-                .frame(height: 1)
+            Divider().padding(.horizontal, 24)
 
             if filteredTasks.isEmpty {
                 VStack(spacing: 12) {
@@ -1063,7 +1048,7 @@ struct CronInboxView: View {
                 .padding(32)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: 0) {
                         ForEach(filteredTasks) { item in
                             VStack(spacing: 0) {
                                 if let task = item.task { taskRowCard(task) }
@@ -1072,12 +1057,10 @@ struct CronInboxView: View {
                                     ActivityScheduleRow(loop: loop, task: item.task)
                                 }
                             }
-                            .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.card))
-                            .overlay(RoundedRectangle(cornerRadius: OBRadius.card)
-                                .stroke(item.task?.isOverdue == true ? OBColor.critical.opacity(0.4) : OBColor.border(scheme)))
+                            Divider()
                         }
                     }
-                    .padding(20)
+                    .padding(.horizontal, 24)
                     .frame(maxWidth: OBSpace.pageMaxWidth)
                     .frame(maxWidth: .infinity)
                 }
@@ -1117,10 +1100,6 @@ struct CronInboxView: View {
                 }
 
                 HStack(spacing: 12) {
-                    Text(item.id)
-                        .font(.system(size: 11, design: .monospaced))
-                    Text("source: \(item.source)")
-                        .font(.system(size: 11))
                     if let due = item.dueAt {
                         Label("Due \(formatTimestamp(due))", systemImage: "calendar")
                             .font(.system(size: 11))
@@ -1143,6 +1122,11 @@ struct CronInboxView: View {
                 }
 
                 Menu {
+                    Button("Copy Task ID") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.id, forType: .string)
+                    }.help(item.source)
+                    Divider()
                     ForEach(TaskLedgerStatus.allCases) { st in
                         Button(st.displayName) {
                             state.setLedgerTaskStatus(id: item.id, status: st)
@@ -1555,7 +1539,7 @@ private struct ScheduleWeek: View {
             let today = calendar.startOfDay(for: context.date)
             let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
             HStack(spacing: 5) {
-                dayButton(nil, title: "Any date", detail: items.count.formatted())
+                dayButton(nil, title: "All dates", detail: "All")
                 ForEach(days, id: \.self) { day in
                     let count = items.filter { $0.occurs(on: day, calendar: calendar) }.count
                     dayButton(day, title: day == today ? "Today" : day.formatted(.dateTime.weekday(.abbreviated)),
@@ -1584,7 +1568,7 @@ private struct ScheduleWeek: View {
             .frame(maxWidth: .infinity).padding(.vertical, 7)
             .background {
                 if active {
-                    Capsule().fill(Color.accentColor.opacity(0.08)).glassEffect(.regular, in: .capsule)
+                    RoundedRectangle(cornerRadius: 13).fill(Color.accentColor.opacity(0.13))
                         .matchedGeometryEffect(id: "date", in: highlight)
                 }
             }
