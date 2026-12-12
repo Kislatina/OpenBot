@@ -120,6 +120,7 @@ extension SidebarSection {
     var subtitle: String {
         switch self {
         case .general: "Appearance and conversation layout"
+        case .speech: "Read replies aloud"
         case .usage: "Local activity and tokens"
         case .overview: "System status, agent controls, and workspace overview"
         case .chat: "Direct in-app conversation with independent context, live thinking, tools, and subagents"
@@ -138,6 +139,7 @@ extension SidebarSection {
     var shortcutDigit: KeyEquivalent {
         switch self {
         case .general: "g"
+        case .speech: "v"
         case .usage: "u"
         case .overview: "1"
         case .chat: "2"

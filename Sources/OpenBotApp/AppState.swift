@@ -9,7 +9,7 @@ import SwiftUI
 #endif
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
-    case general, usage
+    case general, speech, usage
     case overview
 
     var isWorkspace: Bool { [.chat, .cronInbox, .memory, .skills].contains(self) }
@@ -29,6 +29,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var title: String {
         switch self {
         case .general: "General"
+        case .speech: "Voice"
         case .usage: "Usage"
         case .overview: "Overview"
         case .chat: "Chat"
@@ -47,6 +48,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var systemImage: String {
         switch self {
         case .general: "gearshape"
+        case .speech: "waveform.path"
         case .usage: "gauge.with.dots.needle.50percent"
         case .overview: "house.fill"
         case .chat: "bubble.left.and.text.bubble.right.fill"
@@ -65,6 +67,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     public var searchKeywords: String {
         switch self {
         case .general: "appearance theme width motion notch"
+        case .speech: "speech playback speed language"
         case .usage: "tokens cost cache statistics runs"
         case .overview: "home status dashboard start stop"
         case .chat: "chief chat direct agent talk message conversation subagents thinking photos commands"

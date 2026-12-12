@@ -135,6 +135,7 @@ struct DirectChatView: View {
             .sheet(item: $previewAttachment) { DirectChatImageLightbox(attachment: $0) }
             .onAppear { if state.chatGPT.enabled { state.chatGPT.refresh() } }
             .onChange(of: chatKey, initial: true) {
+                ReplySpeaker.shared.stop()
                 nearBottom = true
                 isComposerFocused = true
                 state.inspectedSubagentID = run?.id
@@ -844,6 +845,18 @@ private struct DirectChatMessageRow: View {
 
                     Spacer()
 
+                    if !message.content.isEmpty && !message.isWorking {
+                        let playing = ReplySpeaker.shared.playing == message.id
+                        Button {
+                            ReplySpeaker.shared.toggle(message.content, id: message.id)
+                        } label: {
+                            Image(systemName: playing ? "stop.circle.fill" : "speaker.wave.2")
+                                .foregroundStyle(playing ? Color.accentColor : .secondary)
+                                .frame(width: 26, height: 24)
+                        }.buttonStyle(.plain)
+                            .help(playing ? "Stop reading" : "Read aloud")
+                            .accessibilityLabel(playing ? "Stop reading" : "Read aloud")
+                    }
                     if !message.content.isEmpty && (isHovered || copied) {
                         Button {
                             NSPasteboard.general.clearContents()

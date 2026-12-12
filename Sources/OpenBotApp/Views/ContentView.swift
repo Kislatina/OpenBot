@@ -61,7 +61,7 @@ struct ContentView: View {
             }
             .navigationTitle(current == .chat ? state.selectedResident?.name ?? "Chief" : current.title)
             .toolbar {
-                if current != .chat && ![.general, .usage].contains(current) {
+                if current != .chat && ![.general, .speech, .usage].contains(current) {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             state.saveConfig()
@@ -111,7 +111,7 @@ struct ContentView: View {
             sidebarSearchField.padding(.horizontal, 12).padding(.vertical, 9)
             List(selection: selection) {
                 if settings {
-                    group("", [.general, .usage])
+                    group("", [.general, .speech, .usage])
                     group("How OpenBot works", [.overview, .aiAndCalls, .localVoice])
                     group("Connections & access", [.extensions, .telegram, .agentVM, .security])
                 } else {
@@ -238,6 +238,7 @@ struct ContentView: View {
     private var detailContent: some View {
         switch current {
         case .general: GeneralPreferences()
+        case .speech: VoicePreferences()
         case .usage: UsagePreferences()
         case .overview:
             OverviewView()
