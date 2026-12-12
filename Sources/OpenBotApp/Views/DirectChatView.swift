@@ -34,6 +34,7 @@ struct DirectChatView: View {
     private var run: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
     private var working: Bool { agent == nil ? state.isDirectChatResponding : run != nil }
     private var model: String {
+        if agent == nil && state.chatGPT.enabled { return "ChatGPT" }
         if let agent, !agent.model.isEmpty { return agent.model }
         return state.config.ai.primaryModel
     }
@@ -122,6 +123,7 @@ struct DirectChatView: View {
                 }
             }
             .sheet(item: $previewAttachment) { DirectChatImageLightbox(attachment: $0) }
+            .onAppear { if state.chatGPT.enabled { state.chatGPT.refresh() } }
             .onChange(of: chatKey, initial: true) {
                 nearBottom = true
                 isComposerFocused = true
@@ -581,15 +583,32 @@ struct DirectChatView: View {
                             Image(systemName: "plus").font(.system(size: 16)).frame(width: 26, height: 26)
                         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     }
-                    Button {
-                        if let agent { state.editingResident = agent }
-                        else { state.selectedSection = .aiAndCalls }
-                    } label: {
-                        HStack(spacing: 5) {
+                    if let agent {
+                        Button(shortModelName(model)) { state.editingResident = agent }
+                            .buttonStyle(.plain).lineLimit(1).help(model)
+                    } else {
+                        Menu {
+                            Button {
+                                state.chatGPT.enabled = false
+                            } label: {
+                                Label(state.config.ai.primaryModel, systemImage: state.chatGPT.enabled ? "cpu" : "checkmark")
+                            }
+                            Button {
+                                if state.chatGPT.account != nil { state.chatGPT.enabled = true }
+                                else { state.selectedSection = .aiAndCalls }
+                            } label: {
+                                Label("ChatGPT", systemImage: state.chatGPT.enabled ? "checkmark" : "bubble.left")
+                            }
+                            if let window = state.chatGPT.account?.windows.first {
+                                Text("Codex · \(window.usedPercent)% used")
+                            }
+                            Divider()
+                            Button("Models & Usage…") { state.selectedSection = .aiAndCalls }
+                        } label: {
                             Text(shortModelName(model)).lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "chevron.down").font(.caption2)
-                        }
-                    }.buttonStyle(.plain).help(model)
+                        }.menuStyle(.borderlessButton).frame(maxWidth: 180).fixedSize(horizontal: false, vertical: true)
+                            .disabled(working).help(model)
+                    }
                     if agent == nil {
                         reasoningMenu
                         if let skill = state.directChatActiveSkillIDs.first {
@@ -920,7 +939,7 @@ private struct DirectChatMessageRow: View {
                             Text("·")
                                 .foregroundStyle(.quaternary)
 
-                            Text("\(usage.isEstimated ? "~" : "")\(DirectChatSessionMetrics.formatUSD(usage.costUSD))")
+                            Text(message.modelID?.hasPrefix("ChatGPT") == true ? "ChatGPT" : "\(usage.isEstimated ? "~" : "")\(DirectChatSessionMetrics.formatUSD(usage.costUSD))")
                                 .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }

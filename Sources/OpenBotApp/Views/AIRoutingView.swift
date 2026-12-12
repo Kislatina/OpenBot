@@ -28,6 +28,7 @@ struct AIRoutingView: View {
                 )
             }
 
+            ChatGPTSettings()
             primaryAISection
             promptCacheSection
             quickTestSection

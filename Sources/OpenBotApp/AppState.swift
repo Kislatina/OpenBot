@@ -105,6 +105,7 @@ public final class AppState {
     // Stores & Services
     private let configStore: ConfigStore
     private let secretStore: SecretStore
+    let chatGPT = ChatGPTConnection()
     private let openRouterClient: OpenRouterClient
     private let decisionClient: DecisionModelClient
     private let realtimeService: RealtimeVoiceService
@@ -1855,6 +1856,22 @@ public final class AppState {
     }
 
     @discardableResult
+    private func chatCompletion(
+        viaChatGPT: Bool, apiKey: String?, model: String? = nil, messages: [ChatMessage],
+        maxTokens: Int? = nil, enablePromptCache: Bool = false, tools: [NativeToolDefinition]? = nil,
+        promptCacheKey: String? = nil, reasoningEffort: ResolvedReasoningEffort? = nil
+    ) async throws -> ChatCompletionResult {
+        if viaChatGPT {
+            return try await chatGPT.client.complete(messages: messages, effort: reasoningEffort)
+        }
+        return try await openRouterClient.completeChatWithUsage(
+            config: config.ai, apiKey: apiKey, model: model, messages: messages,
+            maxTokens: maxTokens, enablePromptCache: enablePromptCache, tools: tools,
+            promptCacheKey: promptCacheKey, reasoningEffort: reasoningEffort
+        )
+    }
+
+    @discardableResult
     private func runAgentLoop(
         chatID: String,
         workingMessages initialMessages: [ChatMessage],
@@ -1887,7 +1904,9 @@ public final class AppState {
         let turnStartedAt = Date()
         let turnID = "t_\(UUID().uuidString.prefix(6).lowercased())"
         let turnSource = (chatID == Self.directChatID) ? "direct" : (silentWhenNoAction ? "proactive" : "telegram")
-        let resolvedModelName = (modelOverride?.isEmpty == false) ? modelOverride! : config.ai.primaryModel
+        let viaChatGPT = chatID == Self.directChatID && chatGPT.enabled
+        defer { if viaChatGPT { chatGPT.refresh() } }
+        let resolvedModelName = viaChatGPT ? "ChatGPT" : ((modelOverride?.isEmpty == false) ? modelOverride! : config.ai.primaryModel)
         let userGoal = initialMessages.last(where: { $0.role == "user" })?.content ?? ""
         let turnHasAttachments = initialMessages.contains { ($0.attachments?.isEmpty == false) }
         let turnReasoning = await ReasoningPolicyEngine.resolve(
@@ -1999,9 +2018,8 @@ public final class AppState {
                 )
 
                 let stepStartedAt = Date()
-                let completion = try await openRouterClient.completeChatWithUsage(
-                    config: config.ai,
-                    apiKey: aiKey,
+                let completion = try await chatCompletion(
+                    viaChatGPT: viaChatGPT, apiKey: aiKey,
                     model: modelOverride,
                     messages: prepared.messages,
                     maxTokens: nil,
@@ -3050,9 +3068,8 @@ public final class AppState {
                         role: "user",
                         content: "[FINAL_SUMMARY_REQUIRED] Do NOT emit any tool blocks. Give the user a clear, concise summary in their language of what you found and did."
                     ))
-                    if let summaryCompletion = try? await openRouterClient.completeChatWithUsage(
-                        config: config.ai,
-                        apiKey: aiKey,
+                    if let summaryCompletion = try? await chatCompletion(
+                        viaChatGPT: viaChatGPT, apiKey: aiKey,
                         messages: summaryMessages,
                         maxTokens: 1000,
                         enablePromptCache: false
@@ -5395,7 +5412,8 @@ public final class AppState {
         }
 
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
-        if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+        let viaChatGPT = chatID == Self.directChatID && chatGPT.enabled
+        if !viaChatGPT && config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "No AI API key configured for context compaction.")
             return
         }
@@ -5412,15 +5430,16 @@ public final class AppState {
         }.joined(separator: "\n")
 
         do {
-            let summary = try await openRouterClient.completeChat(
-                config: summaryConfig,
-                apiKey: aiKey,
-                messages: [
-                    ChatMessage(role: "system", content: "Compress the conversation history into a concise structured summary (facts, agreements, open tasks) under 800 characters."),
-                    ChatMessage(role: "user", content: transcript)
-                ],
-                maxTokens: 400
-            )
+            let messages = [
+                ChatMessage(role: "system", content: "Compress the conversation history into a concise structured summary (facts, agreements, open tasks) under 800 characters."),
+                ChatMessage(role: "user", content: transcript)
+            ]
+            let summary: String
+            if viaChatGPT {
+                summary = try await chatGPT.client.complete(messages: messages, effort: .low).text
+            } else {
+                summary = try await openRouterClient.completeChat(config: summaryConfig, apiKey: aiKey, messages: messages, maxTokens: 400)
+            }
             telegramChatHistories[chatID] = [
                 ChatMessage(role: "assistant", content: "[Compacted summary of previous conversation]\n\(summary)")
             ]
@@ -5776,7 +5795,8 @@ public final class AppState {
         }
 
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
-        if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+        let viaChatGPT = chatID == Self.directChatID && chatGPT.enabled
+        if !viaChatGPT && config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
             _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "💬 /btw: AI API key is not configured.")
             return
         }
@@ -5832,9 +5852,8 @@ public final class AppState {
                 case .bestEffort: return .medium
                 }
             }()
-            let result = try await openRouterClient.completeChatWithUsage(
-                config: config.ai,
-                apiKey: aiKey,
+            let result = try await chatCompletion(
+                viaChatGPT: viaChatGPT, apiKey: aiKey,
                 messages: [
                     ChatMessage(role: "system", content: sideSystemPrompt),
                     ChatMessage(role: "user", content: trimmed)
@@ -10281,7 +10300,8 @@ public final class AppState {
 
         // Verify AI API key before calling LLM
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
-        if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
+        let viaChatGPT = chatID == Self.directChatID && chatGPT.enabled
+        if !viaChatGPT && config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
             directChatMessages.append(DirectChatMessage(
                 role: .assistant,
                 content: "",
