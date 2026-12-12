@@ -65,6 +65,8 @@ struct VoicePreferences: View {
                             }
                         }.padding(20)
                     }
+                    .defaultScrollAnchor(.center, for: .alignment)
+                    .defaultScrollAnchor(.leading, for: .initialOffset)
                     Divider().padding(.horizontal)
                     OBRow(title: "Speed") {
                         OBSegmentedControl(options: [OBSegmentedOption(value: -1, title: "Slow"),
@@ -78,7 +80,7 @@ struct VoicePreferences: View {
                             selected = voices.first { $0.language == language }?.identifier ?? ""
                         })) {
                             ForEach(Set(voices.map(\.language)).sorted(), id: \.self) { code in
-                                Text(Locale.current.localizedString(forIdentifier: code) ?? code).tag(code)
+                                Text(Locale(identifier: "en").localizedString(forIdentifier: code) ?? code).tag(code)
                             }
                         }.labelsHidden().fixedSize()
                     }
@@ -118,8 +120,14 @@ struct VoicePreferences: View {
                 Button {
                     speaker.toggle("Hello, I’m \(voice.name). This is how I sound in OpenBot.", id: id, voice: voice)
                 } label: {
-                    Image(systemName: playing ? "stop.fill" : "play.fill").frame(width: 17, height: 22)
-                }.buttonStyle(.glass).buttonBorderShape(.circle)
+                    Image(systemName: playing ? "stop.fill" : "play.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 30, height: 30)
+                        .background(.background, in: Circle())
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .shadow(color: .black.opacity(0.13), radius: 3, y: 1)
+                }.buttonStyle(.plain)
                     .accessibilityLabel(playing ? "Stop preview" : "Preview " + voice.name)
             }
             Button { selected = voice.identifier } label: {

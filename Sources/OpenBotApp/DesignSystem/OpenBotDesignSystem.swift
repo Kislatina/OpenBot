@@ -320,8 +320,9 @@ struct OBSegmentedControl<Selection: Hashable>: View {
                     .frame(height: compact ? 26 : 30)
                     .background {
                         if isSelected {
-                            Capsule().fill(.primary.opacity(0.035))
+                            Capsule().fill(Color.white.opacity(scheme == .dark ? 0.16 : 0.95))
                                 .glassEffect(.regular, in: .capsule)
+                                .shadow(color: .black.opacity(0.09), radius: 2, y: 1)
                                 .matchedGeometryEffect(id: "ob-seg-pill", in: pillNamespace)
                         } else if isHovered {
                             Capsule()
