@@ -31,14 +31,14 @@ struct NotificationPreferences: View {
         @Bindable var model = state
         OBPageContainer {
             PreferenceCard {
-                QuietHoursLandscape(hours: hours)
+                QuietHoursLandscape(hours: $model.config.realtimeVoice.quietHours)
                 Divider().padding(.horizontal)
                 OBRow(title: "Quiet hours", subtitle: "Silence reply alerts and companion check-ins. Also applies to calls and schedules that respect quiet hours.") {
                     Toggle("Quiet hours", isOn: $model.config.realtimeVoice.quietHours.enabled).labelsHidden()
                 }
                 if hours.enabled {
                     Divider().padding(.horizontal)
-                    OBRow(title: "Local time", subtitle: hours.startHour == hours.endHour ? "Choose different hours to silence alerts." : "The dark area shows quiet hours.") {
+                    OBRow(title: "Local time", subtitle: hours.startHour == hours.endHour ? "Choose different hours to silence alerts." : "Drag the handles above or choose hours here.") {
                         hourMenu("From", $model.config.realtimeVoice.quietHours.startHour)
                         Text("to").foregroundStyle(.secondary)
                         hourMenu("Until", $model.config.realtimeVoice.quietHours.endHour)

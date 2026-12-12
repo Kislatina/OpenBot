@@ -2,7 +2,57 @@ import OpenBotCore
 import SwiftUI
 
 struct QuietHoursLandscape: View {
-    let hours: QuietHoursConfig
+    @Binding var hours: QuietHoursConfig
+    @GestureState private var drag: DragBoundary?
+
+    private struct DragBoundary {
+        let start: Bool
+        let hour: Int
+    }
+
+    private var preview: QuietHoursConfig {
+        var value = hours
+        if let drag {
+            if drag.start { value.startHour = drag.hour }
+            else { value.endHour = drag.hour }
+        }
+        return value
+    }
+
+    private func boundary(start: Bool, width: CGFloat) -> some View {
+        let value = start ? preview.startHour : preview.endHour
+        let offset = CGFloat((value + 8) % 24) / 24 * width
+        let distance = abs((preview.startHour + 8) % 24 - (preview.endHour + 8) % 24)
+        let stagger = CGFloat(distance) * width / 24 < 65
+        return VStack(spacing: 4) {
+            Image(systemName: "pause.fill").font(.caption2)
+                .foregroundStyle(.black.opacity(0.65))
+                .frame(width: 19, height: 38)
+                .background(.white, in: Capsule())
+                .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+            Text(String(format: "%02d:00", value)).font(.caption.weight(.medium).monospacedDigit())
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(.regularMaterial, in: Capsule())
+        }
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .named("quietDay"))
+                .updating($drag) { event, state, _ in
+                    state = DragBoundary(start: start, hour: hour(at: event.location.x, width: width))
+                }
+                .onEnded { event in
+                    let selected = hour(at: event.location.x, width: width)
+                    if start { hours.startHour = selected }
+                    else { hours.endHour = selected }
+                }
+        )
+        .position(x: min(width - 26, max(26, offset)), y: stagger ? (start ? 39 : 113) : 85)
+    }
+
+    private func hour(at x: CGFloat, width: CGFloat) -> Int {
+        hour(min(23, max(0, Int((x * 24 / max(1, width)).rounded()))))
+    }
+
     // The day starts at 16:00 so a typical overnight interval is continuous.
     private func hour(_ offset: Int) -> Int { (offset + 16) % 24 }
 
@@ -14,19 +64,23 @@ struct QuietHoursLandscape: View {
                     .mask {
                         HStack(spacing: 0) {
                             ForEach(0..<24, id: \.self) { i in
-                                Rectangle().opacity(hours.isQuiet(atHour: hour(i)) ? 1 : 0)
+                                Rectangle().opacity(preview.isQuiet(atHour: hour(i)) ? 1 : 0)
                             }
                         }
                     }
                 GeometryReader { proxy in
                     ForEach(0..<24, id: \.self) { i in
-                        if hours.isQuiet(atHour: hour(i)) != hours.isQuiet(atHour: hour(i) - 1) {
+                        if preview.isQuiet(atHour: hour(i)) != preview.isQuiet(atHour: hour(i) - 1) {
                             Rectangle().fill(.white.opacity(0.82)).frame(width: 2)
                                 .offset(x: proxy.size.width * CGFloat(i) / 24)
                         }
                     }
+                    if hours.enabled && (hours.startHour != hours.endHour || drag != nil) {
+                        boundary(start: true, width: proxy.size.width)
+                        boundary(start: false, width: proxy.size.width)
+                    }
                 }
-            }.frame(height: 154).accessibilityHidden(true)
+            }.coordinateSpace(name: "quietDay").frame(height: 154).accessibilityHidden(true)
             HStack(spacing: 0) {
                 ForEach(0..<24, id: \.self) { i in
                     Rectangle().fill(.secondary.opacity(0.35)).frame(width: 1, height: i % 4 == 2 ? 8 : 4)
