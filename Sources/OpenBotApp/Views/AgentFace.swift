@@ -108,6 +108,7 @@ struct AgentFace: View {
     var size: CGFloat = 88
     var live = true
     var playful = false
+    var showsHands = false
     var onPull: (() -> Void)?
     @GestureState private var pull = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -126,9 +127,11 @@ struct AgentFace: View {
                                 mood: mood, taps: taps, sinceTap: moving ? sinceTap : 10,
                                 tint: tint, small: size < 18)
             Canvas { context, bounds in
-                context.scaleBy(x: bounds.width / 100, y: bounds.height / 100)
-                pose.draw(in: &context)
+                context.translateBy(x: (bounds.width - size) / 2, y: 0)
+                context.scaleBy(x: size / 100, y: size / 100)
+                pose.draw(in: &context, hands: showsHands ? .init() : nil)
             }
+            .padding(.horizontal, showsHands ? -size * 0.24 : 0)
         }
         .frame(width: size, height: size)
         .background { if moving { CursorAnchor(anchor: anchor).allowsHitTesting(false) } }
@@ -166,7 +169,26 @@ struct FacePose {
     let tint: ResidentAgent.Tint
     let small: Bool
 
-    func draw(in c: inout GraphicsContext) {
+    struct Hands {
+        var reach: Double = 0
+        var wave: Double = 0
+
+        func draw(in context: GraphicsContext) {
+            for side in [-1.0, 1.0] {
+                var hand = context
+                let right = side > 0
+                hand.translateBy(x: side * (54 + 18 * reach) + (right ? 6 * wave : 0),
+                                 y: 32 - (right ? 38 : 17) * reach + (right ? 15 : 5) * wave)
+                hand.rotate(by: .radians(right ? -0.5 * reach + 0.45 * wave : 0))
+                let radius = 13 + 3 * reach
+                let palm = Path(ellipseIn: CGRect(x: -radius, y: -13, width: radius * 2, height: 26 + 2 * reach))
+                hand.fill(palm, with: .linearGradient(Gradient(colors: [.white, Color(white: 0.72)]),
+                    startPoint: CGPoint(x: 0, y: -14), endPoint: CGPoint(x: 0, y: 14)))
+            }
+        }
+    }
+
+    func draw(in c: inout GraphicsContext, hands: Hands? = nil) {
         let working = mood == .working || mood == .receiving
         let startled = sinceTap < 0.14
         let annoyed = taps == 2 && sinceTap < 1.05
@@ -178,6 +200,7 @@ struct FacePose {
         let shake = mood == .error ? sin(age * 26) * energy * 4 : 0
         c.translateBy(x: 50 + shake, y: 50 + nod + 3 * recoil)
 
+        hands?.draw(in: c)
         let disk = Path(ellipseIn: CGRect(x: -47, y: -47, width: 94, height: 94))
         let base = tint == .pearl ? Color(white: 0.91) : tint.color
         let bottom: Color

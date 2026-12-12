@@ -53,23 +53,10 @@ struct NotchGreeting: View {
         c.rotate(by: .radians(-0.2 * reach + 0.045 * wave))
         let scale = 0.33 + 0.3 * entrance
         c.scaleBy(x: scale, y: scale)
-        if reach > 0 {
-            for side in [-1.0, 1.0] {
-                var hand = c
-                hand.opacity = ease(reach * 2)
-                let right = side > 0
-                hand.translateBy(x: side * (34 + 38 * reach) + (right ? 6 * wave : 0),
-                                 y: right ? 18 - 24 * reach + 15 * wave : 15 + 5 * wave)
-                hand.rotate(by: .radians(right ? -0.5 + 0.45 * wave : 0))
-                let palm = Path(ellipseIn: CGRect(x: -16, y: -14, width: 32, height: 28))
-                hand.fill(palm, with: .linearGradient(Gradient(colors: [.white, Color(white: 0.72)]),
-                    startPoint: CGPoint(x: 0, y: -14), endPoint: CGPoint(x: 0, y: 14)))
-            }
-        }
         c.translateBy(x: -50, y: -50)
         let gaze = CGPoint(x: -0.32 * reach, y: -cos(t * 10) * (1 - ease((t - 0.3) / 0.27)))
         FacePose(age: t, gaze: gaze, mood: mood, taps: 0, sinceTap: 10, tint: .pearl, small: false)
-            .draw(in: &c)
+            .draw(in: &c, hands: .init(reach: reach, wave: wave))
     }
 
     private func drawRings(in context: GraphicsContext, center: CGPoint, time: Double) {

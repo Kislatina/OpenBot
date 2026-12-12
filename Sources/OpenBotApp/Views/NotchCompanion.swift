@@ -332,8 +332,8 @@ private struct NotchView: View {
     private let tile = Color(white: 0.092)
 
     private var focusCard: some View {
-        HStack(spacing: 15) {
-            AgentFace(tint: tint, mood: mood, size: 63, playful: true, onPull: compose)
+        HStack(spacing: agent == nil ? 23 : 15) {
+            AgentFace(tint: tint, mood: mood, size: 63, playful: true, showsHands: agent == nil, onPull: compose)
                 .id(focusID)
                 .overlay(alignment: .topLeading) {
                     if mood != .idle { statusMark(size: 16).allowsHitTesting(false) }
