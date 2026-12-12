@@ -1,6 +1,30 @@
 import OpenBotCore
 import SwiftUI
 
+extension ResidentAgent.Tint {
+    var chatColor: Color {
+        switch self {
+        case .pearl: Color(red: 0.30, green: 0.70, blue: 0.62)
+        case .seafoam: Color(red: 0.49, green: 0.34, blue: 0.97)
+        case .lilac: Color(red: 0.95, green: 0.24, blue: 0.55)
+        case .apricot: .orange
+        case .rose: Color(red: 0.35, green: 0.76, blue: 0.43)
+        case .sky: .blue
+        }
+    }
+
+    var chatColorName: String {
+        switch self {
+        case .pearl: "Mint"
+        case .seafoam: "Violet"
+        case .lilac: "Pink"
+        case .apricot: "Orange"
+        case .rose: "Green"
+        case .sky: "Blue"
+        }
+    }
+}
+
 /// Shape and color stay consistent between the roster, title and activity indicator.
 struct ChatCharacter: View {
     var agent: ResidentAgent?
@@ -10,16 +34,7 @@ struct ChatCharacter: View {
     @AppStorage("reduceAnimations") private var reduced = false
 
     private var style: ResidentAgent.Tint { agent?.tint ?? .pearl }
-    var color: Color {
-        switch style {
-        case .pearl: Color(red: 0.30, green: 0.70, blue: 0.62)
-        case .seafoam: Color(red: 0.49, green: 0.34, blue: 0.97)
-        case .lilac: Color(red: 0.95, green: 0.24, blue: 0.55)
-        case .apricot: .orange
-        case .rose: Color(red: 0.35, green: 0.76, blue: 0.43)
-        case .sky: .blue
-        }
-    }
+    var color: Color { style.chatColor }
 
     var body: some View {
         let moving = active && !reduceMotion && !reduced
@@ -79,13 +94,14 @@ struct ConversationSidebar: View {
                 Button {
                     searching.toggle()
                     if !searching { query = "" }
-                } label: { Image(systemName: searching ? "xmark" : "magnifyingglass").frame(width: 19, height: 23) }
+                } label: { Image(systemName: searching ? "xmark" : "magnifyingglass").frame(width: 35, height: 35).background(.primary.opacity(0.055), in: Circle()).overlay(Circle().strokeBorder(.primary.opacity(0.07))) }
                     .keyboardShortcut("f").help("Search agents").accessibilityLabel("Search agents")
                 Button { state.editingResident = ResidentAgent() } label: {
-                    Image(systemName: "plus").frame(width: 19, height: 23)
+                    Image(systemName: "plus").frame(width: 35, height: 35).background(.primary.opacity(0.055), in: Circle()).overlay(Circle().strokeBorder(.primary.opacity(0.07)))
                 }.disabled(state.rosterError != nil).help("Create agent").accessibilityLabel("Create agent")
             }
-            .buttonStyle(.glass).buttonBorderShape(.circle)
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary.opacity(0.85))
             .frame(height: 52).padding(.horizontal, 12)
             if searching {
                 TextField("Search agents", text: $query).textFieldStyle(.plain)
@@ -141,7 +157,7 @@ struct ConversationSidebar: View {
         }
         .padding(.bottom, 5)
         .frame(width: 272)
-        .background(scheme == .dark ? Color(white: 0.097) : Color.black.opacity(0.045))
+        .background(scheme == .dark ? Color(red: 0.097, green: 0.098, blue: 0.093) : Color.black.opacity(0.045))
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: currentID)
     }
 

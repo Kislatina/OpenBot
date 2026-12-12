@@ -13,20 +13,20 @@ struct ResidentEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                AgentFace(tint: draft.tint, size: 78, playful: true)
+                ChatCharacter(agent: draft, size: 68, active: true)
                 VStack(alignment: .leading, spacing: 9) {
                     TextField("Agent name", text: $draft.name)
                         .font(.title2.weight(.semibold)).textFieldStyle(.plain)
                     HStack(spacing: 10) {
                         ForEach(ResidentAgent.Tint.allCases, id: \.self) { tint in
                             Button { draft.tint = tint } label: {
-                                Circle().fill(tint.color).frame(width: 19, height: 19)
+                                Circle().fill(tint.chatColor).frame(width: 19, height: 19)
                                     .overlay {
                                         if draft.tint == tint {
                                             Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.black)
                                         }
                                     }
-                            }.buttonStyle(.plain).accessibilityLabel(tint.rawValue)
+                            }.buttonStyle(.plain).accessibilityLabel(tint.chatColorName)
                         }
                     }
                 }
