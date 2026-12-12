@@ -11,7 +11,12 @@ struct DirectChatView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @Environment(\.appearanceCanvas) private var canvas
+    @Environment(\.appearanceCanvas) private var themeCanvas
+    @AppStorage("appearance") private var theme = Appearance.system
+    private var canvas: Color {
+        if scheme == .dark && theme != .black { return Color(red: 0.135, green: 0.135, blue: 0.13) }
+        return themeCanvas
+    }
     @AppStorage("transcriptWidth") private var width = TranscriptWidth.medium
 
     private var draftText: String {
@@ -89,6 +94,7 @@ struct DirectChatView: View {
 
     var body: some View {
         mainChatColumn
+            .ignoresSafeArea(.container, edges: .top)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(canvas)
             .confirmationDialog("Clear this conversation and start a new chat?", isPresented: $confirmNew) {
@@ -255,8 +261,8 @@ struct DirectChatView: View {
                     Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                     Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.horizontal, 12).frame(height: 30)
-                    .background(.primary.opacity(0.025), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.primary.opacity(0.07)))
+                    .background(.primary.opacity(0.025), in: Capsule(style: .circular))
+                    .overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.07)))
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
             .help("Conversation options")
@@ -267,7 +273,7 @@ struct DirectChatView: View {
                     ShareLink(item: shareText) {
                         Text("Share").font(.system(size: 13, weight: .medium))
                             .padding(.horizontal, 12).frame(height: 30)
-                            .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
+                            .overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.12)))
                     }.buttonStyle(.plain).disabled(shareText.isEmpty).help("Share conversation text")
                 }
             }.padding(.trailing, 15)
@@ -327,7 +333,7 @@ struct DirectChatView: View {
                 LazyVStack(alignment: .leading, spacing: display.compactMode ? 8 : 15) {
                     ForEach(Array(history.enumerated()), id: \.element.id) { index, message in
                         if display.showTimestamps && (index == 0 || message.timestamp.timeIntervalSince(history[index - 1].timestamp) >= 1800) {
-                            Text(message.timestamp.formatted(.dateTime.weekday(.wide).hour().minute()))
+                            Text(message.timestamp.formatted(.dateTime.locale(Locale(identifier: "en_US")).weekday(.wide).hour().minute()))
                                 .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
                         }
@@ -694,7 +700,7 @@ struct DirectChatView: View {
             .padding(.horizontal, 9).padding(.vertical, 8)
             .background(canvas, in: .rect(cornerRadius: 24))
             .overlay {
-                RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(isComposerFocused ? 0.19 : 0.11))
+                RoundedRectangle(cornerRadius: 23, style: .circular).strokeBorder(.primary.opacity(isComposerFocused ? 0.16 : 0.11))
             }
             .shadow(color: .black.opacity(0.05), radius: 9, y: 2)
             .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: isComposerFocused)
