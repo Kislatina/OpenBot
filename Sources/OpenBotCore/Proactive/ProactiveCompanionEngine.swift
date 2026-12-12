@@ -1156,6 +1156,23 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         persistLocked()
     }
 
+    public static let deliveryInstruction = """
+    Automatic scan delivery overrides normal chat delivery. Never send progress, tool narration or internal notes. Do not use tg_send_message or tg_send_media.
+    If notification policy permits an actionable alert, start your final answer with OWNER_ALERT on its own line followed by only the owner-facing message. Otherwise return only [[NO_ACTION]][[/NO_ACTION]].
+    """
+
+    public static func automaticAlert(_ reply: String, allowed: Bool) -> String? {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "OWNER_ALERT\n"
+        guard allowed, text.hasPrefix(prefix),
+              !text.localizedCaseInsensitiveContains("[[NO_ACTION]]"),
+              !text.localizedCaseInsensitiveContains("[[NO_REPLY]]"),
+              !ToolBlockParser.containsLeakedToolMarkup(text) else { return nil }
+        let body = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty, !body.contains("OWNER_ALERT"), !body.contains("[[") else { return nil }
+        return body
+    }
+
     /// Builds the structured, anti-spam prompt for a built-in Proactive Companion cycle,
     /// weaving in all active agent-managed `CompanionDirective` rules and read-state awareness.
     public static func buildCompanionPrompt(

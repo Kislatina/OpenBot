@@ -1895,6 +1895,7 @@ public final class AppState {
         errorPrefix: String,
         maxToolSteps: Int? = nil,
         silentWhenNoAction: Bool = false,
+        automaticAlertAllowed: Bool = false,
         modelOverride: String? = nil,
         maxCostUSD: Double? = nil,
         maxTokensBudget: Int? = nil,
@@ -2011,7 +2012,7 @@ public final class AppState {
                     workingMessages.append(ChatMessage(
                         role: "user",
                         content: silentWhenNoAction
-                            ? "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached. Do NOT emit any tool calls. Either output [[NO_ACTION]][[/NO_ACTION]] if nothing requires notifying the owner now, or write one concise, helpful message in the owner's language."
+                            ? "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached. Do NOT emit any tool calls. Either output [[NO_ACTION]][[/NO_ACTION]] if nothing requires notifying the owner now, or put OWNER_ALERT on its own line followed by one concise actionable alert."
                             : "[TOOL_STEP_LIMIT_REACHED] Tool-call limit reached for this turn. Do NOT emit any tool calls. Summarize everything you found, saved, or accomplished clearly and concisely in plain text in the user's language."
                     ))
                 }
@@ -2022,7 +2023,8 @@ public final class AppState {
                 let prepared = promptCacheController.prepareMessages(
                     chatID: chatID,
                     stableSystemPrefix: promptParts.stablePrefix,
-                    dynamicSystemSuffix: promptParts.dynamicSuffix,
+                    dynamicSystemSuffix: promptParts.dynamicSuffix + (silentWhenNoAction
+                        ? "\n\n" + ProactiveCompanionEngine.deliveryInstruction : ""),
                     conversationMessages: nonSystemMessages,
                     cacheEnabled: config.ai.promptCacheEnabled,
                     ttlSeconds: TimeInterval(config.ai.promptCacheTTLSeconds),
@@ -2192,7 +2194,8 @@ public final class AppState {
                             reporter: &reporter,
                             usedSkillIDs: &usedSkillIDs,
                             pendingVisualAttachments: &pendingVisualAttachments,
-                            isDryRun: isDryRun
+                            isDryRun: isDryRun,
+                            automaticScan: silentWhenNoAction
                         )
                         let toolDuration = Date().timeIntervalSince(toolStartedAt)
                         agentRuntimeLogger.logToolResult(
@@ -2986,7 +2989,9 @@ public final class AppState {
                     named: SubagentRunner.defaultToolTags,
                     from: reply
                 )
-                var finalText = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+                var finalText = silentWhenNoAction
+                    ? (ProactiveCompanionEngine.automaticAlert(reply, allowed: automaticAlertAllowed) ?? "")
+                    : cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
 
                 // Dry-Run mode: return the diagnostic verdict directly without sending any Telegram message
                 if isDryRun {
@@ -5961,6 +5966,7 @@ public final class AppState {
         let resolvedModelName = chosenModel ?? config.ai.primaryModel
 
         let vmAvailable = isVMShellAvailable
+        let automaticScan = !isDryRun && trigger != .manualScan
         let systemPrompt = buildAgentSystemPrompt(vmAvailable: vmAvailable, chatID: targetChatID)
         let workingMessages: [ChatMessage] = [
             ChatMessage(role: "system", content: systemPrompt),
@@ -5980,7 +5986,8 @@ public final class AppState {
             emptyFallbackReply: "",
             errorPrefix: "Proactive Companion error",
             maxToolSteps: config.ai.maxToolStepsPerTurn,
-            silentWhenNoAction: !isDryRun && trigger != .manualScan,
+            silentWhenNoAction: automaticScan,
+            automaticAlertAllowed: canNudgeOwner || activeDirectives.contains(where: \.bypassQuietHoursAndCooldown),
             modelOverride: chosenModel,
             maxCostUSD: config.ai.backgroundScanMaxCostUSD > 0 ? config.ai.backgroundScanMaxCostUSD : nil,
             maxTokensBudget: config.ai.backgroundScanMaxTokens > 0 ? config.ai.backgroundScanMaxTokens : nil,
@@ -6046,8 +6053,12 @@ public final class AppState {
         reporter: inout TelegramLiveProgressReporter?,
         usedSkillIDs: inout Set<String>,
         pendingVisualAttachments: inout [ChatMediaAttachment],
-        isDryRun: Bool
+        isDryRun: Bool,
+        automaticScan: Bool
     ) async -> (output: String, succeeded: Bool, pausedForApproval: Bool) {
+        if automaticScan && ["TG_SEND_MESSAGE", "TG_SEND_MEDIA"].contains(tag.uppercased()) {
+            return ("[DELIVERY_DEFERRED] " + ProactiveCompanionEngine.deliveryInstruction, false, false)
+        }
         switch tag.uppercased() {
         case "VOICE_RETRANSCRIBE":
             let result = await handleVoiceRetranscribeTool(payload: payload, chatID: chatID)

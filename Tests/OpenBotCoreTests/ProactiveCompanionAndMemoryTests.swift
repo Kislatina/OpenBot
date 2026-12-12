@@ -5,6 +5,17 @@ import Testing
 @Suite("Proactive Companion, Vault Tools & Risk Auto-Approve Tests")
 struct ProactiveCompanionAndMemoryTests {
 
+    @Test("Automatic scans only deliver explicit alerts when allowed")
+    func automaticScanDelivery() {
+        let alert = "OWNER_ALERT\nMeeting in ten minutes."
+        #expect(ProactiveCompanionEngine.automaticAlert(alert, allowed: true) == "Meeting in ten minutes.")
+        #expect(ProactiveCompanionEngine.automaticAlert(alert, allowed: false) == nil)
+        for reply in ["Saving.\nSaving.", "Saving.\n" + alert, alert + " [[NO_ACTION]]",
+                      alert + " [[no_reply]]", "OWNER_ALERT\n ", alert + "\n" + alert] {
+            #expect(ProactiveCompanionEngine.automaticAlert(reply, allowed: true) == nil)
+        }
+    }
+
     // MARK: - Obsidian Vault Read / Search / Append
 
     @Test("ObsidianVaultPlugin reads, searches, and appends without duplicating lines")
