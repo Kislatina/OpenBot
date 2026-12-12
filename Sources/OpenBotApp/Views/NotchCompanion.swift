@@ -157,6 +157,7 @@ private struct NotchView: View {
             if controller.dashboardMounted {
                 dashboard
                     .frame(height: layout.frame(expanded: true).height)
+                    .scaleEffect(revealed || reduced ? 1 : 0.58, anchor: .top)
                     .offset(y: revealed || reduced ? 0 : -14)
                     .opacity(revealed ? 1 : 0)
                     .allowsHitTesting(open)
@@ -195,7 +196,7 @@ private struct NotchView: View {
         .onChange(of: controller.expanded) { _, value in
             if !value { typing = false }
             let opening = controller.openedAt
-            let motion = Animation.timingCurve(0.22, 0.8, 0.25, 1, duration: value ? 0.38 : 0.3)
+            let motion = Animation.timingCurve(0.24, 0.72, 0.22, 1, duration: value ? 0.46 : 0.3)
             withAnimation(reduced ? nil : motion, completionCriteria: .removed) {
                 revealed = value
             } completion: {
@@ -280,6 +281,11 @@ private struct NotchView: View {
                         focusCard
                         if !others.isEmpty { roster }
                     }
+                    .overlay {
+                        if agent == nil && !reduced {
+                            NotchGreeting(start: controller.openedAt, mood: mood)
+                        }
+                    }
                 }
             }
             .frame(height: 95)
@@ -326,9 +332,8 @@ private struct NotchView: View {
     private let tile = Color(white: 0.092)
 
     private var focusCard: some View {
-        HStack(spacing: 19) {
-            AgentFace(tint: tint, mood: mood, size: 63, playful: true,
-                      greetingStart: agent == nil ? controller.openedAt : nil, onPull: compose)
+        HStack(spacing: 15) {
+            AgentFace(tint: tint, mood: mood, size: 63, playful: true, onPull: compose)
                 .id(focusID)
                 .overlay(alignment: .topLeading) {
                     if mood != .idle { statusMark(size: 16).allowsHitTesting(false) }
