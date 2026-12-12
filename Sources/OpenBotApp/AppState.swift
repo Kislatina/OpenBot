@@ -242,6 +242,7 @@ public final class AppState {
     private var pendingLoopCreations: [String: PendingLoopCreation] = [:]
     private var proactiveLoopTask: Task<Void, Never>?
     private var lastPrimaryTGDMCheckAt: Date?
+    private var lastDMMessageIDs: [String: Int] = [:]
     private var appWillTerminateObserver: NSObjectProtocol?
 
     // Direct In-App Chat state (independent context from Telegram, full shared agent capabilities)
@@ -5707,10 +5708,37 @@ public final class AppState {
             dialogs: result.dialogs,
             activeCounterparties: counterparties
         )
-        guard !changes.isEmpty else { return nil }
-        return changes.map { ch in
+        var events = changes.map { ch in
             "- DM with \(ch.chatTitle) (id=\(ch.chatID)): \"\(ch.preview)\" [\(ch.matchedReason)]"
-        }.joined(separator: "\n")
+        }
+
+        let previous = lastDMMessageIDs
+        let changed = result.dialogs.filter { dialog in
+            guard dialog.type == "private", let latest = dialog.lastMessageID else { return false }
+            guard let old = previous[dialog.chatID] else {
+                lastDMMessageIDs[dialog.chatID] = latest
+                return false
+            }
+            return latest > old
+        }
+        if !changed.isEmpty {
+            let batch = await primaryTelegramClient.execute(
+                query: PrimaryTelegramQuery(action: .readBatch, chats: changed.map(\.chatID), limit: 20),
+                config: primaryReaderConfig, apiHash: primaryHash
+            )
+            for chat in batch.batchResults where chat.ok {
+                guard let id = chat.chatID, id == chat.query, let old = previous[id],
+                      let dialog = changed.first(where: { $0.chatID == id }),
+                      let latest = dialog.lastMessageID else { continue }
+                lastDMMessageIDs[id] = latest
+                if let cue = PrimaryTelegramDMChangeDetector.outgoingPromises(
+                    messages: chat.messages, after: old, through: latest
+                ) {
+                    events.append("- DM with \(dialog.title) (id=\(id)): \(cue)")
+                }
+            }
+        }
+        return events.isEmpty ? nil : events.joined(separator: "\n")
     }
 
     private func handleWebSearchPayload(_ raw: String) async -> String {

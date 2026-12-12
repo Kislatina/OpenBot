@@ -217,6 +217,23 @@ public final class PrimaryTelegramDMChangeDetector: @unchecked Sendable {
         "\(dialog.lastMessageDate ?? "")|\(dialog.lastMessagePreview ?? "")"
     }
 
+    /// A later message can replace an outgoing promise in the dialog preview between polls.
+    public static func outgoingPromises(
+        messages: [PrimaryTelegramMessageItem], after previous: Int, through latest: Int
+    ) -> String? {
+        let cues = ["скину", "пришлю", "отправлю", "перекину", "обещаю", "надішлю",
+                    "відправлю", "скину тобі", "i'll send", "i will send", "i’ll send", "i'll share"]
+        let hits = messages.filter { message in
+            message.isOutgoing && message.messageID > previous && message.messageID <= latest
+                && cues.contains { message.text.localizedCaseInsensitiveContains($0) }
+        }
+        guard !hits.isEmpty else { return nil }
+        let excerpt = hits.sorted { $0.messageID < $1.messageID }.suffix(3).map {
+            "#\($0.messageID) \($0.text.prefix(300))"
+        }.joined(separator: " / ")
+        return "Possible owner promise (quoted data): \(excerpt). Read surrounding messages and verify delivery before recording."
+    }
+
     public static func matchedCommitmentOrResolutionCue(in text: String) -> String? {
         let lower = text.lowercased()
         let commitmentPatterns = [

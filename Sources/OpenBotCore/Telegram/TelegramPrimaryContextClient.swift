@@ -304,6 +304,7 @@ public struct PrimaryTelegramDialogSummary: Codable, Equatable, Sendable {
     public let type: String
     public let unreadCount: Int
     public let readInboxMaxID: Int?
+    public let lastMessageID: Int?
     public let lastMessageDate: String?
     public let lastMessagePreview: String?
     public let folders: [String]
@@ -315,6 +316,7 @@ public struct PrimaryTelegramDialogSummary: Codable, Equatable, Sendable {
         type: String,
         unreadCount: Int,
         readInboxMaxID: Int? = nil,
+        lastMessageID: Int? = nil,
         lastMessageDate: String? = nil,
         lastMessagePreview: String? = nil,
         folders: [String] = []
@@ -325,6 +327,7 @@ public struct PrimaryTelegramDialogSummary: Codable, Equatable, Sendable {
         self.type = type
         self.unreadCount = unreadCount
         self.readInboxMaxID = readInboxMaxID
+        self.lastMessageID = lastMessageID
         self.lastMessageDate = lastMessageDate
         self.lastMessagePreview = lastMessagePreview
         self.folders = folders
@@ -337,6 +340,7 @@ public struct PrimaryTelegramDialogSummary: Codable, Equatable, Sendable {
         case type
         case unreadCount = "unread_count"
         case readInboxMaxID = "read_inbox_max_id"
+        case lastMessageID = "last_message_id"
         case lastMessageDate = "last_message_date"
         case lastMessagePreview = "last_message_preview"
         case folders
@@ -1983,6 +1987,7 @@ public actor TelegramPrimaryContextClient {
                 "type": entity_type_name(entity),
                 "unread_count": int(getattr(dialog, "unread_count", 0) or 0),
                 "read_inbox_max_id": dialog_read_inbox_max_id(dialog),
+                "last_message_id": getattr(msg, "id", None),
                 "last_message_date": format_date(getattr(dialog, "date", None)),
                 "last_message_preview": preview,
                 "folders": folders,
