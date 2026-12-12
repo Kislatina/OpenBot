@@ -33,7 +33,10 @@ struct DirectChatView: View {
     private var name: String { agent?.name ?? "Chief" }
     private var messages: [DirectChatMessage] {
         if let agent { return state.residentMessages[agent.id] ?? [] }
-        return state.directChatMessages
+        let history = state.directChatMessages
+        if history.count == 1, history.first?.role == .system,
+           history.first?.content.hasPrefix("Conversation history cleared and archived") == true { return [] }
+        return history
     }
     private var run: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
     private var working: Bool { agent == nil ? state.isDirectChatResponding : run != nil }
@@ -88,24 +91,6 @@ struct DirectChatView: View {
         mainChatColumn
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(canvas)
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if let agent {
-                        Button("Edit Agent", systemImage: "person.crop.circle.badge.pencil") { state.editingResident = agent }
-                    }
-                    Button { showDisplaySettings.toggle() } label: {
-                        HoverIcon(glyph: .sliders, size: 19, active: showDisplaySettings)
-                    }
-                        .accessibilityLabel("Chat display")
-                        .help("Chat display")
-                        .popover(isPresented: $showDisplaySettings) { displaySettingsPopover }
-                    Toggle("Subagent inspector", systemImage: "sidebar.right", isOn: $showSubagentPane)
-                        .toggleStyle(.button)
-                        .help("Subagent inspector")
-                    Button("New Chat", systemImage: "square.and.pencil") { confirmNew = true }
-                        .disabled(working || messages.isEmpty)
-                }
-            }
             .confirmationDialog("Clear this conversation and start a new chat?", isPresented: $confirmNew) {
                 Button("Start New Chat", role: .destructive) {
                     if let agent { state.clearResidentChat(agent) }
@@ -245,32 +230,71 @@ struct DirectChatView: View {
 
     // MARK: - Main Chat Column
 
+    private var shareText: String {
+        messages.compactMap { message in
+            guard message.role != .system, !message.isWorking, !message.content.isEmpty else { return nil }
+            return (message.role == .user ? "You" : name) + ": " + message.content
+        }.joined(separator: "\n\n")
+    }
+
+    private var conversationBar: some View {
+        ZStack {
+            Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture())
+            Menu {
+                if let agent {
+                    Button("Edit Agent…", systemImage: "person.crop.circle.badge.pencil") { state.editingResident = agent }
+                }
+                Button("Chat display…", systemImage: "slider.horizontal.3") { showDisplaySettings = true }
+                Button("Subagent inspector", systemImage: "sidebar.right") { showSubagentPane.toggle() }
+                Divider()
+                Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
+                    .disabled(working || messages.isEmpty)
+            } label: {
+                HStack(spacing: 7) {
+                    ChatCharacter(agent: agent, size: 17, active: working)
+                    Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                }.padding(.horizontal, 12).frame(height: 30)
+                    .background(.primary.opacity(0.025), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.primary.opacity(0.07)))
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .help("Conversation options")
+            .popover(isPresented: $showDisplaySettings) { displaySettingsPopover }
+            HStack {
+                Spacer()
+                if !messages.isEmpty {
+                    ShareLink(item: shareText) {
+                        Text("Share").font(.system(size: 13, weight: .medium))
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .overlay(Capsule().strokeBorder(.primary.opacity(0.12)))
+                    }.buttonStyle(.plain).disabled(shareText.isEmpty).help("Share conversation text")
+                }
+            }.padding(.trailing, 15)
+        }.frame(height: 46)
+    }
+
     private var mainChatColumn: some View {
         VStack(spacing: 0) {
-            if messages.isEmpty && !working {
-                Spacer(minLength: 10)
-                AgentFace(tint: agent?.tint ?? .pearl, size: 88, playful: true).id(chatKey)
-                Text(agent == nil ? "What shall we work on?" : "Ask \(name)")
-                    .font(.system(size: 32, weight: .medium, design: .serif)).tracking(-0.75)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                if let agent {
-                    Text(agent.instructions.isEmpty ? agent.scope.title : agent.instructions)
-                        .multilineTextAlignment(.center).lineLimit(2).foregroundStyle(.secondary)
-                        .frame(maxWidth: 410).padding(.top, 8)
-                }
-                composerArea.padding(.top, 26)
-                if slashCommandSuggestions.isEmpty && pendingAttachments.isEmpty {
+            conversationBar
+            if messages.isEmpty && !working && (agent != nil || (state.pendingDirectChatHostApproval == nil && state.pendingDirectChatLoopApproval == nil)) {
+                VStack(spacing: 12) {
+                    ChatCharacter(agent: agent, size: 68, active: true)
+                    Text(name).font(.system(size: 23, weight: .semibold))
+                    if let agent {
+                        Text(agent.instructions.isEmpty ? agent.scope.title : agent.instructions)
+                            .multilineTextAlignment(.center).lineLimit(2).foregroundStyle(.secondary)
+                            .frame(maxWidth: 410)
+                    }
                     ViewThatFits {
-                        HStack(spacing: 18) { starters }
-                        VStack(spacing: 8) { starters }
-                    }.padding(.top, 16)
-                }
-                Spacer(minLength: 14)
-                Spacer().frame(maxHeight: 55)
+                        HStack(spacing: 12) { starters }
+                        VStack(spacing: 6) { starters }
+                    }.padding(.top, 5)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 transcript.id(chatKey)
-                composerArea.padding(.top, 10).padding(.bottom, 24)
             }
+            composerArea.padding(.top, 9).padding(.bottom, 12)
         }
     }
 
@@ -299,8 +323,14 @@ struct DirectChatView: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: display.compactMode ? 12 : 26) {
-                    ForEach(messages) { message in
+                let history = messages
+                LazyVStack(alignment: .leading, spacing: display.compactMode ? 8 : 15) {
+                    ForEach(Array(history.enumerated()), id: \.element.id) { index, message in
+                        if display.showTimestamps && (index == 0 || message.timestamp.timeIntervalSince(history[index - 1].timestamp) >= 1800) {
+                            Text(message.timestamp.formatted(.dateTime.weekday(.wide).hour().minute()))
+                                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                        }
                         DirectChatMessageRow(
                             message: message, agent: agent, display: display,
                             subagentLookup: { id in state.subagentRuns.first { $0.id == id } },
@@ -310,7 +340,7 @@ struct DirectChatView: View {
                     if let run {
                         Button { inspect(run.id) } label: {
                             HStack {
-                                AgentFace(tint: agent?.tint ?? .pearl, mood: .working, size: 40)
+                                ChatCharacter(agent: agent, size: 28, active: true)
                                 Text(run.events.last?.title ?? "Working…").foregroundStyle(.secondary)
                                 Image(systemName: "chevron.right").font(.caption)
                                 Spacer()
@@ -326,7 +356,7 @@ struct DirectChatView: View {
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .frame(maxWidth: width.points).padding(.horizontal, 28).padding(.top, 28)
+                .frame(maxWidth: width.points).padding(.horizontal, 20).padding(.top, 4)
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -583,32 +613,17 @@ struct DirectChatView: View {
                 .frame(maxWidth: 820, alignment: .leading)
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                TextField("Message \(name)…", text: Binding(get: { draftText }, set: { draftText = $0 }), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 15))
-                    .lineLimit(2...7)
-                    .focused($isComposerFocused)
-                    .padding(.horizontal, 6)
-                    .onSubmit { if !NSEvent.modifierFlags.contains(.shift) { submitDraft() } }
-                HStack(spacing: 12) {
-                    if agent == nil {
-                        Menu {
-                            Button("Attach Images…", systemImage: "photo") { pickImageFiles() }
-                            Button("Paste Image", systemImage: "doc.on.clipboard") { pasteImageFromClipboard() }
-                            Button("Commands", systemImage: "slash.circle") { draftText = "/"; isComposerFocused = true }
-                        } label: {
-                            Image(systemName: "plus").font(.system(size: 16)).frame(width: 26, height: 26)
-                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    }
+            HStack(alignment: .bottom, spacing: 9) {
+                Menu {
                     if let agent {
-                        Button(shortModelName(model)) { state.editingResident = agent }
-                            .buttonStyle(.plain).lineLimit(1).help(model)
+                        Button("Edit \(agent.name)…", systemImage: "pencil") { state.editingResident = agent }
                     } else {
-                        Menu {
-                            Button {
-                                state.chatGPT.enabled = false
-                            } label: {
+                        Button("Attach Images…", systemImage: "photo") { pickImageFiles() }
+                        Button("Paste Image", systemImage: "doc.on.clipboard") { pasteImageFromClipboard() }
+                        Button("Commands", systemImage: "slash.circle") { draftText = "/"; isComposerFocused = true }
+                        Divider()
+                        Menu("Model · " + shortModelName(model)) {
+                            Button { state.chatGPT.enabled = false } label: {
                                 Label(state.config.ai.primaryModel, systemImage: state.chatGPT.enabled ? "cpu" : "checkmark")
                             }
                             Button {
@@ -620,52 +635,71 @@ struct DirectChatView: View {
                             if let window = state.chatGPT.account?.windows.first {
                                 Text("Codex · \(window.usedPercent)% used")
                             }
-                            Divider()
                             Button("Models & Calls…") { state.settingsSection = .aiAndCalls; openWindow(id: "preferences") }
-                        } label: {
-                            Text(shortModelName(model)).lineLimit(1).truncationMode(.middle)
-                        }.menuStyle(.borderlessButton).frame(maxWidth: 180).fixedSize(horizontal: false, vertical: true)
-                            .disabled(working).help(model)
-                    }
-                    if agent == nil {
+                        }.disabled(working)
                         reasoningMenu
-                        if let skill = state.directChatActiveSkillIDs.first {
-                            Text("/\(skill)").lineLimit(1).foregroundStyle(OBColor.accent)
-                        }
                     }
-                    Spacer(minLength: 0)
+                    Divider()
+                    Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
+                        .disabled(working || messages.isEmpty)
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 15, weight: .medium))
+                        .frame(width: 29, height: 29).background(.primary.opacity(0.07), in: Circle())
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .accessibilityLabel("Chat actions").help("Chat actions · " + model)
+                if agent == nil, let skill = state.directChatActiveSkillIDs.first {
+                    Text("/\(skill)").font(.caption).lineLimit(1).foregroundStyle(.secondary).padding(.vertical, 7)
+                }
+                TextField("Message \(name)", text: Binding(get: { draftText }, set: { draftText = $0 }), axis: .vertical)
+                    .textFieldStyle(.plain).font(.system(size: 14))
+                    .lineLimit(1...7).focused($isComposerFocused)
+                    .padding(.vertical, 6)
+                    .onSubmit { if !NSEvent.modifierFlags.contains(.shift) { submitDraft() } }
+                Group {
                     if working {
                         Button {
                             if let run { state.cancelSubagent(id: run.id) }
                             else { state.stopDirectChatResponse() }
                         } label: {
-                            Image(systemName: "stop.fill").frame(width: 31, height: 31)
+                            Image(systemName: "stop.fill").frame(width: 29, height: 29)
                                 .background(.quaternary, in: Circle())
                         }.buttonStyle(.plain).help("Stop")
                     }
                     let ready = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
-                    if !working || (agent == nil && ready) {
+                    if !working && !ready {
+                        Button {
+                            isComposerFocused = true
+                            DispatchQueue.main.async {
+                                if !NSApp.sendAction(NSSelectorFromString("startDictation:"), to: nil, from: nil) {
+                                    state.statusBanner = "Use your Mac’s Dictation shortcut or enable Dictation in Keyboard settings."
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "mic.fill").font(.system(size: 13))
+                                .foregroundStyle(scheme == .dark ? .black : .white)
+                                .frame(width: 29, height: 29).background(Color.primary, in: Circle())
+                        }.buttonStyle(.plain).help("Start macOS Dictation").accessibilityLabel("Dictate")
+                    } else if ready && (agent == nil || !working) {
                         Button { submitDraft() } label: {
                             Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
                                 .foregroundStyle(scheme == .dark ? .black : .white)
-                                .frame(width: 31, height: 31)
+                                .frame(width: 29, height: 29)
                                 .background(Color.primary.opacity(ready ? 1 : 0.25), in: Circle())
                         }
                         .buttonStyle(.plain).disabled(!ready)
                         .help(working ? "Queue follow-up" : "Send message")
                     }
                 }
-                .foregroundStyle(.secondary).font(.system(size: 12, weight: .medium))
             }
-            .padding(.horizontal, 13).padding(.top, 17).padding(.bottom, 12)
-            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .padding(.horizontal, 9).padding(.vertical, 8)
+            .background(canvas, in: .rect(cornerRadius: 24))
             .overlay {
-                RoundedRectangle(cornerRadius: 24)
-                    .strokeBorder(Color.accentColor.opacity(isComposerFocused ? 0.42 : 0), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 24).strokeBorder(.primary.opacity(isComposerFocused ? 0.19 : 0.11))
             }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: isComposerFocused)
+            .shadow(color: .black.opacity(0.05), radius: 9, y: 2)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: isComposerFocused)
         }
-        .frame(maxWidth: width.points).padding(.horizontal, 24)
+        .frame(maxWidth: width.points).padding(.horizontal, 20)
     }
 
     private func submitDraft() {
