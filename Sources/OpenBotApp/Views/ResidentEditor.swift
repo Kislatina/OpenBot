@@ -31,6 +31,26 @@ struct ResidentEditor: View {
                     }
                 }
             }.padding(.horizontal, 24).padding(.top, 14)
+            if !existing {
+                HStack(spacing: 10) {
+                    Text("Start from").foregroundStyle(.secondary)
+                    ForEach(ResidentAgent.presets, id: \.name) { preset in
+                        Button {
+                            draft = preset
+                            if state.residents.contains(where: { $0.name.lowercased() == preset.name.lowercased() }) {
+                                draft.name = ""
+                            }
+                        } label: {
+                            HStack {
+                                ChatCharacter(agent: preset, size: 17)
+                                Text(preset.name)
+                            }.padding(.horizontal, 8).frame(height: 30)
+                        }.buttonStyle(WorkspaceHoverButton()).background(.quaternary, in: Capsule())
+                            .help(preset.instructions)
+                    }
+                    Spacer()
+                }.padding(.horizontal, 24).padding(.top, 16)
+            }
             Form {
                 Section {
                     Picker("Tools", selection: $draft.scope) {
@@ -75,7 +95,7 @@ struct ResidentEditor: View {
                 .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(20)
         }
-        .frame(width: 470, height: 526)
+        .frame(width: 470, height: 580)
         .confirmationDialog("Delete this agent and its local chat?", isPresented: $confirmDelete) {
             Button("Delete Agent", role: .destructive) {
                 do { try state.deleteResident(draft); dismiss() }

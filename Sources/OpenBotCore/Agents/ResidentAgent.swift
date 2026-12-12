@@ -64,12 +64,12 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
         self.skillIDs = skillIDs
     }
 
-    public static let starters = [
+    public static var presets: [Self] { [
         ResidentAgent(name: "Scout", instructions: "Research the question using primary sources. Include links, dates and any uncertainty.",
                       scope: .research, tint: .seafoam),
         ResidentAgent(name: "Orbit", instructions: "Work in the Linux guest. Explain changes, check the results and ask before destructive operations.",
                       scope: .linux, tint: .lilac)
-    ]
+    ] }
 
     public func validated(among others: [Self]) throws -> Self {
         var copy = self
@@ -77,7 +77,7 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
         copy.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.instructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...40).contains(copy.name.count), !copy.name.contains(where: \.isNewline),
-              copy.name.lowercased() != "openbot", copy.name.lowercased() != "background worker",
+              copy.name.lowercased() != "openbot", copy.name.lowercased() != "chief", copy.name.lowercased() != "background worker",
               !others.contains(where: { $0.id != id && $0.name.lowercased() == copy.name.lowercased() }) else {
             throw SubagentError.invalidRequest("Choose a unique agent name with 1–40 characters.")
         }
@@ -114,21 +114,38 @@ public struct ResidentAgentStore: Sendable {
 
     private var roster: URL { directory.appendingPathComponent("agents.json") }
 
+    private struct Roster: Codable {
+        let profiles: [ResidentAgent]
+    }
+
     public func load() throws -> [ResidentAgent] {
-        if !FileManager.default.fileExists(atPath: roster.path) {
-            try save(ResidentAgent.starters)
-            return ResidentAgent.starters
+        guard FileManager.default.fileExists(atPath: roster.path) else { return [] }
+        let data = try Data(contentsOf: roster)
+        let decoder = JSONDecoder()
+        let agents: [ResidentAgent]
+        let legacy = try? decoder.decode([ResidentAgent].self, from: data)
+        if let legacy {
+            // Previous releases seeded random IDs. Match every other field and retain transcript files.
+            agents = legacy.filter { profile in
+                !ResidentAgent.presets.contains {
+                    profile == ResidentAgent(id: profile.id, name: $0.name, instructions: $0.instructions,
+                                             scope: $0.scope, tint: $0.tint)
+                }
+            }
+        } else {
+            agents = try decoder.decode(Roster.self, from: data).profiles
         }
-        let agents = try JSONDecoder().decode([ResidentAgent].self, from: Data(contentsOf: roster))
         guard Set(agents.map(\.id)).count == agents.count else {
             throw SubagentError.invalidRequest("Duplicate agent IDs in agents.json.")
         }
-        return try agents.map { try $0.validated(among: agents) }
+        let validated = try agents.map { try $0.validated(among: agents) }
+        if legacy != nil { try save(validated) }
+        return validated
     }
 
     public func save(_ agents: [ResidentAgent]) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(agents).write(to: roster, options: .atomic)
+        try JSONEncoder().encode(Roster(profiles: agents)).write(to: roster, options: .atomic)
     }
 
     public func transcript(for id: UUID) -> DirectChatSessionStore {

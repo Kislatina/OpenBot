@@ -8,7 +8,8 @@ struct ResidentAgentTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = ResidentAgentStore(directory: directory)
-        var profiles = try store.load()
+        #expect(try store.load().isEmpty)
+        var profiles = ResidentAgent.presets
         #expect(profiles.map(\.scope) == [.research, .linux])
         let first = try #require(profiles.first)
         store.transcript(for: first.id).save([DirectChatMessage(role: .user, content: "Remember the paper")])
@@ -28,9 +29,26 @@ struct ResidentAgentTests {
         #expect(try store.load().isEmpty)
     }
 
+    @Test func migratesOnlyUnmodifiedStartersOnce() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = ResidentAgentStore(directory: directory)
+        var legacy = ResidentAgent.presets
+        legacy[1].instructions = "Custom"
+        try JSONEncoder().encode(legacy).write(to: directory.appendingPathComponent("agents.json"))
+        store.transcript(for: legacy[0].id).save([DirectChatMessage(role: .user, content: "Keep")])
+        #expect(try store.load() == [legacy[1]])
+        #expect(store.transcript(for: legacy[0].id).load().count == 1)
+        let recreated = ResidentAgent.presets
+        #expect(recreated[0].id != legacy[0].id)
+        try store.save(recreated)
+        #expect(try store.load() == recreated)
+    }
+
     @Test func rejectsAmbiguousNames() throws {
         let agents = [ResidentAgent(name: "Reader")]
-        for name in [" ", " Reader ", "reader", "OpenBot", "one\ntwo"] {
+        for name in [" ", " Reader ", "reader", "Chief", "OpenBot", "one\ntwo"] {
             #expect(throws: SubagentError.self) { try ResidentAgent(name: name).validated(among: agents) }
         }
         #expect(try agents[0].validated(among: agents) == agents[0])
