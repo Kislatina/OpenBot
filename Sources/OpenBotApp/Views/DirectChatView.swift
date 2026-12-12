@@ -878,14 +878,8 @@ private struct DirectChatMessageRow: View {
 
                 // Tool calls timeline
                 if display.showToolCalls && !message.toolSteps.isEmpty {
-                    VStack(spacing: 5) {
-                        ForEach(message.toolSteps) { step in
-                            ToolStepRowView(
-                                step: step,
-                                onInspectSubagent: onInspectSubagent
-                            )
-                        }
-                    }
+                    CommandTimeline(steps: message.toolSteps, compact: display.compactMode,
+                                    onInspectSubagent: onInspectSubagent)
                 }
 
                 // Spawned subagent live cards
@@ -1026,7 +1020,7 @@ private struct ChatReply: View {
 private struct ThinkingBlockDisclosureView: View {
     let block: DirectChatThinkingBlock
     @State private var isExpanded: Bool
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(block: DirectChatThinkingBlock, initiallyExpanded: Bool) {
         self.block = block
@@ -1036,12 +1030,12 @@ private struct ThinkingBlockDisclosureView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
                     isExpanded.toggle()
                 }
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "brain")
+                    HoverIcon(glyph: .brain, size: 16, active: isExpanded)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
 
@@ -1057,7 +1051,8 @@ private struct ThinkingBlockDisclosureView: View {
 
                     Spacer()
 
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.tertiary)
                 }
@@ -1068,164 +1063,17 @@ private struct ThinkingBlockDisclosureView: View {
             .buttonStyle(.plain)
 
             if isExpanded {
-                Divider()
-                    .overlay(OBColor.divider(scheme))
 
                 Text(block.text)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    .font(.body)
+                    .lineSpacing(3)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(.leading, 33).padding(.trailing, 14).padding(.bottom, 12)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                .fill(OBColor.surfaceSubtle(scheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
-        )
-    }
-}
-
-// MARK: - Tool Step Row
-
-private struct ToolStepRowView: View {
-    let step: DirectChatToolStep
-    let onInspectSubagent: (String) -> Void
-
-    @State private var isExpanded: Bool = false
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    statusGlyph
-
-                    Text(step.toolName)
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.primary)
-
-                    Text(compactPreview(step.inputSummary))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    Spacer(minLength: 6)
-
-                    if let subID = step.subagentID {
-                        Button("Inspect") {
-                            onInspectSubagent(subID)
-                        }
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(OBColor.accent)
-                        .buttonStyle(.plain)
-                    }
-
-                    if let dur = step.durationSeconds {
-                        Text(String(format: "%.1fs", dur))
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                    }
-
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6.5)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if isExpanded {
-                Divider()
-                    .overlay(OBColor.divider(scheme))
-
-                VStack(alignment: .leading, spacing: 8) {
-                    if !step.inputSummary.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("INPUT")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(.tertiary)
-                            Text(step.inputSummary)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(OBColor.consoleText)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(OBColor.consoleBackground)
-                                )
-                        }
-                    }
-
-                    if let output = step.outputSummary, !output.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("OUTPUT")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(.tertiary)
-                            Text(output)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(OBColor.consoleText)
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(OBColor.consoleBackground)
-                                )
-                        }
-                    }
-                }
-                .padding(10)
-            }
-        }
-        .background(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                .fill(OBColor.surfaceSubtle(scheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
-        )
-    }
-
-    @ViewBuilder
-    private var statusGlyph: some View {
-        switch step.status {
-        case .running:
-            ProgressView()
-                .controlSize(.mini)
-                .scaleEffect(0.7)
-                .frame(width: 12, height: 12)
-        case .succeeded:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(OBColor.positive)
-        case .failed:
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(OBColor.critical)
-        case .awaitingApproval:
-            Image(systemName: "shield.lefthalf.filled")
-                .font(.system(size: 11))
-                .foregroundStyle(OBColor.warning)
-        }
-    }
-
-    private func compactPreview(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        .background(.quaternary.opacity(isExpanded ? 0.38 : 0.16), in: .rect(cornerRadius: 13))
     }
 }
 
