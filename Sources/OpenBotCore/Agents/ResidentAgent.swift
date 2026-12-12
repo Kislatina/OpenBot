@@ -1,0 +1,137 @@
+import Foundation
+
+/// A saved specialist has a stable chat identity independent of individual runner jobs.
+public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
+    public enum Tint: String, CaseIterable, Codable, Sendable {
+        case pearl, seafoam, lilac, apricot, rose, sky
+    }
+
+    public enum Scope: String, CaseIterable, Codable, Sendable {
+        case conversation, research, linux, researchAndLinux
+
+        public var title: String {
+            switch self {
+            case .conversation: "Chat only"
+            case .research: "Web research"
+            case .linux: "Linux VM"
+            case .researchAndLinux: "Web and Linux VM"
+            }
+        }
+
+        public var usesVM: Bool { self == .linux || self == .researchAndLinux }
+        public var usesWeb: Bool { self == .research || self == .researchAndLinux }
+
+        public func allows(_ tag: String, vmAvailable: Bool) -> Bool {
+            switch tag.uppercased() {
+            case "WEB_SEARCH", "WEB_FETCH": usesWeb
+            case "VM_EXEC": usesVM && vmAvailable
+            default: false
+            }
+        }
+
+        public func toolInstructions(vmAvailable: Bool) -> String {
+            var tools: [String] = []
+            if usesWeb {
+                tools.append("""
+                Search the web with [[WEB_SEARCH]]{"query":"terms","limit":6}[[/WEB_SEARCH]].
+                Read a page with [[WEB_FETCH]]{"url":"https://example.com"}[[/WEB_FETCH]].
+                """)
+            }
+            if usesVM && vmAvailable {
+                tools.append("Run a command inside the Linux guest with [[VM_EXEC]]command[[/VM_EXEC]].")
+            }
+            return tools.joined(separator: "\n")
+        }
+    }
+
+    public let id: UUID
+    public var name: String
+    public var instructions: String
+    public var scope: Scope
+    public var tint: Tint
+    public var model: String
+    public var skillIDs: [String]
+    public var chatID: String { "resident-\(id.uuidString)" }
+
+    public init(id: UUID = UUID(), name: String = "", instructions: String = "",
+                scope: Scope = .conversation, tint: Tint = .sky, model: String = "", skillIDs: [String] = []) {
+        self.id = id
+        self.name = name
+        self.instructions = instructions
+        self.scope = scope
+        self.tint = tint
+        self.model = model
+        self.skillIDs = skillIDs
+    }
+
+    public static let starters = [
+        ResidentAgent(name: "Scout", instructions: "Research the question using primary sources. Include links, dates and any uncertainty.",
+                      scope: .research, tint: .seafoam),
+        ResidentAgent(name: "Orbit", instructions: "Work in the Linux guest. Explain changes, check the results and ask before destructive operations.",
+                      scope: .linux, tint: .lilac)
+    ]
+
+    public func validated(among others: [Self]) throws -> Self {
+        var copy = self
+        copy.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        copy.instructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...40).contains(copy.name.count), !copy.name.contains(where: \.isNewline),
+              copy.name.lowercased() != "openbot", copy.name.lowercased() != "background worker",
+              !others.contains(where: { $0.id != id && $0.name.lowercased() == copy.name.lowercased() }) else {
+            throw SubagentError.invalidRequest("Choose a unique agent name with 1–40 characters.")
+        }
+        return copy
+    }
+
+    public func prompt(vmAvailable: Bool) -> String {
+        var parts = ["You are \(name), a persistent OpenBot specialist. Answer the user directly in their language.", instructions]
+        if scope.usesVM && !vmAvailable {
+            parts.append("The Linux guest is unavailable. Ask the user to start it in Linux VM before running commands.")
+        }
+        if scope.toolInstructions(vmAvailable: vmAvailable).isEmpty {
+            parts.append("No tools are available. Never claim to have performed an action.")
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    public func request(task: String, context: String? = nil) -> SubagentTaskRequest {
+        SubagentTaskRequest(role: name, task: task, skills: skillIDs, context: context, model: model, timeoutSeconds: 600)
+    }
+
+    public static func context(from messages: [DirectChatMessage]) -> [ChatMessage] {
+        messages.suffix(16).compactMap {
+            guard !$0.isWorking, $0.errorMessage == nil, $0.role != .system, !$0.content.isEmpty else { return nil }
+            return ChatMessage(role: $0.role.rawValue, content: String($0.content.prefix(2000)))
+        }
+    }
+}
+
+public struct ResidentAgentStore: Sendable {
+    public let directory: URL
+
+    public init(directory: URL) { self.directory = directory }
+
+    private var roster: URL { directory.appendingPathComponent("agents.json") }
+
+    public func load() throws -> [ResidentAgent] {
+        if !FileManager.default.fileExists(atPath: roster.path) {
+            try save(ResidentAgent.starters)
+            return ResidentAgent.starters
+        }
+        let agents = try JSONDecoder().decode([ResidentAgent].self, from: Data(contentsOf: roster))
+        guard Set(agents.map(\.id)).count == agents.count else {
+            throw SubagentError.invalidRequest("Duplicate agent IDs in agents.json.")
+        }
+        return try agents.map { try $0.validated(among: agents) }
+    }
+
+    public func save(_ agents: [ResidentAgent]) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(agents).write(to: roster, options: .atomic)
+    }
+
+    public func transcript(for id: UUID) -> DirectChatSessionStore {
+        DirectChatSessionStore(fileURL: directory.appendingPathComponent("\(id.uuidString).json"))
+    }
+}

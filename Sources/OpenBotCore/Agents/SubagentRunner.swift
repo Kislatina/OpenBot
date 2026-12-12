@@ -301,6 +301,7 @@ public final class SubagentRunner: @unchecked Sendable {
     public static func runToolLoop(
         systemPrompt: String,
         userPrompt: String,
+        history: [ChatMessage] = [],
         maxSteps: Int = 50,
         stripTags: [String] = defaultToolTags,
         onEvent: (@Sendable (SubagentActivityEvent, TokenUsage?) async -> Void)? = nil,
@@ -310,7 +311,8 @@ public final class SubagentRunner: @unchecked Sendable {
     ) async throws -> ChatCompletionResult {
         let totalSteps = max(1, maxSteps)
         var workingMessages: [ChatMessage] = [
-            ChatMessage(role: "system", content: systemPrompt),
+            ChatMessage(role: "system", content: systemPrompt)
+        ] + history + [
             ChatMessage(role: "user", content: userPrompt)
         ]
 
