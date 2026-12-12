@@ -49,7 +49,8 @@ enum AgentMood: String {
 extension AppState {
     func mood(for agent: ResidentAgent?) -> AgentMood {
         if let agent {
-            guard let run = subagentRuns.first(where: { $0.parentChatID == agent.chatID }) else { return .idle }
+            guard let run = subagentRuns.first(where: { $0.parentChatID == agent.chatID }),
+                  run.status == .running || residentMessages[agent.id]?.last?.subagentIDs.contains(run.id) == true else { return .idle }
             switch run.status {
             case .running: return .working
             case .failed: return .error
@@ -68,7 +69,7 @@ extension AppState {
         if let agent, let run = activeRun(for: agent) {
             return run.events.last?.title ?? "Starting…"
         }
-        if agent == nil, isDirectChatResponding, let phase = directChatMessages.last?.activePhaseLabel {
+        if agent == nil, isDirectChatResponding, let phase = directChatMessages.last(where: \.isWorking)?.activePhaseLabel {
             return phase
         }
         return mood(for: agent).rawValue
@@ -79,12 +80,18 @@ extension AppState {
 @MainActor private final class FaceAnchor {
     weak var view: NSView?
 
+    private var position = CGPoint.zero
+    private var previousTime = ProcessInfo.processInfo.systemUptime
     var gaze: CGPoint {
         guard let view, let window = view.window else { return .zero }
         let point = view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
         let range = max(60, view.bounds.width * 1.15)
-        return CGPoint(x: tanh((point.x - view.bounds.midX) / range),
-                       y: tanh((view.bounds.midY - point.y) / range))
+        let now = ProcessInfo.processInfo.systemUptime
+        let follow = 1 - exp(-13 * (now - previousTime))
+        previousTime = now
+        position.x += (tanh((point.x - view.bounds.midX) / range) - position.x) * follow
+        position.y += (tanh((view.bounds.midY - point.y) / range) - position.y) * follow
+        return position
     }
 }
 
@@ -101,6 +108,8 @@ struct AgentFace: View {
     var size: CGFloat = 88
     var live = true
     var playful = false
+    var onPull: (() -> Void)?
+    @GestureState private var pull = CGSize.zero
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var anchor = FaceAnchor()
     @State private var appeared = Date.now
@@ -124,15 +133,27 @@ struct AgentFace: View {
         .frame(width: size, height: size)
         .background { if moving { CursorAnchor(anchor: anchor).allowsHitTesting(false) } }
         .contentShape(Circle())
-        .onTapGesture(count: 1) {
-            let now = Date.now
-            taps = now.timeIntervalSince(touched) < 1.25 ? taps % 3 + 1 : 1
-            touched = now
-        }
+        .rotationEffect(.degrees(reduced ? 0 : min(24, max(-24, pull.width * 0.6))))
+        .offset(x: reduced ? 0 : 14 * tanh(pull.width / 40),
+                y: reduced ? 0 : 12 * tanh(pull.height / 40))
+        .animation(reduced ? nil : .spring(duration: 0.35, bounce: 0.42), value: pull == .zero)
+        .onTapGesture { react() }
+        .simultaneousGesture(DragGesture(minimumDistance: 8)
+            .updating($pull) { event, offset, _ in offset = event.translation }
+            .onEnded { event in
+                react()
+                if event.translation.height > 32 { onPull?() }
+            })
         .allowsHitTesting(playful)
         .accessibilityLabel("Agent, \(mood.rawValue)")
         .accessibilityHint(playful ? "Tap to play" : "")
         .onChange(of: mood) { appeared = .now }
+    }
+
+    private func react() {
+        let now = Date.now
+        taps = now.timeIntervalSince(touched) < 1.25 ? taps % 3 + 1 : 1
+        touched = now
     }
 }
 
@@ -155,13 +176,14 @@ private struct FacePose {
         let kick = exp(-5 * sinceTap) * sin(21 * sinceTap)
         let tremor = dizzy ? sin(sinceTap * 13) * 0.23 : 0
         let tilt = tremor + kick * 0.4 + gaze.x * 0.085 + sin(t * 2.2) * 0.034
-        let hop = happy ? -abs(sin(age * 8)) * pop * 11 : sin(t * (busy ? 5 : 2.6)) * 2.2
+        let hop = happy ? -abs(sin(age * 8)) * pop * 10 : sin(t * (busy ? 5 : 2.6)) * 2.2
+        let shake = mood == .error ? sin(age * 31) * pop * 5 : 0
         let pulse = sin(t * 5) * 0.09
         let ink = Color(red: 0.035, green: 0.055, blue: 0.11)
         let accent = annoyed || dizzy ? Color.purple : (mood == .idle ? tint.color : mood.light)
         let base = tint.color
         let origin = CGPoint.zero
-        c.translateBy(x: 50 + gaze.x * 2, y: 51 + hop + kick * 5)
+        c.translateBy(x: 50 + gaze.x * 2 + shake, y: 51 + hop + kick * 5)
         c.rotate(by: .radians(tilt))
         if small { c.scaleBy(x: 1.14, y: 1.14) }
         c.scaleBy(x: 1 + kick * 0.13, y: 1 - kick * 0.17)
@@ -170,7 +192,15 @@ private struct FacePose {
         }
         c.fill(oval(0, 0, 104, 104), with: .radialGradient(
             Gradient(colors: [accent.opacity(0.65 + pulse), accent.opacity(0)]),
-            center: origin, startRadius: 16, endRadius: 50))
+            center: origin, startRadius: 16, endRadius: small ? 40 : 48))
+        if !small && busy {
+            for i in 0..<18 {
+                let fraction = (t * 0.72 + Double(i) / 18).truncatingRemainder(dividingBy: 1)
+                let y = mood == .receiving ? 80 * fraction - 40 : 40 - 80 * fraction
+                let x = (i.isMultiple(of: 2) ? -1.0 : 1.0) * (40 + 4 * sin(t * 3 + Double(i)))
+                c.fill(oval(x, y, 2, 4), with: .color(accent.opacity(0.9 * sin(.pi * fraction))))
+            }
+        }
         if !small {
             for sign in [-1.0, 1.0] {
                 var fin = c

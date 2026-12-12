@@ -112,7 +112,8 @@ private struct NotchView: View {
     @Bindable var controller: NotchController
     @State private var focusID: UUID?
     @FocusState private var typing: Bool
-    @State private var note: String?
+    private var activeRun: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
+    private var busy: Bool { agent == nil ? state.isDirectChatResponding : activeRun != nil }
 
     private var agent: ResidentAgent? { state.residents.first { $0.id == focusID } }
     private var name: String { agent?.name ?? "OpenBot" }
@@ -139,7 +140,7 @@ private struct NotchView: View {
         .foregroundStyle(.white)
         .onHover { if $0 { controller.expand() } }
         .onChange(of: controller.expanded) { _, value in
-            if !value { typing = false; note = nil }
+            if !value { typing = false }
         }
         .onChange(of: state.selectedResidentID, initial: true) { focusID = state.selectedResidentID }
         .onChange(of: state.residents) { if agent == nil { focusID = nil } }
@@ -157,10 +158,14 @@ private struct NotchView: View {
         HStack(spacing: 5) {
             AgentFace(tint: tint, mood: mood, size: 31)
             Image(systemName: mood.symbol).font(.system(size: 10, weight: .bold))
+                .symbolEffect(.variableColor.iterative, isActive: mood == .working && !reduced)
                 .foregroundStyle(mood == .idle ? .gray : mood.light)
             Spacer()
+            if state.residents.count > 4 {
+                Text("+\(state.residents.count - 4)").font(.caption2).foregroundStyle(.secondary)
+            }
             HStack(spacing: -3) {
-                if agent != nil { AgentFace(size: 20, live: false) }
+                if agent != nil { AgentFace(mood: state.mood(for: nil), size: 20, live: state.isDirectChatResponding) }
                 ForEach(state.residents.filter { $0.id != focusID }.prefix(4)) { item in
                     AgentFace(tint: item.tint, mood: state.mood(for: item), size: 20, live: false)
                         .overlay(alignment: .topTrailing) {
@@ -172,6 +177,14 @@ private struct NotchView: View {
         .padding(.horizontal, 12)
         .contentShape(Rectangle())
         .onTapGesture { controller.expand() }
+    }
+
+    private var previousStep: String? {
+        guard busy else { return nil }
+        if let run = activeRun {
+            return run.events.dropLast().last(where: { $0.kind == .toolResult })?.title
+        }
+        return state.directChatMessages.last(where: \.isWorking)?.toolSteps.last(where: { $0.finishedAt != nil })?.toolName
     }
 
     private var dashboard: some View {
@@ -191,7 +204,10 @@ private struct NotchView: View {
             .foregroundStyle(.white.opacity(0.8))
             HStack(spacing: 9) {
                 HStack(spacing: 5) {
-                    AgentFace(tint: tint, mood: mood, size: 100, playful: true).id(focusID)
+                    AgentFace(tint: tint, mood: mood, size: 97, playful: true, onPull: compose)
+                        .id(focusID)
+                        .transition(.scale(scale: reduced ? 1 : 0.65).combined(with: .opacity))
+                        .help("Tap, swipe or pull down to write")
                     VStack(alignment: .leading, spacing: 6) {
                         Button { openChat() } label: {
                             HStack {
@@ -199,13 +215,20 @@ private struct NotchView: View {
                                 Image(systemName: "arrow.up.right").font(.caption2)
                             }
                         }
-                        Label(state.phase(for: agent), systemImage: mood.symbol)
+                        if let previous = previousStep {
+                            Text(previous).foregroundStyle(.white.opacity(0.5))
+                                .font(.system(size: 10.5)).lineLimit(1)
+                        }
+                        Label(controller.dragging ? mood.rawValue : state.phase(for: agent), systemImage: mood.symbol)
                             .foregroundStyle(mood == .idle ? tint.color : mood.light)
-                            .font(.system(size: 12)).lineLimit(1)
+                            .font(.system(size: 12)).lineLimit(2)
+                            .contentTransition(.opacity)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.trailing, 7)
                 .frame(width: 236, height: 92)
+                .animation(reduced ? nil : .spring(duration: 0.35, bounce: 0.2), value: focusID)
                 .background(.white.opacity(0.085), in: .rect(cornerRadius: 18))
                 ScrollView {
                     LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 6) {
@@ -232,7 +255,7 @@ private struct NotchView: View {
         let active = agent?.id == item?.id
         return Button {
             focusID = item?.id
-            note = nil
+            if controller.composing { typing = true }
         } label: {
             HStack(spacing: 5) {
                 AgentFace(tint: item?.tint ?? .pearl, mood: state.mood(for: item), size: 25, live: false)
@@ -256,14 +279,24 @@ private struct NotchView: View {
                     Label("\(state.mainAttachments.count)", systemImage: "photo")
                 }
             }
-            TextField(note ?? "Message \(name)…", text: Binding(
+            TextField("Message \(name)…", text: Binding(
                 get: { state.drafts[key] ?? "" }, set: { state.drafts[key] = $0 }))
                 .textFieldStyle(.plain).focused($typing)
                 .onChange(of: typing) { controller.composing = typing }
                 .onSubmit { send() }
-            Button { send() } label: {
-                Image(systemName: "arrow.up.circle.fill").font(.title2)
-            }.help("Send message")
+            if busy {
+                Button {
+                    if let run = activeRun { state.cancelSubagent(id: run.id) }
+                    else { state.stopDirectChatResponse() }
+                } label: {
+                    Image(systemName: "stop.circle.fill").font(.title2)
+                }.help("Stop current task")
+            }
+            if !busy || (agent == nil && state.drafts[key]?.isEmpty == false) {
+                Button { send() } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.title2)
+                }.help("Send message")
+            }
         }
         .padding(.leading, 14).padding(.trailing, 7).frame(height: 34)
         .background(.white.opacity(0.11), in: Capsule())
@@ -282,6 +315,7 @@ private struct NotchView: View {
     private func send() {
         let text = state.drafts[chatKey] ?? ""
         if let agent {
+            guard !busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             guard state.sendToResident(agent, text: text) else { openChat(); return }
         } else {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !state.mainAttachments.isEmpty else { return }
