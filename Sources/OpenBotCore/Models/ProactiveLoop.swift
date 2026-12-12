@@ -81,6 +81,7 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
     public var actionMode: ProactiveLoopActionMode
     public var enabled: Bool
     public var ownerChatID: String
+    public var ledgerTaskID: String? = nil
     public var respectQuietHours: Bool
     public var allowCallEscalation: Bool
     public var maxRuns: Int?

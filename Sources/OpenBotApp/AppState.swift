@@ -2737,7 +2737,7 @@ public final class AppState {
                             let nextText = created.nextRunAt.map { df.string(from: $0) } ?? "pending"
                             let proactiveNote = config.secondaryTelegram.allowProactiveMessages
                                 ? ""
-                                : " NOTE: 'Proactive messages' is currently OFF in OpenBot → Telegram; remind the user to enable it so loops can fire."
+                                : " NOTE: 'Proactive messages' is currently OFF in OpenBot → Activity → Tasks; remind the user to enable it so loops can fire."
                             loopFeedback = "[LOOP_CREATED id=\(created.id) name=\"\(created.name)\" schedule=\"\(created.schedule.summary)\" next_run=\"\(nextText)\" mode=\"\(created.actionMode.rawValue)\"] Loop scheduled successfully.\(proactiveNote)"
                         } catch {
                             loopFeedback = "[LOOP_ERROR] \(error.localizedDescription)"
@@ -3565,7 +3565,7 @@ public final class AppState {
         let activeLoopCount = proactiveLoops.filter(\.enabled).count
         let proactiveFlagNote = config.secondaryTelegram.allowProactiveMessages
             ? "Proactive outreach: ENABLED (\(activeLoopCount) active loop(s))."
-            : "Proactive outreach: OFF in OpenBot → Telegram (\(activeLoopCount) active loop(s) configured)."
+            : "Proactive outreach: OFF in OpenBot → Activity → Tasks (\(activeLoopCount) active loop(s) configured)."
         var dynamicParts: [String] = [
             "LIVE TURN CONTEXT (do not assume stale timestamps):",
             "Current local time: \(now).",
@@ -7135,6 +7135,11 @@ public final class AppState {
         webhookPayload: String? = nil
     ) async {
         let startedAt = Date()
+        if let task = ActivityItem.linkedTask(loop, tasks: taskLedgerItems), !task.status.isActive {
+            proactiveLoopScheduler.completeRun(id: loop.id, succeeded: true, status: "Skipped (task closed)")
+            proactiveLoops = proactiveLoopScheduler.allLoops()
+            return
+        }
         let targetChatID = loop.ownerChatID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? resolveOwnerChatID()
             : loop.ownerChatID
@@ -8051,6 +8056,33 @@ public final class AppState {
 
     // MARK: - Task Ledger & Cron Inbox
 
+    public var activityItems: [ActivityItem] {
+        ActivityItem.merge(tasks: taskLedgerItems, loops: proactiveLoops)
+    }
+
+    public var activeActivityCount: Int { activityItems.filter(\.isActive).count }
+
+    public func saveSchedule(_ loop: ProactiveLoop, taskID: String?) {
+        do {
+            let changed = proactiveLoopScheduler.loop(withID: loop.id)?.schedule != loop.schedule
+            _ = try proactiveLoopScheduler.updateLoop(
+                id: loop.id, name: loop.name, prompt: loop.prompt,
+                schedule: changed ? loop.schedule : nil,
+                respectQuietHours: loop.respectQuietHours, ledgerTaskID: taskID
+            )
+            reloadCronInboxAndLedger()
+        } catch {
+            statusBanner = error.localizedDescription
+        }
+    }
+
+    private func pauseTaskReminders(_ id: String) {
+        guard let entry = activityItems.first(where: { $0.task?.id == id }) else { return }
+        for loop in entry.schedules where loop.enabled {
+            toggleProactiveLoop(id: loop.id, enabled: false)
+        }
+    }
+
     public func reloadCronInboxAndLedger() {
         proactiveLoops = proactiveLoopScheduler.allLoops()
         proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
@@ -8063,6 +8095,7 @@ public final class AppState {
         details: String = "",
         priority: TaskLedgerPriority = .normal,
         dueAt: Date? = nil,
+        remindAtDueDate: Bool = false,
         source: String = "manual",
         chatID: String? = nil
     ) {
@@ -8071,14 +8104,33 @@ public final class AppState {
             return
         }
         do {
+            var reminder: ProactiveLoop?
+            if remindAtDueDate {
+                guard let dueAt, dueAt > Date(), let owner = resolveOwnerChatID() else {
+                    statusBanner = "Set a future due date and configure your Telegram owner ID."
+                    return
+                }
+                reminder = try proactiveLoopScheduler.createLoop(
+                    from: ProactiveLoopCreateRequest(name: title, prompt: title, schedule: .oneShot(fireAt: dueAt),
+                                                    actionMode: .simpleReminder),
+                    ownerChatID: owner
+                )
+            }
+            var stored = false
+            defer {
+                if !stored, let reminder { _ = try? proactiveLoopScheduler.deleteLoop(id: reminder.id) }
+            }
             let item = try store.createTask(
                 title: title,
                 details: details,
                 priority: priority,
                 source: source,
-                chatID: chatID,
+                chatID: chatID ?? reminder?.ownerChatID,
+                loopID: reminder?.id,
                 dueAt: dueAt
             )
+            stored = true
+            proactiveLoops = proactiveLoopScheduler.allLoops()
             taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
             statusBanner = "Added task \"\(item.title)\" (\(item.id))."
         } catch {
@@ -8090,6 +8142,7 @@ public final class AppState {
         guard let store = taskLedgerStore else { return }
         do {
             let updated = try store.updateStatus(id: id, status: status)
+            if !updated.status.isActive { pauseTaskReminders(id) }
             taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
             statusBanner = "Task \"\(updated.title)\" marked \(updated.status.displayName)."
         } catch {
@@ -8101,6 +8154,7 @@ public final class AppState {
         guard let store = taskLedgerStore else { return }
         do {
             try store.deleteTask(id: id)
+            pauseTaskReminders(id)
             taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
             statusBanner = "Deleted task \(id)."
         } catch {
@@ -8208,11 +8262,13 @@ public final class AppState {
 
                 case .updateStatus(let id, let status, let details):
                     let updated = try store.updateStatus(id: id, status: status, appendedDetails: details)
+                    if !updated.status.isActive { pauseTaskReminders(id) }
                     taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
                     return "[TASK_LEDGER_RESULT] Updated task `\(updated.id)` (\"\(updated.title)\") -> \(updated.status.displayName)."
 
                 case .delete(let id):
                     try store.deleteTask(id: id)
+                    pauseTaskReminders(id)
                     taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
                     return "[TASK_LEDGER_RESULT] Deleted task `\(id)` from ledger."
 
@@ -8252,6 +8308,7 @@ public final class AppState {
         case .done(let id):
             do {
                 let updated = try store.updateStatus(id: id, status: .done)
+                if !updated.status.isActive { pauseTaskReminders(id) }
                 taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
@@ -8264,6 +8321,7 @@ public final class AppState {
         case .cancel(let id):
             do {
                 let updated = try store.updateStatus(id: id, status: .cancelled)
+                if !updated.status.isActive { pauseTaskReminders(id) }
                 taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
                 _ = try? await telegramDaemon.sendMessage(
                     chatID: chatID,
@@ -8276,6 +8334,7 @@ public final class AppState {
         case .delete(let id):
             do {
                 try store.deleteTask(id: id)
+                pauseTaskReminders(id)
                 taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
                 _ = try? await telegramDaemon.sendMessage(chatID: chatID, text: "🗑 Deleted task `\(id)`.")
             } catch {

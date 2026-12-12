@@ -136,6 +136,7 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         respectQuietHours: Bool? = nil,
         allowCallEscalation: Bool? = nil,
         preCheckCommand: String?? = nil,
+        ledgerTaskID: String? = nil,
         now: Date = Date(),
         calendar: Calendar = .current
     ) throws -> ProactiveLoop {
@@ -153,6 +154,7 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         if let prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             loops[idx].prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        if let ledgerTaskID { loops[idx].ledgerTaskID = ledgerTaskID }
         if var newSchedule = schedule {
             if case .interval(let secs) = newSchedule, secs < Self.minIntervalSeconds {
                 newSchedule = .interval(seconds: Self.minIntervalSeconds)
