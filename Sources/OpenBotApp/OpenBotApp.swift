@@ -11,7 +11,7 @@ struct OpenBotApp: App {
                 .tint(OBColor.accent)
                 .frame(minWidth: 960, minHeight: 640)
         }
-        .windowStyle(.automatic)
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1160, height: 760)
         .commands { NavigationCommands(appState: appState) }
 

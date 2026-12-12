@@ -17,61 +17,35 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var state = state
-        NavigationSplitView {
-            sidebarContent
-                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 310)
-        } detail: {
-            ZStack(alignment: .topTrailing) {
-                detailContent
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if let banner = state.statusBanner, !banner.isEmpty {
-                    OBToastBanner(message: banner) {
-                        withAnimation(OBMotion.resolve(OBMotion.fluid, reduceMotion: reduceMotion)) {
-                            state.statusBanner = nil
-                        }
-                    }
-                    .padding(20)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)),
-                                removal: .opacity
-                            )
-                    )
-                    .zIndex(50)
-                }
-            }
-            .animation(OBMotion.resolve(OBMotion.fluid, reduceMotion: reduceMotion), value: state.statusBanner)
-            .onChange(of: state.statusBanner) { _, newValue in
-                toastDismissTask?.cancel()
-                guard let newValue, !newValue.isEmpty else { return }
-                toastDismissTask = Task {
-                    try? await Task.sleep(for: .seconds(3.5))
-                    guard !Task.isCancelled else { return }
-                    await MainActor.run {
-                        if state.statusBanner == newValue {
-                            withAnimation(OBMotion.resolve(OBMotion.panel, reduceMotion: reduceMotion)) {
-                                state.statusBanner = nil
+        Group {
+            if settings {
+                NavigationSplitView {
+                    sidebarContent.navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 310)
+                } detail: {
+                    detail
+                        .navigationTitle(current.title)
+                        .navigationSubtitle(current.subtitle)
+                        .toolbar {
+                            if ![.general, .speech, .usage, .notifications].contains(current) {
+                                Button("Save", systemImage: "checkmark") { state.saveConfig() }
+                                    .help("Save configuration (⌘S)")
                             }
                         }
-                    }
                 }
-            }
-            .navigationTitle(current == .chat ? state.selectedResident?.name ?? "Chief" : current.title)
-            .navigationSubtitle(settings ? current.subtitle : "")
-            .toolbar {
-                if current != .chat && ![.general, .speech, .usage, .notifications].contains(current) {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            state.saveConfig()
-                        } label: {
-                            Label("Save", systemImage: "checkmark")
+            } else {
+                HStack(spacing: 0) {
+                    ConversationSidebar()
+                    detail
+                        .overlay(alignment: .bottomTrailing) {
+                            if current != .chat {
+                                Button("Save configuration", systemImage: "checkmark") { state.saveConfig() }
+                                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
+                                    .help("Save configuration (⌘S)").padding(12)
+                            }
                         }
-                        .help("Save configuration (⌘S)")
-                    }
                 }
+                .ignoresSafeArea(.container, edges: .top)
+                .background(theme.canvas(scheme))
             }
         }
         .preferredColorScheme(theme.scheme)
@@ -91,19 +65,51 @@ struct ContentView: View {
         }
     }
 
+    private var detail: some View {
+        ZStack(alignment: .topTrailing) {
+            detailContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let banner = state.statusBanner, !banner.isEmpty {
+                OBToastBanner(message: banner) {
+                    withAnimation(OBMotion.resolve(OBMotion.fluid, reduceMotion: reduceMotion)) {
+                        state.statusBanner = nil
+                    }
+                }
+                .padding(20)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)),
+                            removal: .opacity
+                        )
+                )
+                .zIndex(50)
+            }
+        }
+        .animation(OBMotion.resolve(OBMotion.fluid, reduceMotion: reduceMotion), value: state.statusBanner)
+        .onChange(of: state.statusBanner) { _, newValue in
+            toastDismissTask?.cancel()
+            guard let newValue, !newValue.isEmpty else { return }
+            toastDismissTask = Task {
+                try? await Task.sleep(for: .seconds(3.5))
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    if state.statusBanner == newValue {
+                        withAnimation(OBMotion.resolve(OBMotion.panel, reduceMotion: reduceMotion)) {
+                            state.statusBanner = nil
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Sidebar
 
     private var selection: Binding<String?> {
-        Binding(get: {
-            current == .chat ? state.selectedResident?.chatID ?? AppState.directChatID
-                : current.rawValue
-        }, set: { value in
-            guard let value else { return }
-            if let section = SidebarSection(rawValue: value) {
-                if settings { state.settingsSection = section }
-                else { state.selectedSection = section }
-            }
-            else { state.openChat(state.residents.first { $0.chatID == value }) }
+        Binding(get: { current.rawValue }, set: { value in
+            if let value, let section = SidebarSection(rawValue: value) { state.settingsSection = section }
         })
     }
 
@@ -111,80 +117,22 @@ struct ContentView: View {
         VStack(spacing: 0) {
             sidebarSearchField.padding(.horizontal, 12).padding(.vertical, 9)
             List(selection: selection) {
-                if settings {
-                    if sidebarQuery.isEmpty || !filtered([.overview]).isEmpty {
-                        HStack(spacing: 10) {
-                            AgentFace(tint: .pearl, size: 38)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("OpenBot").font(.headline)
-                                Text("Overview").foregroundStyle(.secondary)
-                            }
-                        }.padding(.vertical, 5).tag(SidebarSection.overview.rawValue)
-                    }
-                    group("", [.general, .notifications, .speech, .usage])
-                    group("How OpenBot works", [.aiAndCalls, .localVoice])
-                    group("Connections & access", [.extensions, .telegram, .agentVM, .security])
-                } else {
-                    Section {
-                        if !filtered([.chat]).isEmpty || "OpenBot".localizedCaseInsensitiveContains(sidebarQuery) {
-                            agentRow(nil)
+                if sidebarQuery.isEmpty || !filtered([.overview]).isEmpty {
+                    HStack(spacing: 10) {
+                        AgentFace(tint: .pearl, size: 38)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("OpenBot").font(.headline)
+                            Text("Overview").foregroundStyle(.secondary)
                         }
-                        ForEach(state.residents.filter {
-                            sidebarQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(sidebarQuery)
-                                || $0.scope.title.localizedCaseInsensitiveContains(sidebarQuery)
-                        }) { agent in
-                            agentRow(agent)
-                                .contextMenu {
-                                    Button("Edit Agent…") { state.editingResident = agent }
-                                }
-                        }
-                        if let error = state.rosterError { Text(error).font(.caption).foregroundStyle(.red) }
-                    } header: {
-                        HStack {
-                            Text("Agents")
-                            Spacer()
-                            Button { state.editingResident = ResidentAgent() } label: {
-                                Image(systemName: "plus").frame(width: 22, height: 22).background(.quaternary, in: Circle())
-                            }.buttonStyle(.plain).help("Create agent").disabled(state.rosterError != nil)
-                        }
-                    }
-                    group("Workspace", [.cronInbox, .skills, .memory])
+                    }.padding(.vertical, 5).tag(SidebarSection.overview.rawValue)
                 }
+                group("", [.general, .notifications, .speech, .usage])
+                group("How OpenBot works", [.aiAndCalls, .localVoice])
+                group("Connections & access", [.extensions, .telegram, .agentVM, .security])
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
-            if !settings {
-                Button {
-                    openWindow(id: "preferences")
-                } label: {
-                    HStack {
-                        Label("Settings", systemImage: "gearshape")
-                        Spacer()
-                        Text("⌘,").foregroundStyle(.secondary)
-                    }.padding(.horizontal, 10).frame(height: 32)
-                }
-                .buttonStyle(.glass)
-                .padding(12)
-            }
         }
-    }
-
-    private func agentRow(_ agent: ResidentAgent?) -> some View {
-        let mood = state.mood(for: agent)
-        return HStack(spacing: 10) {
-            AgentFace(tint: agent?.tint ?? .pearl, mood: mood, size: 31, live: mood == .working)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(agent?.name ?? "Chief").font(.system(size: 13, weight: .medium))
-                Text(mood == .working ? state.phase(for: agent) : agent?.scope.title ?? "OpenBot · Main agent")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-            }.lineLimit(1)
-            Spacer(minLength: 0)
-            if mood != .idle && mood != .success {
-                Image(systemName: mood.symbol).foregroundStyle(mood.light).font(.caption)
-            }
-        }
-        .padding(.vertical, 3)
-        .tag(agent?.chatID ?? AppState.directChatID)
     }
 
     @ViewBuilder private func group(_ name: String, _ items: [SidebarSection]) -> some View {
@@ -210,7 +158,7 @@ struct ContentView: View {
             OBIconView(icon: .search, size: 13)
                 .foregroundStyle(.secondary)
 
-            TextField(settings ? "Search settings" : "Search agents and workspace", text: $sidebarQuery)
+            TextField("Search settings", text: $sidebarQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
 
