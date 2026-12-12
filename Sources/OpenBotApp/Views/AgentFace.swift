@@ -178,7 +178,7 @@ private struct FacePose {
         let shake = mood == .error ? sin(age * 26) * energy * 4 : 0
         c.translateBy(x: 50 + shake, y: 50 + nod + 3 * recoil)
 
-        let disk = Path(ellipseIn: CGRect(x: 3, y: 3, width: 94, height: 94))
+        let disk = Path(ellipseIn: CGRect(x: -47, y: -47, width: 94, height: 94))
         let base = tint == .pearl ? Color(white: 0.91) : tint.color
         let bottom: Color
         switch mood {
@@ -188,7 +188,7 @@ private struct FacePose {
         default: bottom = base.mix(with: .black, by: tint == .pearl ? 0.15 : 0.06)
         }
         c.fill(disk, with: .linearGradient(Gradient(colors: [base, base, bottom]),
-            startPoint: CGPoint(x: 65, y: 3), endPoint: CGPoint(x: 40, y: 97)))
+            startPoint: CGPoint(x: 15, y: -47), endPoint: CGPoint(x: -10, y: 47)))
 
         // Move the pair together, narrowing the far eye as it rounds the edge.
         let phase = age + Double(ResidentAgent.Tint.allCases.firstIndex(of: tint) ?? 0) * 0.73
