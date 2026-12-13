@@ -338,12 +338,37 @@ struct OBNavigationRow: View {
     }
 }
 
+// MARK: - Navigation
+
+extension View {
+    func obPageFade<ID: Hashable>(for selection: ID) -> some View {
+        modifier(OBPageFade(selection: selection))
+    }
+}
+
+private struct OBPageFade<ID: Hashable>: ViewModifier {
+    let selection: ID
+    @OBReducedMotion private var reduced
+
+    func body(content: Content) -> some View {
+        // Keep the canvas fixed. Let the outgoing text dim before revealing the next page.
+        ZStack {
+            content
+                .id(selection)
+                .transition(reduced ? .identity : .asymmetric(
+                    insertion: .opacity.animation(.easeInOut(duration: 0.22).delay(0.06)),
+                    removal: .opacity.animation(.easeInOut(duration: 0.18))
+                ))
+        }
+        .animation(reduced ? nil : .easeInOut(duration: 0.28), value: selection)
+    }
+}
+
 // MARK: - Page Layout Container
 
 struct OBPageContainer<Content: View>: View {
     var maxWidth: CGFloat = OBSpace.pageMaxWidth
     var pageID: SettingsPane? = nil
-    @OBReducedMotion private var reduceMotion
     @ViewBuilder var content: () -> Content
     @Environment(\.appearanceCanvas) private var canvas
     @Environment(\.colorScheme) private var scheme
@@ -359,9 +384,7 @@ struct OBPageContainer<Content: View>: View {
             .padding(.top, 20)
             .padding(.bottom, 36)
         }
-        .id(pageID)
-        .transition(.opacity)
-        .animation(reduceMotion ? nil : OBMotion.hover, value: pageID)
+        .obPageFade(for: pageID)
         .background(canvas)
         .scrollIndicators(.automatic)
     }
