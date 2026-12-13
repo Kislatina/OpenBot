@@ -121,11 +121,12 @@ struct MemoryVaultView: View {
     @ToolbarContentBuilder private var vaultToolbar: some ToolbarContent {
         ToolbarItem(placement: .principal) {
             OBSegmentedControl(label: "Memory view", options: [
-                OBSegmentedOption(value: false, title: "Notes", icon: "doc.text"),
-                OBSegmentedOption(value: true, title: "Graph", icon: "point.3.connected.trianglepath.dotted")
+                OBSegmentedOption(value: false, title: "Notes", icon: .fileText),
+                OBSegmentedOption(value: true, title: "Graph", icon: .brainCircuit)
             ], selection: $showGraphMode)
             .disabled(state.memoryGraph.notes.isEmpty)
         }
+        .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             Button(newNote.title, systemImage: newNote.symbol, action: newNote.perform)
                 .help(state.noteDraft.hasChanges ? "Resume unsaved note (⌘N)" : "New note (⌘N)")

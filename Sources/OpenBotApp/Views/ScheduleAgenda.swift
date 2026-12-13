@@ -253,10 +253,11 @@ struct LedgerTaskEditor: View {
                     .focused($focused)
                 TextField("Details", text: $draft.details, prompt: Text("Optional context"), axis: .vertical)
                     .lineLimit(2...6)
-                Picker("Priority", selection: $draft.priority) {
-                    ForEach(TaskLedgerPriority.allCases) { Text($0.displayName).tag($0) }
+                LabeledContent("Priority") {
+                    OBSegmentedControl(label: "Priority", options: TaskLedgerPriority.allCases.map {
+                        OBSegmentedOption(value: $0, title: $0.displayName)
+                    }, selection: $draft.priority)
                 }
-                .pickerStyle(.segmented)
             }
             Section {
                 Toggle("Set a deadline", isOn: $draft.hasDeadline)

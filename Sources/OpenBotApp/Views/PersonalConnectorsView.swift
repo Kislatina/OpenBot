@@ -14,6 +14,7 @@ struct PersonalConnectorsView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var googleClientSecretInput: String = ""
+    @OBReducedMotion private var previewReduced
     @State private var previewTab: ConnectorPreviewTab = .mail
 
     var body: some View {
@@ -325,6 +326,7 @@ struct PersonalConnectorsView: View {
                         notesPreviewList
                     }
                 }
+                .animation(previewReduced ? nil : OBMotion.panel, value: previewTab)
             }
 
             if !state.connectorWarnings.isEmpty {

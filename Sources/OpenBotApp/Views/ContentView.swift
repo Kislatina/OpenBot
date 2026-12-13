@@ -96,6 +96,7 @@ struct ContentView: View {
 
     private var detail: some View {
         detailContent
+            .animation(reduceMotion ? nil : OBMotion.panel, value: state.settingsPane)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvas(scheme))
             .overlay(alignment: current == .chat ? .topTrailing : .bottomTrailing) {

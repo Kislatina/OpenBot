@@ -50,6 +50,7 @@ struct PreferenceCard<Content: View>: View {
 }
 
 struct GeneralPreferences: View {
+    @AppStorage("workspaceTabStyle") private var tabs = WorkspaceTabStyle.both
     @AppStorage("appearance") private var theme = Appearance.system
     @AppStorage("transcriptWidth") private var width = TranscriptWidth.medium
     @AppStorage("reduceAnimations") private var reduced = false
@@ -79,6 +80,12 @@ struct GeneralPreferences: View {
                         .accessibilityAddTraits(option == theme ? .isSelected : [])
                     }
                 }.padding(18)
+                Divider().padding(.horizontal)
+                OBRow(title: "Workspace tabs", subtitle: "Memory, Skills and Schedule") {
+                    OBSegmentedControl(label: "Workspace tabs", options: WorkspaceTabStyle.allCases.map {
+                        OBSegmentedOption(value: $0, title: $0.rawValue)
+                    }, selection: $tabs)
+                }
                 Divider().padding(.horizontal)
                 OBRow(title: "Transcript width", subtitle: "Maximum width of messages and the composer.") {
                     OBSegmentedControl(label: "Transcript width", options: TranscriptWidth.allCases.map {

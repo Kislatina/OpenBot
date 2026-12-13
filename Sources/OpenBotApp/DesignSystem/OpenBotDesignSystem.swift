@@ -245,44 +245,12 @@ struct OBIconBadge: View {
 struct OBSegmentedOption<Value: Hashable>: Identifiable {
     let value: Value
     let title: String
-    var icon: String? = nil
+    var icon: OBIcon? = nil
     var badge: String? = nil
     var id: Value { value }
     var displayName: String {
         guard let badge, !badge.isEmpty else { return title }
         return "\(title) (\(badge))"
-    }
-}
-
-/// Both sizes retain native selection, focus, keyboard navigation and VoiceOver semantics.
-struct OBSegmentedControl<Selection: Hashable>: View {
-    let label: String
-    let options: [OBSegmentedOption<Selection>]
-    @Binding var selection: Selection
-    var compact: Bool = true
-    @OBReducedMotion private var reduced
-
-    private var picker: some View {
-        Picker(label, selection: $selection) {
-            ForEach(options) { option in
-                if let icon = option.icon {
-                    Label(option.displayName, systemImage: icon).tag(option.value)
-                } else {
-                    Text(option.displayName).tag(option.value)
-                }
-            }
-        }
-        .labelsHidden()
-        .controlSize(compact ? .regular : .large)
-        .accessibilityLabel(label)
-    }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            picker.pickerStyle(.segmented).fixedSize()
-            picker.pickerStyle(.menu)
-        }
-
     }
 }
 

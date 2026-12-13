@@ -12,6 +12,14 @@ struct SkillsView: View {
         case installed = "Installed"
         case catalog = "Catalog"
         case commands = "Commands"
+
+        var icon: OBIcon {
+            switch self {
+            case .installed: .checked
+            case .catalog: .dashboard
+            case .commands: .terminal
+            }
+        }
     }
 
     private enum Confirmation {
@@ -69,9 +77,10 @@ struct SkillsView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 OBSegmentedControl(label: "Skills view", options: Mode.allCases.map {
-                    OBSegmentedOption(value: $0, title: $0.rawValue)
+                    OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
                 }, selection: $mode)
             }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(newSkill.title, systemImage: newSkill.symbol, action: newSkill.perform)
                     .help("Create skill (⌘N)")

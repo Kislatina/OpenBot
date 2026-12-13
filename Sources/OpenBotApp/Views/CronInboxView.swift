@@ -9,6 +9,15 @@ final class ScheduleNavigation {
         case history = "History"
         case websites = "Websites"
         case companion = "Companion"
+
+        var icon: OBIcon {
+            switch self {
+            case .agenda: .book
+            case .history: .activity
+            case .websites: .globe
+            case .companion: .sparkles
+            }
+        }
     }
 
     enum Editor: Identifiable {
@@ -91,12 +100,13 @@ struct CronInboxView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
+        .animation(reduced ? nil : OBMotion.panel, value: navigation.tab)
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.workspaceNewItem, navigation.editor == nil ? newItem : nil)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
-                    OBSegmentedOption(value: $0, title: $0.rawValue)
+                    OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
                 }, selection: $navigation.tab)
             }
             .sharedBackgroundVisibility(.hidden)
