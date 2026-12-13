@@ -5,7 +5,7 @@ struct CommandTimeline: View {
     let steps: [DirectChatToolStep]
     let compact: Bool
     let onInspectSubagent: (String) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @OBReducedMotion private var reduceMotion
     @State private var expanded = true
 
     private var summary: String {
@@ -25,7 +25,7 @@ struct CommandTimeline: View {
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 8) {
-                        HoverIcon(glyph: .terminal, size: 18)
+                        Image(systemName: "terminal").accessibilityHidden(true)
                         Text("Commands").fontWeight(.semibold)
                         Text("\(steps.count)").monospacedDigit()
                             .padding(.horizontal, 6).background(.quaternary, in: Capsule())
@@ -60,7 +60,7 @@ private struct CommandRow: View {
     let step: DirectChatToolStep
     let compact: Bool
     let onInspectSubagent: (String) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @OBReducedMotion private var reduceMotion
     @State private var expanded = false
     @State private var hovered = false
 
@@ -140,7 +140,7 @@ private struct CommandRow: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        HoverIcon(glyph: .code, size: 15)
+                        Image(systemName: "chevron.left.forwardslash.chevron.right").accessibilityHidden(true)
                         Text(step.toolName).font(.caption.monospaced()).textSelection(.enabled)
                         Spacer()
                         Text(status.name).font(.caption.weight(.medium))

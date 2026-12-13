@@ -9,26 +9,12 @@ struct DirectChatView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @OBReducedMotion private var reduceMotion
 
     @Environment(\.appearanceCanvas) private var themeCanvas
-    @AppStorage("appearance") private var theme = Appearance.system
-    private var canvas: Color {
-        if scheme == .dark && theme != .black { return Color(red: 0.135, green: 0.135, blue: 0.13) }
-        return themeCanvas
-    }
     @AppStorage("transcriptWidth") private var width = TranscriptWidth.medium
 
-    private var draftText: String {
-        get { state.drafts[chatKey] ?? "" }
-        nonmutating set { state.drafts[chatKey] = newValue }
-    }
-    private var pendingAttachments: [DirectChatAttachment] {
-        get { agent == nil ? state.mainAttachments : [] }
-        nonmutating set { state.mainAttachments = newValue }
-    }
     @State private var isDropTargeted: Bool = false
-    @State private var showOptions = false
     @State private var showDisplaySettings: Bool = false
     @State private var showSubagentPane: Bool = false
     @State private var previewAttachment: DirectChatAttachment? = nil
@@ -46,60 +32,20 @@ struct DirectChatView: View {
     }
     private var run: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
     private var working: Bool { agent == nil ? state.isDirectChatResponding : run != nil }
-    private var model: String {
-        if agent == nil && state.chatGPT.enabled { return "ChatGPT" }
-        if let agent, !agent.model.isEmpty { return agent.model }
-        return state.config.ai.primaryModel
-    }
     @FocusState private var isComposerFocused: Bool
 
     private var display: DirectChatDisplaySettings {
         state.config.directChatDisplay
     }
 
-    private var slashCommandSuggestions: [SlashSuggestionItem] {
-        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard agent == nil, trimmed.hasPrefix("/"), !trimmed.contains("\n"), !trimmed.contains(" ") else {
-            return []
-        }
-        let needle = String(trimmed.dropFirst()).lowercased()
-        var items: [SlashSuggestionItem] = ChatCommandRouter.builtInCommands.map { cmd in
-            SlashSuggestionItem(
-                id: "cmd-\(cmd.id)",
-                insertText: "/\(cmd.id)",
-                usage: cmd.usage,
-                summary: cmd.summary,
-                category: cmd.category
-            )
-        }
-        if state.config.skillsPlugin.enabled {
-            for skill in state.skills where skill.isEnabled {
-                items.append(SlashSuggestionItem(
-                    id: "skill-\(skill.id)",
-                    insertText: "/\(skill.id)",
-                    usage: "/\(skill.id) [prompt]",
-                    summary: skill.description.isEmpty ? skill.name : skill.description,
-                    category: "Skill"
-                ))
-            }
-        }
-        if needle.isEmpty {
-            return Array(items.prefix(10))
-        }
-        return Array(items.filter {
-            $0.insertText.lowercased().contains(needle)
-            || $0.summary.lowercased().contains(needle)
-            || $0.category.lowercased().contains(needle)
-        }.prefix(10))
-    }
-
     var body: some View {
         mainChatColumn
-            .ignoresSafeArea(.container, edges: .top)
+            .toolbar { conversationTools }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(canvas)
-            .confirmationDialog("Clear this conversation and start a new chat?", isPresented: $confirmNew) {
+            .background(themeCanvas)
+            .confirmationDialog("Clear this conversation and start a new chat?", isPresented: $confirmNew, titleVisibility: .visible) {
                 Button("Start New Chat", role: .destructive) {
+                    guard !working else { return }
                     if let agent { state.clearResidentChat(agent) }
                     else { state.startNewDirectChat() }
                 }
@@ -133,111 +79,97 @@ struct DirectChatView: View {
                 ReplySpeaker.shared.stop()
                 nearBottom = true
                 isComposerFocused = true
+                showDisplaySettings = false
+                confirmNew = false
                 state.inspectedSubagentID = run?.id
             }
     }
 
-    private var reasoningMenu: some View {
+    // MARK: - Conversation toolbar
+
+    @ToolbarContentBuilder private var conversationTools: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
             Menu {
-                Section("Reasoning Level") {
-                    ForEach(ModelReasoningLevel.allCases) { level in
-                        Button {
-                            state.config.ai.reasoning.level = level
-                            state.saveConfig()
-                        } label: {
-                            if state.config.ai.reasoning.level == level {
-                                Label(level.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(level.displayName)
-                            }
-                        }
+                if let agent {
+                    Section(agent.name) {
+                        Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
                     }
                 }
-
-                Section("Auto Optimization Goal") {
-                    ForEach(ReasoningOptimizationGoal.allCases) { goal in
-                        Button {
-                            state.config.ai.reasoning.optimizationGoal = goal
-                            state.config.ai.reasoning.level = .auto
-                            state.saveConfig()
-                        } label: {
-                            if state.config.ai.reasoning.level == .auto
-                                && state.config.ai.reasoning.optimizationGoal == goal {
-                                Label(goal.displayName, systemImage: "checkmark")
-                            } else {
-                                Text(goal.displayName)
-                            }
-                        }
-                    }
-                }
-
-                if let last = state.lastReasoningResolution {
-                    Section("Last Turn") {
-                        Text(last.compactSummary)
-                    }
+                Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
+                    .disabled(working || messages.isEmpty)
+                Divider()
+                Button("Models & Calls…", systemImage: "cpu") { openModels() }
+                Button("Usage…", systemImage: "chart.bar") {
+                    state.settingsSection = .usage
+                    openWindow(id: "preferences")
                 }
             } label: {
-                Label(state.config.ai.reasoning.compactLabel, systemImage: "brain")
+                Label("Conversation options", systemImage: "bubble.left.and.bubble.right")
             }
-            .menuStyle(.borderlessButton).fixedSize()
-            .help(state.lastReasoningResolution?.reason ?? state.config.ai.reasoning.level.subtitle)
+            .accessibilityLabel("\(name) conversation options")
+            .help("Conversation options")
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            if !messages.isEmpty {
+                ShareLink(item: shareText) { Label("Share Conversation", systemImage: "square.and.arrow.up") }
+                    .disabled(shareText.isEmpty)
+                    .help("Share conversation text")
+            }
+            Button("Chat Display", systemImage: "slider.horizontal.3") { showDisplaySettings.toggle() }
+                .help("Chat display and usage")
+                .popover(isPresented: $showDisplaySettings) { displaySettingsPopover }
+            Toggle("Background Tasks", systemImage: "sidebar.right", isOn: $showSubagentPane)
+                .toggleStyle(.button)
+                .help("Show background tasks")
+                .keyboardShortcut("i", modifiers: [.option, .command])
+        }
+    }
+
+    private func openModels(_ pane: SettingsPane = .provider) {
+        state.navigate(to: SettingsDestination(section: .aiAndCalls, pane: pane))
+        openWindow(id: "preferences")
     }
 
     private var displaySettingsPopover: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let metrics = DirectChatSessionMetrics.compute(from: messages)
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button("Back", systemImage: "chevron.left") { showDisplaySettings = false }
-                    .labelStyle(.iconOnly).buttonStyle(.plain)
-                Text("Chat display")
-                    .font(.system(size: 13, weight: .semibold))
+                Text("Chat display").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Reset") {
-                    state.updateDirectChatDisplaySettings { $0 = DirectChatDisplaySettings() }
-                }
-                .font(.system(size: 11, weight: .medium))
-                .buttonStyle(.plain)
-                .foregroundStyle(OBColor.accent)
+                Button("Reset") { state.updateDirectChatDisplaySettings { $0 = DirectChatDisplaySettings() } }
+                    .controlSize(.small)
+                    .help("Restore default display options")
             }
-
-            let metrics = DirectChatSessionMetrics.compute(from: messages)
             Text("\(metrics.totalTokens.formatted()) tokens  ·  \(DirectChatSessionMetrics.formatUSD(metrics.costUSD))")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             Divider()
-            VStack(spacing: 11) {
-                displayToggle("Thinking", .brain, keyPath: \.showThinking)
-                displayToggle("Expand automatically", .sparkles, keyPath: \.autoExpandThinking)
-                    .disabled(!display.showThinking)
-                    .opacity(display.showThinking ? 1 : 0.45)
-                displayToggle("Commands and results", .terminal, keyPath: \.showToolCalls)
-                displayToggle("Subagents", .stack, keyPath: \.showSubagentCards)
-                Divider()
-                displayToggle("Tokens and cost", .activity, keyPath: \.showTokenMetrics)
-                displayToggle("Timestamps", .clock, keyPath: \.showTimestamps)
-                displayToggle("Compact layout", .sliders, keyPath: \.compactMode)
-            }
-        }
-        .padding(17)
-        .frame(width: 292)
-    }
-
-    private func displayToggle(_ title: String, _ icon: HoverIcon.Glyph, keyPath: WritableKeyPath<DirectChatDisplaySettings, Bool>) -> some View {
-        Toggle(isOn: Binding(
-            get: { state.config.directChatDisplay[keyPath: keyPath] },
-            set: { newValue in
-                state.updateDirectChatDisplaySettings { $0[keyPath: keyPath] = newValue }
-            }
-        )) {
-            HStack(spacing: 10) {
-                HoverIcon(glyph: icon, size: 16).foregroundStyle(.secondary)
-                Text(title).font(.body)
-                Spacer(minLength: 6)
-            }
+            displayToggle("Thinking", "brain", keyPath: \.showThinking)
+            displayToggle("Expand automatically", "arrow.up.left.and.arrow.down.right", keyPath: \.autoExpandThinking)
+                .disabled(!display.showThinking)
+            displayToggle("Commands and results", "terminal", keyPath: \.showToolCalls)
+            displayToggle("Subagents", "person.2", keyPath: \.showSubagentCards)
+            Divider()
+            displayToggle("Tokens and cost", "chart.bar", keyPath: \.showTokenMetrics)
+            displayToggle("Timestamps", "clock", keyPath: \.showTimestamps)
+            displayToggle("Compact layout", "rectangle.compress.vertical", keyPath: \.compactMode)
         }
         .toggleStyle(.switch)
         .controlSize(.small)
+        .padding(18)
+        .frame(width: 304)
     }
 
-    // MARK: - Main Chat Column
+    private func displayToggle(_ title: String, _ symbol: String, keyPath: WritableKeyPath<DirectChatDisplaySettings, Bool>) -> some View {
+        Toggle(isOn: Binding(
+            get: { state.config.directChatDisplay[keyPath: keyPath] },
+            set: { value in state.updateDirectChatDisplaySettings { $0[keyPath: keyPath] = value } }
+        )) {
+            Label(title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - Main chat
 
     private var shareText: String {
         messages.compactMap { message in
@@ -246,73 +178,8 @@ struct DirectChatView: View {
         }.joined(separator: "\n\n")
     }
 
-    private func option(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
-                Text(title)
-                Spacer()
-            }.padding(.horizontal, 12).frame(height: 34)
-        }.buttonStyle(WorkspaceHoverButton())
-    }
-
-    private var conversationBar: some View {
-        ZStack {
-            Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture())
-            Button { showOptions.toggle() } label: {
-                HStack(spacing: 7) {
-                    ChatCharacter(agent: agent, size: 17, active: working)
-                    Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
-                }.padding(.horizontal, 12).frame(height: 30)
-                    .background(.primary.opacity(0.025), in: Capsule(style: .circular))
-                    .overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.07)))
-            }
-            .buttonStyle(WorkspaceHoverButton())
-            .help("Conversation options")
-            .popover(isPresented: $showOptions, arrowEdge: .bottom) {
-                if showDisplaySettings {
-                    displaySettingsPopover
-                } else {
-                    VStack(alignment: .leading, spacing: 3) {
-                        if let agent {
-                            option("Edit agent", "pencil") {
-                                showOptions = false
-                                state.editingResident = agent
-                            }
-                        }
-                        option("Chat display", "slider.horizontal.3") { showDisplaySettings = true }
-                        option("Background tasks", "sidebar.right") {
-                            showOptions = false
-                            showSubagentPane.toggle()
-                        }
-                        if !messages.isEmpty {
-                            Divider().padding(4)
-                            option("New chat", "square.and.pencil") {
-                                showOptions = false
-                                confirmNew = true
-                            }.disabled(working)
-                        }
-                    }.frame(width: 210).padding(8)
-                }
-            }
-            .onChange(of: showOptions) { if !showOptions { showDisplaySettings = false } }
-            HStack {
-                Spacer()
-                if !messages.isEmpty {
-                    ShareLink(item: shareText) {
-                        Text("Share").font(.system(size: 13, weight: .medium))
-                            .padding(.horizontal, 12).frame(height: 30)
-                            .overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.12)))
-                    }.buttonStyle(.plain).disabled(shareText.isEmpty).help("Share conversation text")
-                }
-            }.padding(.trailing, 15)
-        }.frame(height: 46)
-    }
-
     private var mainChatColumn: some View {
         VStack(spacing: 0) {
-            conversationBar
             if messages.isEmpty && !working && (agent != nil || (state.pendingDirectChatHostApproval == nil && state.pendingDirectChatLoopApproval == nil)) {
                 VStack(spacing: 12) {
                     ChatCharacter(agent: agent, size: 68)
@@ -323,15 +190,28 @@ struct DirectChatView: View {
                             .multilineTextAlignment(.center).lineLimit(2).foregroundStyle(.secondary)
                             .frame(maxWidth: 410)
                     }
-                    ViewThatFits {
-                        HStack(spacing: 12) { starters }
-                        VStack(spacing: 6) { starters }
-                    }.padding(.top, 5)
+                    GlassEffectContainer(spacing: 8) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) { starters }.fixedSize()
+                            VStack(spacing: 10) { starters }
+                        }
+                    }.padding(.top, 8)
+                    if agent == nil && !state.hasAIKey && state.config.ai.provider != .ollama && !state.chatGPT.enabled {
+                        Button("Set Up a Model…", systemImage: "cpu") { openModels() }
+                            .buttonStyle(.link)
+                            .padding(.top, 8)
+                    }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 transcript.id(chatKey)
             }
-            composerArea.padding(.top, 9).padding(.bottom, 12)
+            ChatComposer(agent: agent, working: working, focus: $isComposerFocused,
+                         openModels: openModels, preview: { previewAttachment = $0 })
+                .id(chatKey)
+                .frame(maxWidth: width.points)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
         }
     }
 
@@ -349,12 +229,14 @@ struct DirectChatView: View {
 
     private func starter(_ text: String, _ symbol: String, _ prompt: String) -> some View {
         Button {
-            draftText = prompt
+            state.drafts[chatKey] = (state.drafts[chatKey] ?? "") + prompt
             isComposerFocused = true
         } label: {
-            Label(text, systemImage: symbol).font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 4)
-        }.buttonStyle(WorkspaceHoverButton())
+            Label(text, systemImage: symbol).lineLimit(1)
+        }
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .help("Insert this suggestion into your draft")
     }
 
     private var transcript: some View {
@@ -362,7 +244,7 @@ struct DirectChatView: View {
             ScrollView {
                 let history = messages
                 LazyVStack(alignment: .leading, spacing: display.compactMode ? 8 : 15) {
-                    ForEach(Array(history.enumerated()), id: \.element.id) { index, message in
+                    ForEach(history.enumerated(), id: \.element.id) { index, message in
                         if display.showTimestamps && (index == 0 || message.timestamp.timeIntervalSince(history[index - 1].timestamp) >= 1800) {
                             Text(message.timestamp.formatted(.dateTime.locale(Locale(identifier: "en_US")).weekday(.wide).hour().minute()))
                                 .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
@@ -411,7 +293,9 @@ struct DirectChatView: View {
             }
             .overlay(alignment: .bottom) {
                 if !nearBottom {
-                    Button { proxy.scrollTo("end", anchor: .bottom) } label: { Image(systemName: "arrow.down") }
+                    Button("Latest Message", systemImage: "arrow.down") {
+                        withAnimation(reduceMotion ? nil : OBMotion.panel) { proxy.scrollTo("end", anchor: .bottom) }
+                    }.labelStyle(.iconOnly)
                         .buttonStyle(.glass).buttonBorderShape(.circle).help("Latest message").padding(6)
                 }
             }
@@ -424,6 +308,19 @@ struct DirectChatView: View {
     }
 
     // MARK: - Pending Approvals
+
+    private func approvalButtons(allowAlways: Bool) -> some View {
+        HStack(spacing: 8) {
+            Button("Approve Once") { state.resolvePendingDirectChatApproval(decision: "yes") }
+                .buttonStyle(.borderedProminent)
+            if allowAlways {
+                Button("Always Allow") { state.resolvePendingDirectChatApproval(decision: "always") }
+                    .buttonStyle(.bordered)
+            }
+            Button("Cancel", role: .cancel) { state.resolvePendingDirectChatApproval(decision: "no") }
+                .buttonStyle(.bordered)
+        }
+    }
 
     private func pendingHostApprovalCard(command: String, assessment: CommandRiskAssessment) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -456,46 +353,7 @@ struct DirectChatView: View {
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
 
-            HStack(spacing: 8) {
-                Button {
-                    state.resolvePendingDirectChatApproval(decision: "yes")
-                } label: {
-                    Text("Approve Once")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(OBColor.positive))
-                }
-                .buttonStyle(.plain)
-
-                if assessment.level != .critical {
-                    Button {
-                        state.resolvePendingDirectChatApproval(decision: "always")
-                    } label: {
-                        Text("Always Allow")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(OBColor.surfaceSubtle(scheme)))
-                            .overlay(Capsule().strokeBorder(OBColor.border(scheme), lineWidth: 0.75))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Button {
-                    state.resolvePendingDirectChatApproval(decision: "no")
-                } label: {
-                    Text("Cancel")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(OBColor.critical)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(OBColor.critical.opacity(0.10)))
-                }
-                .buttonStyle(.plain)
-            }
+            approvalButtons(allowAlways: assessment.level != .critical)
         }
         .padding(14)
         .background(
@@ -522,25 +380,7 @@ struct DirectChatView: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.primary)
 
-            HStack(spacing: 8) {
-                Button("Approve Once") {
-                    state.resolvePendingDirectChatApproval(decision: "yes")
-                }
-                .buttonStyle(.glassProminent).buttonBorderShape(.capsule)
-                .controlSize(.small)
-
-                Button("Always Allow") {
-                    state.resolvePendingDirectChatApproval(decision: "always")
-                }
-                .buttonStyle(.glass).buttonBorderShape(.capsule)
-                .controlSize(.small)
-
-                Button("Cancel") {
-                    state.resolvePendingDirectChatApproval(decision: "no")
-                }
-                .buttonStyle(.glass).buttonBorderShape(.capsule)
-                .controlSize(.small)
-            }
+            approvalButtons(allowAlways: true)
         }
         .padding(14)
         .background(
@@ -553,252 +393,6 @@ struct DirectChatView: View {
         )
     }
 
-    // MARK: - Composer Area
-
-    private var composerArea: some View {
-        VStack(spacing: 8) {
-            // Slash command autocomplete popup
-            let suggestions = slashCommandSuggestions
-            if !suggestions.isEmpty {
-                VStack(spacing: 2) {
-                    ForEach(suggestions) { item in
-                        Button {
-                            draftText = item.insertText + " "
-                            isComposerFocused = true
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text(item.usage)
-                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(OBColor.accent)
-                                    .lineLimit(1)
-
-                                Text(item.summary)
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-
-                                Spacer(minLength: 4)
-
-                                Text(item.category)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(OBColor.surfaceSubtle(scheme)))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(6)
-                .background(
-                    RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                        .fill(OBColor.surface(scheme))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                        .strokeBorder(OBColor.borderStrong(scheme), lineWidth: 0.75)
-                )
-                .frame(maxWidth: 820)
-            }
-
-            // Pending image attachments preview strip
-            if !pendingAttachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(pendingAttachments) { att in
-                            ZStack(alignment: .topTrailing) {
-                                if let nsImage = NSImage(contentsOfFile: att.filePath) {
-                                    Image(nsImage: nsImage)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                        .frame(width: 56, height: 56)
-                                        .clipShape(RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                                                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
-                                        )
-                                } else {
-                                    RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                                        .fill(OBColor.surfaceSubtle(scheme))
-                                        .frame(width: 56, height: 56)
-                                        .overlay {
-                                            Image(systemName: "photo")
-                                                .foregroundStyle(.secondary)
-                                        }
-                                }
-
-                                Button {
-                                    pendingAttachments.removeAll { $0.id == att.id }
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(.white, Color.black.opacity(0.75))
-                                }
-                                .buttonStyle(.plain)
-                                .offset(x: 5, y: -5)
-                            }
-                            .padding(.top, 5)
-                            .padding(.trailing, 5)
-                        }
-                    }
-                }
-                .frame(maxWidth: 820, alignment: .leading)
-            }
-
-            HStack(alignment: .bottom, spacing: 9) {
-                Menu {
-                    if let agent {
-                        Button("Edit \(agent.name)…", systemImage: "pencil") { state.editingResident = agent }
-                    } else {
-                        Button("Attach Images…", systemImage: "photo") { pickImageFiles() }
-                        Button("Paste Image", systemImage: "doc.on.clipboard") { pasteImageFromClipboard() }
-                        Button("Commands", systemImage: "slash.circle") { draftText = "/"; isComposerFocused = true }
-                        Divider()
-                        Menu("Model · " + shortModelName(model)) {
-                            Button { state.chatGPT.enabled = false } label: {
-                                Label(state.config.ai.primaryModel, systemImage: state.chatGPT.enabled ? "cpu" : "checkmark")
-                            }
-                            Button {
-                                if state.chatGPT.account != nil { state.chatGPT.enabled = true }
-                                else { state.settingsSection = .aiAndCalls; openWindow(id: "preferences") }
-                            } label: {
-                                Label("ChatGPT", systemImage: state.chatGPT.enabled ? "checkmark" : "bubble.left")
-                            }
-                            if let window = state.chatGPT.account?.windows.first {
-                                Text("Codex · \(window.usedPercent)% used")
-                            }
-                            Button("Models & Calls…") { state.settingsSection = .aiAndCalls; openWindow(id: "preferences") }
-                        }.disabled(working)
-                        reasoningMenu
-                    }
-                    Divider()
-                    Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
-                        .disabled(working || messages.isEmpty)
-                } label: {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .medium))
-                        .frame(width: 29, height: 29).background(.primary.opacity(0.07), in: Circle())
-                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                    .accessibilityLabel("Chat actions").help("Chat actions · " + model)
-                if agent == nil, let skill = state.directChatActiveSkillIDs.first {
-                    Text("/\(skill)").font(.caption).lineLimit(1).foregroundStyle(.secondary).padding(.vertical, 7)
-                }
-                TextField("Message \(name)", text: Binding(get: { draftText }, set: { draftText = $0 }), axis: .vertical)
-                    .textFieldStyle(.plain).font(.system(size: 14))
-                    .lineLimit(1...7).focused($isComposerFocused)
-                    .padding(.vertical, 6)
-                    .onSubmit { if !NSEvent.modifierFlags.contains(.shift) { submitDraft() } }
-                Group {
-                    if working {
-                        Button {
-                            if let run { state.cancelSubagent(id: run.id) }
-                            else { state.stopDirectChatResponse() }
-                        } label: {
-                            Image(systemName: "stop.fill").frame(width: 29, height: 29)
-                                .background(.quaternary, in: Circle())
-                        }.buttonStyle(.plain).help("Stop")
-                    }
-                    let ready = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
-                    if !working && !ready {
-                        Button {
-                            isComposerFocused = true
-                            DispatchQueue.main.async {
-                                if !NSApp.sendAction(NSSelectorFromString("startDictation:"), to: nil, from: nil) {
-                                    state.statusBanner = "Use your Mac’s Dictation shortcut or enable Dictation in Keyboard settings."
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "mic.fill").font(.system(size: 13))
-                                .foregroundStyle(scheme == .dark ? .black : .white)
-                                .frame(width: 29, height: 29).background(Color.primary, in: Circle())
-                        }.buttonStyle(.plain).help("Start macOS Dictation").accessibilityLabel("Dictate")
-                    } else if ready && (agent == nil || !working) {
-                        Button { submitDraft() } label: {
-                            Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(scheme == .dark ? .black : .white)
-                                .frame(width: 29, height: 29)
-                                .background(Color.primary.opacity(ready ? 1 : 0.25), in: Circle())
-                        }
-                        .buttonStyle(.plain).disabled(!ready)
-                        .help(working ? "Queue follow-up" : "Send message")
-                    }
-                }
-            }
-            .padding(.horizontal, 9).padding(.vertical, 8)
-            .background(canvas, in: .rect(cornerRadius: 24))
-            .overlay {
-                RoundedRectangle(cornerRadius: 23, style: .circular).strokeBorder(.primary.opacity(isComposerFocused ? 0.16 : 0.11))
-            }
-            .shadow(color: .black.opacity(0.05), radius: 9, y: 2)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: isComposerFocused)
-        }
-        .frame(maxWidth: width.points).padding(.horizontal, 20)
-    }
-
-    private func submitDraft() {
-        let text = draftText
-        if let agent {
-            guard state.sendToResident(agent, text: text) else { return }
-        } else {
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty else { return }
-            state.sendDirectChatMessage(text: text, attachments: pendingAttachments)
-            pendingAttachments = []
-        }
-        draftText = ""
-        isComposerFocused = true
-    }
-
-    private func pickImageFiles() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.title = "Attach Photos"
-        if panel.runModal() == .OK {
-            for url in panel.urls {
-                if let att = state.prepareDirectChatImageAttachment(from: url) {
-                    pendingAttachments.append(att)
-                }
-            }
-        }
-    }
-
-    private func pasteImageFromClipboard() {
-        let pb = NSPasteboard.general
-        if let image = NSImage(pasteboard: pb),
-           let att = state.prepareDirectChatImageAttachment(from: image) {
-            pendingAttachments.append(att)
-            return
-        }
-        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] {
-            for url in urls where TelegramMediaKind.isImageFile(path: url.path) {
-                if let att = state.prepareDirectChatImageAttachment(from: url) {
-                    pendingAttachments.append(att)
-                }
-            }
-        }
-    }
-
-    private func shortModelName(_ modelID: String) -> String {
-        if let slash = modelID.lastIndex(of: "/") {
-            return String(modelID[modelID.index(after: slash)...])
-        }
-        return modelID
-    }
-}
-
-// MARK: - Slash Suggestion Item
-
-private struct SlashSuggestionItem: Identifiable {
-    let id: String
-    let insertText: String
-    let usage: String
-    let summary: String
-    let category: String
 }
 
 // MARK: - Message Row
@@ -812,7 +406,6 @@ private struct DirectChatMessageRow: View {
     let onPreviewAttachment: (DirectChatAttachment) -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @State private var isHovered: Bool = false
     @State private var copied: Bool = false
 
     private static let timeFormatter: DateFormatter = {
@@ -844,23 +437,12 @@ private struct DirectChatMessageRow: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     if !message.attachments.isEmpty {
                         LazyVGrid(columns: [.init(.adaptive(minimum: 96))]) {
-                            ForEach(message.attachments) { att in
-                                Button {
-                                    onPreviewAttachment(att)
-                                } label: {
-                                    if let nsImg = NSImage(contentsOfFile: att.filePath) {
-                                        Image(nsImage: nsImg)
-                                            .resizable()
-                                            .aspectRatio(contentMode: .fill)
-                                            .frame(width: 96, height: 96)
-                                            .clipShape(RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                                                    .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
-                                            )
-                                    }
+                            ForEach(message.attachments) { attachment in
+                                Button { onPreviewAttachment(attachment) } label: {
+                                    ChatThumbnail(path: attachment.filePath, size: 96)
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("Open \(URL(fileURLWithPath: attachment.filePath).lastPathComponent)")
                             }
                         }
                     }
@@ -868,11 +450,11 @@ private struct DirectChatMessageRow: View {
                     if !message.content.isEmpty {
                         Text(message.content)
                             .font(.system(size: display.compactMode ? 13 : 14))
-                            .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                            .foregroundStyle(.primary)
                             .textSelection(.enabled)
                             .padding(.horizontal, 13)
                             .padding(.vertical, display.compactMode ? 7 : 9)
-                            .background(scheme == .dark ? Color(white: 0.93) : Color(white: 0.15), in: .rect(cornerRadius: 16))
+                            .background(Color.accentColor.opacity(scheme == .dark ? 0.23 : 0.13), in: .rect(cornerRadius: 16))
                             .help(display.showTimestamps ? Self.timeFormatter.string(from: message.timestamp) : "")
                     }
                 }
@@ -943,9 +525,8 @@ private struct DirectChatMessageRow: View {
                         .font(.system(size: display.compactMode ? 13 : 14))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, display.compactMode ? 7 : 9)
-                        .background(.primary.opacity(scheme == .dark ? 0.065 : 0.055), in: .rect(cornerRadius: 16))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
                         .frame(maxWidth: message.content.contains("\u{60}\u{60}\u{60}") ? .infinity : 560, alignment: .leading)
                         .contextMenu { replyActions }
                 }
@@ -958,23 +539,20 @@ private struct DirectChatMessageRow: View {
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         .padding(.leading, 8).help(message.modelID ?? "")
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottomTrailing) {
-                if !message.content.isEmpty && !message.isWorking && (isHovered || copied || playing) {
-                    HStack(spacing: 8) {
-                        if display.showTimestamps {
-                            Text(Self.timeFormatter.string(from: message.timestamp)).font(.caption2)
-                        }
+                if !message.content.isEmpty && !message.isWorking {
+                    HStack(spacing: 10) {
                         replyActions
+                        if display.showTimestamps {
+                            Text(Self.timeFormatter.string(from: message.timestamp)).font(.caption)
+                        }
                     }
-                    .labelStyle(.iconOnly).buttonStyle(.plain)
-                    .padding(.horizontal, 10).frame(height: 29)
-                    .glassEffect(.regular, in: .capsule)
+                    .foregroundStyle(.secondary)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .padding(.leading, 5)
                 }
             }
-            .contentShape(Rectangle())
-            .onHover { isHovered = $0 }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -996,13 +574,12 @@ private struct DirectChatMessageRow: View {
 private struct ChatProgress: View {
     let agent: ResidentAgent?
     let phase: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("reduceAnimations") private var reduced = false
+    @OBReducedMotion private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
             let face = ChatCharacter(agent: agent, size: 29, active: true)
-            if reduceMotion || reduced {
+            if reduceMotion {
                 face
             } else {
                 TimelineView(.animation(minimumInterval: 1.0 / 24)) { time in
@@ -1070,7 +647,7 @@ private struct ChatReply: View {
 private struct ThinkingBlockDisclosureView: View {
     let block: DirectChatThinkingBlock
     @State private var isExpanded: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @OBReducedMotion private var reduceMotion
 
     init(block: DirectChatThinkingBlock, initiallyExpanded: Bool) {
         self.block = block
@@ -1085,7 +662,7 @@ private struct ThinkingBlockDisclosureView: View {
                 }
             } label: {
                 HStack(spacing: 7) {
-                    HoverIcon(glyph: .brain, size: 16, active: isExpanded)
+                    Image(systemName: "brain").accessibilityHidden(true)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
 
@@ -1222,7 +799,7 @@ private struct SubagentSplitInspectorView: View {
                 Image(systemName: "cpu")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(OBColor.accent)
-                Text("Subagent Inspector")
+                Text("Background tasks")
                     .font(.system(size: 12.5, weight: .semibold))
                 Spacer()
                 Button {
@@ -1235,7 +812,8 @@ private struct SubagentSplitInspectorView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Close subagent pane")
+                .accessibilityLabel("Close background tasks")
+                .help("Close background tasks")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -1249,52 +827,24 @@ private struct SubagentSplitInspectorView: View {
                     Label {
                         Text("No subagents yet")
                     } icon: {
-                        HoverIcon(glyph: .stack, size: 38).foregroundStyle(.secondary)
+                        Image(systemName: "person.2").foregroundStyle(.secondary)
                     }
                 } description: {
                     Text("When OpenBot delegates a task, its progress and results appear here.")
                 }
                 .padding(.horizontal, 12)
             } else {
-                // Subagent tabs strip
                 if subagents.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(subagents.prefix(12)) { sub in
-                                let isSelected = sub.id == selectedRecord?.id
-                                Button {
-                                    selectedID = sub.id
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        OBStatusDot(
-                                            color: colorForStatus(sub.status),
-                                            isLive: sub.status == .running,
-                                            size: 6
-                                        )
-                                        Text(sub.role)
-                                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundStyle(isSelected ? .primary : .secondary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
-                                            .fill(isSelected ? OBColor.surface(scheme) : OBColor.surfaceSubtle(scheme))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: OBRadius.badge, style: .continuous)
-                                            .strokeBorder(isSelected ? OBColor.accent.opacity(0.45) : OBColor.border(scheme), lineWidth: 0.75)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
+                    Picker("Background task", selection: $selectedID) {
+                        ForEach(subagents) { record in
+                            Text("\(record.role) · \(record.status.rawValue) · \(record.task.prefix(60))")
+                                .tag(Optional(record.id))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .padding(12)
                     Divider()
-                        .overlay(OBColor.divider(scheme))
                 }
 
                 if let rec = selectedRecord {
