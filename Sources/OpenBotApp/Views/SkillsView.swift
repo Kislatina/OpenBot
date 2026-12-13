@@ -112,7 +112,7 @@ struct SkillsView: View {
 
     private var actions: some View {
         @Bindable var bindable = state
-        return Menu("Skill Actions", systemImage: "ellipsis.circle") {
+        return OBActionMenu("Skill Actions", systemImage: "ellipsis.circle") {
             Toggle("Enable Skills", isOn: $bindable.config.skillsPlugin.enabled)
             Toggle("Allow Agent to Create Skills", isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills)
             Divider()
@@ -125,7 +125,6 @@ struct SkillsView: View {
                 } catch { state.skillsStatusMessage = error.localizedDescription }
             }
         }
-        .menuIndicator(.hidden)
         .help("Skill actions")
     }
 
@@ -213,8 +212,8 @@ struct SkillsView: View {
                         )).toggleStyle(.switch).controlSize(.small)
                         Spacer()
                         Button("Edit", obIcon: "pencil") { draft = SkillDraft(skill) }
-                        Menu("Skill Options", obIcon: "ellipsis.circle") { skillActions(skill) }
-                            .labelStyle(.iconOnly).menuIndicator(.hidden).help("Skill options")
+                        OBActionMenu("Skill Options", obIcon: "ellipsis.circle") { skillActions(skill) }
+                            .labelStyle(.iconOnly).help("Skill options")
                             .accessibilityLabel("Options for \(skill.name)")
                     }
                     VStack(alignment: .leading, spacing: 6) {

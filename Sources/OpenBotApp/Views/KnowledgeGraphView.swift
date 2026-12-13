@@ -870,7 +870,7 @@ struct KnowledgeGraphCanvasView: View {
                 if matches.isEmpty {
                     Text("No matching notes").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Menu("Matches (\(matches.count))", obIcon: "list.bullet") {
+                    OBActionMenu("Matches (\(matches.count))", obIcon: "list.bullet") {
                         ForEach(graph.notes.filter { matches.contains($0.id) }) { note in
                             Button(note.title) { selectedNoteID = note.id }
                         }

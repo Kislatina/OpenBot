@@ -156,8 +156,8 @@ private struct LedgerTaskRow: View {
                 .disabled(followingUp || !state.telegramAgentState.isRunning)
                 .help(state.telegramAgentState.isRunning ? "Follow up in Telegram" : "Start the Telegram agent to follow up")
             }
-            Menu("Task Actions", obIcon: "ellipsis.circle") { actions }
-                .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
+            OBActionMenu("Task Actions", obIcon: "ellipsis.circle") { actions }
+                .labelStyle(.iconOnly)
                 .fixedSize().accessibilityLabel("Actions for \(item.title)").help("Task actions")
         }
         .padding(.vertical, 11)

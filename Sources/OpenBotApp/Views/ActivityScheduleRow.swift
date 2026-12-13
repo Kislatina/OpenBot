@@ -60,8 +60,8 @@ struct ActivityScheduleRow: View {
                 .accessibilityLabel("\(loop.enabled ? "Pause" : "Resume") \(loop.name)")
                 .disabled(!loop.enabled && closed)
             }
-            Menu("Schedule Actions", obIcon: "ellipsis.circle") { actions }
-                .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
+            OBActionMenu("Schedule Actions", obIcon: "ellipsis.circle") { actions }
+                .labelStyle(.iconOnly)
                 .fixedSize().accessibilityLabel("Schedule actions for \(loop.name)").help("Schedule actions")
         }
         .padding(.vertical, 11).padding(.horizontal, 6)

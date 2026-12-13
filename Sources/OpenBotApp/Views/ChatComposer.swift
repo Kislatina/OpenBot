@@ -93,14 +93,14 @@ struct ChatComposer: View {
                                 modelMenu
                                 reasoningMenu
                             }.fixedSize()
-                            Menu("Model & Reasoning", obIcon: "cpu") {
-                                modelMenu
-                                reasoningMenu
+                            OBActionMenu("Model & Reasoning", obIcon: "cpu") {
+                                modelActions
+                                reasoningActions
                             }
                             .fixedSize()
-                            Menu("Model & Reasoning", obIcon: "cpu") {
-                                modelMenu
-                                reasoningMenu
+                            OBActionMenu("Model & Reasoning", obIcon: "cpu") {
+                                modelActions
+                                reasoningActions
                             }
                             .labelStyle(.iconOnly)
                         }
@@ -112,7 +112,6 @@ struct ChatComposer: View {
                     sendControls
                 }
                 .buttonStyle(.borderless)
-                .menuStyle(.borderlessButton)
                 .tint(OBColor.control)
                 .font(.callout)
             }
@@ -134,12 +133,14 @@ struct ChatComposer: View {
     }
 
     private var attachmentMenu: some View {
-        Menu {
-            Section("Images") {
+        OBActionMenu {
+            Group {
+                OBMenuHeading("Images")
                 Button("Attach Images…", obIcon: "photo.on.rectangle") { pickImageFiles() }
                 Button("Paste Image", obIcon: "doc.on.clipboard") { pasteImageFromClipboard() }
             }
-            Section("Tools") {
+            Group {
+                OBMenuHeading("Tools")
                 Button("Browse Commands", obIcon: "slash.circle") {
                     if draftText.isEmpty { draftText = "/" }
                     dismissedQuery = nil
@@ -153,34 +154,32 @@ struct ChatComposer: View {
                 .font(.body.weight(.medium))
                 .frame(width: 26, height: 26)
         }
-        .menuIndicator(.hidden)
         .fixedSize()
         .help("Attach images or browse commands")
     }
 
-    private var modelMenu: some View {
-        Menu {
-            Section("Main chat") {
-                Picker("Provider", selection: Binding(
-                    get: { state.chatGPT.enabled },
-                    set: { useChatGPT in
-                        if useChatGPT && state.chatGPT.account == nil { openModels(.chatGPT) }
-                        else { state.chatGPT.enabled = useChatGPT }
-                    }
-                )) {
-                    Text(state.config.ai.primaryModel.isEmpty ? "Primary provider" : state.config.ai.primaryModel).tag(false)
-                    Text(state.chatGPT.account == nil && !state.chatGPT.enabled ? "Connect ChatGPT…" : "ChatGPT").tag(true)
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
+    @ViewBuilder private var modelActions: some View {
+        Group {
+            OBMenuHeading("Main chat")
+            OBMenuChoice(title: state.config.ai.primaryModel.isEmpty ? "Primary provider" : state.config.ai.primaryModel,
+                         checked: !state.chatGPT.enabled) { state.chatGPT.enabled = false }
                 .disabled(working)
-                if let window = state.chatGPT.account?.windows.first {
-                    Text("Codex · \(window.usedPercent)% used")
-                }
+            OBMenuChoice(title: state.chatGPT.account == nil && !state.chatGPT.enabled ? "Connect ChatGPT…" : "ChatGPT",
+                         checked: state.chatGPT.enabled) {
+                if state.chatGPT.account == nil { openModels(.chatGPT) }
+                else { state.chatGPT.enabled = true }
             }
-            Divider()
-            Button("Models & Calls…", obIcon: "gearshape") { openModels(.provider) }
-        } label: {
+            .disabled(working)
+            if let window = state.chatGPT.account?.windows.first {
+                Text("Codex · \(window.usedPercent)% used")
+            }
+        }
+        Divider()
+        Button("Models & Calls…", obIcon: "gearshape") { openModels(.provider) }
+    }
+
+    private var modelMenu: some View {
+        OBActionMenu { modelActions } label: {
             Label(model.isEmpty ? "Choose Model" : shortModelName(model), obIcon: "cpu")
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
         }
@@ -189,39 +188,42 @@ struct ChatComposer: View {
         .help(model.isEmpty ? "Choose a model" : model)
     }
 
-    private var reasoningMenu: some View {
-        Menu {
-            Section("Reasoning effort") {
-                Picker("Effort", selection: Binding(
-                    get: { state.config.ai.reasoning.level },
-                    set: { state.config.ai.reasoning.level = $0; state.savePreference(\.ai.reasoning) }
-                )) {
-                    ForEach(ModelReasoningLevel.allCases) { Text($0.displayName).tag($0) }
+    @ViewBuilder private var reasoningActions: some View {
+        Group {
+            OBMenuHeading("Reasoning effort")
+            ForEach(ModelReasoningLevel.allCases) { level in
+                OBMenuChoice(title: level.displayName, checked: state.config.ai.reasoning.level == level) {
+                    state.config.ai.reasoning.level = level
+                    state.savePreference(\.ai.reasoning)
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
             }
-            Section("Switch to automatic") {
-                ForEach(ReasoningOptimizationGoal.allCases) { goal in
-                    Button {
-                        state.config.ai.reasoning.optimizationGoal = goal
-                        state.config.ai.reasoning.level = .auto
-                        state.savePreference(\.ai.reasoning)
-                    } label: {
-                        if state.config.ai.reasoning.level == .auto && state.config.ai.reasoning.optimizationGoal == goal {
-                            Label(goal.displayName, obIcon: "checkmark")
-                        } else {
-                            Text(goal.displayName)
-                        }
+        }
+        Group {
+            OBMenuHeading("Switch to automatic")
+            ForEach(ReasoningOptimizationGoal.allCases) { goal in
+                Button {
+                    state.config.ai.reasoning.optimizationGoal = goal
+                    state.config.ai.reasoning.level = .auto
+                    state.savePreference(\.ai.reasoning)
+                } label: {
+                    if state.config.ai.reasoning.level == .auto && state.config.ai.reasoning.optimizationGoal == goal {
+                        Label(goal.displayName, obIcon: "checkmark")
+                    } else {
+                        Text(goal.displayName)
                     }
                 }
             }
-            if let last = state.lastReasoningResolution {
-                Section("Last turn") { Text(last.compactSummary) }
-            }
-            Divider()
-            Button("Decision Settings…", obIcon: "gearshape") { openModels(.decisions) }
-        } label: {
+        }
+        if let last = state.lastReasoningResolution {
+            OBMenuHeading("Last turn")
+            Text(last.compactSummary)
+        }
+        Divider()
+        Button("Decision Settings…", obIcon: "gearshape") { openModels(.decisions) }
+    }
+
+    private var reasoningMenu: some View {
+        OBActionMenu { reasoningActions } label: {
             Label(state.config.ai.reasoning.compactLabel, obIcon: "brain")
         }
         .accessibilityLabel("Reasoning effort")

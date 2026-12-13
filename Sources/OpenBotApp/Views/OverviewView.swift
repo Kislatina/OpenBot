@@ -92,7 +92,7 @@ struct OverviewView: View {
                     .buttonStyle(.borderedProminent)
                 }
 
-                Menu {
+                OBActionMenu {
                     Button("Edit Chief’s Avatar…", obIcon: "person.crop.circle") { editingAvatar = true }
                     Button {
                         Task { await state.verifyAIConnection() }
@@ -137,8 +137,6 @@ struct OverviewView: View {
                                 .strokeBorder(OBColor.border(scheme), lineWidth: 1)
                         )
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
                 .frame(width: 32, height: 32)
                 .help("More actions")
             }

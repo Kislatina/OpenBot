@@ -97,8 +97,8 @@ private struct WebsiteMonitorRow: View {
                 .labelStyle(.iconOnly).buttonStyle(.borderless)
                 .accessibilityLabel("\(monitor.enabled ? "Pause" : "Resume") \(monitor.name)")
                 .help(monitor.enabled ? "Pause monitor" : "Resume monitor")
-                Menu("Monitor Actions", obIcon: "ellipsis.circle") { actions }
-                    .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
+                OBActionMenu("Monitor Actions", obIcon: "ellipsis.circle") { actions }
+                    .labelStyle(.iconOnly)
                     .fixedSize().accessibilityLabel("Actions for \(monitor.name)").help("Monitor actions")
             }
             Text(monitor.conditionSummary).textSelection(.enabled).lineLimit(expanded ? nil : 2)

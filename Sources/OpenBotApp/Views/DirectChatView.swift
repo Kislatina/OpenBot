@@ -91,9 +91,10 @@ struct DirectChatView: View {
 
     @ToolbarContentBuilder private var conversationTools: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
-            Menu {
+            OBActionMenu {
                 if let agent {
-                    Section(agent.name) {
+                    Group {
+                    OBMenuHeading(agent.name)
                         Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
                     }
                 }
@@ -108,7 +109,6 @@ struct DirectChatView: View {
             } label: {
                 Label("Conversation options", systemImage: "bubble.left.and.bubble.right")
             }
-            .menuIndicator(.hidden)
             .accessibilityLabel("\(name) conversation options")
             .help("Conversation options")
         }
@@ -122,7 +122,7 @@ struct DirectChatView: View {
             }
             Button("Chat Display", obIcon: "slider.horizontal.3") { showDisplaySettings.toggle() }
                 .help("Chat display and usage")
-                .popover(isPresented: $showDisplaySettings) { displaySettingsPopover }
+                .obPopover(isPresented: $showDisplaySettings) { displaySettingsPopover }
             Toggle("Background Tasks", obIcon: "sidebar.right", isOn: $showSubagentPane)
                 .toggleStyle(.button)
                 .help("Show background tasks")

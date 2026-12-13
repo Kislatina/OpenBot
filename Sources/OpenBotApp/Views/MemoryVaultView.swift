@@ -136,9 +136,10 @@ struct MemoryVaultView: View {
 
     private var vaultMenu: some View {
         @Bindable var bindable = state
-        return Menu("Vault Actions", systemImage: "ellipsis.circle") {
+        return OBActionMenu("Vault Actions", systemImage: "ellipsis.circle") {
             Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
-            Section("User Profile") {
+            Group {
+                OBMenuHeading("User Profile")
                 Button("Open USER.md", systemImage: "person.text.rectangle") {
                     openNote("USER")
                 }
@@ -153,7 +154,8 @@ struct MemoryVaultView: View {
                 }
                 .disabled(state.isRefreshingUserProfile)
             }
-            Section("Local Files") {
+            Group {
+                OBMenuHeading("Local Files")
                 Button("Reload Vault", systemImage: "arrow.clockwise") { state.reloadMemoryVault() }
                 Button("Reveal in Finder", systemImage: "folder") {
                     let path = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
@@ -161,7 +163,6 @@ struct MemoryVaultView: View {
                 }
             }
         }
-        .menuIndicator(.hidden)
         .help("Vault actions")
     }
 
