@@ -134,25 +134,6 @@ struct ConversationSidebar: View {
             if let error = state.rosterError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.secondary)
-            } else if state.residents.isEmpty && search.isEmpty {
-                Button("Add a Specialist…", systemImage: "person.crop.circle.badge.plus") {
-                    state.editingResident = ResidentAgent()
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 4)
-                .help("Create an agent with its own instructions and tools")
-            }
-            if !workspace.isEmpty {
-                Section("Workspace") {
-                    ForEach(workspace) { item in
-                        Label(item.title, systemImage: item.systemImage)
-                            .badge(item == .cronInbox ? state.activeActivityCount : 0)
-                            .padding(.vertical, 5)
-                            .tag(WorkspaceDestination.page(item))
-                            .help(item.subtitle)
-                    }
-                }
             }
         }
         .listStyle(.sidebar)
@@ -182,7 +163,33 @@ struct ConversationSidebar: View {
             query = ""
             searchFocused = false
         }
-        .safeAreaBar(edge: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if !workspace.isEmpty {
+                    List(selection: selection) {
+                        Section("Workspace") {
+                            ForEach(workspace) { item in
+                                Label(item.title, systemImage: item.systemImage)
+                                    .badge(item == .cronInbox ? state.activeActivityCount : 0)
+                                    .padding(.vertical, 4)
+                                    .tag(WorkspaceDestination.page(item))
+                                    .help(item.subtitle)
+                            }
+                        }
+                    }
+                    .listStyle(.sidebar)
+                    .scrollDisabled(true)
+                    .frame(height: 44 + CGFloat(workspace.count) * 40)
+                }
+                Divider()
+                sidebarActions
+            }
+        }
+        .navigationTitle("OpenBot")
+    }
+
+    private var sidebarActions: some View {
+        Group {
             HStack {
                 Button("Settings…", systemImage: "gearshape") { openWindow(id: "preferences") }
                     .help("Settings (⌘,)")
@@ -198,7 +205,6 @@ struct ConversationSidebar: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
-        .navigationTitle("OpenBot")
     }
 }
 

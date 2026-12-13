@@ -470,7 +470,7 @@ private struct DirectChatMessageRow: View {
                             .textSelection(.enabled)
                             .padding(.horizontal, 13)
                             .padding(.vertical, display.compactMode ? 7 : 9)
-                            .background(Color.accentColor.opacity(scheme == .dark ? 0.23 : 0.13), in: .rect(cornerRadius: 16))
+                            .background(OBColor.accent.opacity(scheme == .dark ? 0.23 : 0.13), in: .rect(cornerRadius: 16))
                             .help(display.showTimestamps ? Self.timeFormatter.string(from: message.timestamp) : "")
                     }
                 }
@@ -811,45 +811,25 @@ private struct SubagentSplitInspectorView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Inspector Header
-            HStack(spacing: 8) {
-                Image(systemName: "cpu")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(OBColor.accent)
-                Text("Background tasks")
-                    .font(.system(size: 12.5, weight: .semibold))
+            HStack {
+                Label("Background tasks", systemImage: "person.2").font(.headline)
                 Spacer()
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close background tasks")
-                .help("Close background tasks")
+                Button("Close background tasks", systemImage: "xmark", action: onClose)
+                    .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(OBColor.surface(scheme))
-
+            .padding(14)
             Divider()
-                .overlay(OBColor.divider(scheme))
-
             if subagents.isEmpty {
                 ContentUnavailableView {
                     Label {
-                        Text("No subagents yet")
+                        Text("No background tasks")
                     } icon: {
                         Image(systemName: "person.2").foregroundStyle(.secondary)
                     }
                 } description: {
                     Text("When OpenBot delegates a task, its progress and results appear here.")
                 }
-                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 if subagents.count > 1 {
                     Picker("Background task", selection: $selectedID) {
@@ -869,7 +849,7 @@ private struct SubagentSplitInspectorView: View {
                 }
             }
         }
-        .background(opaquePanels ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private func subagentDetailBody(_ rec: SubagentRunRecord) -> some View {

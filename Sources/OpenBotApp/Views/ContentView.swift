@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContentView: View {
     var settings = false
+    @State private var columns: NavigationSplitViewVisibility = .all
     private var current: SidebarSection { settings ? state.settingsSection : state.selectedSection }
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
@@ -14,21 +15,34 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var state = state
-        NavigationSplitView {
-            if settings {
-                SettingsSidebar()
-                    .navigationSplitViewColumnWidth(min: 208, ideal: 234, max: 280)
-            } else {
-                ConversationSidebar()
-                    .navigationSplitViewColumnWidth(min: 210, ideal: 244, max: 310)
+        NavigationSplitView(columnVisibility: $columns) {
+            Group {
+                if settings {
+                    SettingsSidebar()
+                        .navigationSplitViewColumnWidth(min: 208, ideal: 234, max: 280)
+                } else {
+                    ConversationSidebar()
+                        .navigationSplitViewColumnWidth(min: 210, ideal: 244, max: 310)
+                }
             }
+            .toolbar(removing: .sidebarToggle)
         } detail: {
             detail
                 .navigationTitle(settings || current != .chat ? current.title : state.selectedResident?.name ?? "Chief")
                 .toolbar {
+                    ToolbarItem(placement: .navigation) {
+                        Button("Toggle Sidebar", systemImage: "sidebar.left") {
+                            var transaction = Transaction(animation: nil)
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) {
+                                columns = columns == .detailOnly ? .all : .detailOnly
+                            }
+                        }
+                        .help("Toggle sidebar")
+                    }
                     if settings {
                         if !current.panes.isEmpty {
-                            ToolbarItem(placement: .principal) { panePicker }
+                            ToolbarItem(placement: .principal) { panePicker }.sharedBackgroundVisibility(.hidden)
                         }
                         if current.offersSave || state.hasUnsavedSettings {
                             ToolbarItem(placement: .primaryAction) {
@@ -86,7 +100,6 @@ struct ContentView: View {
         detailContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvas(scheme))
-            .animation(reduceMotion ? nil : OBMotion.hover, value: current)
             .overlay(alignment: current == .chat ? .topTrailing : .bottomTrailing) {
                 if activeState == .key, let banner = state.statusBanner, !banner.isEmpty {
                     OBToastBanner(message: banner) { state.statusBanner = nil }

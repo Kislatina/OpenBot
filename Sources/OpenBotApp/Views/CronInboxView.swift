@@ -93,13 +93,13 @@ struct CronInboxView: View {
         .background(canvas)
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.workspaceNewItem, navigation.editor == nil ? newItem : nil)
-        .animation(reduced ? nil : OBMotion.hover, value: navigation.tab)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
                     OBSegmentedOption(value: $0, title: $0.rawValue)
                 }, selection: $navigation.tab)
             }
+            .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .primaryAction) {
                 if let newItem {
                     Button(newItem.title, systemImage: newItem.symbol, action: newItem.perform)

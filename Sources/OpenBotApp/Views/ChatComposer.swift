@@ -295,7 +295,7 @@ struct ChatComposer: View {
                                 .lineLimit(1)
                                 .padding(.horizontal, 10)
                                 .frame(height: 30)
-                                .background(Color.accentColor.opacity(index == highlighted ? 0.16 : 0),
+                                .background(OBColor.accent.opacity(index == highlighted ? 0.16 : 0),
                                             in: .rect(cornerRadius: 9))
                                 .contentShape(Rectangle())
                             }

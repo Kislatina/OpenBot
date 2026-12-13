@@ -103,7 +103,7 @@ struct VoicePreferences: View {
         return VStack(spacing: 12) {
             ZStack(alignment: .bottomTrailing) {
                 Button { selected = voice.identifier } label: {
-                    Circle().fill(chosen ? Color.blue.opacity(0.28) : Color.primary.opacity(0.06))
+                    Circle().fill(chosen ? OBColor.accent.opacity(0.28) : Color.primary.opacity(0.06))
                         .frame(width: 92, height: 92)
                         .overlay {
                             HStack(spacing: 3) {
@@ -131,7 +131,7 @@ struct VoicePreferences: View {
             }
             Button { selected = voice.identifier } label: {
                 Label(voice.name, systemImage: chosen ? "largecircle.fill.circle" : "circle")
-                    .foregroundStyle(chosen ? Color.accentColor : Color.primary)
+                    .foregroundStyle(chosen ? OBColor.accent : Color.primary)
             }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
         }.frame(width: 124)
     }

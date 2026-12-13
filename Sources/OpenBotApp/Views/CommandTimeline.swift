@@ -90,7 +90,7 @@ private struct CommandRow: View {
 
     private var status: (name: String, symbol: String, color: Color) {
         switch step.status {
-        case .running: ("Running", "ellipsis.circle", .accentColor)
+        case .running: ("Running", "ellipsis.circle", OBColor.accent)
         case .succeeded: ("Completed", "checkmark.circle.fill", OBColor.positive)
         case .failed: ("Failed", "exclamationmark.circle.fill", OBColor.critical)
         case .awaitingApproval: ("Approval needed", "lock.fill", OBColor.warning)

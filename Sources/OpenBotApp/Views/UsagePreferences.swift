@@ -53,7 +53,7 @@ struct UsagePreferences: View {
                                 }
                             }
                             ProgressView(value: Double(min(100, max(0, window.usedPercent))), total: 100)
-                                .tint(window.usedPercent >= 90 ? .red : .blue)
+                                .tint(window.usedPercent >= 90 ? .red : OBColor.accent)
                         }.padding([.horizontal, .bottom], 16)
                     }
                 }
@@ -68,13 +68,13 @@ struct UsagePreferences: View {
                         .font(.title2.weight(.semibold)).monospacedDigit()
                     GeometryReader { proxy in
                         let total = stats.promptTokens + stats.completionTokens
-                        Capsule().fill(total == 0 ? Color.secondary.opacity(0.12) : .blue.opacity(0.32))
+                        Capsule().fill(total == 0 ? Color.secondary.opacity(0.12) : OBColor.accent.opacity(0.32))
                             .overlay(alignment: .leading) {
-                                Capsule().fill(.blue).frame(width: proxy.size.width * CGFloat(stats.promptTokens) / CGFloat(max(total, 1)))
+                                Capsule().fill(OBColor.accent).frame(width: proxy.size.width * CGFloat(stats.promptTokens) / CGFloat(max(total, 1)))
                             }
                     }.frame(height: 9)
                     HStack(spacing: 24) {
-                        Label("\(stats.promptTokens.formatted()) input", systemImage: "circle.fill").tint(.blue)
+                        Label("\(stats.promptTokens.formatted()) input", systemImage: "circle.fill").tint(OBColor.accent)
                         Label("\(stats.completionTokens.formatted()) output", systemImage: "circle.fill").foregroundStyle(.secondary)
                         Spacer()
                         if measured > 0 {
@@ -86,7 +86,7 @@ struct UsagePreferences: View {
 
             PreferenceCard {
                 HStack(spacing: 12) {
-                    ring("Cached input", stats.cachedPromptTokens, stats.promptTokens, .blue)
+                    ring("Cached input", stats.cachedPromptTokens, stats.promptTokens, OBColor.accent)
                     ring("Enabled loops", loops.filter(\.enabled).count, loops.count, .orange)
                     ring("Enabled skills", skills.filter(\.isEnabled).count, skills.count, .teal)
                 }.padding(.vertical, 24)

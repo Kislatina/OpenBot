@@ -13,7 +13,7 @@ enum Appearance: String, CaseIterable {
 
     func canvas(_ current: ColorScheme) -> Color {
         switch self {
-        case .black: .black
+        case .black: Color(white: 0.105)
         case .warm: Color(red: 0.973, green: 0.954, blue: 0.918)
         default: OBColor.canvas(scheme ?? current)
         }
@@ -73,7 +73,7 @@ struct GeneralPreferences: View {
                                         }
                                     }
                                 Label(option.rawValue, systemImage: option == theme ? "largecircle.fill.circle" : "circle")
-                                    .foregroundStyle(option == theme ? Color.accentColor : Color.primary)
+                                    .foregroundStyle(option == theme ? OBColor.accent : Color.primary)
                             }
                         }.buttonStyle(.plain)
                         .accessibilityAddTraits(option == theme ? .isSelected : [])
@@ -156,7 +156,7 @@ private struct ThemeSample: View {
                 Spacer()
             }.padding(4).frame(width: 23).background(.primary.opacity(0.06))
             VStack(alignment: .leading, spacing: 5) {
-                Circle().fill(.blue).frame(width: 7, height: 7)
+                Circle().fill(OBColor.accent).frame(width: 7, height: 7)
                 Capsule().fill(.orange.opacity(0.48)).frame(width: 29, height: 7).frame(maxWidth: .infinity, alignment: .trailing)
                 Capsule().fill(.secondary.opacity(0.24)).frame(height: 5)
                 Capsule().fill(.secondary.opacity(0.18)).frame(width: 25, height: 5)

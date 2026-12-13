@@ -6,14 +6,17 @@ import SwiftUI
 // Neutral window surfaces keep the agent colors and status indicators distinct.
 
 enum OBColor {
-    /// Follow the user's macOS accent, including the graphite option.
-    static let accent = Color(nsColor: .controlAccentColor)
+    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.53, green: 0.81, blue: 0.71, alpha: 1)
+            : NSColor(srgbRed: 0.09, green: 0.42, blue: 0.34, alpha: 1)
+    })
 
     /// Semantic status tones — used strictly for real operational states.
     static let positive = Color(nsColor: .systemGreen)
     static let warning = Color(nsColor: .systemOrange)
     static let critical = Color(nsColor: .systemRed)
-    static let info = Color(nsColor: .systemBlue)
+    static let info = accent
 
     // MARK: Adaptive Neutral Grounds (Light & Dark)
 
@@ -228,9 +231,9 @@ struct OBIconBadge: View {
         Image(systemName: systemImage)
             .symbolRenderingMode(.hierarchical)
             .font(.system(size: iconSize, weight: .medium))
-            .foregroundStyle(tint ?? .accentColor)
+            .foregroundStyle(tint ?? OBColor.accent)
             .frame(width: size, height: size)
-            .background((tint ?? .accentColor).opacity(isHovered == true ? 0.17 : 0.10),
+            .background((tint ?? OBColor.accent).opacity(isHovered == true ? 0.17 : 0.10),
                         in: .rect(cornerRadius: size * 0.29))
             .accessibilityHidden(true)
     }
@@ -276,7 +279,7 @@ struct OBSegmentedControl<Selection: Hashable>: View {
             picker.pickerStyle(.segmented).fixedSize()
             picker.pickerStyle(.menu)
         }
-        .animation(reduced ? nil : OBMotion.panel, value: selection)
+
     }
 }
 
@@ -567,11 +570,9 @@ struct OBSearchField: View {
         }
         .padding(.horizontal, 10)
         .frame(minHeight: 30)
-        .background(.quaternary.opacity(0.6), in: Capsule())
+        .glassEffect(.regular, in: .capsule)
         .focusedSceneValue(\.findInSection, $focused)
-        .overlay {
-            if focused { Capsule().strokeBorder(.tint, lineWidth: 1.5).allowsHitTesting(false) }
-        }
+
     }
 }
 
