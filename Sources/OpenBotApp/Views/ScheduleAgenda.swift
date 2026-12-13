@@ -297,9 +297,11 @@ private struct ScheduleMonth: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var showCounts
     @State private var hovered: Date?
 
-    private var mint: Color {
-        scheme == .dark ? Color(red: 0.27, green: 0.87, blue: 0.76)
-                        : Color(red: 0, green: 0.42, blue: 0.36)
+    @AppStorage("chiefTint") private var chiefTint = ResidentAgent.Tint.pearl
+
+    private var accent: Color {
+        chiefTint.chatColor.mix(with: scheme == .dark ? .white : .black,
+                                by: scheme == .dark ? 0.32 : 0.38, in: .perceptual)
     }
 
     var body: some View {
@@ -340,7 +342,7 @@ private struct ScheduleMonth: View {
                     page = today
                     selection = today
                 } label: {
-                    Label("Today", obIcon: "calendar").fontWeight(.medium).foregroundStyle(mint)
+                    Label("Today", obIcon: "calendar").fontWeight(.medium).foregroundStyle(accent)
                 }
                 .buttonStyle(.plain)
                 Spacer()
@@ -349,6 +351,7 @@ private struct ScheduleMonth: View {
             }
             Spacer(minLength: 0)
         }
+        .tint(accent)
         .padding(14)
     }
 
@@ -371,8 +374,8 @@ private struct ScheduleMonth: View {
         case 0: 0
         case 1: 0.16
         case 2: 0.28
-        case 3...4: scheme == .dark ? 0.60 : 0.46
-        case 5...7: scheme == .dark ? 0.76 : 0.64
+        case 3...4: scheme == .dark ? 0.68 : 0.42
+        case 5...7: scheme == .dark ? 0.80 : 0.56
         default: 0.94
         }
         let inverted = selected || count >= (scheme == .dark ? 3 : 8)
@@ -392,10 +395,12 @@ private struct ScheduleMonth: View {
             }
             .monospacedDigit().foregroundStyle(ink)
             .frame(width: 32, height: 32)
-            .background(selected ? Color.primary : mint.opacity(intensity), in: shape)
+            .background(accent.opacity(selected ? 1 : intensity), in: shape)
             .overlay {
-                if current {
-                    shape.strokeBorder(inverted ? ink : mint, lineWidth: 1.5).padding(selected ? 2 : 0)
+                if selected {
+                    shape.strokeBorder(ink, lineWidth: 1.5).padding(2)
+                } else if current {
+                    shape.strokeBorder(inverted ? ink : accent, lineWidth: 1.5)
                 } else if hovered == day {
                     shape.strokeBorder(ink.opacity(0.5))
                 }
