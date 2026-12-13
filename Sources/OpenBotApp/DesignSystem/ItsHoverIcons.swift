@@ -65,10 +65,16 @@ enum OBIcon: String, CaseIterable, Hashable, Sendable {
     case filter
     case dotsHorizontal
 
+    // Static paths adapted from itshover/itshover (cffa237), Apache-2.0.
+    case pen, download, upload, users, userPlus, sidebar, list, message, muted, moon, cloud, code, arrowUp, arrowDown, camera, chart, bell, bellOff, gauge
+
+    case mail, hash, radio, layers, eyeOff, userCheck
+
     // Convenience primitives not in the fetched set (clean 24x24 minimalist strokes)
     case plus
     case minus
-    case stop
+    case folder, folderPlus, bolt, mic, flag, pin, power, shuffle, screen, archive, calendar
+    case stop, pause
 
     var hoverStyle: OBIconHoverStyle {
         switch self {
@@ -118,6 +124,8 @@ enum OBIcon: String, CaseIterable, Hashable, Sendable {
         case .threads: return .pop
         case .filter: return .nudgeDown
         case .dotsHorizontal: return .pulseScale
+        case .pen, .download, .upload, .users, .userPlus, .sidebar, .list, .message, .muted, .moon, .cloud, .code, .arrowUp, .arrowDown, .camera, .chart, .bell, .bellOff, .gauge, .pause: return .pop
+        case .mail, .hash, .radio, .layers, .eyeOff, .userCheck, .folder, .folderPlus, .bolt, .mic, .flag, .pin, .power, .shuffle, .screen, .archive, .calendar: return .pop
         case .plus: return .spin
         case .minus: return .pulseScale
         case .stop: return .pop
@@ -128,14 +136,14 @@ enum OBIcon: String, CaseIterable, Hashable, Sendable {
     static func from(systemImage: String) -> OBIcon? {
         switch systemImage {
         case "house.fill", "house": return .home
-        case "tray.and.arrow.down.fill", "tray.and.arrow.down", "clock", "clock.arrow.circlepath": return .activity
+        case "tray.and.arrow.down.fill", "tray.and.arrow.down", "clock.arrow.circlepath": return .activity
         case "cpu", "cpu.fill": return .cpu
-        case "waveform", "waveform.circle", "speaker.wave.2", "speaker.wave.2.fill": return .voice
+        case "waveform.path", "waveform", "waveform.circle", "speaker.wave.2", "speaker.wave.2.fill": return .voice
         case "brain.head.profile", "brain": return .brainCircuit
         case "wand.and.stars", "sparkles": return .sparkles
         case "puzzlepiece.extension.fill", "puzzlepiece.extension": return .plugConnected
         case "paperplane.fill", "paperplane": return .telegram
-        case "desktopcomputer", "terminal", "terminal.fill": return .terminal
+        case "terminal", "terminal.fill": return .terminal
         case "shield.lefthalf.filled", "shield.checkered", "checkmark.shield", "checkmark.shield.fill", "shield": return .shieldCheck
         case "magnifyingglass": return .search
         case "arrow.clockwise", "arrow.triangle.2.circlepath": return .refresh
@@ -167,6 +175,70 @@ enum OBIcon: String, CaseIterable, Hashable, Sendable {
         case "minus": return .minus
         case "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease": return .filter
         case "square.grid.2x2", "square.grid.2x2.fill": return .dashboard
+        case "pencil", "square.and.pencil": return .pen
+        case "square.and.arrow.down", "arrow.down.circle", "arrow.down.circle.fill": return .download
+        case "square.and.arrow.up": return .upload
+        case "person.2", "person.2.fill": return .users
+        case "person.crop.circle.badge.plus": return .userPlus
+        case "sidebar.left", "sidebar.right", "rectangle.split.2x1": return .sidebar
+        case "list.bullet", "checklist": return .list
+        case "bubble.left.and.bubble.right", "bubble.left.and.text.bubble.right.fill", "bubble.left.fill", "bubble.left": return .message
+        case "speaker.slash": return .muted
+        case "moon": return .moon
+        case "cloud": return .cloud
+        case "chevron.left.forwardslash.chevron.right": return .code
+        case "arrow.up", "arrow.up.circle.fill": return .arrowUp
+        case "arrow.down": return .arrowDown
+        case "photo", "photo.on.rectangle", "photo.badge.plus": return .camera
+        case "chart.bar": return .chart
+        case "bell", "bell.fill": return .bell
+        case "bell.slash": return .bellOff
+        case "gauge.with.dots.needle.50percent": return .gauge
+        case "clock": return .clock
+        case "pause.circle", "pause.fill": return .pause
+        case "stop.circle.fill": return .stop
+        case "ellipsis.circle": return .dotsHorizontal
+        case "safari": return .globe
+        case "xmark.circle": return .close
+        case "plus.circle.fill": return .plus
+        case "person.crop.circle": return .user
+        case "arrow.up.right", "macwindow.badge.plus": return .externalLink
+        case "exclamationmark.circle", "exclamationmark.circle.fill": return .alert
+        case "doc.on.clipboard", "doc.plaintext": return .fileText
+        case "doc.text.magnifyingglass": return .search
+        case "chevron.left": return .chevronRight
+        case "chevron.up": return .chevronDown
+        case "play.rectangle.on.rectangle": return .play
+        case "macwindow.on.rectangle": return .expand
+        case "calendar": return .calendar
+        case "envelope", "at.circle.fill": return .mail
+        case "number": return .hash
+        case "antenna.radiowaves.left.and.right": return .radio
+        case "film.stack", "shippingbox", "tray.full": return .layers
+        case "eye.slash": return .eyeOff
+        case "person.crop.circle.badge.checkmark": return .userCheck
+        case "desktopcomputer", "desktopcomputer.and.macbook": return .screen
+        case "folder": return .folder
+        case "folder.badge.plus": return .folderPlus
+        case "mic.fill", "waveform.badge.mic": return .mic
+        case "pin.fill": return .pin
+        case "power.circle": return .power
+        case "shuffle": return .shuffle
+        case "bolt", "bolt.circle": return .bolt
+        case "flag.fill": return .flag
+        case "archivebox": return .archive
+        case "arrow.up.left.and.arrow.down.right": return .expand
+        case "text.magnifyingglass", "magnifyingglass.circle": return .search
+        case "text.bubble", "text.bubble.fill": return .message
+        case "play.rectangle.fill", "music.note.tv": return .play
+        case "paperplane.circle": return .telegram
+        case "cloud.fill": return .cloud
+        case "slash.circle", "wrench.and.screwdriver": return .terminal
+        case "flowchart", "arrow.triangle.branch": return .brainCircuit
+        case "clock.badge.exclamationmark": return .clock
+        case "person.badge.shield.checkmark": return .shieldCheck
+        case "person.crop.circle.badge.exclamationmark": return .alert
+        case "moon.zzz": return .moon
         default: return nil
         }
     }
@@ -264,6 +336,80 @@ enum OBIcon: String, CaseIterable, Hashable, Sendable {
             return OBIconSpec(viewBoxWidth: 24.0, viewBoxHeight: 24.0, paths: ["M10 20a1 1 0 0 0 .553.895l2 1A1 1 0 0 0 14 21v-7a2 2 0 0 1 .517-1.341L21.74 4.67A1 1 0 0 0 21 3H3a1 1 0 0 0-.742 1.67l7.225 7.989A2 2 0 0 1 10 14z"], circles: [], rects: [], lines: [])
         case .dotsHorizontal:
             return OBIconSpec(viewBoxWidth: 24.0, viewBoxHeight: 24.0, paths: ["M5 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M12 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M19 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"], circles: [], rects: [], lines: [])
+        case .pen:
+            return OBIconSpec(viewBoxWidth: 32, viewBoxHeight: 32, paths: ["m10.5,27.5l-8,2 2-8L22.257,3.743c1.657-1.657,4.343-1.657,6,0s1.657,4.343,0,6L10.5,27.5Z"], circles: [], rects: [], lines: [])
+        case .download:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M12 15V3", "m7 10 5 5 5-5"], circles: [], rects: [], lines: [])
+        case .upload:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4", "M12 3v12", "m17 8-5-5-5 5"], circles: [], rects: [], lines: [])
+        case .users:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M9 7m-4 0a4 4 0 1 0 8 0a4 4 0 1 0 -8 0", "M3 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2", "M16 3.13a4 4 0 0 1 0 7.75", "M21 21v-2a4 4 0 0 0 -3 -3.85"], circles: [], rects: [], lines: [])
+        case .userPlus:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0", "M6 21v-2a4 4 0 0 1 4 -4h4", "M16 19h6", "M19 16v6"], circles: [], rects: [], lines: [])
+        case .sidebar:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z", "M15 4l0 16"], circles: [], rects: [], lines: [])
+        case .list:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M9 6l11 0", "M9 12l11 0", "M9 18l11 0", "M5 6l0 .01", "M5 12l0 .01", "M5 18l0 .01"], circles: [], rects: [], lines: [])
+        case .message:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"], circles: [], rects: [], lines: [])
+        case .muted:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z", "M22 9L16 15", "M16 9L22 15"], circles: [], rects: [], lines: [])
+        case .moon:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z"], circles: [], rects: [], lines: [])
+        case .cloud:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"], circles: [], rects: [], lines: [])
+        case .code:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["m16 18 6-6-6-6", "m8 6-6 6 6 6"], circles: [], rects: [], lines: [])
+        case .arrowUp:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M12 5l0 14", "M16 9l-4 -4", "M8 9l4 -4"], circles: [], rects: [], lines: [])
+        case .arrowDown:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M12 5l0 14", "M16 15l-4 4", "M8 15l4 4"], circles: [], rects: [], lines: [])
+        case .camera:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"], circles: [(12, 13, 3)], rects: [], lines: [])
+        case .chart:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M3 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M9 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M15 9a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z", "M4 20h14"], circles: [], rects: [], lines: [])
+        case .bell:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M14.235 19c.865 0 1.322 1.024 .745 1.668a3.992 3.992 0 0 1 -2.98 1.332a3.992 3.992 0 0 1 -2.98 -1.332c-.552 -.616 -.158 -1.579 .634 -1.661l.11 -.006h4.471z", "M12 2c1.358 0 2.506 .903 2.875 2.141l.046 .171l.008 .043a8.013 8.013 0 0 1 4.024 6.069l.028 .287l.019 .289v2.931l.021 .136a3 3 0 0 0 1.143 1.847l.167 .117l.162 .099c.86 .487 .56 1.766 -.377 1.864l-.116 .006h-16c-1.028 0 -1.387 -1.364 -.493 -1.87a3 3 0 0 0 1.472 -2.063l.021 -.143l.001 -2.97a8 8 0 0 1 3.821 -6.454l.248 -.146l.01 -.043a3.003 3.003 0 0 1 2.562 -2.29l.182 -.017l.176 -.004z"], circles: [], rects: [], lines: [])
+        case .bellOff:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M10.268 21a2 2 0 0 0 3.464 0", "M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742", "m2 2 20 20", "M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"], circles: [], rects: [], lines: [])
+        case .gauge:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M3.34 19a10 10 0 1 1 17.32 0", "m12 14 4-4"], circles: [], rects: [], lines: [])
+        case .mail:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M3 7a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-10z", "M3 7l9 6l9 -6"], circles: [], rects: [], lines: [])
+        case .hash:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M5 9l14 0", "M5 15l14 0", "M11 4l-4 16", "M17 4l-4 16"], circles: [], rects: [], lines: [])
+        case .radio:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M16.247 7.761a6 6 0 0 1 0 8.478", "M7.753 16.239a6 6 0 0 1 0-8.478", "M19.075 4.933a10 10 0 0 1 0 14.134", "M4.925 19.067a10 10 0 0 1 0-14.134"], circles: [(12, 12, 2)], rects: [], lines: [])
+        case .layers:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M12 2l-8 4l8 4l8 -4l-8 -4", "M4 10l8 4l8 -4", "M4 14l8 4l8 -4", "M4 18l8 4l8 -4"], circles: [], rects: [], lines: [])
+        case .eyeOff:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M10.585 10.587a2 2 0 0 0 2.829 2.828", "M16.681 16.673a8.717 8.717 0 0 1 -4.681 1.327c-3.6 0 -6.6 -2 -9 -6c1.272 -2.12 2.712 -3.678 4.32 -4.674m2.86 -1.146a9.055 9.055 0 0 1 1.82 -.18c3.6 0 6.6 2 9 6c-.666 1.11 -1.379 2.067 -2.138 2.87", "M3 3l18 18"], circles: [], rects: [], lines: [])
+        case .userCheck:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0", "M6 21v-2a4 4 0 0 1 4 -4h4", "M15 19l2 2l4 -4"], circles: [], rects: [], lines: [])
+        case .folder:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M3 7V5Q3 4 5 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18V8Q2 7 3 7H12"], circles: [], rects: [], lines: [])
+        case .folderPlus:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M2 9V6Q2 4 4 4H9L12 7H20Q22 7 22 9V12M2 9V18Q2 20 4 20H12M15 17H23M19 13V21"], circles: [], rects: [], lines: [])
+        case .bolt:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M14 2L4 14H11L10 22L20 10H13Z"], circles: [], rects: [], lines: [])
+        case .mic:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1 -6 0ZM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6"], circles: [], rects: [], lines: [])
+        case .flag:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M5 22V4Q9 1 13 4Q17 7 21 4V14Q17 17 13 14Q9 11 5 14"], circles: [], rects: [], lines: [])
+        case .pin:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M9 3H19M10 3V11L6 15H22L18 11V3M14 15V22"], circles: [], rects: [], lines: [])
+        case .power:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M12 2V11M6 5a9 9 0 1 0 12 0"], circles: [], rects: [], lines: [])
+        case .shuffle:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M3 6H6C10 6 14 18 18 18H21M18 15L21 18L18 21M3 18H6Q8 18 10 15M14 9Q16 6 18 6H21M18 3L21 6L18 9"], circles: [], rects: [], lines: [])
+        case .screen:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M9 21H15M12 17V21M4 3H20Q22 3 22 5V15Q22 17 20 17H4Q2 17 2 15V5Q2 3 4 3Z"], circles: [], rects: [], lines: [])
+        case .archive:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M3 4H21V9H3ZM5 9V20H19V9M10 13H14"], circles: [], rects: [], lines: [])
+        case .calendar:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M7 2V6M17 2V6M3 10H21M5 4H19Q21 4 21 6V19Q21 21 19 21H5Q3 21 3 19V6Q3 4 5 4Z"], circles: [], rects: [], lines: [])
+        case .pause:
+            return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M8 5v14", "M16 5v14"], circles: [], rects: [], lines: [])
         case .plus:
             return OBIconSpec(viewBoxWidth: 24, viewBoxHeight: 24, paths: ["M12 5v14", "M5 12h14"], circles: [], rects: [], lines: [])
         case .minus:
@@ -292,7 +438,7 @@ struct OBIconView: View {
     var isHovered: Bool? = nil
 
     @State private var localHovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @OBReducedMotion private var reduceMotion
 
     private var activeHover: Bool {
         (isHovered ?? localHovered) && !reduceMotion
@@ -316,7 +462,7 @@ struct OBIconView: View {
             .scaleEffect(hoverScale)
             .rotationEffect(.degrees(hoverRotation))
             .offset(x: hoverOffset.width, y: hoverOffset.height)
-            .animation(.spring(response: 0.28, dampingFraction: 0.62), value: activeHover)
+            .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.62), value: activeHover)
             .onHover { hovering in
                 if isHovered == nil {
                     localHovered = hovering
@@ -471,6 +617,7 @@ private enum OBSVGPathParser {
             skipSeparators()
             guard i < count else { break }
 
+            let startIndex = i
             var cmd: UInt8
             if isCommand(chars[i]) {
                 cmd = chars[i]
@@ -580,6 +727,7 @@ private enum OBSVGPathParser {
                 break
             }
 
+            guard i > startIndex else { break }
             lastCommand = cmd
         }
 
@@ -683,5 +831,46 @@ private enum OBSVGPathParser {
             let endPt = mapPoint(cos2, sin2)
             path.addCurve(to: endPt, control1: c1, control2: c2)
         }
+    }
+}
+
+/// Resolve legacy names at the view boundary. Keep native symbols for specialized
+/// actions without a matching ItsHover glyph and for platform selection indicators.
+struct OBImage: View {
+    let name: String
+    var size: CGFloat = 15
+
+    var body: some View {
+        if let icon = OBIcon.from(systemImage: name) {
+            OBIconView(icon: icon, size: size, strokeWidth: max(1, size * 0.095))
+                .scaleEffect(x: ["sidebar.left", "chevron.left"].contains(name) ? -1 : 1,
+                             y: name == "chevron.up" ? -1 : 1)
+        } else {
+            Image(systemName: name)
+        }
+    }
+}
+
+extension Label where Title == Text, Icon == OBImage {
+    init(_ title: String, obIcon: String) {
+        self.init { Text(title) } icon: { OBImage(name: obIcon) }
+    }
+}
+
+extension Button where Label == SwiftUI.Label<Text, OBImage> {
+    init(_ title: String, obIcon: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
+        self.init(role: role, action: action) { SwiftUI.Label(title, obIcon: obIcon) }
+    }
+}
+
+extension Menu where Label == SwiftUI.Label<Text, OBImage> {
+    init(_ title: String, obIcon: String, @ViewBuilder content: () -> Content) {
+        self.init(content: content) { SwiftUI.Label(title, obIcon: obIcon) }
+    }
+}
+
+extension Toggle where Label == SwiftUI.Label<Text, OBImage> {
+    init(_ title: String, obIcon: String, isOn: Binding<Bool>) {
+        self.init(isOn: isOn) { SwiftUI.Label(title, obIcon: obIcon) }
     }
 }
