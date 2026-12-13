@@ -47,10 +47,6 @@ private enum WorkspaceDestination: Hashable {
 struct ConversationSidebar: View {
     @Environment(AppState.self) private var state
     @Environment(\.openWindow) private var openWindow
-    @State private var query = ""
-    @FocusState private var searchFocused: Bool
-
-    private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var selection: Binding<WorkspaceDestination?> {
         Binding {
@@ -69,32 +65,22 @@ struct ConversationSidebar: View {
     }
 
     var body: some View {
-        let specialists = state.residents.filter {
-            search.isEmpty || $0.name.localizedStandardContains(search) || $0.scope.title.localizedStandardContains(search)
-        }
-        let showChief = search.isEmpty || "Chief main chat".localizedStandardContains(search)
-        let workspace = SidebarSection.workspace.filter {
-            search.isEmpty || $0.title.localizedStandardContains(search) || $0.searchKeywords.localizedStandardContains(search)
-        }
+        let workspace = SidebarSection.workspace
         List(selection: selection) {
-            if showChief || !specialists.isEmpty {
-                Section("Chats") {
-                    if showChief {
-                        AgentSidebarRow(agent: nil)
-                            .tag(WorkspaceDestination.chief)
-                    }
-                    ForEach(specialists) { agent in
-                        AgentSidebarRow(agent: agent)
-                            .tag(WorkspaceDestination.specialist(agent.id))
-                            .contextMenu {
-                                Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
-                                Divider()
-                                Button("Delete Agent…", obIcon: "trash", role: .destructive) {
-                                    state.pendingResidentDeletion = agent
-                                }
-                                .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
+            Section("Chats") {
+                AgentSidebarRow(agent: nil)
+                    .tag(WorkspaceDestination.chief)
+                ForEach(state.residents) { agent in
+                    AgentSidebarRow(agent: agent)
+                        .tag(WorkspaceDestination.specialist(agent.id))
+                        .contextMenu {
+                            Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
+                            Divider()
+                            Button("Delete Agent…", obIcon: "trash", role: .destructive) {
+                                state.pendingResidentDeletion = agent
                             }
-                    }
+                            .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
+                        }
                 }
             }
             if let error = state.rosterError {
@@ -103,32 +89,6 @@ struct ConversationSidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .overlay {
-            if !showChief && specialists.isEmpty && workspace.isEmpty && state.rosterError == nil {
-                ContentUnavailableView.search(text: query)
-            }
-        }
-        .searchable(text: $query, placement: .sidebar, prompt: "Search OpenBot")
-        .searchFocused($searchFocused)
-        .focusedSceneValue(\.findInSidebar, $searchFocused)
-        .onChange(of: selection.wrappedValue) { _, destination in
-            guard !search.isEmpty else { return }
-            switch destination {
-            case .chief where !showChief: query = ""
-            case let .specialist(id) where !specialists.contains(where: { $0.id == id }): query = ""
-            case let .page(section) where !workspace.contains(section): query = ""
-            default: break
-            }
-        }
-        .onSubmit(of: [.search, .text]) {
-            guard !search.isEmpty else { return }
-            if showChief { state.openChat(nil) }
-            else if let first = specialists.first { state.openChat(first) }
-            else if let first = workspace.first { state.selectedSection = first }
-            else { return }
-            query = ""
-            searchFocused = false
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if !workspace.isEmpty {
