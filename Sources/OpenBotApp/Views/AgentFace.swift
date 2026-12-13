@@ -118,7 +118,7 @@ struct AgentFace: View {
             let pose = FacePose(age: elapsed, gaze: moving ? anchor.gaze : .zero,
                                 mood: mood, taps: taps, sinceTap: moving ? sinceTap : 10,
                                 tint: tint, shape: shape, small: size < 18)
-            let hands = handsSince.map { FacePose.Hands(elapsed: moving ? now.timeIntervalSince($0) : 0) }
+            let hands = moving ? handsSince.flatMap { FacePose.Hands(elapsed: now.timeIntervalSince($0)) } : nil
             Canvas { context, bounds in
                 context.translateBy(x: (bounds.width - size) / 2, y: 0)
                 context.scaleBy(x: size / 100, y: size / 100)
@@ -166,23 +166,29 @@ private struct FacePose {
     struct Hands {
         let elapsed: TimeInterval
 
-        func draw(in context: GraphicsContext) {
+        init?(elapsed: TimeInterval) {
+            guard (0..<1.36).contains(elapsed) else { return nil }
+            self.elapsed = elapsed
+        }
+
+        func draw(in context: inout GraphicsContext, shading: GraphicsContext.Shading) {
             func ease(_ value: Double) -> Double {
                 let t = min(1, max(0, value))
                 return t * t * (3 - 2 * t)
             }
+            let reveal = ease(elapsed / 0.18) * ease((1.36 - elapsed) / 0.24)
             let lift = ease((elapsed - 0.18) / 0.24) * ease((1.12 - elapsed) / 0.24)
-            let wave = lift > 0 ? sin((elapsed - 0.42) * 20) * lift : 0
-            let palm = Path(ellipseIn: CGRect(x: -13, y: -13, width: 26, height: 26))
-            for side in [-1.0, 1.0] {
-                var hand = context
-                if side > 0 {
-                    hand.translateBy(x: 54 + 10 * lift + 3 * wave, y: 32 - 46 * lift + 10 * wave)
-                } else {
-                    hand.translateBy(x: -54, y: 32)
-                }
-                hand.fill(palm, with: .linearGradient(Gradient(colors: [.white, Color(white: 0.72)]),
-                    startPoint: CGPoint(x: 0, y: -14), endPoint: CGPoint(x: 0, y: 14)))
+            let wave = sin((elapsed - 0.42) * 20) * lift
+            let reach = 30 + 24 * reveal
+            let radius = 13 * reveal
+            let centers = [
+                CGPoint(x: -reach, y: 32),
+                CGPoint(x: reach + 10 * lift + 3 * wave, y: 32 - 46 * lift + 10 * wave)
+            ]
+            for center in centers {
+                let palm = CGRect(x: center.x - radius, y: center.y - radius,
+                                  width: 2 * radius, height: 2 * radius)
+                context.fill(Path(ellipseIn: palm), with: shading)
             }
         }
     }
@@ -199,7 +205,6 @@ private struct FacePose {
         let shake = mood == .error ? sin(age * 26) * energy * 4 : 0
         c.translateBy(x: 50 + shake, y: 50 + nod + 3 * recoil)
 
-        hands?.draw(in: c)
         let disk = shape?.outline ?? Path(ellipseIn: CGRect(x: -47, y: -47, width: 94, height: 94))
         let base = monochrome ? Color(white: 0.58) : tint.chatColor
         let bottom: Color
@@ -209,8 +214,10 @@ private struct FacePose {
         case .waiting: bottom = base.mix(with: .orange, by: 0.55)
         default: bottom = base.mix(with: .black, by: tint == .pearl ? 0.15 : 0.06)
         }
-        c.fill(disk, with: .linearGradient(Gradient(colors: [base, base, bottom]),
-            startPoint: CGPoint(x: 15, y: -47), endPoint: CGPoint(x: -10, y: 47)))
+        let shading = GraphicsContext.Shading.linearGradient(Gradient(colors: [base, base, bottom]),
+            startPoint: CGPoint(x: 15, y: -47), endPoint: CGPoint(x: -10, y: 47))
+        hands?.draw(in: &c, shading: shading)
+        c.fill(disk, with: shading)
 
         // Move the pair together, narrowing the far eye as it rounds the edge.
         let phase = age + Double(ResidentAgent.Tint.allCases.firstIndex(of: tint) ?? 0) * 0.73
