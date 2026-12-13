@@ -1024,7 +1024,7 @@ struct KnowledgeGraphCanvasView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.obPrimary(compact: true))
+                .buttonStyle(.borderedProminent).controlSize(.small)
             }
             .frame(width: 296)
             .padding(14)

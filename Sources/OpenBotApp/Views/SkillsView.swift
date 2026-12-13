@@ -122,7 +122,7 @@ struct SkillsView: View {
             badgeTint: state.config.skillsPlugin.enabled ? nil : OBColor.warning,
             subtitle: "Agent instructions and slash commands"
         ) {
-            OBSegmentedControl(
+            OBSegmentedControl(label: "Skills view",
                 options: ViewMode.allCases.map { m in
                     OBSegmentedOption(value: m, title: m.rawValue)
                 },
@@ -210,17 +210,17 @@ struct SkillsView: View {
                     Button("Open Catalog") {
                         mode = .catalog
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
 
                     Button("Create Skill") {
                         showCreateSheet = true
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
 
                     Button("Install from URL / File") {
                         showInstallSheet = true
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 }
                 .padding(.top, 4)
             }
@@ -424,7 +424,7 @@ struct SkillsView: View {
                                     isDirty = false
                                     editing = false
                                 }
-                                .buttonStyle(.obPrimary)
+                                .buttonStyle(.borderedProminent)
                                 .disabled(!isDirty)
                             }
                             .padding(.horizontal, 16)
@@ -514,13 +514,13 @@ struct SkillsView: View {
                                     state.installSkillPreset(preset.id)
                                     mode = .installed
                                 }
-                                .buttonStyle(.obSecondary(compact: true))
+                                .buttonStyle(.bordered).controlSize(.small)
                             } else {
                                 Button("Install") {
                                     state.installSkillPreset(preset.id)
                                     mode = .installed
                                 }
-                                .buttonStyle(.obPrimary(compact: true))
+                                .buttonStyle(.borderedProminent).controlSize(.small)
                             }
                         }
                     }
@@ -682,7 +682,7 @@ struct SkillsView: View {
                 Button("Cancel") {
                     showCreateSheet = false
                 }
-                .buttonStyle(.obSecondary)
+                .buttonStyle(.bordered)
 
                 Button("Create Skill") {
                     state.createSkill(
@@ -704,7 +704,7 @@ struct SkillsView: View {
                     showCreateSheet = false
                     mode = .installed
                 }
-                .buttonStyle(.obPrimary)
+                .buttonStyle(.borderedProminent)
                 .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.top, 4)
@@ -737,7 +737,7 @@ struct SkillsView: View {
                             mode = .installed
                         }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(installURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.isInstallingSkill)
                 }
             }
@@ -755,7 +755,7 @@ struct SkillsView: View {
                     Button("Choose in Finder...") {
                         pickLocalSkill()
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 }
             }
 
@@ -787,7 +787,7 @@ struct SkillsView: View {
                     Button("Cancel") {
                         showInstallSheet = false
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
 
                     Button("Install from Text") {
                         state.installSkillFromRawMarkdown(
@@ -799,7 +799,7 @@ struct SkillsView: View {
                         showInstallSheet = false
                         mode = .installed
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(installRawMarkdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

@@ -78,13 +78,13 @@ struct GeneralPreferences: View {
                 }.padding(18)
                 Divider().padding(.horizontal)
                 OBRow(title: "Transcript width", subtitle: "Maximum width of messages and the composer.") {
-                    OBSegmentedControl(options: TranscriptWidth.allCases.map {
+                    OBSegmentedControl(label: "Transcript width", options: TranscriptWidth.allCases.map {
                         OBSegmentedOption(value: $0, title: $0.rawValue)
                     }, selection: $width)
                 }
                 Divider().padding(.horizontal)
                 OBRow(title: "Motion", subtitle: "Follow macOS or reduce interface animations.") {
-                    OBSegmentedControl(options: [OBSegmentedOption(value: false, title: "System"),
+                    OBSegmentedControl(label: "Motion", options: [OBSegmentedOption(value: false, title: "System"),
                                                  OBSegmentedOption(value: true, title: "Reduced")], selection: $reduced)
                 }
             }

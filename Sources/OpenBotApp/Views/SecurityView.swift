@@ -184,7 +184,7 @@ struct SecurityView: View {
                     Button("Heuristic") {
                         state.evaluateTestCommandLocally()
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
 
                     Button {
                         Task { await state.evaluateTestCommandWithLLM() }
@@ -198,7 +198,7 @@ struct SecurityView: View {
                             Text("Decision Audit")
                         }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(state.isEvaluatingRisk)
                 }
 
@@ -229,7 +229,7 @@ struct SecurityView: View {
                                 state.settingsSection = .agentVM
                                 state.takeOverVMControl(reason: "Login / 2FA required per Decision Guard")
                             }
-                            .buttonStyle(.obPrimary)
+                            .buttonStyle(.borderedProminent)
                         }
                     }
                     .padding(12)
@@ -273,7 +273,7 @@ struct SecurityView: View {
                 title: "Auto-Approve Proactive Cron Loops",
                 subtitle: "Create and update scheduled loops without asking confirmation every time (or reply 'always' in Telegram once)"
             ) {
-                Toggle("", isOn: Binding(
+                Toggle("Auto-Approve Proactive Cron Loops", isOn: Binding(
                     get: { state.actionPermissionState.allowCronLoopCreation },
                     set: { val in
                         state.actionPermissionStore.updateState {
@@ -291,7 +291,7 @@ struct SecurityView: View {
                 title: "Auto-Approve Companion Config Tuning",
                 subtitle: "Let the agent adjust scan intervals, channel/group inclusion, and nudge limits"
             ) {
-                Toggle("", isOn: Binding(
+                Toggle("Auto-Approve Companion Config Tuning", isOn: Binding(
                     get: { state.actionPermissionState.allowCompanionConfigChanges },
                     set: { val in
                         state.actionPermissionStore.updateState {
@@ -362,7 +362,7 @@ struct SecurityView: View {
                             Button("Revoke", role: .destructive) {
                                 state.revokePermanentApproval(id: rule.id)
                             }
-                            .buttonStyle(.obSecondary(compact: true))
+                            .buttonStyle(.bordered).controlSize(.small)
                         }
                     }
                 }

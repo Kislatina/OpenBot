@@ -24,7 +24,7 @@ struct DocumentOfficeView: View {
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                 }
             }
 
@@ -47,7 +47,7 @@ struct DocumentOfficeView: View {
                     title: "Enable PDF & Word Office Suite",
                     subtitle: "Allow the agent to work with PDFs, Word documents, and Office files"
                 ) {
-                    Toggle("", isOn: $bindableState.config.documentOfficePlugin.enabled)
+                    Toggle("Enable PDF & Word Office Suite", isOn: $bindableState.config.documentOfficePlugin.enabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .onChange(of: state.config.documentOfficePlugin.enabled) { _, _ in
@@ -61,7 +61,7 @@ struct DocumentOfficeView: View {
                     title: "Allow Document Creation & Editing",
                     subtitle: "Create PDF and .docx files from Markdown, edit .docx files, and merge/split/rotate PDFs"
                 ) {
-                    Toggle("", isOn: $bindableState.config.documentOfficePlugin.allowDocumentCreationAndEditing)
+                    Toggle("Allow Document Creation & Editing", isOn: $bindableState.config.documentOfficePlugin.allowDocumentCreationAndEditing)
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .onChange(of: state.config.documentOfficePlugin.allowDocumentCreationAndEditing) { _, _ in
@@ -75,7 +75,7 @@ struct DocumentOfficeView: View {
                     title: "Allow Format Conversion",
                     subtitle: "Convert between PDF, DOCX, DOC, RTF, ODT, HTML, Markdown, and TXT"
                 ) {
-                    Toggle("", isOn: $bindableState.config.documentOfficePlugin.allowFormatConversion)
+                    Toggle("Allow Format Conversion", isOn: $bindableState.config.documentOfficePlugin.allowFormatConversion)
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .onChange(of: state.config.documentOfficePlugin.allowFormatConversion) { _, _ in
@@ -112,7 +112,7 @@ struct DocumentOfficeView: View {
                     } label: {
                         Label("Open in Finder", systemImage: "folder")
                     }
-                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                 }
             }
 
@@ -156,7 +156,7 @@ struct DocumentOfficeView: View {
                                 Text(state.documentOfficeEnv.isPythonOfficeReady ? "Update Runtime" : "Install Python Office")
                             }
                         }
-                        .buttonStyle(OBButtonStyle(variant: .primary, compact: true))
+                        .buttonStyle(.borderedProminent).controlSize(.small)
                         .disabled(state.isInstallingDocumentRuntime)
                     }
                 }
@@ -207,7 +207,7 @@ struct DocumentOfficeView: View {
                     title: "Pre-Approved Bundle: PDF & Word Document Tools",
                     subtitle: "textutil, pdfinfo, pdftotext, pdfimages, qpdf, pandoc, soffice, and isolated Office Python runner"
                 ) {
-                    Toggle("", isOn: Binding(
+                    Toggle("Pre-Approved Bundle: PDF & Word Document Tools", isOn: Binding(
                         get: { bundleEnabled },
                         set: { newValue in
                             state.setPermissionPresetBundle("document_office_tools", enabled: newValue)

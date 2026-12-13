@@ -84,14 +84,14 @@ struct AIRoutingView: View {
                             state.saveSecret(aiAPIKeyInput, for: .aiProviderAPIKey)
                             aiAPIKeyInput = ""
                         }
-                        .buttonStyle(.obSecondary)
+                        .buttonStyle(.bordered)
                         .disabled(aiAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if state.hasAIKey {
                             Button("Remove", role: .destructive) {
                                 state.deleteSecret(for: .aiProviderAPIKey)
                             }
-                            .buttonStyle(.obDestructive)
+                            .buttonStyle(.bordered).tint(.red)
                         }
                     }
                 }
@@ -143,7 +143,7 @@ struct AIRoutingView: View {
                             state.config.ai.fallbackModel = ""
                             state.saveConfig()
                         }
-                        .buttonStyle(.obSecondary(compact: true))
+                        .buttonStyle(.bordered).controlSize(.small)
                     }
                 }
             }
@@ -276,7 +276,7 @@ struct AIRoutingView: View {
                                     ignoredProvidersInput = ""
                                     state.saveConfig()
                                 }
-                                .buttonStyle(.obSecondary(compact: true))
+                                .buttonStyle(.bordered).controlSize(.small)
                             }
                         }
                     }
@@ -332,7 +332,7 @@ struct AIRoutingView: View {
                             Text("Test Connection")
                         }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(state.isCheckingAI)
 
                     Button {
@@ -347,7 +347,7 @@ struct AIRoutingView: View {
                             Text("Test Decision")
                         }
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                     .disabled(state.isCheckingDecision)
 
                     Spacer()
@@ -424,14 +424,14 @@ struct AIRoutingView: View {
                                 state.saveSecret(decisionAPIKeyInput, for: .decisionModelAPIKey)
                                 decisionAPIKeyInput = ""
                             }
-                            .buttonStyle(.obSecondary)
+                            .buttonStyle(.bordered)
                             .disabled(decisionAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                             if state.hasDecisionKey {
                                 Button("Remove", role: .destructive) {
                                     state.deleteSecret(for: .decisionModelAPIKey)
                                 }
-                                .buttonStyle(.obDestructive)
+                                .buttonStyle(.bordered).tint(.red)
                             }
                         }
                     }
@@ -655,7 +655,7 @@ struct AIRoutingView: View {
                 Button("Reset Prefix") {
                     state.invalidatePromptCache()
                 }
-                .buttonStyle(.obSecondary(compact: true))
+                .buttonStyle(.bordered).controlSize(.small)
             }
         }
     }
@@ -682,7 +682,7 @@ struct AIRoutingView: View {
                             Text("Send Prompt")
                         }
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                     .disabled(state.isRunningTestPrompt || state.testPromptInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
@@ -901,14 +901,14 @@ struct AIRoutingView: View {
                                     state.saveSecret(ttsAPIKeyInput, for: .voiceTTSAPIKey)
                                     ttsAPIKeyInput = ""
                                 }
-                                .buttonStyle(.obSecondary)
+                                .buttonStyle(.bordered)
                                 .disabled(ttsAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                                 if state.hasVoiceTTSKey {
                                     Button("Remove", role: .destructive) {
                                         state.deleteSecret(for: .voiceTTSAPIKey)
                                     }
-                                    .buttonStyle(.obDestructive)
+                                    .buttonStyle(.bordered).tint(.red)
                                 }
                             }
                         }
@@ -996,14 +996,14 @@ struct AIRoutingView: View {
                             state.saveSecret(realtimeAPIKeyInput, for: .realtimeVoiceAPIKey)
                             realtimeAPIKeyInput = ""
                         }
-                        .buttonStyle(.obSecondary)
+                        .buttonStyle(.bordered)
                         .disabled(realtimeAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if state.hasRealtimeKey {
                             Button("Remove", role: .destructive) {
                                 state.deleteSecret(for: .realtimeVoiceAPIKey)
                             }
-                            .buttonStyle(.obDestructive)
+                            .buttonStyle(.bordered).tint(.red)
                         }
                     }
                 }

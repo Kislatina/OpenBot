@@ -69,7 +69,7 @@ struct VoicePreferences: View {
                     .defaultScrollAnchor(.leading, for: .initialOffset)
                     Divider().padding(.horizontal)
                     OBRow(title: "Speed") {
-                        OBSegmentedControl(options: [OBSegmentedOption(value: -1, title: "Slow"),
+                        OBSegmentedControl(label: "Reading speed", options: [OBSegmentedOption(value: -1, title: "Slow"),
                                                      OBSegmentedOption(value: 0, title: "Normal"),
                                                      OBSegmentedOption(value: 1, title: "Fast")], selection: $speed)
                     }

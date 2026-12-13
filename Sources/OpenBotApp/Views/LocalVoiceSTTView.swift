@@ -191,13 +191,13 @@ struct LocalVoiceSTTView: View {
                             )
                         }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(state.isInstallingTinyASR || !state.sttEnvironment.canInstallTinyASR)
 
                     Button("Check Environment") {
                         state.refreshSTTEnvironment()
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 }
             }
             .padding(16)
@@ -299,7 +299,7 @@ struct LocalVoiceSTTView: View {
                             )
                         }
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                     .disabled(state.isInstallingSTT || !state.sttEnvironment.canInstall)
                 }
             }
@@ -371,7 +371,7 @@ struct LocalVoiceSTTView: View {
                             Label("Choose Audio File (.ogg, .m4a, .wav, .mp3)", systemImage: "waveform")
                         }
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                     .disabled(state.isTranscribingVoice || !state.sttEnvironment.isReadyToTranscribe)
 
                     if !state.sttEnvironment.isReadyToTranscribe {

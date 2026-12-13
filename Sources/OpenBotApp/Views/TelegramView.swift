@@ -77,7 +77,7 @@ struct TelegramView: View {
                         Button("Disconnect", role: .destructive) {
                             Task { await state.disconnectSecondaryTelegram() }
                         }
-                        .buttonStyle(.obDestructive(compact: true))
+                        .buttonStyle(.bordered).tint(.red).controlSize(.small)
                     }
                 }
             }
@@ -132,7 +132,7 @@ struct TelegramView: View {
                         state.saveSecret(secondaryAPIHashInput, for: .secondaryTelegramAPIHash)
                         secondaryAPIHashInput = ""
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                     .disabled(secondaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -208,7 +208,7 @@ struct TelegramView: View {
                         Button("Sync Privacy") {
                             Task { await state.syncTelegramCallPrivacyNow() }
                         }
-                        .buttonStyle(.obSecondary(compact: true))
+                        .buttonStyle(.bordered).controlSize(.small)
                     }
                     Toggle("Enforce Telegram call privacy", isOn: $bindable.config.secondaryTelegram.enforceTelegramCallPrivacy)
                         .toggleStyle(.switch)
@@ -230,7 +230,7 @@ struct TelegramView: View {
                         Button(state.isSyncingProfileIdentity ? "Syncing..." : "Sync Profile") {
                             Task { await state.syncAgentProfileIdentityIfNeeded(force: true) }
                         }
-                        .buttonStyle(.obSecondary(compact: true))
+                        .buttonStyle(.bordered).controlSize(.small)
                         .disabled(state.isSyncingProfileIdentity)
                     }
                     Toggle("Auto-sync profile identity", isOn: $bindable.config.secondaryTelegram.autoSyncProfileIdentity)
@@ -265,12 +265,12 @@ struct TelegramView: View {
                             Button("Stop Agent") {
                                 state.stopTelegramAgent()
                             }
-                            .buttonStyle(.obSecondary)
+                            .buttonStyle(.bordered)
                         } else {
                             Button("Start Agent") {
                                 state.startTelegramAgent()
                             }
-                            .buttonStyle(.obPrimary)
+                            .buttonStyle(.borderedProminent)
                         }
                     }
                 }
@@ -286,12 +286,12 @@ struct TelegramView: View {
                             Button("End Call", role: .destructive) {
                                 Task { await state.endActiveTelegramCall() }
                             }
-                            .buttonStyle(.obDestructive)
+                            .buttonStyle(.bordered).tint(.red)
                         } else {
                             Button("Call Me") {
                                 Task { await state.initiateCallToOwner(purpose: "Test call from OpenBot to check in") }
                             }
-                            .buttonStyle(.obSecondary)
+                            .buttonStyle(.bordered)
                             .disabled(!state.config.secondaryTelegram.allowOutgoingCalls || !state.realtimeValidation.isReady)
                         }
                     }
@@ -418,24 +418,24 @@ struct TelegramView: View {
                                     Button("Basic") {
                                         state.approveExternalUser(id: user.senderID, tier: .basic)
                                     }
-                                    .buttonStyle(.obSecondary(compact: true))
+                                    .buttonStyle(.bordered).controlSize(.small)
 
                                     Button("Trusted") {
                                         state.approveExternalUser(id: user.senderID, tier: .trusted, replyMode: .onBehalfOfOwner)
                                     }
-                                    .buttonStyle(.obPrimary(compact: true))
+                                    .buttonStyle(.borderedProminent).controlSize(.small)
                                 } else {
                                     Button("Revoke", role: .destructive) {
                                         state.revokeExternalUser(id: user.senderID)
                                     }
-                                    .buttonStyle(.obDestructive(compact: true))
+                                    .buttonStyle(.bordered).tint(.red).controlSize(.small)
                                 }
 
                                 if user.status != .blocked {
                                     Button("Block", role: .destructive) {
                                         Task { await state.blockExternalUser(id: user.senderID) }
                                     }
-                                    .buttonStyle(.obSecondary(compact: true))
+                                    .buttonStyle(.bordered).controlSize(.small)
                                 }
                             }
                         }
@@ -492,7 +492,7 @@ struct TelegramView: View {
                             Button("Disconnect", role: .destructive) {
                                 Task { await state.disconnectPrimaryTelegram() }
                             }
-                            .buttonStyle(.obDestructive(compact: true))
+                            .buttonStyle(.bordered).tint(.red).controlSize(.small)
                         }
                     }
                 }
@@ -558,7 +558,7 @@ struct TelegramView: View {
                             state.saveSecret(primaryAPIHashInput, for: .primaryTelegramAPIHash)
                             primaryAPIHashInput = ""
                         }
-                        .buttonStyle(.obSecondary)
+                        .buttonStyle(.bordered)
                         .disabled(primaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -703,7 +703,7 @@ struct TelegramView: View {
                                 }
                                 excludedChatInput = ""
                             }
-                            .buttonStyle(.obSecondary)
+                            .buttonStyle(.bordered)
                             .disabled(excludedChatInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
 
@@ -771,7 +771,7 @@ struct TelegramView: View {
                         Label("Run Preview", systemImage: "play.fill")
                     }
                 }
-                .buttonStyle(.obSecondary)
+                .buttonStyle(.bordered)
                 .disabled(state.isSimulatingTelegramTask)
             }
 
@@ -837,19 +837,19 @@ struct TelegramView: View {
                         secondaryCodeInput = ""
                         Task { await state.submitSecondaryTelegramCode(code) }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(secondaryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Button("Resend") {
                         Task { await state.startSecondaryTelegramAuth(forceSMS: false) }
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
 
                     Button("Cancel") {
                         secondaryCodeInput = ""
                         state.cancelSecondaryTelegramAuth()
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 }
             }
         case .awaitingTwoFactorPassword(_, let hint):
@@ -867,14 +867,14 @@ struct TelegramView: View {
                         secondary2FAInput = ""
                         Task { await state.submitSecondaryTelegram2FA(pwd) }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(secondary2FAInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Button("Cancel") {
                         secondary2FAInput = ""
                         state.cancelSecondaryTelegramAuth()
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 }
             }
         case .connected:
@@ -888,7 +888,7 @@ struct TelegramView: View {
                 }
                 Task { await state.startSecondaryTelegramAuth() }
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
         }
     }
 
@@ -918,19 +918,19 @@ struct TelegramView: View {
                         primaryCodeInput = ""
                         Task { await state.submitPrimaryTelegramCode(code) }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(primaryCodeInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Button("Resend") {
                         Task { await state.startPrimaryTelegramAuth(forceSMS: false) }
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
 
                     Button("Cancel") {
                         primaryCodeInput = ""
                         state.cancelPrimaryTelegramAuth()
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 }
             }
         case .awaitingTwoFactorPassword(_, let hint):
@@ -948,14 +948,14 @@ struct TelegramView: View {
                         primary2FAInput = ""
                         Task { await state.submitPrimaryTelegram2FA(pwd) }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(primary2FAInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                     Button("Cancel") {
                         primary2FAInput = ""
                         state.cancelPrimaryTelegramAuth()
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 }
             }
         case .connected:
@@ -969,7 +969,7 @@ struct TelegramView: View {
                 }
                 Task { await state.startPrimaryTelegramAuth() }
             }
-            .buttonStyle(.obSecondary)
+            .buttonStyle(.bordered)
         }
     }
 

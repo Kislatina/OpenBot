@@ -6,29 +6,27 @@ import SwiftUI
 // Neutral window surfaces keep the agent colors and status indicators distinct.
 
 enum OBColor {
-    /// Single brand accent derived from the OpenBot icon orb.
-    static let accent = Color(red: 0.04, green: 0.52, blue: 1.00)
+    /// Follow the user's macOS accent, including the graphite option.
+    static let accent = Color(nsColor: .controlAccentColor)
 
     /// Semantic status tones — used strictly for real operational states.
-    static let positive = Color(red: 0.14, green: 0.69, blue: 0.42)
-    static let warning = Color(red: 0.86, green: 0.55, blue: 0.12)
-    static let critical = Color(red: 0.86, green: 0.24, blue: 0.26)
-    static let info = Color(red: 0.16, green: 0.52, blue: 0.92)
+    static let positive = Color(nsColor: .systemGreen)
+    static let warning = Color(nsColor: .systemOrange)
+    static let critical = Color(nsColor: .systemRed)
+    static let info = Color(nsColor: .systemBlue)
 
     // MARK: Adaptive Neutral Grounds (Light & Dark)
 
     /// Primary window canvas — deep, calm, distraction-free.
     static func canvas(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(white: 0.095)
-            : Color(white: 0.974)
+        Color(nsColor: .windowBackgroundColor)
     }
 
     /// Elevated card surface — clean contrast step above canvas.
     static func surface(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(white: 0.14)
-            : Color.white
+            ? Color(nsColor: .controlBackgroundColor)
+            : Color(nsColor: .textBackgroundColor)
     }
 
     /// Hover surface for interactive cards and rows.
@@ -95,22 +93,74 @@ enum OBRadius {
     static let badge: CGFloat = 6
 }
 
-// MARK: - Motion Tokens (Emil Kowalski + Apple Fluid Interfaces)
+// MARK: - Motion and materials
+
+/// Reads both settings at the point of use, including sheets and separate panels.
+@propertyWrapper
+struct OBReducedMotion: DynamicProperty {
+    @Environment(\.accessibilityReduceMotion) private var system
+    @AppStorage("reduceAnimations") private var local = false
+    var wrappedValue: Bool { system || local }
+}
 
 enum OBMotion {
-    /// Instant tactile response on pointer-down (100ms ease-out).
-    static let press = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.10)
-    /// Crisp hover color/border transition (140ms ease).
+    static let press = Animation.easeOut(duration: 0.10)
     static let hover = Animation.easeOut(duration: 0.14)
-    /// Purposeful UI disclosure / panel transition (200ms strong ease-out).
-    static let panel = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.20)
-    /// Critically damped spring (damping 1.0, response 0.32) for floating banners/sheets.
-    static let fluid = Animation.spring(response: 0.32, dampingFraction: 1.0)
-    /// Gentle fallback when Reduce Motion is enabled.
-    static let reduced = Animation.easeOut(duration: 0.15)
+    static let panel = Animation.smooth(duration: 0.23)
+    static let fluid = Animation.snappy(duration: 0.29, extraBounce: 0)
 
-    static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation {
-        reduceMotion ? reduced : animation
+    static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : animation
+    }
+}
+
+extension View {
+    /// Glass belongs on controls floating over content. Keep reading surfaces opaque.
+    func obFloatingSurface(radius: CGFloat = 20) -> some View {
+        modifier(OBFloatingSurface(radius: radius))
+    }
+
+    func obGroupSurface() -> some View {
+        modifier(OBGroupSurface())
+    }
+}
+
+private struct OBFloatingSurface: ViewModifier {
+    let radius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                if opaque {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                } else {
+                    Color.clear.glassEffect(.regular, in: shape)
+                }
+            }
+            .overlay {
+                if opaque || contrast == .increased {
+                    shape.strokeBorder(.primary.opacity(0.42)).allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+private struct OBGroupSurface: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
+        content
+            .background(OBColor.surface(scheme), in: shape)
+            .overlay {
+                shape.strokeBorder(contrast == .increased ? Color.primary.opacity(0.45) : OBColor.border(scheme),
+                                   lineWidth: contrast == .increased ? 1 : 0.75)
+                    .allowsHitTesting(false)
+            }
     }
 }
 
@@ -158,199 +208,70 @@ extension SidebarSection {
     }
 }
 
-// MARK: - Crisp Icon Badge (Monochrome Rounded Tile + ItsHover Vector Icons)
+// MARK: - Native symbols and pickers
 
 struct OBIconBadge: View {
-    let icon: OBIcon?
     let systemImage: String
     var size: CGFloat = 28
-    var iconSize: CGFloat = 13
+    var iconSize: CGFloat = 13.5
     var tint: Color? = nil
-    var isSelected: Bool = false
     var isHovered: Bool? = nil
-    @Environment(\.colorScheme) private var scheme
-
-    init(
-        icon: OBIcon,
-        size: CGFloat = 28,
-        iconSize: CGFloat = 14,
-        tint: Color? = nil,
-        isSelected: Bool = false,
-        isHovered: Bool? = nil
-    ) {
-        self.icon = icon
-        self.systemImage = ""
-        self.size = size
-        self.iconSize = iconSize
-        self.tint = tint
-        self.isSelected = isSelected
-        self.isHovered = isHovered
-    }
-
-    init(
-        systemImage: String,
-        size: CGFloat = 28,
-        iconSize: CGFloat = 13.5,
-        tint: Color? = nil,
-        isSelected: Bool = false,
-        isHovered: Bool? = nil
-    ) {
-        self.icon = OBIcon.from(systemImage: systemImage)
-        self.systemImage = systemImage
-        self.size = size
-        self.iconSize = iconSize
-        self.tint = tint
-        self.isSelected = isSelected
-        self.isHovered = isHovered
-    }
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                .fill(backgroundColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                        .strokeBorder(borderColor, lineWidth: 0.75)
-                )
-
-            if let icon {
-                OBIconView(icon: icon, size: iconSize + 1, isHovered: isHovered)
-                    .foregroundStyle(foregroundColor)
-            } else {
-                Image(systemName: systemImage)
-                    .font(.system(size: iconSize, weight: .medium))
-                    .foregroundStyle(foregroundColor)
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-
-    private var backgroundColor: Color {
-        if let tint {
-            return tint.opacity(scheme == .dark ? 0.18 : 0.12)
-        }
-        if isSelected {
-            return scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
-        }
-        return scheme == .dark ? Color.white.opacity(0.075) : Color.black.opacity(0.05)
-    }
-
-    private var borderColor: Color {
-        if let tint {
-            return tint.opacity(0.24)
-        }
-        return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
-    }
-
-    private var foregroundColor: Color {
-        if let tint {
-            return tint
-        }
-        return isSelected ? .primary : .primary.opacity(0.86)
+        Image(systemName: systemImage)
+            .symbolRenderingMode(.hierarchical)
+            .font(.system(size: iconSize, weight: .medium))
+            .foregroundStyle(tint ?? .accentColor)
+            .frame(width: size, height: size)
+            .background((tint ?? .accentColor).opacity(isHovered == true ? 0.17 : 0.10),
+                        in: .rect(cornerRadius: size * 0.29))
+            .accessibilityHidden(true)
     }
 }
-
-// MARK: - AAA Segmented Control (Fluid Sliding Pill, Zero Clipping)
 
 struct OBSegmentedOption<Value: Hashable>: Identifiable {
     let value: Value
     let title: String
-    var icon: OBIcon? = nil
+    var icon: String? = nil
     var badge: String? = nil
-
     var id: Value { value }
-}
-
-struct OBSegmentedControl<Selection: Hashable>: View {
-    let options: [OBSegmentedOption<Selection>]
-    @Binding var selection: Selection
-    var compact: Bool = true
-
-    @Namespace private var pillNamespace
-    @State private var hoveredValue: Selection? = nil
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options) { option in
-                let isSelected = selection == option.value
-                let isHovered = hoveredValue == option.value
-
-                Button {
-                    withAnimation(
-                        reduceMotion
-                            ? OBMotion.reduced
-                            : .spring(response: 0.24, dampingFraction: 0.86)
-                    ) {
-                        selection = option.value
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        if let icon = option.icon {
-                            OBIconView(icon: icon, size: compact ? 12 : 13, isHovered: isHovered)
-                                .foregroundStyle(isSelected ? .primary : .secondary)
-                        }
-
-                        Text(option.title)
-                            .font(.system(size: compact ? 12 : 12.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-
-                        if let badge = option.badge, !badge.isEmpty {
-                            Text(badge)
-                                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(isSelected ? Color.primary.opacity(0.85) : Color.secondary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(
-                                    Capsule()
-                                        .fill(
-                                            isSelected
-                                                ? (scheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
-                                                : (scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05))
-                                        )
-                                )
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
-                    .padding(.horizontal, compact ? 10 : 12)
-                    .frame(height: compact ? 26 : 30)
-                    .background {
-                        if isSelected {
-                            Capsule().fill(Color.white.opacity(scheme == .dark ? 0.16 : 0.95))
-                                .glassEffect(.regular, in: .capsule)
-                                .shadow(color: .black.opacity(0.09), radius: 2, y: 1)
-                                .matchedGeometryEffect(id: "ob-seg-pill", in: pillNamespace)
-                        } else if isHovered {
-                            Capsule()
-                                .fill(scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.035))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    hoveredValue = hovering ? option.value : (hoveredValue == option.value ? nil : hoveredValue)
-                }
-            }
-        }
-        .padding(3)
-        .background(
-            Capsule()
-                .fill(scheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.045))
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
-        )
-        .fixedSize(horizontal: true, vertical: false)
+    var displayName: String {
+        guard let badge, !badge.isEmpty else { return title }
+        return "\(title) (\(badge))"
     }
 }
 
-// MARK: - AAA Monochrome Dropdown Picker (Replaces Clunky Blue Native PopUp Buttons)
+/// Both sizes retain native selection, focus, keyboard navigation and VoiceOver semantics.
+struct OBSegmentedControl<Selection: Hashable>: View {
+    let label: String
+    let options: [OBSegmentedOption<Selection>]
+    @Binding var selection: Selection
+    var compact: Bool = true
+    @OBReducedMotion private var reduced
+
+    private var picker: some View {
+        Picker(label, selection: $selection) {
+            ForEach(options) { option in
+                if let icon = option.icon {
+                    Label(option.displayName, systemImage: icon).tag(option.value)
+                } else {
+                    Text(option.displayName).tag(option.value)
+                }
+            }
+        }
+        .labelsHidden()
+        .controlSize(compact ? .regular : .large)
+        .accessibilityLabel(label)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            picker.pickerStyle(.segmented).fixedSize()
+            picker.pickerStyle(.menu)
+        }
+        .animation(reduced ? nil : OBMotion.panel, value: selection)
+    }
+}
 
 struct OBDropdownOption<Value: Hashable>: Identifiable {
     let value: Value
@@ -359,64 +280,24 @@ struct OBDropdownOption<Value: Hashable>: Identifiable {
 }
 
 struct OBDropdownPicker<Selection: Hashable>: View {
+    let label: String
     @Binding var selection: Selection
     let options: [OBDropdownOption<Selection>]
     var minWidth: CGFloat? = nil
     var maxWidth: CGFloat? = nil
     var compact: Bool = true
 
-    @State private var isHovered = false
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.isEnabled) private var isEnabled
-
-    private var selectedTitle: String {
-        options.first(where: { $0.value == selection })?.title ?? ""
-    }
-
     var body: some View {
-        Menu {
+        Picker(label, selection: $selection) {
             ForEach(options) { option in
-                Button {
-                    selection = option.value
-                } label: {
-                    if option.value == selection {
-                        Label(option.title, systemImage: "checkmark")
-                    } else {
-                        Text(option.title)
-                    }
-                }
+                Text(option.title).tag(option.value)
             }
-        } label: {
-            HStack(spacing: 8) {
-                Text(selectedTitle)
-                    .font(.system(size: compact ? 12 : 12.5, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 4)
-
-                OBIconView(icon: .chevronDown, size: 12, isHovered: isHovered)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 10)
-            .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: compact ? 28 : 32)
-            .background(
-                RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                    .fill(isHovered ? OBColor.surfaceHover(scheme) : OBColor.surfaceSubtle(scheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                    .strokeBorder(isHovered ? OBColor.borderStrong(scheme) : OBColor.border(scheme), lineWidth: 1)
-            )
-            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .opacity(isEnabled ? 1.0 : 0.45)
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .controlSize(compact ? .regular : .large)
+        .frame(minWidth: minWidth, maxWidth: maxWidth)
+        .accessibilityLabel(label)
     }
 }
 
@@ -433,7 +314,7 @@ struct OBNavigationRow: View {
 
     @State private var isHovered = false
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @OBReducedMotion private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -441,7 +322,7 @@ struct OBNavigationRow: View {
                 OBIconBadge(systemImage: icon, size: 28, iconSize: 13.5, isHovered: isHovered)
 
                 Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
@@ -458,14 +339,14 @@ struct OBNavigationRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
 
-                    OBIconView(icon: .chevronRight, size: 12, isHovered: isHovered)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
                         .foregroundStyle(.tertiary)
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isHovered ? OBColor.surfaceHover(scheme) : Color.clear)
+            .background(isHovered ? Color.primary.opacity(0.045) : Color.clear, in: .rect(cornerRadius: OBRadius.control))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -563,8 +444,8 @@ struct OBPageHeader<Trailing: View>: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 25, weight: .semibold))
-                    .tracking(-0.35)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
                     .foregroundStyle(.primary)
 
                 Text(subtitle)
@@ -640,45 +521,39 @@ struct OBWorkspaceHeader<Trailing: View>: View {
     }
 }
 
-// MARK: - Unified Search Field
+// MARK: - Inline search
 
 struct OBSearchField: View {
     let placeholder: String
     @Binding var text: String
-    @Environment(\.colorScheme) private var scheme
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 7) {
-            OBIconView(icon: .search, size: 13)
-                .foregroundStyle(.secondary)
-
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-
+                .focused($focused)
+                .onExitCommand {
+                    if text.isEmpty { focused = false } else { text = "" }
+                }
             if !text.isEmpty {
-                Button {
+                Button("Clear search", systemImage: "xmark.circle.fill") {
                     text = ""
-                } label: {
-                    OBIconView(icon: .close, size: 12)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
+                    focused = true
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.secondary)
+                .help("Clear search")
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6.5)
-        .background(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                .fill(OBColor.surfaceSubtle(scheme))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                .strokeBorder(OBColor.border(scheme), lineWidth: 0.75)
-        )
+        .padding(.horizontal, 10)
+        .frame(minHeight: 30)
+        .background(.quaternary.opacity(0.6), in: Capsule())
+        .overlay {
+            if focused { Capsule().strokeBorder(.tint, lineWidth: 1.5).allowsHitTesting(false) }
+        }
     }
 }
 
@@ -707,8 +582,8 @@ struct OBSection<Trailing: View, Content: View>: View {
         VStack(alignment: .leading, spacing: OBSpace.sm) {
             HStack(alignment: .firstTextBaseline, spacing: OBSpace.sm) {
                 Text(title)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
 
                 Spacer()
 
@@ -720,18 +595,11 @@ struct OBSection<Trailing: View, Content: View>: View {
                 content()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                    .fill(OBColor.surface(scheme))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                    .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-            )
+            .obGroupSurface()
 
             if let footer, !footer.isEmpty {
                 Text(footer)
-                    .font(.system(size: 11.5))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -750,7 +618,7 @@ struct OBDivider: View {
     var body: some View {
         Rectangle()
             .fill(OBColor.divider(scheme))
-            .frame(height: 1)
+            .frame(height: 0.75)
             .padding(.horizontal, inset)
     }
 }
@@ -766,19 +634,19 @@ struct OBRow<Control: View>: View {
         HStack(alignment: alignment, spacing: OBSpace.lg) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(.primary)
 
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 11.5))
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineSpacing(1.5)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Spacer(minLength: OBSpace.md)
+            Spacer(minLength: OBSpace.xs)
 
             control()
         }
@@ -799,7 +667,7 @@ struct OBFieldGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text(label)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
 
                 if let badge {
@@ -811,7 +679,7 @@ struct OBFieldGroup<Content: View>: View {
 
             if let helper, !helper.isEmpty {
                 Text(helper)
-                    .font(.system(size: 11.5))
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -854,7 +722,7 @@ struct OBStatusBadge: View {
         HStack(spacing: 5) {
             OBStatusDot(color: color, isLive: isLive, size: 6)
             Text(text)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
         }
@@ -908,7 +776,7 @@ struct OBCheckChip: View {
                 .accessibilityHidden(true)
 
             Text(title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(isReady ? .primary : .secondary)
                 .lineLimit(1)
         }
@@ -969,7 +837,7 @@ struct OBInlineNotice: View {
                 .accessibilityHidden(true)
 
             Text(message)
-                .font(.system(size: 12.5))
+                .font(.body)
                 .foregroundStyle(.primary)
                 .lineSpacing(2)
                 .textSelection(.enabled)
@@ -1002,113 +870,6 @@ struct OBInlineNotice: View {
     }
 }
 
-// MARK: - Tactile Precision Button Styles
-// Instant pointer-down response (Apple Fluid Interfaces §1, Kowalski §5),
-// hover state clarity, zero glass-on-content stacking.
-
-enum OBButtonVariant {
-    case primary
-    case secondary
-    case destructive
-}
-
-struct OBButtonStyle: ButtonStyle {
-    var variant: OBButtonVariant = .secondary
-    var compact: Bool = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        OBButtonBody(configuration: configuration, variant: variant, compact: compact)
-    }
-}
-
-private struct OBButtonBody: View {
-    let configuration: ButtonStyle.Configuration
-    let variant: OBButtonVariant
-    let compact: Bool
-
-    @State private var isHovered = false
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        configuration.label
-            .font(.system(size: compact ? 12 : 12.5, weight: .medium))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(foregroundColor)
-            .padding(.horizontal, compact ? 11 : 14)
-            .frame(minHeight: compact ? 28 : 32)
-            .background(
-                Capsule()
-                    .fill(backgroundColor)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(borderColor, lineWidth: 1)
-            )
-            .opacity(isEnabled ? 1.0 : 0.45)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1.0)
-            .animation(OBMotion.resolve(OBMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
-            .animation(OBMotion.resolve(OBMotion.hover, reduceMotion: reduceMotion), value: isHovered)
-            .onHover { hovering in
-                isHovered = hovering
-            }
-    }
-
-    private var foregroundColor: Color {
-        switch variant {
-        case .primary:
-            return .white
-        case .secondary:
-            return .primary
-        case .destructive:
-            return OBColor.critical
-        }
-    }
-
-    private var backgroundColor: Color {
-        switch variant {
-        case .primary:
-            if configuration.isPressed { return OBColor.accent.opacity(0.84) }
-            if isHovered { return OBColor.accent.opacity(0.92) }
-            return OBColor.accent
-        case .secondary:
-            if configuration.isPressed {
-                return scheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)
-            }
-            if isHovered {
-                return scheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.045)
-            }
-            return scheme == .dark ? Color.white.opacity(0.05) : Color.black.opacity(0.025)
-        case .destructive:
-            if configuration.isPressed { return OBColor.critical.opacity(0.18) }
-            if isHovered { return OBColor.critical.opacity(0.13) }
-            return OBColor.critical.opacity(0.08)
-        }
-    }
-
-    private var borderColor: Color {
-        switch variant {
-        case .primary:
-            return Color.white.opacity(0.16)
-        case .secondary:
-            return isHovered ? OBColor.borderStrong(scheme) : OBColor.border(scheme)
-        case .destructive:
-            return OBColor.critical.opacity(isHovered ? 0.42 : 0.28)
-        }
-    }
-}
-
-extension ButtonStyle where Self == OBButtonStyle {
-    static var obPrimary: OBButtonStyle { OBButtonStyle(variant: .primary) }
-    static var obSecondary: OBButtonStyle { OBButtonStyle(variant: .secondary) }
-    static var obDestructive: OBButtonStyle { OBButtonStyle(variant: .destructive) }
-    static func obPrimary(compact: Bool) -> OBButtonStyle { OBButtonStyle(variant: .primary, compact: compact) }
-    static func obSecondary(compact: Bool) -> OBButtonStyle { OBButtonStyle(variant: .secondary, compact: compact) }
-    static func obDestructive(compact: Bool) -> OBButtonStyle { OBButtonStyle(variant: .destructive, compact: compact) }
-}
-
 // MARK: - Interactive Card Button Style (Hover Lift + Instant Press)
 
 struct OBInteractiveCardStyle: ButtonStyle {
@@ -1121,7 +882,7 @@ private struct OBInteractiveCardBody: View {
     let configuration: ButtonStyle.Configuration
     @State private var isHovered = false
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @OBReducedMotion private var reduceMotion
 
     var body: some View {
         configuration.label
@@ -1155,7 +916,7 @@ struct OBConsoleBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                OBIconView(icon: .terminal, size: 12.5)
+                Image(systemName: "terminal").accessibilityHidden(true)
                     .foregroundStyle(OBColor.consoleMuted)
 
                 Text(title)
@@ -1174,7 +935,7 @@ struct OBConsoleBox: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        OBIconView(icon: copied ? .check : .copy, size: 11.5)
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         Text(copied ? "Copied" : "Copy")
                             .font(.system(size: 11, weight: .medium))
                     }
@@ -1214,40 +975,30 @@ struct OBConsoleBox: View {
     }
 }
 
-// MARK: - Floating Toast Banner
+// MARK: - Transient feedback
 
 struct OBToastBanner: View {
     let message: String
     let onDismiss: () -> Void
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 10) {
-            OBIconView(icon: .checked, size: 14)
-                .foregroundStyle(OBColor.positive)
-
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "info.circle").foregroundStyle(.secondary).accessibilityHidden(true)
             Text(message)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-
-            Button(action: onDismiss) {
-                OBIconView(icon: .close, size: 11.5)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss notification")
+                .font(.callout.weight(.medium))
+                .lineLimit(4)
+                .textSelection(.enabled)
+                .help(message)
+            Button("Dismiss notification", systemImage: "xmark.circle.fill", action: onDismiss)
+                .buttonStyle(.plain)
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.secondary)
+                .help("Dismiss notification")
         }
-        .padding(.leading, 13)
-        .padding(.trailing, 8)
-        .padding(.vertical, 9)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: OBRadius.card, style: .continuous)
-                .strokeBorder(OBColor.borderStrong(scheme), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(scheme == .dark ? 0.36 : 0.12), radius: 14, y: 6)
+        .padding(.horizontal, 15)
+        .padding(.vertical, 11)
+        .obFloatingSurface(radius: 18)
+        .frame(maxWidth: 460, alignment: .trailing)
+        .accessibilityElement(children: .contain)
     }
 }

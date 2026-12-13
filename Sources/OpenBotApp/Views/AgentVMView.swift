@@ -150,13 +150,13 @@ struct AgentVMView: View {
                             Button("Return to Agent") {
                                 state.releaseVMControlToAgent()
                             }
-                            .buttonStyle(.obSecondary)
+                            .buttonStyle(.bordered)
                             .controlSize(.small)
                         } else {
                             Button("Pause Agent (Manual Control)") {
                                 state.takeOverVMControl(reason: "Manual interaction", openWindow: false)
                             }
-                            .buttonStyle(.obSecondary)
+                            .buttonStyle(.bordered)
                             .controlSize(.small)
                         }
                     }
@@ -182,7 +182,7 @@ struct AgentVMView: View {
                     Label("Create & Start Ubuntu VM", systemImage: "plus.circle.fill")
                 }
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
             .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil || !state.vmReadiness.entitlementPresent)
         } else if state.vmState.isRunning {
             Button {
@@ -190,7 +190,7 @@ struct AgentVMView: View {
             } label: {
                 Label("Open Browser", systemImage: "safari")
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
             .disabled(!state.vmGuestStatus.isDesktopReady)
 
             Button {
@@ -205,42 +205,42 @@ struct AgentVMView: View {
                     systemImage: state.isVMDisplayPoppedOut ? "rectangle.inset.filled" : "macwindow.badge.plus"
                 )
             }
-            .buttonStyle(.obSecondary)
+            .buttonStyle(.bordered)
 
             Button("Pause") {
                 Task { await state.pauseAgentVM() }
             }
-            .buttonStyle(.obSecondary)
+            .buttonStyle(.bordered)
 
             Button("Stop", role: .destructive) {
                 Task { await state.stopAgentVM() }
             }
-            .buttonStyle(.obDestructive)
+            .buttonStyle(.bordered).tint(.red)
         } else if state.vmState.isPaused {
             Button {
                 Task { await state.resumeAgentVM() }
             } label: {
                 Label("Resume", systemImage: "play.fill")
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
 
             Button("Stop", role: .destructive) {
                 Task { await state.stopAgentVM() }
             }
-            .buttonStyle(.obDestructive)
+            .buttonStyle(.bordered).tint(.red)
         } else {
             Button {
                 Task { await state.startAgentVM() }
             } label: {
                 Label("Start VM", systemImage: "play.fill")
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
             .disabled(!state.vmReadiness.readyToBoot || state.vmState.isBusy)
 
             Button("Reinstall") {
                 showReinstallConfirm = true
             }
-            .buttonStyle(.obSecondary)
+            .buttonStyle(.bordered)
             .disabled(state.vmState.isBusy)
         }
     }
@@ -296,7 +296,7 @@ struct AgentVMView: View {
                         Text("Install Ubuntu GUI + Firefox")
                     }
                 }
-                .buttonStyle(.obPrimary)
+                .buttonStyle(.borderedProminent)
                 .disabled(state.isInstallingVMDesktop)
             }
             .padding(.horizontal, 14)
@@ -317,7 +317,7 @@ struct AgentVMView: View {
                 Button("Retry GUI Setup") {
                     Task { await state.installVMDesktop() }
                 }
-                .buttonStyle(.obPrimary)
+                .buttonStyle(.borderedProminent)
                 .disabled(state.isInstallingVMDesktop)
             }
             .padding(.horizontal, 14)
@@ -361,7 +361,7 @@ struct AgentVMView: View {
             } label: {
                 Label("Create & Start Ubuntu VM", systemImage: "arrow.down.circle.fill")
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
             .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil || !state.vmReadiness.entitlementPresent)
             .padding(.top, 4)
         }
@@ -419,7 +419,7 @@ struct AgentVMView: View {
             } label: {
                 Label("Start Ubuntu Desktop", systemImage: "play.fill")
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
             .disabled(!state.vmReadiness.readyToBoot || state.vmState.isBusy)
             .padding(.top, 4)
         }
@@ -445,7 +445,7 @@ struct AgentVMView: View {
             } label: {
                 Label("Resume Instantly", systemImage: "play.fill")
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
             .padding(.top, 4)
         }
         .padding(32)
@@ -465,12 +465,12 @@ struct AgentVMView: View {
                 Button("Focus Window") {
                     state.openVMDisplayWindow()
                 }
-                .buttonStyle(.obPrimary)
+                .buttonStyle(.borderedProminent)
 
                 Button("Dock Back Here") {
                     state.closeVMDisplayWindow()
                 }
-                .buttonStyle(.obSecondary)
+                .buttonStyle(.bordered)
             }
         }
         .padding(32)
@@ -498,14 +498,14 @@ struct AgentVMView: View {
                     } label: {
                         Label("Launch Firefox", systemImage: "safari")
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
 
                     Button {
                         Task { await state.restartVMDesktop() }
                     } label: {
                         Label("Restart GUI", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 }
 
                 OBDivider()
@@ -522,7 +522,7 @@ struct AgentVMView: View {
                     Button("Run") {
                         Task { await state.runCommandInAgentVM() }
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                     .disabled(state.vmCommandInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
@@ -648,7 +648,7 @@ struct AgentVMView: View {
                         Button("Open in Finder") {
                             NSWorkspace.shared.open(URL(fileURLWithPath: state.config.agentVMPlugin.sharedWorkspacePath))
                         }
-                        .buttonStyle(.obSecondary)
+                        .buttonStyle(.bordered)
                     }
 
                     OBDivider()
@@ -657,7 +657,7 @@ struct AgentVMView: View {
                         Button("Reinstall Ubuntu VM", role: .destructive) {
                             showReinstallConfirm = true
                         }
-                        .buttonStyle(.obDestructive)
+                        .buttonStyle(.bordered).tint(.red)
                         .disabled(state.vmState.isBusy)
                     }
                 }

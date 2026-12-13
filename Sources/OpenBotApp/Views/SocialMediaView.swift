@@ -52,7 +52,7 @@ struct SocialMediaView: View {
                             Text("Refresh")
                         }
                     }
-                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                 }
             }
 
@@ -91,7 +91,7 @@ struct SocialMediaView: View {
                                 Text(state.socialMediaEnv.venvYtdlpInstalled ? "Update yt-dlp" : "Install yt-dlp Runtime")
                             }
                         }
-                        .buttonStyle(OBButtonStyle(variant: .primary, compact: true))
+                        .buttonStyle(.borderedProminent).controlSize(.small)
                         .disabled(state.isInstallingSocialMediaRuntime || !state.socialMediaEnv.canInstallRuntime)
                     }
                 }
@@ -147,7 +147,7 @@ struct SocialMediaView: View {
                     title: "Enable YouTube Integration",
                     subtitle: "Allow OpenBot to inspect videos, descriptions, chapters, comments, channels, and transcripts"
                 ) {
-                    Toggle("", isOn: $bindableState.config.youtubePlugin.enabled)
+                    Toggle("Enable YouTube Integration", isOn: $bindableState.config.youtubePlugin.enabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -158,7 +158,7 @@ struct SocialMediaView: View {
                     title: "Auto-Transcribe via Local STT",
                     subtitle: "When YouTube captions are unavailable, export audio and transcribe offline"
                 ) {
-                    Toggle("", isOn: $bindableState.config.youtubePlugin.autoTranscribeWhenNoSubtitles)
+                    Toggle("Auto-Transcribe via Local STT", isOn: $bindableState.config.youtubePlugin.autoTranscribeWhenNoSubtitles)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -178,7 +178,7 @@ struct SocialMediaView: View {
                         )
                         .frame(width: 96)
 
-                        Toggle("", isOn: $bindableState.config.youtubePlugin.fetchCommentsByDefault)
+                        Toggle("Fetch Top Comments by Default", isOn: $bindableState.config.youtubePlugin.fetchCommentsByDefault)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
@@ -205,14 +205,14 @@ struct SocialMediaView: View {
                     subtitle: "Default output formats for saved YouTube media"
                 ) {
                     HStack(spacing: 8) {
-                        OBDropdownPicker(
+                        OBDropdownPicker(label: "Video quality",
                             selection: $bindableState.config.youtubePlugin.maxVideoQuality,
                             options: MediaVideoQuality.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) },
                             minWidth: 148,
                             maxWidth: 160
                         )
 
-                        OBDropdownPicker(
+                        OBDropdownPicker(label: "Audio format",
                             selection: $bindableState.config.youtubePlugin.audioFormat,
                             options: MediaAudioFormat.allCases.map { OBDropdownOption(value: $0, title: $0.rawValue.uppercased()) },
                             minWidth: 82,
@@ -227,7 +227,7 @@ struct SocialMediaView: View {
                     title: "Browser Cookies (Optional)",
                     subtitle: "Use local browser session for age-restricted or member videos"
                 ) {
-                    OBDropdownPicker(
+                    OBDropdownPicker(label: "YouTube browser",
                         selection: $bindableState.config.youtubePlugin.browserCookiesSource,
                         options: BrowserCookiesSource.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) },
                         minWidth: 180,
@@ -244,7 +244,7 @@ struct SocialMediaView: View {
                     Button("Reveal in Finder") {
                         state.openSocialMediaFolder(platform: .youtube)
                     }
-                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                 }
             }
 
@@ -258,7 +258,7 @@ struct SocialMediaView: View {
                     title: "Enable TikTok Integration",
                     subtitle: "Analyze TikTok clips, descriptions, creator profiles, comments, and spoken audio context"
                 ) {
-                    Toggle("", isOn: $bindableState.config.tiktokPlugin.enabled)
+                    Toggle("Enable TikTok Integration", isOn: $bindableState.config.tiktokPlugin.enabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -269,7 +269,7 @@ struct SocialMediaView: View {
                     title: "Auto-Transcribe Spoken Audio (Local STT)",
                     subtitle: "Extract audio and convert speech to text locally for full TikTok understanding"
                 ) {
-                    Toggle("", isOn: $bindableState.config.tiktokPlugin.autoTranscribeAudio)
+                    Toggle("Auto-Transcribe Spoken Audio (Local STT)", isOn: $bindableState.config.tiktokPlugin.autoTranscribeAudio)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -289,7 +289,7 @@ struct SocialMediaView: View {
                         )
                         .frame(width: 96)
 
-                        Toggle("", isOn: $bindableState.config.tiktokPlugin.fetchCommentsByDefault)
+                        Toggle("Fetch Comments by Default", isOn: $bindableState.config.tiktokPlugin.fetchCommentsByDefault)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
@@ -315,7 +315,7 @@ struct SocialMediaView: View {
                     title: "Browser Cookies (Optional)",
                     subtitle: "Recommended if TikTok rate-limits comments or profile metadata"
                 ) {
-                    OBDropdownPicker(
+                    OBDropdownPicker(label: "TikTok browser",
                         selection: $bindableState.config.tiktokPlugin.browserCookiesSource,
                         options: BrowserCookiesSource.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) },
                         minWidth: 180,
@@ -332,7 +332,7 @@ struct SocialMediaView: View {
                     Button("Reveal in Finder") {
                         state.openSocialMediaFolder(platform: .tiktok)
                     }
-                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                 }
             }
 
@@ -346,7 +346,7 @@ struct SocialMediaView: View {
                     title: "Enable Instagram Integration",
                     subtitle: "Analyze Reels, photos and carousel slides. Chat can send public post images to your vision model."
                 ) {
-                    Toggle("", isOn: $bindableState.config.instagramPlugin.enabled)
+                    Toggle("Enable Instagram Integration", isOn: $bindableState.config.instagramPlugin.enabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -357,7 +357,7 @@ struct SocialMediaView: View {
                     title: "Auto-Transcribe Spoken Audio (Local STT)",
                     subtitle: "Extract Reels audio and transcribe speech locally for full spoken understanding"
                 ) {
-                    Toggle("", isOn: $bindableState.config.instagramPlugin.autoTranscribeAudio)
+                    Toggle("Auto-Transcribe Spoken Audio (Local STT)", isOn: $bindableState.config.instagramPlugin.autoTranscribeAudio)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -377,7 +377,7 @@ struct SocialMediaView: View {
                         )
                         .frame(width: 96)
 
-                        Toggle("", isOn: $bindableState.config.instagramPlugin.fetchCommentsByDefault)
+                        Toggle("Fetch Comments by Default", isOn: $bindableState.config.instagramPlugin.fetchCommentsByDefault)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
@@ -403,7 +403,7 @@ struct SocialMediaView: View {
                     title: "Browser Cookies (Recommended)",
                     subtitle: "Use local browser session for private, age-gated, or rate-limited Instagram Reels"
                 ) {
-                    OBDropdownPicker(
+                    OBDropdownPicker(label: "Instagram browser",
                         selection: $bindableState.config.instagramPlugin.browserCookiesSource,
                         options: BrowserCookiesSource.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) },
                         minWidth: 180,
@@ -420,7 +420,7 @@ struct SocialMediaView: View {
                     Button("Reveal in Finder") {
                         state.openSocialMediaFolder(platform: .instagram)
                     }
-                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                 }
             }
 
@@ -434,7 +434,7 @@ struct SocialMediaView: View {
                     title: "Enable X (Twitter) Integration",
                     subtitle: "Read X / Twitter posts, articles, quoted tweets, polls, media alt text, and video speech"
                 ) {
-                    Toggle("", isOn: $bindableState.config.twitterPlugin.enabled)
+                    Toggle("Enable X (Twitter) Integration", isOn: $bindableState.config.twitterPlugin.enabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -445,7 +445,7 @@ struct SocialMediaView: View {
                     title: "Auto-Transcribe Video Posts (Local STT)",
                     subtitle: "When a post includes video, transcribe spoken audio locally via Local Voice STT"
                 ) {
-                    Toggle("", isOn: $bindableState.config.twitterPlugin.autoTranscribeVideoAudio)
+                    Toggle("Auto-Transcribe Video Posts (Local STT)", isOn: $bindableState.config.twitterPlugin.autoTranscribeVideoAudio)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -473,7 +473,7 @@ struct SocialMediaView: View {
                     Button("Reveal in Finder") {
                         state.openSocialMediaFolder(platform: .twitter)
                     }
-                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                 }
             }
 
@@ -487,7 +487,7 @@ struct SocialMediaView: View {
                     title: "Enable Threads Integration",
                     subtitle: "Understand Meta Threads posts, thread continuations, replies, quoted posts, and video speech"
                 ) {
-                    Toggle("", isOn: $bindableState.config.threadsPlugin.enabled)
+                    Toggle("Enable Threads Integration", isOn: $bindableState.config.threadsPlugin.enabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -498,7 +498,7 @@ struct SocialMediaView: View {
                     title: "Auto-Transcribe Video Posts (Local STT)",
                     subtitle: "When a Threads post includes video, transcribe spoken audio locally"
                 ) {
-                    Toggle("", isOn: $bindableState.config.threadsPlugin.autoTranscribeVideoAudio)
+                    Toggle("Auto-Transcribe Video Posts (Local STT)", isOn: $bindableState.config.threadsPlugin.autoTranscribeVideoAudio)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -518,7 +518,7 @@ struct SocialMediaView: View {
                         )
                         .frame(width: 96)
 
-                        Toggle("", isOn: $bindableState.config.threadsPlugin.fetchRepliesByDefault)
+                        Toggle("Include Thread Replies by Default", isOn: $bindableState.config.threadsPlugin.fetchRepliesByDefault)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
@@ -547,7 +547,7 @@ struct SocialMediaView: View {
                     Button("Reveal in Finder") {
                         state.openSocialMediaFolder(platform: .threads)
                     }
-                    .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                 }
             }
 
@@ -562,7 +562,7 @@ struct SocialMediaView: View {
                         TextField("YouTube, TikTok, Instagram Reel, X/Twitter, or Threads URL...", text: $quickURLInput)
                             .textFieldStyle(.roundedBorder)
 
-                        OBDropdownPicker(
+                        OBDropdownPicker(label: "Media action",
                             selection: $quickAction,
                             options: MediaQuickAction.allCases.map { OBDropdownOption(value: $0, title: $0.label) },
                             minWidth: 148,
@@ -583,7 +583,7 @@ struct SocialMediaView: View {
                                 Text(state.isRunningSocialMediaQuery ? "Running..." : "Run")
                             }
                         }
-                        .buttonStyle(OBButtonStyle(variant: .primary, compact: true))
+                        .buttonStyle(.borderedProminent).controlSize(.small)
                         .disabled(quickURLInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || state.isRunningSocialMediaQuery)
                     }
 

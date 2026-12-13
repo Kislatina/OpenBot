@@ -153,7 +153,7 @@ struct CronInboxView: View {
             badge: activeTaskCount > 0 ? "\(activeTaskCount) active" : nil,
             subtitle: "\(state.proactiveRunHistory.count) runs · \(state.subagentRuns.filter { $0.status == .running }.count) running subagents"
         ) {
-            OBSegmentedControl(
+            OBSegmentedControl(label: "Schedule view",
                 options: [
                     OBSegmentedOption(value: InboxTab.taskLedger, title: "Agenda"),
                     OBSegmentedOption(value: InboxTab.cronInbox, title: "History"),
@@ -345,7 +345,7 @@ struct CronInboxView: View {
                             systemImage: "sparkle.magnifyingglass"
                         )
                     }
-                    .buttonStyle(.obPrimary(compact: true))
+                    .buttonStyle(.borderedProminent).controlSize(.small)
                     .disabled(state.isRunningCompanionScan || !state.telegramAgentState.isRunning)
                 }
                 .padding(16)
@@ -448,7 +448,7 @@ struct CronInboxView: View {
                     HStack(spacing: 12) {
                         Toggle("Morning wake-up briefing when I first come online after", isOn: $bindable.config.proactiveCompanion.morningWakeUpBriefingEnabled)
                             .onChange(of: state.config.proactiveCompanion.morningWakeUpBriefingEnabled) { _, _ in state.saveConfig() }
-                        OBDropdownPicker(
+                        OBDropdownPicker(label: "Earliest time",
                             selection: $bindable.config.proactiveCompanion.wakeUpEarliestHour,
                             options: (5...12).map { OBDropdownOption(value: $0, title: String(format: "%02d:00", $0)) },
                             minWidth: 84,
@@ -487,7 +487,7 @@ struct CronInboxView: View {
                             Text("Passive Scan Interval")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
-                            OBDropdownPicker(
+                            OBDropdownPicker(label: "Check interval",
                                 selection: $bindable.config.proactiveCompanion.passiveScanIntervalMinutes,
                                 options: [
                                     OBDropdownOption(value: 15, title: "15 min"),
@@ -506,7 +506,7 @@ struct CronInboxView: View {
                             Text("Away Threshold")
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(.secondary)
-                            OBDropdownPicker(
+                            OBDropdownPicker(label: "Away after",
                                 selection: $bindable.config.proactiveCompanion.awayThresholdMinutes,
                                 options: [
                                     OBDropdownOption(value: 30, title: "30 min"),
@@ -552,25 +552,25 @@ struct CronInboxView: View {
                         Button(state.isRunningDoctor ? "Running..." : "Run Doctor") {
                             state.runDoctorNow(action: "diagnose")
                         }
-                        .buttonStyle(.obSecondary(compact: true))
+                        .buttonStyle(.bordered).controlSize(.small)
                         .disabled(state.isRunningDoctor)
 
                         Button("Auto-Repair All") {
                             state.runDoctorNow(action: "repair")
                         }
-                        .buttonStyle(.obSecondary(compact: true))
+                        .buttonStyle(.bordered).controlSize(.small)
                         .disabled(state.isRunningDoctor)
 
                         Button("Compact Memory") {
                             state.compactExpiredMemoriesNow()
                         }
-                        .buttonStyle(.obSecondary(compact: true))
+                        .buttonStyle(.bordered).controlSize(.small)
 
                         Button("Export Backup") {
                             let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
                             state.exportBackupToDirectory(desktop)
                         }
-                        .buttonStyle(.obSecondary(compact: true))
+                        .buttonStyle(.bordered).controlSize(.small)
                     }
 
                     if let note = state.lastWakeRecoveryNote {
@@ -708,10 +708,10 @@ struct CronInboxView: View {
                 Button("Dry-Run") {
                     state.runDirectiveDryRun(directiveID: directive.id)
                 }
-                .buttonStyle(.obSecondary(compact: true))
+                .buttonStyle(.bordered).controlSize(.small)
                 .disabled(state.isRunningCompanionScan)
 
-                Toggle("", isOn: Binding(
+                Toggle("Enable \(directive.title)", isOn: Binding(
                     get: { directive.enabled },
                     set: { state.toggleCompanionDirective(id: directive.id, enabled: $0) }
                 ))
@@ -795,7 +795,7 @@ struct CronInboxView: View {
             VStack(spacing: 8) {
                 OBSearchField(placeholder: "Filter runs…", text: $searchText)
 
-                OBSegmentedControl(
+                OBSegmentedControl(label: "Run status",
                     options: RunStatusFilter.allCases.map { filter in
                         OBSegmentedOption(value: filter, title: filter.rawValue)
                     },
@@ -862,7 +862,7 @@ struct CronInboxView: View {
                                 } label: {
                                     Label("Re-run Now", systemImage: "play.fill")
                                 }
-                                .buttonStyle(.obSecondary(compact: true))
+                                .buttonStyle(.bordered).controlSize(.small)
                             }
                         }
 
@@ -933,7 +933,7 @@ struct CronInboxView: View {
                                 } label: {
                                     Label(isContinuingRun ? "Sending…" : "Continue in Telegram", systemImage: "paperplane.fill")
                                 }
-                                .buttonStyle(.obPrimary(compact: true))
+                                .buttonStyle(.borderedProminent).controlSize(.small)
                                 .disabled(isContinuingRun)
 
                                 Spacer()
@@ -1041,7 +1041,7 @@ struct CronInboxView: View {
                     Button("Add Task") {
                         showNewTaskSheet = true
                     }
-                    .buttonStyle(.obPrimary(compact: true))
+                    .buttonStyle(.borderedProminent).controlSize(.small)
                     .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1117,7 +1117,7 @@ struct CronInboxView: View {
                     } label: {
                         Label("Follow Up", systemImage: "paperplane")
                     }
-                    .buttonStyle(.obSecondary(compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                     .help("Ask OpenBot in Telegram to follow up on this commitment")
                 }
 
@@ -1166,7 +1166,7 @@ struct CronInboxView: View {
                 Text("Priority")
                     .font(.system(size: 12.5))
                 Spacer()
-                OBSegmentedControl(
+                OBSegmentedControl(label: "Task priority",
                     options: TaskLedgerPriority.allCases.map { p in
                         OBSegmentedOption(value: p, title: p.displayName)
                     },
@@ -1188,7 +1188,7 @@ struct CronInboxView: View {
                 Button("Cancel") {
                     showNewTaskSheet = false
                 }
-                .buttonStyle(.obSecondary(compact: true))
+                .buttonStyle(.bordered).controlSize(.small)
 
                 Button("Add Task") {
                     let trimmed = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1210,7 +1210,7 @@ struct CronInboxView: View {
                     hasDueDate = false
                     showNewTaskSheet = false
                 }
-                .buttonStyle(.obPrimary(compact: true))
+                .buttonStyle(.borderedProminent).controlSize(.small)
                 .disabled(newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                           || (hasDueDate && remindAtDueDate && newTaskDueDate <= Date()))
             }
@@ -1241,7 +1241,7 @@ struct CronInboxView: View {
                         } label: {
                             Label("Add Website Monitor", systemImage: "plus")
                         }
-                        .buttonStyle(.obPrimary(compact: true))
+                        .buttonStyle(.borderedProminent).controlSize(.small)
                         .padding(.top, 4)
                     }
                     .frame(maxWidth: .infinity)
@@ -1304,14 +1304,14 @@ struct CronInboxView: View {
                     } label: {
                         Label("Check Now", systemImage: "arrow.triangle.2.circlepath")
                     }
-                    .buttonStyle(.obSecondary(compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
 
                     Button {
                         state.toggleWebMonitor(id: monitor.id, enabled: !monitor.enabled)
                     } label: {
                         Image(systemName: monitor.enabled ? "pause.fill" : "play.fill")
                     }
-                    .buttonStyle(.obSecondary(compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                     .help(monitor.enabled ? "Pause monitor" : "Resume monitor")
 
                     Button {
@@ -1319,7 +1319,7 @@ struct CronInboxView: View {
                     } label: {
                         Image(systemName: "trash")
                     }
-                    .buttonStyle(.obSecondary(compact: true))
+                    .buttonStyle(.bordered).controlSize(.small)
                     .help("Delete monitor")
                 }
             }
@@ -1422,7 +1422,7 @@ struct CronInboxView: View {
                 Button("Cancel") {
                     showNewMonitorSheet = false
                 }
-                .buttonStyle(.obSecondary(compact: true))
+                .buttonStyle(.bordered).controlSize(.small)
 
                 Button("Create Monitor") {
                     let parsedKeywords = newMonitorKeywords
@@ -1449,7 +1449,7 @@ struct CronInboxView: View {
                     newMonitorAnalyzeWithAgent = false
                     showNewMonitorSheet = false
                 }
-                .buttonStyle(.obPrimary(compact: true))
+                .buttonStyle(.borderedProminent).controlSize(.small)
                 .disabled(newMonitorURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }

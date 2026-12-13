@@ -43,7 +43,7 @@ struct PersonalConnectorsView: View {
                             Text(state.isSyncingConnectors ? "Syncing..." : "Sync Now")
                         }
                     }
-                    .buttonStyle(OBButtonStyle(variant: .primary, compact: true))
+                    .buttonStyle(.borderedProminent).controlSize(.small)
                     .disabled(!state.config.personalConnectorsPlugin.enabled || state.isSyncingConnectors)
                 }
             }
@@ -67,7 +67,7 @@ struct PersonalConnectorsView: View {
                     title: "Enable Mail, Calendar & Notes Plugin",
                     subtitle: "Connect Apple and Google personal productivity apps to OpenBot"
                 ) {
-                    Toggle("", isOn: $bindableState.config.personalConnectorsPlugin.enabled)
+                    Toggle("Enable Mail, Calendar & Notes Plugin", isOn: $bindableState.config.personalConnectorsPlugin.enabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -78,7 +78,7 @@ struct PersonalConnectorsView: View {
                     title: "Enforce Read-Only Mode",
                     subtitle: "Agent can read and search Mail, Calendar, and Notes, but cannot create notes or events"
                 ) {
-                    Toggle("", isOn: $bindableState.config.personalConnectorsPlugin.readOnlyEnforced)
+                    Toggle("Enforce Read-Only Mode", isOn: $bindableState.config.personalConnectorsPlugin.readOnlyEnforced)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -89,7 +89,7 @@ struct PersonalConnectorsView: View {
                     title: "Allow Agent Queries in Chat",
                     subtitle: "Expose [[CONNECTOR_QUERY]] to the AI agent so it can check mail, schedule, and notes on demand"
                 ) {
-                    Toggle("", isOn: $bindableState.config.personalConnectorsPlugin.injectContextIntoAgent)
+                    Toggle("Allow Agent Queries in Chat", isOn: $bindableState.config.personalConnectorsPlugin.injectContextIntoAgent)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -105,7 +105,7 @@ struct PersonalConnectorsView: View {
                     title: "Apple Mail",
                     subtitle: "Read and search recent Inbox messages from macOS Mail.app"
                 ) {
-                    Toggle("", isOn: $bindableState.config.personalConnectorsPlugin.appleMailEnabled)
+                    Toggle("Apple Mail", isOn: $bindableState.config.personalConnectorsPlugin.appleMailEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -126,10 +126,10 @@ struct PersonalConnectorsView: View {
                             Button("Grant Access") {
                                 Task { await state.requestAppleCalendarAccess() }
                             }
-                            .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                            .buttonStyle(.bordered).controlSize(.small)
                         }
 
-                        Toggle("", isOn: $bindableState.config.personalConnectorsPlugin.appleCalendarEnabled)
+                        Toggle("Apple Calendar (EventKit)", isOn: $bindableState.config.personalConnectorsPlugin.appleCalendarEnabled)
                             .labelsHidden()
                             .toggleStyle(.switch)
                     }
@@ -141,7 +141,7 @@ struct PersonalConnectorsView: View {
                     title: "Apple Notes",
                     subtitle: "Read and search notes from macOS Notes.app"
                 ) {
-                    Toggle("", isOn: $bindableState.config.personalConnectorsPlugin.appleNotesEnabled)
+                    Toggle("Apple Notes", isOn: $bindableState.config.personalConnectorsPlugin.appleNotesEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -202,7 +202,7 @@ struct PersonalConnectorsView: View {
                             Button("Disconnect") {
                                 state.disconnectGoogleAccount()
                             }
-                            .buttonStyle(OBButtonStyle(variant: .destructive, compact: true))
+                            .buttonStyle(.bordered).tint(.red).controlSize(.small)
                         }
 
                         Button {
@@ -216,7 +216,7 @@ struct PersonalConnectorsView: View {
                                 Text(state.hasGoogleOAuthTokens ? "Reconnect" : "Sign in with Google")
                             }
                         }
-                        .buttonStyle(OBButtonStyle(variant: .primary, compact: true))
+                        .buttonStyle(.borderedProminent).controlSize(.small)
                         .disabled(
                             state.isAuthenticatingGoogle ||
                             state.config.personalConnectorsPlugin.googleClientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -257,14 +257,14 @@ struct PersonalConnectorsView: View {
                             state.saveSecret(googleClientSecretInput, for: .googleOAuthClientSecret)
                             googleClientSecretInput = ""
                         }
-                        .buttonStyle(OBButtonStyle(variant: .secondary, compact: true))
+                        .buttonStyle(.bordered).controlSize(.small)
                         .disabled(googleClientSecretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if state.hasGoogleClientSecret {
                             Button("Clear") {
                                 state.deleteSecret(for: .googleOAuthClientSecret)
                             }
-                            .buttonStyle(OBButtonStyle(variant: .destructive, compact: true))
+                            .buttonStyle(.bordered).tint(.red).controlSize(.small)
                         }
                     }
                 }
@@ -275,7 +275,7 @@ struct PersonalConnectorsView: View {
                     title: "Gmail",
                     subtitle: "Read and search recent messages via Gmail REST API v1"
                 ) {
-                    Toggle("", isOn: $bindableState.config.personalConnectorsPlugin.gmailEnabled)
+                    Toggle("Gmail", isOn: $bindableState.config.personalConnectorsPlugin.gmailEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -286,7 +286,7 @@ struct PersonalConnectorsView: View {
                     title: "Google Calendar",
                     subtitle: "Read upcoming events from your primary Google Calendar"
                 ) {
-                    Toggle("", isOn: $bindableState.config.personalConnectorsPlugin.googleCalendarEnabled)
+                    Toggle("Google Calendar", isOn: $bindableState.config.personalConnectorsPlugin.googleCalendarEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
                 }
@@ -300,7 +300,7 @@ struct PersonalConnectorsView: View {
             ) {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        OBSegmentedControl(
+                        OBSegmentedControl(label: "Preview",
                             options: [
                                 OBSegmentedOption(value: ConnectorPreviewTab.mail, title: "Mail", badge: "\(state.connectorMail.count)"),
                                 OBSegmentedOption(value: ConnectorPreviewTab.calendar, title: "Calendar", badge: "\(state.connectorEvents.count)"),

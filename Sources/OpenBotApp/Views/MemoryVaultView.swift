@@ -80,10 +80,10 @@ struct MemoryVaultView: View {
             badgeTint: state.config.memoryVaultPlugin.enabled ? nil : OBColor.warning,
             subtitle: "Local notes and connections"
         ) {
-            OBSegmentedControl(
+            OBSegmentedControl(label: "Memory view",
                 options: [
-                    OBSegmentedOption(value: false, title: "Notes", icon: .fileText),
-                    OBSegmentedOption(value: true, title: "Graph", icon: .brainCircuit),
+                    OBSegmentedOption(value: false, title: "Notes", icon: "doc.text"),
+                    OBSegmentedOption(value: true, title: "Graph", icon: "point.3.connected.trianglepath.dotted"),
                 ],
                 selection: $showGraphMode
             )
@@ -168,7 +168,7 @@ struct MemoryVaultView: View {
             Button("Initialize Obsidian Vault") {
                 state.initializeMemoryVault()
             }
-            .buttonStyle(.obPrimary)
+            .buttonStyle(.borderedProminent)
             .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -341,7 +341,7 @@ struct MemoryVaultView: View {
                 Button("Cancel") {
                     showNewNoteSheet = false
                 }
-                .buttonStyle(.obSecondary)
+                .buttonStyle(.bordered)
 
                 Button("Create Note") {
                     let tags = newNoteTags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -351,7 +351,7 @@ struct MemoryVaultView: View {
                     newNoteBody = ""
                     showNewNoteSheet = false
                 }
-                .buttonStyle(.obPrimary)
+                .buttonStyle(.borderedProminent)
                 .disabled(newNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.top, 4)

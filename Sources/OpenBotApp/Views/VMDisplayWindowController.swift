@@ -145,7 +145,7 @@ private struct VMPopoutWindowView: View {
                         Label("Open Browser", systemImage: "safari")
                             .font(.system(size: 12, weight: .medium))
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
 
                     Button {
                         Task { await state.restartVMDesktop() }
@@ -153,30 +153,30 @@ private struct VMPopoutWindowView: View {
                         Label("Restart GUI", systemImage: "arrow.clockwise")
                             .font(.system(size: 12, weight: .medium))
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
 
                     if state.vmControlMode.isHumanInControl {
                         Button("Return to Agent") {
                             state.releaseVMControlToAgent()
                         }
-                        .buttonStyle(.obSecondary)
+                        .buttonStyle(.bordered)
                     } else {
                         Button("Pause Agent") {
                             state.takeOverVMControl(reason: "Manual control", openWindow: false)
                         }
-                        .buttonStyle(.obSecondary)
+                        .buttonStyle(.bordered)
                     }
                 } else if state.vmState.isPaused {
                     Button("Resume VM") {
                         Task { await state.resumeAgentVM() }
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                 }
 
                 Button("Dock") {
                     onDockBack()
                 }
-                .buttonStyle(.obSecondary)
+                .buttonStyle(.bordered)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
@@ -204,7 +204,7 @@ private struct VMPopoutWindowView: View {
                             Button("Start Ubuntu VM") {
                                 Task { await state.startAgentVM() }
                             }
-                            .buttonStyle(.obPrimary)
+                            .buttonStyle(.borderedProminent)
                         }
                     }
                 }

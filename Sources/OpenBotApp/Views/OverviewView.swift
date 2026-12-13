@@ -58,17 +58,17 @@ struct OverviewView: View {
                     Button("Stop") {
                         state.stopTelegramAgent()
                     }
-                    .buttonStyle(.obSecondary)
+                    .buttonStyle(.bordered)
                 } else if isLinked {
                     Button("Start Agent") {
                         state.startTelegramAgent()
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                 } else {
                     Button("Connect Telegram") {
                         state.settingsSection = .telegram
                     }
-                    .buttonStyle(.obPrimary)
+                    .buttonStyle(.borderedProminent)
                 }
 
                 Menu {

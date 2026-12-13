@@ -17,7 +17,7 @@ struct ExtensionsHubView: View {
                 badge: "\(activeCount)/\(state.pluginsCatalog.count) active",
                 subtitle: "Connectors, Social Media, PDF & Word Office, and modular plugins"
             ) {
-                OBSegmentedControl(
+                OBSegmentedControl(label: "Extension",
                     options: ExtensionTab.allCases.map { tab in
                         OBSegmentedOption(value: tab, title: tab.title)
                     },

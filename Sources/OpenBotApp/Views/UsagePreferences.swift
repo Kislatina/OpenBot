@@ -42,7 +42,7 @@ struct UsagePreferences: View {
             }
             PreferenceCard {
                 OBRow(title: "Current conversations", subtitle: "Recorded usage from saved messages. Clearing a chat removes its totals.") {
-                    OBSegmentedControl(options: [OBSegmentedOption(value: false, title: "Chief"),
+                    OBSegmentedControl(label: "Usage for", options: [OBSegmentedOption(value: false, title: "Chief"),
                                                  OBSegmentedOption(value: true, title: "All agents")], selection: $includeResidents)
                 }
                 VStack(alignment: .leading, spacing: 12) {
