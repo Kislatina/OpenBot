@@ -1,7 +1,7 @@
 import Foundation
 
 /// A ledger task may have several reminders. A schedule can also stand on its own.
-public struct ActivityItem: Identifiable, Sendable {
+public struct ActivityItem: Identifiable, Equatable, Sendable {
     public let task: TaskLedgerItem?
     public let schedules: [ProactiveLoop]
     public var id: String { task?.id ?? schedules[0].id }
@@ -9,7 +9,10 @@ public struct ActivityItem: Identifiable, Sendable {
     public var isActive: Bool { task?.status.isActive == true || schedules.contains(where: \.enabled) }
     public var isPaused: Bool { schedules.contains { !$0.enabled && !$0.isFinished } }
     public var nextDate: Date? {
-        ([task?.dueAt].compactMap { $0 } + schedules.filter(\.enabled).compactMap(\.nextRunAt)).min()
+        schedules.reduce(task?.dueAt) { earliest, schedule in
+            guard schedule.enabled, let next = schedule.nextRunAt else { return earliest }
+            return min(earliest ?? next, next)
+        }
     }
 
     /// Includes every linked schedule's next run, even if the task is due on a different day.
@@ -22,8 +25,13 @@ public struct ActivityItem: Identifiable, Sendable {
     }
 
     public func matches(_ search: String) -> Bool {
-        let fields = [title, id, task?.details ?? ""] + schedules.flatMap { [$0.id, $0.name, $0.prompt] }
-        return search.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(search) }
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query.isEmpty { return true }
+        let fields = [title, id, task?.details, task?.counterparty, task?.priority.displayName, task?.status.displayName]
+        return fields.contains { $0?.localizedStandardContains(query) == true } || schedules.contains {
+            $0.id.localizedStandardContains(query) || $0.name.localizedStandardContains(query)
+                || $0.prompt.localizedStandardContains(query)
+        }
     }
 
     public static func merge(tasks: [TaskLedgerItem], loops: [ProactiveLoop]) -> [ActivityItem] {
@@ -69,5 +77,30 @@ public extension ProactiveLoop {
         guard !enabled else { return false }
         if case .oneShot = schedule { return runCount > 0 && nextRunAt == nil }
         return maxRuns.map { runCount >= $0 } ?? false
+    }
+}
+
+public extension ProactiveRunRecord {
+    enum Outcome: String, CaseIterable, Sendable {
+        case completed = "Completed"
+        case skipped = "Skipped"
+        case failed = "Failed"
+    }
+
+    /// Skips can carry a diagnostic in the error field. Each run belongs to one filter.
+    var outcome: Outcome {
+        let label = status.lowercased()
+        if label.contains("skip") { return .skipped }
+        if error?.isEmpty == false || label.contains("block") || label.contains("fail") || label.contains("error") {
+            return .failed
+        }
+        return .completed
+    }
+
+    func matches(_ search: String) -> Bool {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        return [loopName, loopID, triggerType, status, resultPreview, preCheckOutput, error]
+            .contains { $0?.localizedStandardContains(query) == true }
     }
 }

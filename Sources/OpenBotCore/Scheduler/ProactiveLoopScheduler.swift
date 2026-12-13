@@ -96,8 +96,8 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
             webhookSecret: request.webhookSecret
         )
         loop.nextRunAt = loop.computeNextRun(after: now, calendar: calendar)
+        try writeLocked(loops + [loop])
         loops.append(loop)
-        persistLocked()
         return loop
     }
 
@@ -116,13 +116,10 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
                 throw ProactiveLoopSchedulerError.maxActiveLoopsReached(Self.maxActiveLoops)
             }
         }
-        loops[idx].enabled = enabled
-        if enabled {
-            loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
-        }
-        let updated = loops[idx]
-        persistLocked()
-        return updated
+        var updated = loops[idx]
+        updated.enabled = enabled
+        if enabled { updated.nextRunAt = updated.computeNextRun(after: now, calendar: calendar) }
+        return try replaceLocked(at: idx, with: updated)
     }
 
     @discardableResult
@@ -148,49 +145,56 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
             throw ProactiveLoopSchedulerError.loopNotFound(id)
         }
 
+        var updated = loops[idx]
         if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            loops[idx].name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+            updated.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
         }
         if let prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            loops[idx].prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            updated.prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let ledgerTaskID { loops[idx].ledgerTaskID = ledgerTaskID }
+        if let ledgerTaskID { updated.ledgerTaskID = ledgerTaskID }
         if var newSchedule = schedule {
             if case .interval(let secs) = newSchedule, secs < Self.minIntervalSeconds {
                 newSchedule = .interval(seconds: Self.minIntervalSeconds)
             }
-            loops[idx].schedule = newSchedule
-            loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
+            updated.schedule = newSchedule
+            updated.nextRunAt = updated.computeNextRun(after: now, calendar: calendar)
         }
         if let actionMode {
-            loops[idx].actionMode = actionMode
+            updated.actionMode = actionMode
         }
         if let enabled {
-            if enabled && !loops[idx].enabled {
+            if enabled && !updated.enabled {
                 let activeCount = loops.filter(\.enabled).count
                 guard activeCount < Self.maxActiveLoops else {
                     throw ProactiveLoopSchedulerError.maxActiveLoopsReached(Self.maxActiveLoops)
                 }
             }
-            loops[idx].enabled = enabled
+            updated.enabled = enabled
             if enabled {
-                loops[idx].nextRunAt = loops[idx].computeNextRun(after: now, calendar: calendar)
+                updated.nextRunAt = updated.computeNextRun(after: now, calendar: calendar)
             }
         }
         if let respectQuietHours {
-            loops[idx].respectQuietHours = respectQuietHours
+            updated.respectQuietHours = respectQuietHours
         }
         if let allowCallEscalation {
-            loops[idx].allowCallEscalation = allowCallEscalation
+            updated.allowCallEscalation = allowCallEscalation
         }
         if let preCheckCommand {
             let trimmed = preCheckCommand?.trimmingCharacters(in: .whitespacesAndNewlines)
-            loops[idx].preCheckCommand = (trimmed?.isEmpty == false) ? trimmed : nil
+            updated.preCheckCommand = (trimmed?.isEmpty == false) ? trimmed : nil
         }
 
-        let updated = loops[idx]
-        persistLocked()
-        return updated
+        return try replaceLocked(at: idx, with: updated)
+    }
+
+    private func replaceLocked(at index: Int, with loop: ProactiveLoop) throws -> ProactiveLoop {
+        var next = loops
+        next[index] = loop
+        try writeLocked(next)
+        loops = next
+        return loop
     }
 
     @discardableResult
@@ -202,9 +206,11 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         guard let idx = loops.firstIndex(where: { $0.id.lowercased() == needle }) else {
             throw ProactiveLoopSchedulerError.loopNotFound(id)
         }
-        let removed = loops.remove(at: idx)
+        var next = loops
+        let removed = next.remove(at: idx)
+        try writeLocked(next)
+        loops = next
         inFlightIDs.remove(removed.id)
-        persistLocked()
         return removed
     }
 
@@ -576,22 +582,22 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
     }
 
     private func persistLocked() {
-        do {
-            let dir = storageURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: storageURL.path),
-               (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
-                return
-            }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(loops)
-            try data.write(to: storageURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
-        } catch {
-            // Non-fatal persistence error; keep in-memory state intact
+        try? writeLocked(loops)
+    }
+
+    private func writeLocked(_ loops: [ProactiveLoop]) throws {
+        let dir = storageURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: storageURL.path),
+           (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+            throw CocoaError(.fileWriteNoPermission)
         }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(loops)
+        try data.write(to: storageURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
     }
 }

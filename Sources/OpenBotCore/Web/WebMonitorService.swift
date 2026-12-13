@@ -82,7 +82,79 @@ public final class WebMonitorService: @unchecked Sendable {
 
     @discardableResult
     public func createMonitor(from request: WebMonitorCreateRequest, now: Date = Date()) throws -> WebMonitorRule {
-        let normalizedURL = try Self.validatePublicURL(request.url)
+        let rule = try Self.makeRule(from: request, now: now)
+        lock.lock()
+        defer { lock.unlock() }
+        guard monitors.filter(\.enabled).count < Self.maxMonitors else {
+            throw WebMonitorError.maxMonitorsReached(Self.maxMonitors)
+        }
+        try saveLocked(monitors + [rule])
+        return rule
+    }
+
+    /// Keep a paused monitor paused and preserve its check history. Only changes to the
+    /// inspected page or its matching rules invalidate a previously collected baseline.
+    @discardableResult
+    public func updateMonitor(id: String, from request: WebMonitorCreateRequest, now: Date = Date()) throws -> WebMonitorRule {
+        let input = try Self.makeRule(from: request, now: now)
+        lock.lock()
+        defer { lock.unlock() }
+        guard let index = monitors.firstIndex(where: { $0.id == id }) else {
+            throw WebMonitorError.monitorNotFound(id)
+        }
+        guard !inFlightIDs.contains(id) else {
+            throw WebMonitorError.invalidCondition("A check is in progress. Try saving again when it finishes.")
+        }
+        var rule = monitors[index]
+        let needsBaseline = rule.url != input.url || rule.condition != input.condition
+            || rule.keywords != input.keywords || rule.matchAllKeywords != input.matchAllKeywords
+            || rule.caseSensitive != input.caseSensitive || rule.regexPattern != input.regexPattern
+            || rule.cssElementID != input.cssElementID || rule.scopeMarkerStart != input.scopeMarkerStart
+            || rule.scopeMarkerEnd != input.scopeMarkerEnd || rule.numericBelow != input.numericBelow
+            || rule.numericAbove != input.numericAbove
+        if needsBaseline {
+            rule.lastCheckedAt = nil
+            rule.lastTriggeredAt = nil
+            rule.lastHTTPStatus = nil
+            rule.lastContentHash = nil
+            rule.lastSnapshotText = nil
+            rule.lastRegexValue = nil
+            rule.lastMatchedKeywords = []
+            rule.lastETag = nil
+            rule.lastModifiedHeader = nil
+            rule.consecutiveErrors = 0
+            rule.lastError = nil
+            rule.lastStatusMessage = "Waiting for a new baseline"
+            rule.nextCheckAt = rule.enabled ? now : nil
+        } else if rule.enabled, rule.intervalSeconds != input.intervalSeconds {
+            rule.nextCheckAt = max(now, (rule.lastCheckedAt ?? now).addingTimeInterval(TimeInterval(input.intervalSeconds)))
+        }
+        rule.name = input.name
+        rule.url = input.url
+        rule.condition = input.condition
+        rule.keywords = input.keywords
+        rule.matchAllKeywords = input.matchAllKeywords
+        rule.caseSensitive = input.caseSensitive
+        rule.regexPattern = input.regexPattern
+        rule.cssElementID = input.cssElementID
+        rule.scopeMarkerStart = input.scopeMarkerStart
+        rule.scopeMarkerEnd = input.scopeMarkerEnd
+        rule.numericBelow = input.numericBelow
+        rule.numericAbove = input.numericAbove
+        rule.intervalSeconds = input.intervalSeconds
+        rule.cooldownSeconds = input.cooldownSeconds
+        rule.notifyOnce = input.notifyOnce
+        rule.analyzeWithAgent = input.analyzeWithAgent
+        rule.agentInstructions = input.agentInstructions
+        rule.respectQuietHours = input.respectQuietHours
+        var next = monitors
+        next[index] = rule
+        try saveLocked(next)
+        return rule
+    }
+
+    private static func makeRule(from request: WebMonitorCreateRequest, now: Date) throws -> WebMonitorRule {
+        let normalizedURL = try validatePublicURL(request.url)
 
         let cleanKeywords = request.keywords
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -101,18 +173,17 @@ public final class WebMonitorService: @unchecked Sendable {
             }
         }
 
-        lock.lock()
-        defer { lock.unlock() }
-
-        let activeCount = monitors.filter(\.enabled).count
-        guard activeCount < Self.maxMonitors else {
-            throw WebMonitorError.maxMonitorsReached(Self.maxMonitors)
+        if let lower = request.numericAbove, let upper = request.numericBelow, lower >= upper {
+            throw WebMonitorError.invalidCondition("The lower threshold must be less than the upper threshold.")
+        }
+        guard [request.numericBelow, request.numericAbove].compactMap({ $0 }).allSatisfy(\.isFinite) else {
+            throw WebMonitorError.invalidCondition("Use finite numbers for the thresholds.")
         }
 
         let trimmedName = request.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let effectiveName = trimmedName.isEmpty ? (URL(string: normalizedURL)?.host ?? normalizedURL) : String(trimmedName.prefix(80))
 
-        let rule = WebMonitorRule(
+        return WebMonitorRule(
             name: effectiveName,
             url: normalizedURL,
             condition: request.condition,
@@ -136,9 +207,6 @@ public final class WebMonitorService: @unchecked Sendable {
             nextCheckAt: now,
             lastStatusMessage: "Created — awaiting first baseline check"
         )
-        monitors.append(rule)
-        persistLocked()
-        return rule
     }
 
     @discardableResult
@@ -156,16 +224,12 @@ public final class WebMonitorService: @unchecked Sendable {
                 throw WebMonitorError.maxMonitorsReached(Self.maxMonitors)
             }
         }
-        monitors[idx].enabled = enabled
-        if enabled {
-            monitors[idx].nextCheckAt = now
-            monitors[idx].lastStatusMessage = "Resumed"
-        } else {
-            monitors[idx].lastStatusMessage = "Paused"
-        }
-        let updated = monitors[idx]
-        persistLocked()
-        return updated
+        var next = monitors
+        next[idx].enabled = enabled
+        next[idx].nextCheckAt = enabled ? now : nil
+        next[idx].lastStatusMessage = enabled ? "Resumed" : "Paused"
+        try saveLocked(next)
+        return next[idx]
     }
 
     @discardableResult
@@ -177,9 +241,10 @@ public final class WebMonitorService: @unchecked Sendable {
         guard let idx = monitors.firstIndex(where: { $0.id.lowercased() == needle }) else {
             throw WebMonitorError.monitorNotFound(id)
         }
-        let removed = monitors.remove(at: idx)
+        var next = monitors
+        let removed = next.remove(at: idx)
+        try saveLocked(next)
         inFlightIDs.remove(removed.id)
-        persistLocked()
         return removed
     }
 
@@ -217,11 +282,9 @@ public final class WebMonitorService: @unchecked Sendable {
     /// Executes a single live HTTP check for the given monitor ID and persists updated baseline/status.
     public func checkMonitor(id: String, now: Date = Date(), bypassCooldown: Bool = false) async throws -> WebMonitorCheckResult {
         guard let snapshot = claimSpecificMonitor(id: id) else {
-            if monitor(withID: id) == nil {
+            guard let current = monitor(withID: id) else {
                 throw WebMonitorError.monitorNotFound(id)
             }
-            // Already in-flight
-            let current = monitor(withID: id)!
             return WebMonitorCheckResult(
                 monitor: current,
                 triggered: false,
@@ -297,6 +360,14 @@ public final class WebMonitorService: @unchecked Sendable {
                 now: now,
                 bypassCooldown: bypassCooldown
             )
+        } catch let error as URLError {
+            let message = switch error.code {
+            case .notConnectedToInternet: "No internet connection. Try again when you’re online."
+            case .timedOut: "The website took too long to respond."
+            case .cannotFindHost, .cannotConnectToHost: "Couldn’t reach the website. Check the address and try again."
+            default: error.localizedDescription
+            }
+            return recordError(id: monitor.id, message: message, now: now)
         } catch {
             return recordError(id: monitor.id, message: error.localizedDescription, now: now)
         }
@@ -322,7 +393,7 @@ public final class WebMonitorService: @unchecked Sendable {
         }
 
         var rule = monitors[idx]
-        let isFirstCheck = (rule.checkCount == 0 && rule.lastContentHash == nil && rule.lastHTTPStatus == nil)
+        let isFirstCheck = rule.condition == .statusChange ? rule.lastHTTPStatus == nil : rule.lastContentHash == nil
         let prevStatus = rule.lastHTTPStatus
         let prevHash = rule.lastContentHash
         let prevSnapshot = rule.lastSnapshotText
@@ -753,6 +824,7 @@ public final class WebMonitorService: @unchecked Sendable {
             throw WebMonitorError.invalidURL("URL cannot be empty.")
         }
         if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
+            guard !trimmed.contains("://") else { throw WebMonitorError.invalidURL("Use an HTTP or HTTPS address.") }
             trimmed = "https://" + trimmed
         }
         guard let url = URL(string: trimmed),
@@ -1018,24 +1090,27 @@ public final class WebMonitorService: @unchecked Sendable {
         }
     }
 
+    // Background checks can keep their latest result in memory if a write fails.
+    // User edits, however, only take effect once the new list is on disk.
     private func persistLocked() {
-        do {
-            let dir = storageURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: storageURL.path),
-               (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
-                return
-            }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(monitors)
-            try data.write(to: storageURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
-        } catch {
-            // Non-fatal persistence error; keep in-memory state intact
+        try? saveLocked(monitors)
+    }
+
+    private func saveLocked(_ updated: [WebMonitorRule]) throws {
+        let dir = storageURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: storageURL.path),
+           (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
+            throw CocoaError(.fileWriteNoPermission)
         }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(updated)
+        try data.write(to: storageURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storageURL.path)
+        monitors = updated
     }
 }
 

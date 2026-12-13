@@ -459,6 +459,41 @@ public final class TaskLedgerStore: @unchecked Sendable {
         return fetchTaskLocked(id: id)
     }
 
+    /// Edit only fields exposed in the task editor. A concurrent agent update must not
+    /// be replaced by an older draft, including a change made from another connection.
+    @discardableResult
+    public func editTask(_ original: TaskLedgerItem, title: String, details: String,
+                         priority: TaskLedgerPriority, dueAt: Date?, now: Date = Date()) throws -> TaskLedgerItem {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw TaskLedgerStoreError.invalidPayload("Enter a task title.") }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { throw TaskLedgerStoreError.executeFailed("Database is closed.") }
+        let sql = """
+        UPDATE task_ledger SET title = ?, details = ?, priority = ?, due_at = ?, updated_at = ?
+        WHERE id = ? AND updated_at = ?;
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw TaskLedgerStoreError.executeFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, name, -1, sqliteTransient)
+        sqlite3_bind_text(stmt, 2, details.trimmingCharacters(in: .whitespacesAndNewlines), -1, sqliteTransient)
+        sqlite3_bind_text(stmt, 3, priority.rawValue, -1, sqliteTransient)
+        bindOptionalDouble(stmt, index: 4, value: dueAt?.timeIntervalSince1970)
+        sqlite3_bind_double(stmt, 5, now.timeIntervalSince1970)
+        sqlite3_bind_text(stmt, 6, original.id, -1, sqliteTransient)
+        sqlite3_bind_double(stmt, 7, original.updatedAt.timeIntervalSince1970)
+        guard sqlite3_step(stmt) == SQLITE_DONE else {
+            throw TaskLedgerStoreError.executeFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        guard sqlite3_changes(db) == 1, let saved = fetchTaskLocked(id: original.id) else {
+            throw TaskLedgerStoreError.invalidPayload("This task changed or was removed. Copy your edits and reopen it.")
+        }
+        return saved
+    }
+
     @discardableResult
     public func updateStatus(
         id: String,
