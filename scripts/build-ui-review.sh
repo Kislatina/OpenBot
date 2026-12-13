@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd -P)/.build/interface-checks"
 mkdir -p "$ROOT"
-xcodebuild -scheme OpenBotApp -configuration Debug -destination 'platform=macOS' \
+xcodebuild -scheme OpenBotApp -configuration Debug -destination "platform=macOS,arch=$(uname -m)" \
     -derivedDataPath "$ROOT/Review" -disableAutomaticPackageResolution -quiet \
     'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) OPENBOT_UI_REVIEW' build
 PRODUCTS="$ROOT/Review/Build/Products/Debug"
