@@ -6,7 +6,7 @@ struct ResidentEditor: View {
     @Environment(\.dismiss) private var dismiss
     let initial: ResidentAgent
     @State private var draft: ResidentAgent
-    @State private var editingAvatar = false
+    @State private var generating = false
     @State private var confirmDelete = false
     @State private var error: String?
     @FocusState private var nameFocused: Bool
@@ -20,65 +20,22 @@ struct ResidentEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                ChatCharacter(agent: draft, size: 68, active: true)
-                VStack(alignment: .leading, spacing: 9) {
-                    TextField("Agent name", text: $draft.name)
-                        .font(.title2.weight(.semibold)).textFieldStyle(.plain)
-                        .focused($nameFocused)
-                    Button("Edit Avatar…", systemImage: "person.crop.circle") { editingAvatar = true }
-                        .buttonStyle(.glass)
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    AvatarPanel(preview: $draft, generating: $generating)
                 }
-            }.padding(.horizontal, 24).padding(.top, 14)
-            if !existing {
-                HStack(spacing: 10) {
-                    Text("Start from").foregroundStyle(.secondary)
-                    ForEach(ResidentAgent.presets, id: \.name) { preset in
-                        Button {
-                            draft = preset
-                            if state.residents.contains(where: { $0.name.lowercased() == preset.name.lowercased() }) {
-                                draft.name = ""
-                            }
-                        } label: {
-                            HStack {
-                                ChatCharacter(agent: preset, size: 17)
-                                Text(preset.name)
-                            }.padding(.horizontal, 8).frame(height: 30)
-                        }.buttonStyle(.glass)
-                            .help(preset.instructions)
-                    }
-                    Spacer()
-                }.padding(.horizontal, 24).padding(.top, 16)
+                .frame(width: 320)
+                .background(.primary.opacity(0.035))
+                Divider()
+                ScrollView {
+                    configuration.padding(24)
+                }
             }
-            Form {
-                Section {
-                    Picker("Tools", selection: $draft.scope) {
-                        ForEach(ResidentAgent.Scope.allCases, id: \.self) { scope in
-                            Text(scope.title).tag(scope)
-                        }
-                    }
-                    TextField("Model ID", text: $draft.model, prompt: Text(state.config.ai.primaryModel))
-                } footer: {
-                    Text("Uses the primary provider. Leave the model empty to follow its default. Linux commands require the VM and shell access.")
-                }
-                Section("Instructions") {
-                    TextField("What should this agent do?", text: $draft.instructions, axis: .vertical)
-                        .labelsHidden().lineLimit(4...8)
-                }
-                if state.config.skillsPlugin.enabled && state.skills.contains(where: \.isEnabled) {
-                    DisclosureGroup("Skills (\(draft.skillIDs.count))") {
-                        ForEach(state.skills.filter(\.isEnabled)) { skill in
-                            Toggle(skill.name, isOn: Binding(
-                                get: { draft.skillIDs.contains(skill.id) },
-                                set: { enabled in
-                                    draft.skillIDs.removeAll { $0 == skill.id }
-                                    if enabled { draft.skillIDs.append(skill.id) }
-                                }))
-                        }
-                    }
-                }
-            }.formStyle(.grouped)
-            if let error { Text(error).foregroundStyle(.red).padding(.horizontal) }
+            Divider()
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .padding(.horizontal).padding(.top, 12)
+            }
             HStack {
                 if existing {
                     Button("Delete…", role: .destructive) { confirmDelete = true }
@@ -91,23 +48,67 @@ struct ResidentEditor: View {
                     catch { self.error = error.localizedDescription }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(draft == initial || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(20)
+                .disabled(generating || draft == initial || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }.padding(.horizontal, 22).padding(.vertical, 16)
         }
-        .frame(minWidth: 460, idealWidth: 500, minHeight: 450, idealHeight: 560)
+        .frame(minWidth: 740, idealWidth: 800, minHeight: 470, idealHeight: 590)
         .obDraftEditor(hasChanges: draft != initial)
         .onAppear { nameFocused = true }
-        .sheet(isPresented: $editingAvatar) {
-            AvatarEditor(preview: draft) { avatar in
-                draft.avatarJSON = avatar.avatarJSON
-                draft.tint = avatar.tint
-            }
-        }
         .confirmationDialog("Delete this agent and its local chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Agent", role: .destructive) {
                 do { try state.deleteResident(draft); dismiss() }
                 catch { self.error = error.localizedDescription }
             }
         }
+    }
+
+    private var configuration: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(existing ? "Edit Agent" : "New Agent").font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name").fontWeight(.medium)
+                TextField("Name", text: $draft.name, prompt: Text("Agent name"))
+                    .focused($nameFocused)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Instructions").fontWeight(.medium)
+                TextField("Instructions", text: $draft.instructions,
+                          prompt: Text("What should this agent do?"), axis: .vertical)
+                    .lineLimit(5...10)
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Tools", selection: $draft.scope) {
+                    ForEach(ResidentAgent.Scope.allCases, id: \.self) { scope in
+                        Text(scope.title).tag(scope)
+                    }
+                }
+                if draft.scope.usesVM {
+                    Text("Linux commands require the VM and shell access.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Model ID").fontWeight(.medium)
+                TextField("Model ID", text: $draft.model, prompt: Text(state.config.ai.primaryModel))
+                Text("Leave blank to use the primary provider’s default model.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if state.config.skillsPlugin.enabled && state.skills.contains(where: \.isEnabled) {
+                DisclosureGroup("Skills (\(draft.skillIDs.count))") {
+                    ForEach(state.skills.filter(\.isEnabled)) { skill in
+                        Toggle(skill.name, isOn: Binding(
+                            get: { draft.skillIDs.contains(skill.id) },
+                            set: { enabled in
+                                draft.skillIDs.removeAll { $0 == skill.id }
+                                if enabled { draft.skillIDs.append(skill.id) }
+                            }))
+                    }
+                }
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .controlSize(.large)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
