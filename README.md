@@ -77,7 +77,7 @@ Enable **Proactive messages** in Tasks for automatic Telegram delivery. Use **Hi
 
 OpenBot starts in the main chat. Use **Models & Calls** to set up a primary provider. The main conversation is independent of Telegram. Drop images into a draft, type `/` for commands, or open the toolbar inspector to see background work.
 
-Chief is the only agent at first launch. Use **+** in the sidebar to create a specialist from scratch or choose a preset. Set its name, color, instructions, tool scope, optional model ID and enabled skills. Scout starts with web search and page reading. Orbit uses the Linux guest when VM shell access is enabled. Both use the primary provider. Profiles stay available between launches and only run when given work.
+Chief is the only agent at first launch. Use **+** in the sidebar to create a specialist. Choose an avatar shape and color on the left, or expand **Custom avatar** to generate one from a description or paste avatar JSON. On the right, set the name, instructions, tools, optional model ID and enabled skills. Leave the model ID blank to follow the primary provider’s default. Select **Create Agent** to save both the appearance and settings. Profiles stay available between launches and only run when given work.
 
 Select a specialist to chat directly or ask OpenBot to delegate by name. A delegated run gets the task and explicit context from OpenBot. Its report goes to both conversations. A direct specialist message stays in that specialist's thread. Each specialist handles one job at a time, with up to three background jobs across the app. Profiles and transcripts live under `~/Library/Application Support/OpenBot/Agents/`.
 
