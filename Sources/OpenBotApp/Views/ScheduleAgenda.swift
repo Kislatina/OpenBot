@@ -353,12 +353,12 @@ private struct ScheduleMonth: View {
                 Text(day.formatted(.dateTime.day()))
                     .fontWeight(day == today ? .bold : .regular).underline(day == today)
                 Text(count > 0 ? count.formatted() : " ")
-                    .font(.caption2.bold()).foregroundStyle(.secondary)
+                    .font(.caption2.bold()).foregroundStyle(OBColor.accent)
             }
             .monospacedDigit().frame(width: 30, height: 34)
         }
         .buttonStyle(.plain)
-        .glassEffect(selected ? .regular.tint(OBColor.accent) : .identity, in: .rect(cornerRadius: 10))
+        .glassEffect(selected ? .regular.tint(OBColor.accent.opacity(0.35)) : .identity, in: .rect(cornerRadius: 10))
         .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
         .accessibilityValue("\(count) items")
         .accessibilityAddTraits(selected ? .isSelected : [])
