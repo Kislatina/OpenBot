@@ -42,6 +42,7 @@ struct DirectChatView: View {
     var body: some View {
         mainChatColumn
             .toolbar { conversationTools }
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(themeCanvas)
             .confirmationDialog("Clear this conversation and start a new chat?", isPresented: $confirmNew, titleVisibility: .visible) {
@@ -279,6 +280,7 @@ struct DirectChatView: View {
                 .frame(maxWidth: width.points).padding(.horizontal, 20).padding(.top, 4)
                 .frame(maxWidth: .infinity)
             }
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             // Follow layout changes (streaming, tools, composer resizing) only while at the end.
             .defaultScrollAnchor(nearBottom ? .bottom : nil, for: .sizeChanges)
