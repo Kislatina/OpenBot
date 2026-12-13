@@ -44,6 +44,7 @@ struct MemoryVaultView: View {
     @State private var showNewNoteSheet: Bool = false
     @State private var confirmDiscard = false
     @State private var matches: [MemoryNote] = []
+    @State private var folder: URL?
     @State private var completedSearch: NoteSearch?
     @State private var showSource = false
     @State private var showGraphMode: Bool = false
@@ -69,7 +70,8 @@ struct MemoryVaultView: View {
                 let request = NoteSearch(query: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
                                          notes: state.memoryGraph.notes)
                 let searching = !request.query.isEmpty && completedSearch != request
-                let visible = request.query.isEmpty || completedSearch == nil ? request.notes : matches
+                let results = request.query.isEmpty || searching ? request.notes : matches
+                let visible = results.filter { folder == nil || $0.fileURL.deletingLastPathComponent() == folder }
                 let selected = visible.first { $0.id == state.selectedNoteID } ?? visible.first
                 HSplitView {
                     notesSidebar(visible, selection: selected?.id, searching: searching)
@@ -162,6 +164,7 @@ struct MemoryVaultView: View {
     }
 
     private func openNote(_ id: String) {
+        folder = nil
         searchText = ""
         state.selectedNoteID = id
         showGraphMode = false
@@ -186,40 +189,24 @@ struct MemoryVaultView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
 
-            Rectangle()
-                .fill(OBColor.divider(scheme))
-                .frame(height: 1)
+            let folders = Set(state.memoryGraph.notes.map { $0.fileURL.deletingLastPathComponent() })
+            Picker("Folder", selection: $folder) {
+                Text("All folders").tag(URL?.none)
+                ForEach(folders.sorted { $0.path < $1.path }, id: \.self) { url in
+                    Text(url.lastPathComponent).tag(Optional(url))
+                }
+            }
+            .labelsHidden().padding(.horizontal, 12).padding(.bottom, 10)
+            Divider()
 
             List(notes, selection: Binding(
                 get: { selection },
                 set: { if let id = $0 { state.selectedNoteID = id } }
             )) { note in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(note.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .lineLimit(1)
-
-                    HStack(spacing: 6) {
-                        if !note.outgoingLinks.isEmpty {
-                            Label("\(note.outgoingLinks.count)", systemImage: "arrow.up.right")
-                                .accessibilityLabel("\(note.outgoingLinks.count) outgoing links")
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        let incoming = state.memoryGraph.backlinks(for: note.id).count
-                        if incoming > 0 {
-                            Label("\(incoming)", systemImage: "arrow.down.left")
-                                .accessibilityLabel("\(incoming) incoming links")
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(note.tags.prefix(2), id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
+                    Text(note.title).font(.body.weight(.medium)).lineLimit(2)
+                    Text(note.fileURL.deletingLastPathComponent().lastPathComponent)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .padding(.vertical, 6)
                 .accessibilityElement(children: .combine)
@@ -233,7 +220,16 @@ struct MemoryVaultView: View {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .overlay {
-                if notes.isEmpty && !searching { ContentUnavailableView.search(text: searchText) }
+                if notes.isEmpty && !searching {
+                    ContentUnavailableView {
+                        Label("No matching notes", systemImage: "doc.text.magnifyingglass")
+                    } actions: {
+                        Button("Clear filters") {
+                            searchText = ""
+                            folder = nil
+                        }
+                    }
+                }
             }
         }
     }
