@@ -262,7 +262,7 @@ public enum ChatCommandRouter {
         ChatCommandDescriptor(
             id: "tasks",
             usage: "/tasks [list|all|add <title>|done <id>|cancel <id>]",
-            aliases: ["/todo", "/ledger"],
+            aliases: ["/task", "/todo", "/ledger"],
             summary: "Manage active tasks, promises, and follow-ups in the SQLite Task Ledger",
             category: "Memory"
         ),
@@ -392,7 +392,7 @@ public enum ChatCommandRouter {
         ChatCommandDescriptor(
             id: "agents",
             usage: "/agents [list|cancel <id>|cancelall]",
-            aliases: ["/subagents"],
+            aliases: ["/subagents", "/workers"],
             summary: "Inspect or cancel isolated background subagents",
             category: "System"
         ),
@@ -411,6 +411,47 @@ public enum ChatCommandRouter {
             category: "System"
         )
     ]
+
+    private static let reservedNames = Set(builtInCommands.flatMap { command in
+        [command.id] + command.aliases.map { String($0.dropFirst()) }
+    })
+
+    /// Keep completion and the command browser in sync with the parser's built-in precedence.
+    public static func commands(matching query: String, skills: [AgentSkill]) -> [ChatCommandDescriptor] {
+        var catalog = builtInCommands
+        var names = reservedNames
+        for skill in skills where skill.isEnabled && names.insert(skill.id.lowercased()).inserted {
+            catalog.append(ChatCommandDescriptor(
+                id: skill.id, usage: "/\(skill.id) [prompt]",
+                summary: skill.description.isEmpty ? skill.name : "\(skill.name) — \(skill.description)",
+                category: "Active Skills"
+            ))
+        }
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slash = query.hasPrefix("/")
+        let term = (slash ? String(query.dropFirst()) : query).lowercased()
+        guard !term.isEmpty else { return catalog }
+        let token = "/" + term
+        var exact: [ChatCommandDescriptor] = []
+        var prefixes: [ChatCommandDescriptor] = []
+        var related: [ChatCommandDescriptor] = []
+        for command in catalog {
+            let name = command.id.lowercased()
+            if name == term || command.aliases.contains(token) {
+                exact.append(command)
+            } else if name.hasPrefix(term) || command.aliases.contains(where: { $0.hasPrefix(token) }) {
+                prefixes.append(command)
+            } else if !slash || term.count >= 3 {
+                if command.usage.localizedStandardContains(term) || command.summary.localizedStandardContains(term)
+                    || command.category.localizedStandardContains(term) || command.aliases.contains(where: { $0.contains(term) }) {
+                    related.append(command)
+                }
+            }
+        }
+        // A slash followed by a matching name is a completion, not a full-text search.
+        if slash && (!exact.isEmpty || !prefixes.isEmpty) { return exact + prefixes }
+        return exact + prefixes + related
+    }
 
     /// Parses an incoming message. Returns `nil` if the message is not a slash command.
     public static func parse(_ rawText: String, availableSkills: [AgentSkill] = []) -> ChatCommand? {

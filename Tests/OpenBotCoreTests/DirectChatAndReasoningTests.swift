@@ -5,6 +5,29 @@ import Testing
 @Suite("Direct In-App Chat, Reasoning & Telegram Photo+Caption Tests")
 struct DirectChatAndReasoningTests {
 
+    @Test("Command completion ranks aliases, ignores incidental prose and offers the full catalog")
+    func commandSearch() {
+        let available = AgentSkill(id: "weekly-digest", name: "Weekly Brief", description: "Review the news",
+                                   instructions: "Summarize.", directoryPath: "", skillFilePath: "")
+        var disabled = available
+        disabled.isEnabled = false
+        let collision = AgentSkill(id: "reset", name: "Other", description: "", instructions: "",
+                                   directoryPath: "", skillFilePath: "")
+        func ids(_ query: String) -> [String] {
+            ChatCommandRouter.commands(matching: query, skills: [available, collision]).map(\.id)
+        }
+        #expect(ids("/").count == ChatCommandRouter.builtInCommands.count + 1)
+        #expect(ids("/he") == ["help"])
+        #expect(ids(" /SKILL ").first == "use")
+        #expect(ids("/reset") == ["clear"])
+        #expect(ids("/workers") == ["agents"])
+        #expect(ids("/task") == ["tasks"])
+        #expect(ids("/week") == ["weekly-digest"])
+        #expect(ids("weekly brief") == ["weekly-digest"])
+        #expect(ids("compress long") == ["compact"])
+        #expect(ChatCommandRouter.commands(matching: "/week", skills: [disabled]).isEmpty)
+    }
+
     @Test("OpenRouterClient extracts inline <think> and <thinking> blocks cleanly")
     func extractsInlineThinking() {
         let raw = "<think>\nFirst check the user's question.\nThen plan the reply.\n</think>\n\nHere is the final answer."
@@ -31,6 +54,23 @@ struct DirectChatAndReasoningTests {
 
         let legacyConfig = try JSONDecoder().decode(AppConfig.self, from: Data("{}".utf8))
         #expect(legacyConfig.directChatDisplay == DirectChatDisplaySettings())
+    }
+
+    @Test("Usage includes all measured conversations without counting unmeasured messages as free replies")
+    func conversationUsage() {
+        let prompt = DirectChatMessage(role: .user, content: "Question")
+        let answer = DirectChatMessage(role: .assistant, content: "Answer", usage: TokenUsage(
+            promptTokens: 14, completionTokens: 5, costUSD: 0.01, cachedPromptTokens: 3))
+        let specialist = DirectChatMessage(role: .assistant, content: "Report", usage: TokenUsage(
+            promptTokens: 31, completionTokens: 8, costUSD: 0.02, isEstimated: true))
+        let usage = DirectChatSessionMetrics.compute(conversations: [[prompt, answer], [], [specialist]])
+        #expect(usage == DirectChatSessionMetrics.compute(from: [prompt, answer, specialist]))
+        #expect(usage.messageCount == 3)
+        #expect(usage.measuredMessageCount == 2)
+        #expect(usage.totalTokens == 58)
+        #expect(usage.cachedPromptTokens == 3)
+        #expect(usage.hasEstimatedCost)
+        #expect(DirectChatSessionMetrics.compute(conversations: [[], [prompt]]).measuredMessageCount == 0)
     }
 
     @Test("DirectChatMessage accumulates usage and DirectChatSessionMetrics formats tokens & USD")

@@ -219,16 +219,24 @@ public struct DirectChatSessionMetrics: Equatable, Sendable {
     public let costUSD: Double
     public let hasEstimatedCost: Bool
     public let messageCount: Int
+    public let measuredMessageCount: Int
 
     public static func compute(from messages: [DirectChatMessage]) -> DirectChatSessionMetrics {
+        compute(conversations: [messages])
+    }
+
+    /// Traverse transcripts in place. Copying rich messages here also retains their attachments.
+    public static func compute(conversations: [[DirectChatMessage]]) -> DirectChatSessionMetrics {
+        var measured = 0
         var prompt = 0
         var completion = 0
         var total = 0
         var cached = 0
         var cost = 0.0
         var estimated = false
-        for msg in messages {
+        for msg in conversations.joined() {
             guard let u = msg.usage else { continue }
+            measured += 1
             prompt += u.promptTokens
             completion += u.completionTokens
             total += u.totalTokens
@@ -243,7 +251,8 @@ public struct DirectChatSessionMetrics: Equatable, Sendable {
             cachedPromptTokens: cached,
             costUSD: cost,
             hasEstimatedCost: estimated,
-            messageCount: messages.count
+            messageCount: conversations.reduce(0) { $0 + $1.count },
+            measuredMessageCount: measured
         )
     }
 
