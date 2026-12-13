@@ -41,6 +41,7 @@ struct ContentView: View {
                     if settings {
                         ToolbarItem(placement: .navigation) {
                             Text(current.title)
+                                .obPageFade(for: current)
                                 .font(.headline)
                                 .lineLimit(1)
                                 .padding(.horizontal, 12)
@@ -49,7 +50,7 @@ struct ContentView: View {
                         }
                         .sharedBackgroundVisibility(.hidden)
                         if !current.panes.isEmpty {
-                            ToolbarItem(placement: .principal) { panePicker }.sharedBackgroundVisibility(.hidden)
+                            ToolbarItem(placement: .principal) { panePicker.obPageFade(for: current) }.sharedBackgroundVisibility(.hidden)
                         }
                         if current.offersSave || state.hasUnsavedSettings {
                             ToolbarItem(placement: .primaryAction) {
@@ -105,7 +106,7 @@ struct ContentView: View {
 
     private var detail: some View {
         detailContent
-            .animation(reduceMotion ? nil : OBMotion.panel, value: state.settingsPane)
+            .obPageFade(for: current)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvas(scheme))
             .overlay(alignment: current == .chat ? .topTrailing : .bottomTrailing) {
