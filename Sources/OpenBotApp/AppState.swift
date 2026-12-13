@@ -2355,7 +2355,7 @@ public final class AppState {
                     if !pendingVisualAttachments.isEmpty {
                         workingMessages.append(ChatMessage(
                             role: "user",
-                            content: "[VISUAL_CONTEXT] Attached \(pendingVisualAttachments.count) visual frame(s) from media_library inspect for your direct inspection.",
+                            content: "[VISUAL_CONTEXT] Attached \(pendingVisualAttachments.count) visual frame(s) from media tools for your direct inspection.",
                             attachments: pendingVisualAttachments
                         ))
                     }
@@ -2623,6 +2623,7 @@ public final class AppState {
                             forceEdit: true
                         )
                     }
+                    var postImages: [ChatMediaAttachment] = []
                     let resultText = await socialMediaPlugin.executeAgentQuery(
                         rawMediaQuery,
                         youtubeConfig: config.youtubePlugin,
@@ -2630,7 +2631,9 @@ public final class AppState {
                         instagramConfig: config.instagramPlugin,
                         twitterConfig: config.twitterPlugin,
                         threadsConfig: config.threadsPlugin,
-                        sttConfig: config.localVoiceSTTPlugin
+                        sttConfig: config.localVoiceSTTPlugin,
+                        visualAttachments: &postImages,
+                        maxDimension: config.mediaExchange.visionMaxImageDimension
                     )
                     trajectorySteps.append(SkillTrajectoryStep(
                         toolName: "MEDIA_QUERY",
@@ -2639,7 +2642,7 @@ public final class AppState {
                         succeeded: !resultText.lowercased().contains("error")
                     ))
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
-                    workingMessages.append(ChatMessage(role: "user", content: "[MEDIA_RESULT]\n\(resultText)"))
+                    workingMessages.append(ChatMessage(role: "user", content: "[MEDIA_RESULT]\n\(resultText)", attachments: postImages))
                     continue
                 }
 
@@ -6288,7 +6291,9 @@ public final class AppState {
                 instagramConfig: config.instagramPlugin,
                 twitterConfig: config.twitterPlugin,
                 threadsConfig: config.threadsPlugin,
-                sttConfig: config.localVoiceSTTPlugin
+                sttConfig: config.localVoiceSTTPlugin,
+                visualAttachments: &pendingVisualAttachments,
+                maxDimension: config.mediaExchange.visionMaxImageDimension
             )
             return ("[MEDIA_RESULT]\n\(resultText)", !resultText.lowercased().contains("error"), false)
 

@@ -959,6 +959,25 @@ public final class SocialMediaPlugin: Sendable {
         threadsConfig: ThreadsPluginConfig = ThreadsPluginConfig(),
         sttConfig: LocalVoiceSTTPluginConfig
     ) async -> String {
+        var unused: [ChatMediaAttachment] = []
+        return await executeAgentQuery(
+            rawBlock, youtubeConfig: youtubeConfig, tiktokConfig: tiktokConfig,
+            instagramConfig: instagramConfig, twitterConfig: twitterConfig, threadsConfig: threadsConfig,
+            sttConfig: sttConfig, visualAttachments: &unused, maxDimension: nil
+        )
+    }
+
+    public func executeAgentQuery(
+        _ rawBlock: String,
+        youtubeConfig: YouTubePluginConfig,
+        tiktokConfig: TikTokPluginConfig,
+        instagramConfig: InstagramPluginConfig = InstagramPluginConfig(),
+        twitterConfig: TwitterPluginConfig = TwitterPluginConfig(),
+        threadsConfig: ThreadsPluginConfig = ThreadsPluginConfig(),
+        sttConfig: LocalVoiceSTTPluginConfig,
+        visualAttachments: inout [ChatMediaAttachment],
+        maxDimension: Int?
+    ) async -> String {
         do {
             let action = try Self.parseAgentQuery(rawBlock)
             switch action {
@@ -975,7 +994,15 @@ public final class SocialMediaPlugin: Sendable {
                     threadsConfig: threadsConfig,
                     sttConfig: sttConfig
                 )
-                return Self.formatVideoContext(ctx)
+                var text = Self.formatVideoContext(ctx)
+                if let maxDimension, ctx.platform == .instagram, ctx.postKind == .post {
+                    let images = await Self.loadInstagramPhotos(ctx, maxDimension: maxDimension)
+                    visualAttachments.append(contentsOf: images)
+                    text += images.isEmpty
+                        ? "\nNo photos attached. Do not infer unseen slide contents."
+                        : "\nAttached images in order: " + images.compactMap(\.label).joined(separator: ", ")
+                }
+                return text
 
             case .info(let url):
                 let ctx = try await analyzeVideo(
@@ -1096,7 +1123,7 @@ public final class SocialMediaPlugin: Sendable {
             enabledPlatforms.append("TikTok")
         }
         if instagramConfig.enabled && instagramConfig.injectContextIntoAgent {
-            enabledPlatforms.append("Instagram Reels")
+            enabledPlatforms.append("Instagram Reels, photo posts and carousels")
         }
         if twitterConfig.enabled && twitterConfig.injectContextIntoAgent {
             enabledPlatforms.append("X (Twitter)")
