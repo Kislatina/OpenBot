@@ -271,7 +271,7 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "media_query",
-                description: "Inspect, download, export audio, or transcribe videos and social posts (YouTube, TikTok, Instagram Reels, X/Twitter, Threads) or transcribe any local audio/video file on Mac using offline Local Voice STT.",
+                description: "Inspect, download, export audio, or transcribe videos and social posts (YouTube, TikTok, Instagram Reels, photos and carousels, X/Twitter, Threads) or transcribe any local audio/video file on Mac using offline Local Voice STT. For Instagram /p/ posts use analyze and preserve img_index to see the selected photo.",
                 parameters: .objectSchema(
                     properties: [
                         "action": .prop("string", description: "Action to perform.", enumValues: ["analyze", "info", "transcript", "comments", "channel", "download_audio", "download_video", "transcribe_file"]),

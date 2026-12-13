@@ -132,7 +132,7 @@ public enum SystemSkillsCatalog {
             - Ideal for autonomous promise preparation: when the owner promises someone to look something up, you can research it ahead of time and attach a ready-to-use summary to their Task Ledger item or Vault note.
 
             ## 3. Social Media Intelligence (`media_query`)
-            - Supports **YouTube**, **TikTok**, **Instagram Reels**, **X (Twitter)**, and **Threads** (`action: "analyze" | "transcript" | "comments" | "download_audio" | "download_video"`).
+            - Supports **YouTube**, **TikTok**, **Instagram Reels, photos and carousels**, **X (Twitter)**, and **Threads** (`action: "analyze" | "transcript" | "comments" | "download_audio" | "download_video"`).
             - Automatically extracts captions/subtitles and top comments, and falls back to **Local Voice STT** (on-device Apple Silicon Parakeet/Whisper MLX) to transcribe spoken audio when subtitles are missing.
             """,
             triggers: ["mail", "gmail", "calendar", "notes", "connector", "web", "search", "youtube", "tiktok", "reels", "instagram", "twitter", "threads", "video"],
@@ -321,7 +321,7 @@ public enum SystemSkillsCatalog {
             OpenBot has a built-in media & offline speech-to-text pipeline (`yt-dlp` + `ffmpeg` + Apple Silicon Parakeet/Whisper MLX). Follow the cleanest path for each request:
 
             ## 1. Preferred Path — Native `media_query` Tool (Zero Confirmation Friction)
-            Use `media_query` directly for YouTube, TikTok, Instagram Reels, X (Twitter), Threads, and local files on Mac:
+            Use `media_query` directly for YouTube, TikTok, Instagram Reels, photos and carousels, X (Twitter), Threads, and local files on Mac:
             - **Full analysis (metadata + description + captions/STT transcript + top comments)**:
               `media_query(action="analyze", url="<video_url>", max_comments=20)`
             - **Transcript only (captions first, automatic offline Parakeet/Whisper MLX fallback)**:

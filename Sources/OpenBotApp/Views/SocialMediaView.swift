@@ -36,7 +36,7 @@ struct SocialMediaView: View {
         OBPageContainer {
             OBPageHeader(
                 title: "Social Media",
-                subtitle: "YouTube, TikTok, Instagram Reels, X (Twitter), and Threads understanding, STT transcripts, and export"
+                subtitle: "YouTube, TikTok, Instagram Reels, photos and carousels, X (Twitter), and Threads understanding, STT transcripts, and export"
             ) {
                 HStack(spacing: 10) {
                     OBStatusBadge(
@@ -69,7 +69,7 @@ struct SocialMediaView: View {
 
             OBSection(
                 "Extractor Runtime",
-                footer: "Uses yt-dlp for YouTube, TikTok, and Instagram Reels, native HTTP/JSON extractors for X (Twitter) and Threads posts, ffmpeg for audio export, and Local Voice STT (Parakeet v3 / MLX) for offline speech-to-text."
+                footer: "Uses yt-dlp for YouTube, TikTok, and Instagram Reels, native HTTP/JSON extractors for Instagram photos, X (Twitter) and Threads posts, ffmpeg for audio export, and Local Voice STT (Parakeet v3 / MLX) for offline speech-to-text."
             ) {
                 OBRow(
                     title: "yt-dlp Extractor",
@@ -336,15 +336,15 @@ struct SocialMediaView: View {
                 }
             }
 
-            // MARK: - Instagram Reels Plugin
+            // MARK: - Instagram Plugin
 
             OBSection(
-                "Instagram Reels Plugin",
+                "Instagram Plugin",
                 footer: "Telegram commands: `/ig <url>`, `/reels <url>`, `/ig comments <url>`, `/ig transcript <url>`, `/ig channel @username`, `/ig audio <url>`, `/ig save <url>`."
             ) {
                 OBRow(
-                    title: "Enable Instagram Reels Integration",
-                    subtitle: "Understand Instagram Reels and posts: captions, creator profiles, comments, and spoken audio context"
+                    title: "Enable Instagram Integration",
+                    subtitle: "Analyze Reels, photos and carousel slides. Chat can send public post images to your vision model."
                 ) {
                     Toggle("", isOn: $bindableState.config.instagramPlugin.enabled)
                         .labelsHidden()

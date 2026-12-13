@@ -117,7 +117,7 @@ public enum PluginRegistry {
             ),
             OpenBotPluginDescriptor(
                 id: "plugin.media.instagram",
-                name: "Instagram Reels Intelligence",
+                name: "Instagram Intelligence",
                 summary: "Understand Instagram Reels and posts: captions, creator profiles, comments, automatic local STT speech-to-text transcription, and media export.",
                 iconName: "film.stack",
                 isCoreNonRemovable: false,
