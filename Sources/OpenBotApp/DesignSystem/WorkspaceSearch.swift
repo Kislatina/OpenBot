@@ -31,8 +31,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
     @State private var focusRequest = 0
     @OBReducedMotion private var reduced
 
-    private var inline: Bool { width >= inlineAt }
-    private var animation: Animation? { reduced ? nil : .smooth(duration: 0.3) }
+        private var animation: Animation? { reduced ? nil : .smooth(duration: 0.3) }
     private var showing: Bool { expanded && text != nil }
 
     func body(content: Content) -> some View {
@@ -40,13 +39,6 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .focusedSceneValue(\.openWorkspaceSearch, text == nil ? nil : searchRequest)
             .toolbar { workspaceToolbar }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if showing, !inline, let text {
-                    field(text)
-                        .padding(.horizontal, 16).padding(.vertical, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
             .onChange(of: prompt, initial: true) { expanded = !(text?.wrappedValue.isEmpty ?? true) }
             .onChange(of: text?.wrappedValue) {
                 if text?.wrappedValue.isEmpty == false { expanded = true }
@@ -61,8 +53,8 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
         ToolbarItem(placement: .principal) {
             HStack(spacing: 0) {
                 tabs.layoutPriority(1)
-                if inline, let text {
-                    let fieldWidth = min(320, 180 + width - inlineAt)
+                if let text {
+                    let fieldWidth = min(320, max(150, 180 + width - inlineAt))
                     field(text)
                         .frame(width: fieldWidth)
                         .frame(width: showing ? fieldWidth : 0, alignment: .trailing)
