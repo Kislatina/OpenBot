@@ -126,16 +126,26 @@ struct CronInboxView: View {
                 ToolbarItem(placement: .primaryAction) { ScheduleFilters() }
                     .sharedBackgroundVisibility(.hidden)
             }
+            if search != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        withAnimation(reduced ? nil : .smooth(duration: 0.3)) { searching.toggle() }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 15, weight: .medium))
+                            .frame(width: 36, height: 32)
+                            .background(searching ? Color.primary.opacity(0.14) : .clear, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(2)
+                    .glassEffect(.regular, in: .capsule)
+                    .accessibilityLabel("Search")
+                    .help("\(prompt) (⌘F)")
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 0) {
-                    if search != nil && !searching {
-                        Button { withAnimation(reduced ? nil : .smooth(duration: 0.3)) { searching = true } } label: {
-                            Image(systemName: "magnifyingglass").frame(width: 36, height: 30)
-                        }
-                        .accessibilityLabel("Search")
-                        .help("\(prompt) (⌘F)")
-                        Divider().frame(height: 16)
-                    }
                     if let newItem {
                         Button(action: newItem.perform) {
                             Image(systemName: newItem.symbol).frame(width: 34, height: 30)
