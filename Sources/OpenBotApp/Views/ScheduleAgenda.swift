@@ -34,8 +34,6 @@ struct ScheduleAgenda: View {
             }
             let filtered = navigation.day.map { day in matching.filter { $0.occurs(on: day) } } ?? matching
             VStack(spacing: 0) {
-                ScheduleWeek(items: matching, today: Calendar.current.startOfDay(for: clock.date), selection: $navigation.day)
-                    .padding(.horizontal, 16).padding(.top, 12)
                 HStack(spacing: 12) {
                     OBSearchField(placeholder: "Search tasks and schedules", text: $navigation.agendaSearch)
                         .frame(maxWidth: 360)
@@ -48,40 +46,60 @@ struct ScheduleAgenda: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
                 Divider()
-                if filtered.isEmpty {
-                    if navigation.agendaFilter != .all || navigation.day != nil || !navigation.agendaSearch.isEmpty {
-                        ContentUnavailableView {
-                            Label("No Matching Tasks", systemImage: "line.3.horizontal.decrease")
-                        } description: {
-                            Text("Try a different day, status or search term.")
-                        } actions: {
-                            Button("Clear Filters") { navigation.clearAgendaFilters() }
-                            Button("New Task") { navigation.editor = .task(nil) }
-                        }
-                    } else {
-                        ContentUnavailableView {
-                            Label("No Tasks Yet", systemImage: "checklist")
-                        } description: {
-                            Text("Add a task with an optional deadline or Telegram reminder.")
-                        } actions: {
-                            Button("New Task", systemImage: "plus") { navigation.editor = .task(nil) }
-                                .buttonStyle(.borderedProminent)
-                        }
+                HStack(spacing: 0) {
+                    ScheduleMonth(items: matching, today: Calendar.current.startOfDay(for: clock.date), selection: $navigation.day)
+                        .frame(width: 278)
+                    Divider()
+                    agenda(filtered, now: clock.date)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func agenda(_ filtered: [ActivityItem], now: Date) -> some View {
+        @Bindable var navigation = state.schedule
+        VStack(spacing: 0) {
+            HStack {
+                Text(navigation.day?.formatted(.dateTime.weekday(.wide).day().month(.wide)) ?? "All dates")
+                    .font(.headline)
+                Spacer()
+                Text(filtered.count.formatted()).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 20).padding(.top, 16)
+            if filtered.isEmpty {
+                if navigation.agendaFilter != .all || navigation.day != nil || !navigation.agendaSearch.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Matching Tasks", systemImage: "line.3.horizontal.decrease")
+                    } description: {
+                        Text("Try a different day, status or search term.")
+                    } actions: {
+                        Button("Clear Filters") { navigation.clearAgendaFilters() }
+                        Button("New Task") { navigation.editor = .task(nil) }
                     }
                 } else {
-                    ScheduleActionList(title: "Agenda", items: filtered) { item in
-                        VStack(spacing: 0) {
-                            if let task = item.task {
-                                LedgerTaskRow(item: task, hasReminders: !item.schedules.isEmpty,
-                                              overdue: task.status.isActive && (task.dueAt ?? .distantFuture) < clock.date)
-                            }
-                            ForEach(item.schedules) { loop in
-                                if item.task != nil || loop.id != item.schedules.first?.id { Divider() }
-                                ActivityScheduleRow(loop: loop, task: item.task)
-                            }
-                        }
-                        .buttonStyle(.borderless)
+                    ContentUnavailableView {
+                        Label("No Tasks Yet", systemImage: "checklist")
+                    } description: {
+                        Text("Add a task with an optional deadline or Telegram reminder.")
+                    } actions: {
+                        Button("New Task", systemImage: "plus") { navigation.editor = .task(nil) }
+                            .buttonStyle(.borderedProminent)
                     }
+                }
+            } else {
+                ScheduleActionList(title: "Agenda", items: filtered) { item in
+                    VStack(spacing: 0) {
+                        if let task = item.task {
+                            LedgerTaskRow(item: task, hasReminders: !item.schedules.isEmpty,
+                                          overdue: task.status.isActive && (task.dueAt ?? .distantFuture) < now)
+                        }
+                        ForEach(item.schedules) { loop in
+                            if item.task != nil || loop.id != item.schedules.first?.id { Divider() }
+                            ActivityScheduleRow(loop: loop, task: item.task)
+                        }
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
         }
@@ -113,10 +131,10 @@ private struct LedgerTaskRow: View {
             .help(completionTitle)
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(item.title).font(.headline).strikethrough(!item.status.isActive)
+                Text(item.title).font(.body.weight(.medium)).strikethrough(!item.status.isActive)
                     .fixedSize(horizontal: false, vertical: true)
                 if !item.details.isEmpty {
-                    Text(item.details).foregroundStyle(.secondary).lineLimit(3).help(item.details)
+                    Text(item.details).foregroundStyle(.secondary).lineLimit(1).help(item.details)
                 }
                 if let person = item.counterparty, !person.isEmpty {
                     Label(person, systemImage: "person").foregroundStyle(.secondary)
@@ -271,27 +289,79 @@ struct LedgerTaskEditor: View {
     }
 }
 
-private struct ScheduleWeek: View {
+private struct ScheduleMonth: View {
     let items: [ActivityItem]
     let today: Date
     @Binding var selection: Date?
-    @Namespace private var highlight
-    @OBReducedMotion private var reduced
+    @State private var page: Date?
+    @Environment(\.calendar) private var calendar
 
     var body: some View {
-        let calendar = Calendar.current
-        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+        let month = calendar.dateInterval(of: .month, for: page ?? selection ?? today)?.start ?? today
+        let first = calendar.dateInterval(of: .weekOfYear, for: month)?.start ?? month
         let counts = dayCounts(calendar: calendar)
-        HStack(spacing: 5) {
-            dayButton(nil, title: "All dates", count: items.count)
-            ForEach(days, id: \.self) { day in
-                dayButton(day, title: day == today ? "Today" : day.formatted(.dateTime.weekday(.abbreviated)),
-                          count: counts[day, default: 0])
+        VStack(spacing: 14) {
+            HStack {
+                Text(month.formatted(.dateTime.month(.wide).year())).font(.headline)
+                Spacer()
+                ControlGroup {
+                    Button("Previous month", systemImage: "chevron.left") {
+                        page = calendar.date(byAdding: .month, value: -1, to: month)
+                    }
+                    Button("Next month", systemImage: "chevron.right") {
+                        page = calendar.date(byAdding: .month, value: 1, to: month)
+                    }
+                }
+                .labelStyle(.iconOnly)
             }
+            Grid(horizontalSpacing: 2, verticalSpacing: 4) {
+                GridRow {
+                    ForEach(0..<7, id: \.self) { index in
+                        Text(calendar.veryShortStandaloneWeekdaySymbols[(index + calendar.firstWeekday - 1) % 7])
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(0..<6, id: \.self) { week in
+                    GridRow {
+                        ForEach(0..<7, id: \.self) { index in
+                            let day = calendar.date(byAdding: .day, value: week * 7 + index, to: first) ?? first
+                            dateButton(day, count: counts[day, default: 0])
+                                .opacity(calendar.isDate(day, equalTo: month, toGranularity: .month) ? 1 : 0.45)
+                        }
+                    }
+                }
+            }
+            HStack {
+                Button("Today") { page = today; selection = today }
+                Button("All dates") { selection = nil }.disabled(selection == nil)
+            }
+            .buttonStyle(.glass)
+            Text("Counts include deadlines and next runs.")
+                .font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
         }
-        .onChange(of: today, initial: true) {
-            if let selection, !days.contains(selection) { self.selection = nil }
+        .padding(14)
+    }
+
+    private func dateButton(_ day: Date, count: Int) -> some View {
+        let selected = selection == day
+        return Button {
+            selection = selected ? nil : day
+            page = day
+        } label: {
+            VStack(spacing: 1) {
+                Text(day.formatted(.dateTime.day()))
+                    .fontWeight(day == today ? .bold : .regular).underline(day == today)
+                Text(count > 0 ? count.formatted() : " ")
+                    .font(.caption2.bold()).foregroundStyle(.secondary)
+            }
+            .monospacedDigit().frame(width: 30, height: 34)
         }
+        .buttonStyle(.plain)
+        .glassEffect(selected ? .regular.tint(OBColor.accent) : .identity, in: .rect(cornerRadius: 10))
+        .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+        .accessibilityValue("\(count) items")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func dayCounts(calendar: Calendar) -> [Date: Int] {
@@ -307,35 +377,4 @@ private struct ScheduleWeek: View {
         return counts
     }
 
-    private func dayButton(_ day: Date?, title: String, count: Int) -> some View {
-        let active = selection == day
-        let label = day?.formatted(date: .complete, time: .omitted) ?? title
-        let info = count == 1 ? "1 item" : "\(count) items"
-        return Button {
-            withAnimation(reduced ? nil : OBMotion.panel) { selection = active ? nil : day }
-        } label: {
-            VStack(spacing: 3) {
-                Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                if let day {
-                    Text(day.formatted(.dateTime.day())).font(.title3.weight(.semibold)).monospacedDigit()
-                } else {
-                    Image(systemName: "calendar").font(.title3)
-                }
-                Circle().fill(.tint).frame(width: 4, height: 4).opacity(count > 0 ? 1 : 0)
-            }
-            .frame(maxWidth: .infinity, minHeight: 60)
-            .background {
-                if active {
-                    RoundedRectangle(cornerRadius: 13).fill(.tint.opacity(0.13))
-                        .matchedGeometryEffect(id: "date", in: highlight)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("\(label) · \(info)")
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityValue(info)
-    }
 }
