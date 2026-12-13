@@ -70,6 +70,8 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>OpenBot uses your microphone for local live dictation in chat.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>OpenBot reads your Apple Calendar events when the Mail, Calendar &amp; Notes plugin is enabled.</string>
     <key>NSCalendarsUsageDescription</key>

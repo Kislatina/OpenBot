@@ -32,6 +32,7 @@ plutil -insert CFBundlePackageType -string APPL "$INFO"
 plutil -insert CFBundleShortVersionString -string '0.1' "$INFO"
 plutil -insert CFBundleVersion -string 1 "$INFO"
 plutil -insert LSMinimumSystemVersion -string 26.0 "$INFO"
+plutil -insert NSMicrophoneUsageDescription -string "OpenBot uses your microphone for local live dictation in chat." "$INFO"
 plutil -insert NSPrincipalClass -string NSApplication "$INFO"
 plutil -insert LSEnvironment -dictionary "$INFO"
 for key in OPENBOT_CHECK_HOME CFFIXED_USER_HOME HOME; do
