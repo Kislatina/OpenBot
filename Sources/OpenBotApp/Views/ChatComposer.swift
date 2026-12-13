@@ -59,7 +59,7 @@ struct ChatComposer: View {
                     } else {
                         attachmentMenu
                     }
-                    messageField
+                    messageField(suggestions: suggestions)
                     if agent == nil {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 12) {
@@ -107,7 +107,7 @@ struct ChatComposer: View {
         .animation(reduced ? nil : OBMotion.panel, value: suggestions.isEmpty)
     }
 
-    private var messageField: some View {
+    private func messageField(suggestions: [ChatCommandDescriptor]) -> some View {
         TextField("Message \(name)", text: Binding(get: { draftText }, set: { draftText = $0 }), axis: .vertical)
             .textFieldStyle(.plain)
             .font(.system(size: 14))
