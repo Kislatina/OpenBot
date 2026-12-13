@@ -154,7 +154,7 @@ struct DirectChatView: View {
             displayToggle("Commands and results", "terminal", keyPath: \.showToolCalls)
             displayToggle("Subagents", "person.2", keyPath: \.showSubagentCards)
             Divider()
-            displayToggle("Tokens and cost", "chart.bar", keyPath: \.showTokenMetrics)
+            displayToggle("Tokens and cost in reply details", "chart.bar", keyPath: \.showTokenMetrics)
             displayToggle("Timestamps", "clock", keyPath: \.showTimestamps)
             displayToggle("Compact layout", "rectangle.compress.vertical", keyPath: \.compactMode)
         }
@@ -471,9 +471,9 @@ private struct DirectChatMessageRow: View {
                             .font(.system(size: display.compactMode ? 13 : 14))
                             .foregroundStyle(.primary)
                             .textSelection(.enabled)
-                            .padding(.horizontal, 13)
+                            .padding(.horizontal, display.compactMode ? 12 : 15)
                             .padding(.vertical, display.compactMode ? 7 : 9)
-                            .background(OBColor.accent.opacity(scheme == .dark ? 0.23 : 0.13), in: .rect(cornerRadius: 16))
+                            .background(OBColor.accent.opacity(scheme == .dark ? 0.23 : 0.13), in: .rect(cornerRadius: 18))
                             .help(display.showTimestamps ? Self.timeFormatter.string(from: message.timestamp) : "")
                     }
                 }
@@ -544,23 +544,40 @@ private struct DirectChatMessageRow: View {
                         .font(.system(size: display.compactMode ? 13 : 14))
                         .foregroundStyle(.primary)
                         .textSelection(.enabled)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, display.compactMode ? 12 : 15)
+                        .padding(.vertical, display.compactMode ? 8 : 11)
+                        .background(Color.primary.opacity(scheme == .dark ? 0.08 : 0.065),
+                                    in: .rect(cornerRadius: 18, style: .continuous))
                         .frame(maxWidth: message.content.contains("\u{60}\u{60}\u{60}") ? .infinity : 560, alignment: .leading)
                         .contextMenu { replyActions }
                 }
                 if message.isWorking {
                     ChatProgress(agent: agent, phase: message.activePhaseLabel ?? "Thinking")
                 }
-                if display.showTokenMetrics, let usage = message.usage, !message.isWorking {
-                    let cost = DirectChatSessionMetrics.formatUSD(usage.costUSD)
-                    Text("\(usage.promptTokens.formatted()) in · \(usage.cachedPromptTokens.formatted()) cached · \(usage.completionTokens.formatted()) out · \(usage.isEstimated ? "~" : "")\(cost)")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        .padding(.leading, 8).help(message.modelID ?? "")
-                }
-                if !message.content.isEmpty && !message.isWorking {
-                    HStack(spacing: 10) {
-                        replyActions
+                if !message.isWorking && (!message.content.isEmpty || hasMetrics) {
+                    HStack(spacing: 14) {
+                        if !message.content.isEmpty { replyActions }
+                        OBActionMenu {
+                            if !message.content.isEmpty { replyActions }
+                            if let model = message.modelID, !model.isEmpty {
+                                OBMenuHeading("Model")
+                                Text(model).textSelection(.enabled)
+                            }
+                            if display.showTokenMetrics, let usage = message.usage {
+                                OBMenuHeading("Tokens and cost")
+                                Group {
+                                    LabeledContent("Input", value: usage.promptTokens.formatted())
+                                    LabeledContent("Cached", value: usage.cachedPromptTokens.formatted())
+                                    LabeledContent("Output", value: usage.completionTokens.formatted())
+                                    LabeledContent(usage.isEstimated ? "Estimated cost" : "Cost",
+                                                   value: DirectChatSessionMetrics.formatUSD(usage.costUSD))
+                                }.monospacedDigit()
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 20, height: 20)
+                        }
+                        .accessibilityLabel("Reply details and actions")
+                        .help("Reply details and actions")
                         if display.showTimestamps {
                             Text(Self.timeFormatter.string(from: message.timestamp)).font(.caption)
                         }
@@ -568,12 +585,14 @@ private struct DirectChatMessageRow: View {
                     .foregroundStyle(.secondary)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .padding(.leading, 5)
+                    .padding(.leading, 14)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private var hasMetrics: Bool { display.showTokenMetrics && message.usage != nil }
 
     private var playing: Bool { ReplySpeaker.shared.playing == message.id }
 
