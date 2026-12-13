@@ -296,72 +296,122 @@ private struct ScheduleMonth: View {
     @Binding var selection: Date?
     @State private var page: Date?
     @Environment(\.calendar) private var calendar
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var showCounts
+    @State private var hovered: Date?
+
+    private var mint: Color {
+        scheme == .dark ? Color(red: 0.27, green: 0.87, blue: 0.76)
+                        : Color(red: 0, green: 0.42, blue: 0.36)
+    }
 
     var body: some View {
         let month = calendar.dateInterval(of: .month, for: page ?? selection ?? today)?.start ?? today
         let first = calendar.dateInterval(of: .weekOfYear, for: month)?.start ?? month
+        let offset = calendar.dateComponents([.day], from: first, to: month).day ?? 0
+        let length = calendar.range(of: .day, in: .month, for: month)?.count ?? 31
+        let weeks = (offset + length + 6) / 7
         let counts = dayCounts(calendar: calendar)
-        VStack(spacing: 14) {
-            HStack {
-                Text(month.formatted(.dateTime.month(.wide).year())).font(.headline)
-                Spacer()
-                ControlGroup {
-                    Button("Previous month", obIcon: "chevron.left") {
-                        page = calendar.date(byAdding: .month, value: -1, to: month)
-                    }
-                    Button("Next month", obIcon: "chevron.right") {
-                        page = calendar.date(byAdding: .month, value: 1, to: month)
-                    }
-                }
-                .labelStyle(.iconOnly)
+        VStack(spacing: OBSpace.md) {
+            HStack(spacing: OBSpace.xs) {
+                Text(month, format: .dateTime.month(.wide).year())
+                    .font(.title3.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+                monthButton(-1, from: month)
+                monthButton(1, from: month)
             }
-            Grid(horizontalSpacing: 2, verticalSpacing: 4) {
+            Grid(horizontalSpacing: OBSpace.xs, verticalSpacing: OBSpace.xs) {
                 GridRow {
                     ForEach(0..<7, id: \.self) { index in
-                        Text(calendar.veryShortStandaloneWeekdaySymbols[(index + calendar.firstWeekday - 1) % 7])
-                            .font(.caption).foregroundStyle(.secondary)
+                        Text(calendar.shortStandaloneWeekdaySymbols[(index + calendar.firstWeekday - 1) % 7])
+                            .font(.caption.weight(.medium)).foregroundStyle(OBColor.supportingText)
+                            .lineLimit(1).minimumScaleFactor(0.7).frame(width: 32, height: 20)
                     }
                 }
-                ForEach(0..<6, id: \.self) { week in
+                ForEach(0..<weeks, id: \.self) { week in
                     GridRow {
                         ForEach(0..<7, id: \.self) { index in
                             let day = calendar.date(byAdding: .day, value: week * 7 + index, to: first) ?? first
-                            dateButton(day, count: counts[day, default: 0])
-                                .opacity(calendar.isDate(day, equalTo: month, toGranularity: .month) ? 1 : 0.45)
+                            dateButton(day, count: counts[day, default: 0], inMonth: calendar.isDate(day, equalTo: month, toGranularity: .month))
                         }
                     }
                 }
             }
+            Divider()
             HStack {
-                Button("Today") { page = today; selection = today }
-                Button("All dates") { selection = nil }.disabled(selection == nil)
+                Button {
+                    page = today
+                    selection = today
+                } label: {
+                    Label("Today", obIcon: "calendar").fontWeight(.medium).foregroundStyle(mint)
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Button("All dates") { selection = nil }
+                    .buttonStyle(.bordered).disabled(selection == nil)
             }
-            .buttonStyle(.glass)
-            Text("Counts include deadlines and next runs.")
-                .font(.caption).foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
         .padding(14)
     }
 
-    private func dateButton(_ day: Date, count: Int) -> some View {
+    private func monthButton(_ delta: Int, from month: Date) -> some View {
+        let title = delta < 0 ? "Previous month" : "Next month"
+        return Button {
+            page = calendar.date(byAdding: .month, value: delta, to: month)
+        } label: {
+            Label(title, obIcon: delta < 0 ? "chevron.left" : "chevron.right")
+                .labelStyle(.iconOnly).frame(width: 26, height: 26).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(Text(title))
+    }
+
+    private func dateButton(_ day: Date, count: Int, inMonth: Bool) -> some View {
         let selected = selection == day
+        let current = day == today
+        let shape = RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
+        let intensity: Double = switch count {
+        case 0: 0
+        case 1: 0.16
+        case 2: 0.28
+        case 3...4: scheme == .dark ? 0.60 : 0.46
+        case 5...7: scheme == .dark ? 0.76 : 0.64
+        default: 0.94
+        }
+        let inverted = selected || count >= (scheme == .dark ? 3 : 8)
+        let ink: Color = inverted ? (scheme == .dark ? .black : .white)
+            : inMonth || count > 0 ? .primary : OBColor.supportingText
+        let summary = count == 1 ? "1 item" : "\(count.formatted()) items"
         return Button {
             selection = selected ? nil : day
             page = day
         } label: {
-            VStack(spacing: 1) {
+            VStack(spacing: 0) {
                 Text(day.formatted(.dateTime.day()))
-                    .fontWeight(day == today ? .bold : .regular).underline(day == today)
-                Text(count > 0 ? count.formatted() : " ")
-                    .font(.caption2.bold()).foregroundStyle(OBColor.accent)
+                    .fontWeight(current || count > 0 || selected ? .semibold : .regular)
+                if showCounts && count > 0 {
+                    Text(count.formatted()).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                }
             }
-            .monospacedDigit().frame(width: 30, height: 34)
+            .monospacedDigit().foregroundStyle(ink)
+            .frame(width: 32, height: 32)
+            .background(selected ? Color.primary : mint.opacity(intensity), in: shape)
+            .overlay {
+                if current {
+                    shape.strokeBorder(inverted ? ink : mint, lineWidth: 1.5).padding(selected ? 2 : 0)
+                } else if hovered == day {
+                    shape.strokeBorder(ink.opacity(0.5))
+                }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .glassEffect(selected ? .regular.tint(OBColor.accent.opacity(0.35)) : .identity, in: .rect(cornerRadius: 10))
+        .onHover { inside in
+            if inside { hovered = day } else if hovered == day { hovered = nil }
+        }
+        .help("\(summary) including deadlines and next runs")
         .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
-        .accessibilityValue("\(count) items")
+        .accessibilityValue(current ? "Today, \(summary)" : summary)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
