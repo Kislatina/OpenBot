@@ -206,7 +206,8 @@ struct KnowledgeGraphCanvasView: View {
     @State private var offset: CGSize = .zero
     @State private var hoveredID: String?
     @State private var activeFolderFilter: String?
-    @State private var searchQuery: String = ""
+    let searchQuery: String
+    let searchSubmit: Int
     @State private var dragMode: DragMode?
     @State private var canvasSize: CGSize = .zero
     @State private var userAdjustedViewport = false
@@ -403,6 +404,10 @@ struct KnowledgeGraphCanvasView: View {
             sim.pinnedID = nil
             layoutRevision &+= 1
             if !userAdjustedViewport { fitToView(animated: false) }
+        }
+        .onChange(of: searchSubmit) {
+            guard let matches else { return }
+            selectedNoteID = graph.notes.first { matches.contains($0.id) }?.id
         }
         .onChange(of: searchQuery) { matches = matchingNodeIDs(in: derived) }
         .onChange(of: activeFolderFilter) { matches = matchingNodeIDs(in: derived) }
@@ -861,11 +866,6 @@ struct KnowledgeGraphCanvasView: View {
 
     private func sidebarOverlay(_ d: Derived) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            OBSearchField(placeholder: "Find a note…", text: $searchQuery)
-                .onSubmit {
-                    guard let matches else { return }
-                    selectedNoteID = graph.notes.first { matches.contains($0.id) }?.id
-                }
             if let matches {
                 if matches.isEmpty {
                     Text("No matching notes").font(.callout).foregroundStyle(.secondary)

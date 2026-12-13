@@ -83,7 +83,7 @@ private struct NavigationCommands: Commands {
     let appState: AppState
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.workspaceNewItem) private var newItem
-    @FocusedValue(\.findInSection) private var findInSection
+    @FocusedValue(\.openWorkspaceSearch) private var openWorkspaceSearch
     @FocusedValue(\.findInSidebar) private var findInSidebar
 
     var body: some Commands {
@@ -110,10 +110,11 @@ private struct NavigationCommands: Commands {
         }
         CommandGroup(after: .textEditing) {
             Button("Find", obIcon: "magnifyingglass") {
-                (findInSection ?? findInSidebar)?.wrappedValue = true
+                if let openWorkspaceSearch { openWorkspaceSearch.wrappedValue = true }
+                else { findInSidebar?.wrappedValue = true }
             }
             .keyboardShortcut("f")
-            .disabled(findInSection == nil && findInSidebar == nil)
+            .disabled(openWorkspaceSearch == nil && findInSidebar == nil)
             Button("Find in Sidebar", obIcon: "sidebar.left") { findInSidebar?.wrappedValue = true }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(findInSidebar == nil)

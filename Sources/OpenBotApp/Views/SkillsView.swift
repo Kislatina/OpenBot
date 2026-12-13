@@ -54,6 +54,27 @@ struct SkillsView: View {
         return query.isEmpty || fields.contains { $0.localizedStandardContains(query) }
     }
 
+    private var searchPrompt: String {
+        switch mode {
+        case .installed: "Search skills"
+        case .catalog: "Search the catalog"
+        case .commands: "Find a command or alias"
+        }
+    }
+
+    private var matchingSkills: [AgentSkill] {
+        state.skills.filter { matches([$0.name, "/" + $0.id, $0.description] + $0.tags + $0.triggers) }
+    }
+
+    private func selectMatch() {
+        guard mode == .installed else { return }
+        let skills = matchingSkills
+        if let match = skills.first(where: { $0.id == state.selectedSkillID }) ?? skills.first {
+            state.selectedSkillID = match.id
+            search = ""
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let message = state.skillsStatusMessage, !message.isEmpty {
@@ -74,13 +95,12 @@ struct SkillsView: View {
         .task { await state.refreshSkillsForDisplay() }
         .onChange(of: state.config.skillsPlugin.enabled) { state.savePreference(\.skillsPlugin) }
         .onChange(of: state.config.skillsPlugin.allowAgentSelfCreateSkills) { state.savePreference(\.skillsPlugin) }
+        .workspaceSearch(searchPrompt, text: $search, inlineAt: 870, submit: selectMatch) {
+            OBSegmentedControl(label: "Skills view", options: Mode.allCases.map {
+                OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
+            }, selection: $mode)
+        }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                OBSegmentedControl(label: "Skills view", options: Mode.allCases.map {
-                    OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
-                }, selection: $mode)
-            }
-            .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(newSkill.title, obIcon: newSkill.symbol, action: newSkill.perform)
                     .help("Create skill (⌘N)")
@@ -142,9 +162,7 @@ struct SkillsView: View {
                 }
             }
         } else {
-            let skills = state.skills.filter {
-                matches([$0.name, "/" + $0.id, $0.description] + $0.tags + $0.triggers)
-            }
+            let skills = matchingSkills
             let visible = skills.first { $0.id == state.selectedSkillID } ?? skills.first
             HSplitView {
                 sidebar(skills, selection: visible?.id).frame(minWidth: 202, idealWidth: 250, maxWidth: 318)
@@ -155,9 +173,6 @@ struct SkillsView: View {
 
     private func sidebar(_ skills: [AgentSkill], selection: String?) -> some View {
         return VStack(spacing: 0) {
-            OBSearchField(placeholder: "Search skills", text: $search).padding(10)
-                .onSubmit { if let selection { state.selectedSkillID = selection; search = "" } }
-            Divider()
             List(skills, selection: Binding(
                 get: { selection },
                 set: { if let id = $0 { state.selectedSkillID = id } }
@@ -248,7 +263,6 @@ struct SkillsView: View {
         }
         return OBPageContainer {
             OBPageHeader(title: "Starter Skills", subtitle: "Install a local SKILL.md in \(state.config.skillsPlugin.skillsDirectoryPath).")
-            OBSearchField(placeholder: "Search the catalog", text: $search)
             if results.isEmpty { ContentUnavailableView.search(text: search) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 264), spacing: 14)], spacing: 14) {
                 ForEach(results) { preset in
@@ -304,7 +318,6 @@ struct SkillsView: View {
             OBPageHeader(title: "Chat Commands", subtitle: state.config.skillsPlugin.enabled
                 ? "Search by name or description. Type / in the Chief chat to browse commands and active skills."
                 : "Skills are paused. Only built-in commands are available.")
-            OBSearchField(placeholder: "Find a command or alias", text: $search)
             if results.isEmpty { ContentUnavailableView.search(text: search) }
             ForEach(categories, id: \.self) { name in
                 OBSection(name) {

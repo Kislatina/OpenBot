@@ -1,99 +1,63 @@
+import OpenBotCore
 import SwiftUI
 
-struct ScheduleGlassMenu<Content: View>: View {
-    let title: String
-    let symbol: String
-    var tint: Color = .secondary
-    var width: CGFloat = 255
-    @ViewBuilder let content: () -> Content
-    @State private var expanded = false
+struct ScheduleFilters: View {
+    @Environment(AppState.self) private var state
 
     var body: some View {
-        Button {
-            expanded.toggle()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).foregroundStyle(tint)
-                Text(title)
-                Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
+        @Bindable var navigation = state.schedule
+        HStack(spacing: 0) {
+            switch navigation.tab {
+            case .agenda:
+                filter("Task filter", selection: $navigation.agendaFilter)
+            case .websites:
+                filter("Monitor status", selection: $navigation.monitorFilter)
+            case .history:
+                OBActionMenu(width: 188) {
+                    OBMenuChoice(title: "All", checked: navigation.outcome == nil) { navigation.outcome = nil }
+                    ForEach(ProactiveRunRecord.Outcome.allCases, id: \.self) { outcome in
+                        OBMenuChoice(title: outcome.rawValue, checked: navigation.outcome == outcome) {
+                            navigation.outcome = outcome
+                        }
+                    }
+                } label: {
+                    filterIcon(active: navigation.outcome != nil)
+                }
+                .accessibilityLabel("Run status")
+                .accessibilityValue(navigation.outcome?.rawValue ?? "All")
+                .help("Run status: \(navigation.outcome?.rawValue ?? "All")")
+            case .companion: EmptyView()
             }
-            .font(.system(size: 14, weight: .medium))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
+            if navigation.tab == .agenda || navigation.tab == .websites {
+                Divider().frame(height: 16)
+                ScheduleDeliveryMenu()
+            }
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
+        .padding(2)
+        .glassEffect(.regular, in: .capsule)
         .fixedSize()
-        .popover(isPresented: $expanded, arrowEdge: .bottom) {
-            VStack(spacing: 0) { content() }
-                .padding(7)
-                .frame(width: width)
-                .focusSection()
-                .onExitCommand { expanded = false }
-        }
     }
-}
 
-struct ScheduleMenuRow: View {
-    let title: String
-    var symbol: String?
-    var checked: Bool = false
-    var role: ButtonRole?
-    let action: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.isEnabled) private var enabled
-    @State private var hovered = false
+    private func filterIcon(active: Bool) -> some View {
+        Image(systemName: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+            .font(.system(size: 15, weight: .medium))
+            .frame(width: 38, height: 30)
+    }
 
-    var body: some View {
-        Button(role: role) {
-            dismiss()
-            action()
+    private func filter<Filter: CaseIterable & Hashable & RawRepresentable>(
+        _ label: String, selection: Binding<Filter>
+    ) -> some View where Filter.RawValue == String {
+        OBActionMenu(width: 176) {
+            ForEach(Array(Filter.allCases), id: \.self) { option in
+                OBMenuChoice(title: option.rawValue, checked: option == selection.wrappedValue) {
+                    selection.wrappedValue = option
+                }
+            }
         } label: {
-            HStack(spacing: 9) {
-                if let symbol {
-                    Image(systemName: symbol)
-                        .frame(width: 19)
-                        .foregroundStyle(checked ? Color.accentColor : .secondary)
-                }
-                Text(title)
-                Spacer(minLength: 4)
-                if checked {
-                    Image(systemName: "checkmark").bold().foregroundStyle(Color.accentColor)
-                }
-            }
-            .font(.system(size: 14))
-            .padding(.horizontal, 10)
-            .frame(minHeight: 32)
-            .background {
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(Color.accentColor.opacity(hovered && enabled ? 0.22 : checked ? 0.13 : 0))
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(checked ? .isSelected : [])
-    }
-}
-
-struct ScheduleFilterMenu<Filter: CaseIterable & RawRepresentable & Hashable>: View
-where Filter.RawValue == String {
-    let label: String
-    @Binding var selection: Filter
-
-    var body: some View {
-        ScheduleGlassMenu(title: selection.rawValue, symbol: "line.3.horizontal.decrease", width: 176) {
-            ForEach(Array(Filter.allCases), id: \.self) { filter in
-                ScheduleMenuRow(title: filter.rawValue, checked: selection == filter) {
-                    selection = filter
-                }
-            }
+            filterIcon(active: selection.wrappedValue != Filter.allCases.first)
         }
         .accessibilityLabel(label)
-        .accessibilityValue(selection.rawValue)
+        .accessibilityValue(selection.wrappedValue.rawValue)
+        .help("\(label): \(selection.wrappedValue.rawValue)")
     }
 }

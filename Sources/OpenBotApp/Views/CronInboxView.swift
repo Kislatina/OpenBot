@@ -90,6 +90,18 @@ struct CronInboxView: View {
 
     var body: some View {
         @Bindable var navigation = state.schedule
+        let search: Binding<String>? = switch navigation.tab {
+        case .agenda: $navigation.agendaSearch
+        case .websites: $navigation.monitorSearch
+        case .history: $navigation.runSearch
+        case .companion: nil
+        }
+        let prompt = switch navigation.tab {
+        case .agenda: "Search tasks and schedules"
+        case .websites: "Search monitors and URLs"
+        case .history: "Search history"
+        case .companion: ""
+        }
         ZStack {
             switch navigation.tab {
             case .agenda: ScheduleAgenda()
@@ -103,13 +115,16 @@ struct CronInboxView: View {
         .animation(reduced ? nil : OBMotion.panel, value: navigation.tab)
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.workspaceNewItem, navigation.editor == nil ? newItem : nil)
+        .workspaceSearch(prompt, text: search, inlineAt: 960) {
+            OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
+                OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
+            }, selection: $navigation.tab)
+        }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
-                    OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
-                }, selection: $navigation.tab)
+            if navigation.tab != .companion {
+                ToolbarItem(placement: .primaryAction) { ScheduleFilters() }
+                    .sharedBackgroundVisibility(.hidden)
             }
-            .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .primaryAction) {
                 if let newItem {
                     Button(newItem.title, obIcon: newItem.symbol, action: newItem.perform)
@@ -232,28 +247,32 @@ struct ScheduleDeliveryMenu: View {
 
     var body: some View {
         let enabled = state.config.secondaryTelegram.allowProactiveMessages
-        ScheduleGlassMenu(title: delivery, symbol: enabled ? "bell" : "bell.slash",
-                          tint: enabled ? .accentColor : .secondary) {
-            ScheduleMenuRow(title: "Proactive Messages", symbol: "bell.badge", checked: enabled) {
-                state.config.secondaryTelegram.allowProactiveMessages.toggle()
-            }
-            ScheduleMenuRow(title: "Telegram Settings…", symbol: "paperplane") {
+        @Bindable var model = state
+        OBActionMenu {
+            Toggle("Proactive Messages", systemImage: "bell.badge", isOn: $model.config.secondaryTelegram.allowProactiveMessages)
+            Button("Telegram Settings…", systemImage: "paperplane") {
                 state.navigate(to: .init(section: .telegram, pane: .agent))
                 openWindow(id: "preferences")
             }
-            ScheduleMenuRow(title: "Quiet Hours…", symbol: "moon") {
+            Button("Quiet Hours…", systemImage: "moon") {
                 state.navigate(to: .init(section: .notifications))
                 openWindow(id: "preferences")
             }
             if state.schedule.tab == .agenda {
                 Divider().padding(.horizontal, 9).frame(height: 9)
-                ScheduleMenuRow(title: "Pause All Schedules…", symbol: "pause.circle", role: .destructive) {
+                Button("Pause All Schedules…", systemImage: "pause.circle", role: .destructive) {
                     confirmPauseAll = true
                 }
                 .disabled(!state.proactiveLoops.contains(where: \.enabled))
             }
+        } label: {
+            Image(systemName: !enabled ? "bell.slash" : !state.hasDeliveryOwner || !state.telegramAgentState.isRunning
+                  ? "bell.badge" : "bell")
+                .font(.system(size: 15, weight: .medium))
+                .frame(width: 38, height: 30)
         }
-        .help("Automatic checks and reminders require proactive messages, a numeric owner ID and a running Telegram agent.")
+        .accessibilityLabel(delivery)
+        .help("\(delivery) · Automatic checks and reminders require proactive messages, a numeric owner ID and a running Telegram agent.")
         .onChange(of: state.config.secondaryTelegram.allowProactiveMessages) { state.savePreference(\.secondaryTelegram.allowProactiveMessages) }
         .confirmationDialog("Pause all schedules?", isPresented: $confirmPauseAll, titleVisibility: .visible) {
             Button("Pause All Schedules", role: .destructive) { state.pauseAllProactiveLoops() }

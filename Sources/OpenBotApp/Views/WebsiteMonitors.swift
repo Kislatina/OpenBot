@@ -31,15 +31,6 @@ struct WebsiteMonitors: View {
         // Keep the row under the pointer when the user pauses, resumes or checks it.
         .sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt > $1.createdAt }
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                OBSearchField(placeholder: "Search monitors and URLs", text: $navigation.monitorSearch)
-                    .frame(maxWidth: 360)
-                Spacer(minLength: 0)
-                ScheduleFilterMenu(label: "Monitor status", selection: $navigation.monitorFilter)
-                ScheduleDeliveryMenu()
-            }
-            .padding(.horizontal, 20).padding(.vertical, 12)
-            Divider()
             if state.webMonitors.isEmpty {
                 ContentUnavailableView {
                     Label("No Website Monitors", obIcon: "globe")

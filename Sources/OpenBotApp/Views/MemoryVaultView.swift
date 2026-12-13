@@ -40,6 +40,8 @@ struct MemoryVaultView: View {
     @Environment(\.appearanceCanvas) private var canvas
     @Environment(\.colorScheme) private var scheme
 
+    @State private var graphSearch = ""
+    @State private var graphSubmit = 0
     @State private var searchText: String = ""
     @State private var showNewNoteSheet: Bool = false
     @State private var confirmDiscard = false
@@ -64,7 +66,7 @@ struct MemoryVaultView: View {
                 KnowledgeGraphCanvasView(
                     graph: state.memoryGraph,
                     selectedNoteID: $bindable.selectedNoteID,
-                    onOpenNote: openNote
+                    onOpenNote: openNote, searchQuery: graphSearch, searchSubmit: graphSubmit
                 )
             } else {
                 let request = NoteSearch(query: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -95,6 +97,15 @@ struct MemoryVaultView: View {
         .background(canvas)
         .animation(reduced ? nil : OBMotion.panel, value: showGraphMode)
         .navigationSubtitle(subtitle)
+        .workspaceSearch(showGraphMode ? "Find a note…" : "Search notes and #tags…",
+                         text: state.memoryGraph.notes.isEmpty ? nil : (showGraphMode ? $graphSearch : $searchText),
+                         inlineAt: 730, submit: { if showGraphMode { graphSubmit += 1 } }) {
+            OBSegmentedControl(label: "Memory view", options: [
+                OBSegmentedOption(value: false, title: "Notes", icon: .fileText),
+                OBSegmentedOption(value: true, title: "Graph", icon: .brainCircuit)
+            ], selection: $showGraphMode)
+            .disabled(state.memoryGraph.notes.isEmpty)
+        }
         .toolbar { vaultToolbar }
         .focusedSceneValue(\.workspaceNewItem, showNewNoteSheet ? nil : newNote)
         .onChange(of: state.memoryStatusMessage) {
@@ -119,14 +130,6 @@ struct MemoryVaultView: View {
     }
 
     @ToolbarContentBuilder private var vaultToolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            OBSegmentedControl(label: "Memory view", options: [
-                OBSegmentedOption(value: false, title: "Notes", icon: .fileText),
-                OBSegmentedOption(value: true, title: "Graph", icon: .brainCircuit)
-            ], selection: $showGraphMode)
-            .disabled(state.memoryGraph.notes.isEmpty)
-        }
-        .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             Button(newNote.title, obIcon: newNote.symbol, action: newNote.perform)
                 .help(state.noteDraft.hasChanges ? "Resume unsaved note (⌘N)" : "New note (⌘N)")
@@ -188,18 +191,13 @@ struct MemoryVaultView: View {
 
     private func notesSidebar(_ notes: [MemoryNote], selection: String?, searching: Bool) -> some View {
         return VStack(spacing: 0) {
-            OBSearchField(placeholder: "Search notes and #tags…", text: $searchText)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
-
             let folders = Set(state.memoryGraph.notes.map { $0.fileURL.deletingLastPathComponent() })
-            Picker("Folder", selection: $folder) {
-                Text("All folders").tag(URL?.none)
-                ForEach(folders.sorted { $0.path < $1.path }, id: \.self) { url in
-                    Text(url.lastPathComponent).tag(Optional(url))
-                }
-            }
-            .labelsHidden().padding(.horizontal, 12).padding(.bottom, 10)
+            OBDropdownPicker(label: "Folder", selection: $folder,
+                             options: [OBDropdownOption(value: nil, title: "All folders")] +
+                                folders.sorted { $0.path < $1.path }.map {
+                                    OBDropdownOption(value: Optional($0), title: $0.lastPathComponent)
+                                })
+                .padding(10)
             Divider()
 
             List(notes, selection: Binding(

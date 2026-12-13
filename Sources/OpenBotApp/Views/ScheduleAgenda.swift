@@ -34,15 +34,6 @@ struct ScheduleAgenda: View {
             }
             let filtered = navigation.day.map { day in matching.filter { $0.occurs(on: day) } } ?? matching
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    OBSearchField(placeholder: "Search tasks and schedules", text: $navigation.agendaSearch)
-                        .frame(maxWidth: 360)
-                    Spacer(minLength: 0)
-                    ScheduleFilterMenu(label: "Task filter", selection: $navigation.agendaFilter)
-                    ScheduleDeliveryMenu()
-                }
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                Divider()
                 HStack(spacing: 0) {
                     ScheduleMonth(items: matching, today: Calendar.current.startOfDay(for: clock.date), selection: $navigation.day)
                         .frame(width: 278)

@@ -509,41 +509,7 @@ struct OBWorkspaceHeader<Trailing: View>: View {
 // MARK: - Inline search
 
 extension FocusedValues {
-    @Entry var findInSection: FocusState<Bool>.Binding?
     @Entry var findInSidebar: FocusState<Bool>.Binding?
-}
-
-struct OBSearchField: View {
-    let placeholder: String
-    @Binding var text: String
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 7) {
-            OBImage(name: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .onExitCommand {
-                    if text.isEmpty { focused = false } else { text = "" }
-                }
-            if !text.isEmpty {
-                Button("Clear search", obIcon: "xmark.circle.fill") {
-                    text = ""
-                    focused = true
-                }
-                .buttonStyle(.plain)
-                .labelStyle(.iconOnly)
-                .foregroundStyle(.secondary)
-                .help("Clear search")
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(minHeight: 30)
-        .glassEffect(.regular, in: .capsule)
-        .focusedSceneValue(\.findInSection, $focused)
-
-    }
 }
 
 private extension EnvironmentValues {

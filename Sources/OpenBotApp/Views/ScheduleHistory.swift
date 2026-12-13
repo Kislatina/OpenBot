@@ -29,18 +29,6 @@ struct ScheduleHistory: View {
         let selected = navigation.historySelection.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
         HSplitView {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    OBSearchField(placeholder: "Search history", text: $navigation.runSearch)
-                    Picker("Run status", selection: $navigation.outcome) {
-                        Text("All").tag(nil as ProactiveRunRecord.Outcome?)
-                        ForEach(ProactiveRunRecord.Outcome.allCases, id: \.self) { outcome in
-                            Text(outcome.rawValue).tag(Optional(outcome))
-                        }
-                    }
-                    .labelsHidden().fixedSize().accessibilityLabel("Run status")
-                }
-                .padding(10)
-                Divider()
                 List(selection: Binding(get: { selected }, set: { if let id = $0 { navigation.historySelection = id } })) {
                     if !runs.isEmpty {
                         Section("Schedules") {
