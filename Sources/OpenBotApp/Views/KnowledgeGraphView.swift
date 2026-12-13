@@ -5,18 +5,16 @@ import SwiftUI
 
 /// Balanced force-directed layout with pairwise repulsion, link springs,
 /// minimum-distance node separation, and gentle center gravity.
-@MainActor
-@Observable
-final class ForceGraphSimulation {
+struct ForceGraphSimulation: Sendable {
     private(set) var positions: [String: CGPoint] = [:]
 
-    @ObservationIgnored private var velocities: [String: CGVector] = [:]
-    @ObservationIgnored private var nodeIDs: [String] = []
-    @ObservationIgnored private var links: [(String, String)] = []
-    @ObservationIgnored private var degrees: [String: Int] = [:]
-    @ObservationIgnored private(set) var alpha: Double = 1
-    @ObservationIgnored private(set) var ticksSinceReset: Int = 0
-    @ObservationIgnored var pinnedID: String?
+    private var velocities: [String: CGVector] = [:]
+    private var nodeIDs: [String] = []
+    private var links: [(String, String)] = []
+    private var degrees: [String: Int] = [:]
+    private(set) var alpha: Double = 1
+    private(set) var ticksSinceReset: Int = 0
+    var pinnedID: String?
 
     private let repulsion: Double = 2400
     private let linkDistance: Double = 175
@@ -27,12 +25,11 @@ final class ForceGraphSimulation {
     private let alphaDecay: Double = 0.024
     private let alphaMin: Double = 0.002
 
-    var isSettled: Bool { alpha < alphaMin }
+    var isSettled: Bool { nodeIDs.isEmpty || alpha < alphaMin }
 
-    func sync(with graph: MemoryKnowledgeGraph) {
+    mutating func sync(with graph: MemoryKnowledgeGraph) {
         let ids = graph.notes.map(\.id)
         let idSet = Set(ids)
-        let isFirstLayout = positions.isEmpty
 
         let validLinks = graph.edges
             .filter { idSet.contains($0.sourceID) && idSet.contains($0.targetID) && $0.sourceID != $0.targetID }
@@ -63,22 +60,28 @@ final class ForceGraphSimulation {
         links = validLinks
         ticksSinceReset = 0
         alpha = 1
-
-        if isFirstLayout && ids.count <= 400 {
-            for _ in 0..<180 { tick() }
-        }
     }
 
-    func reheat(_ value: Double) {
+    /// Integrate a snapshot away from the main actor. A drag invalidates the outstanding frame.
+    @concurrent func advanced(by steps: Int) async -> Self {
+        var result = self
+        for _ in 0..<steps {
+            guard !Task.isCancelled, !result.isSettled else { break }
+            result.tick()
+        }
+        return result
+    }
+
+    mutating func reheat(_ value: Double) {
         alpha = max(alpha, value)
     }
 
-    func move(_ id: String, to point: CGPoint) {
+    mutating func move(_ id: String, to point: CGPoint) {
         positions[id] = point
         velocities[id] = .zero
     }
 
-    func scramble() {
+    mutating func scramble() {
         var next: [String: CGPoint] = [:]
         for (index, id) in nodeIDs.enumerated() {
             let angle = Double(index) * 2.399963 + Double.random(in: -0.45...0.45)
@@ -91,7 +94,7 @@ final class ForceGraphSimulation {
         alpha = 1
     }
 
-    func tick() {
+    mutating func tick() {
         guard !isSettled, !nodeIDs.isEmpty else { return }
         let count = nodeIDs.count
         var xs = nodeIDs.map { Double(positions[$0]?.x ?? 0) }
@@ -120,6 +123,7 @@ final class ForceGraphSimulation {
         // 2. Pairwise repulsion + minimum-distance collision push
         if count > 1 {
             for i in 0..<(count - 1) {
+                if Task.isCancelled { return }
                 for j in (i + 1)..<count {
                     var dx = xs[j] - xs[i]
                     var dy = ys[j] - ys[i]
@@ -182,7 +186,7 @@ final class ForceGraphSimulation {
     }
 }
 
-// MARK: - AAA Knowledge Graph View
+// MARK: - Knowledge Graph View
 
 struct KnowledgeGraphCanvasView: View {
     let graph: MemoryKnowledgeGraph
@@ -190,7 +194,11 @@ struct KnowledgeGraphCanvasView: View {
     var onOpenNote: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @OBReducedMotion private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var layoutRevision = 0
+    @State private var derived = Derived()
+    @State private var matches: Set<String>?
 
     @State private var sim = ForceGraphSimulation()
     @State private var scale: CGFloat = 1
@@ -234,7 +242,7 @@ struct KnowledgeGraphCanvasView: View {
         var adjacency: [String: Set<String>] = [:]
     }
 
-    private var derived: Derived {
+    private func makeIndex() -> Derived {
         var d = Derived()
         for note in graph.notes {
             d.notes[note.id] = note
@@ -332,8 +340,8 @@ struct KnowledgeGraphCanvasView: View {
     var body: some View {
         let d = derived
         let positions = sim.positions
-        let focusID = hoveredID ?? selectedNoteID
-        let filterSet = matchingNodeIDs(in: d)
+        let filterSet = matches
+        let focusID = hoveredID ?? (filterSet == nil ? selectedNoteID : nil)
         let focusSet: Set<String>? = {
             if let focusID {
                 return (d.adjacency[focusID] ?? []).union([focusID])
@@ -346,6 +354,16 @@ struct KnowledgeGraphCanvasView: View {
             drawEdges(&ctx, size: size, d: d, positions: positions, focusID: focusID, focusSet: focusSet)
             drawNodes(&ctx, size: size, d: d, positions: positions, focusID: focusID, focusSet: focusSet)
             drawLabels(&ctx, size: size, d: d, positions: positions, focusID: focusID, focusSet: focusSet)
+        }
+        .accessibilityRepresentation {
+            Picker("Selected note", selection: $selectedNoteID) {
+                Text("No selection").tag(String?.none)
+                ForEach(graph.notes) { note in
+                    if matches?.contains(note.id) != false {
+                        Text(note.title).tag(Optional(note.id))
+                    }
+                }
+            }
         }
         .contentShape(Rectangle())
         .gesture(dragGesture)
@@ -378,27 +396,42 @@ struct KnowledgeGraphCanvasView: View {
         }
         .overlay(alignment: .topTrailing) { controlsOverlay }
         .clipped()
-        .onAppear {
+        .onChange(of: graph, initial: true) {
+            derived = makeIndex()
+            matches = matchingNodeIDs(in: derived)
             sim.sync(with: graph)
-            fitToView(animated: false)
+            sim.pinnedID = nil
+            layoutRevision &+= 1
+            if !userAdjustedViewport { fitToView(animated: false) }
         }
-        .onChange(of: graph) {
-            sim.sync(with: graph)
+        .onChange(of: searchQuery) { matches = matchingNodeIDs(in: derived) }
+        .onChange(of: activeFolderFilter) { matches = matchingNodeIDs(in: derived) }
+        .task(id: LayoutRequest(revision: layoutRevision, paused: reduceMotion || scenePhase != .active)) {
+            guard !reduceMotion, scenePhase == .active else { return }
+            await runSimulationLoop()
         }
-        .task { await runSimulationLoop() }
+    }
+
+    // A settled graph has no timer. Indexing, dragging or rebuilding starts a new run.
+    private struct LayoutRequest: Equatable {
+        let revision: Int
+        let paused: Bool
     }
 
     private func runSimulationLoop() async {
-        while !Task.isCancelled {
-            if sim.isSettled {
-                try? await Task.sleep(for: .milliseconds(150))
-                continue
+        let revision = layoutRevision
+        while !Task.isCancelled, !sim.isSettled, sim.pinnedID == nil {
+            let coldStart = sim.ticksSinceReset == 0
+            let steps = coldStart && sim.positions.count <= 120 ? 36 : 2
+            let frame = await sim.advanced(by: steps)
+            guard !Task.isCancelled, revision == layoutRevision, sim.pinnedID == nil else { return }
+            sim = frame
+            if !userAdjustedViewport && (coldStart || frame.isSettled) {
+                fitToView(animated: !coldStart)
             }
-            sim.tick()
-            if sim.ticksSinceReset == 110 && !userAdjustedViewport {
-                fitToView(animated: true)
+            if !frame.isSettled {
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
             }
-            try? await Task.sleep(for: .milliseconds(16))
         }
     }
 
@@ -720,6 +753,7 @@ struct KnowledgeGraphCanvasView: View {
                     if let id = hitTest(value.startLocation) {
                         dragMode = .node(id)
                         sim.pinnedID = id
+                        layoutRevision &+= 1
                     } else {
                         dragMode = .pan(start: offset)
                     }
@@ -758,7 +792,10 @@ struct KnowledgeGraphCanvasView: View {
                         lastClickTime = now
                     }
                 }
-                sim.pinnedID = nil
+                if sim.pinnedID != nil {
+                    sim.pinnedID = nil
+                    layoutRevision &+= 1
+                }
                 dragMode = nil
             }
     }
@@ -781,7 +818,7 @@ struct KnowledgeGraphCanvasView: View {
 
     private func zoom(by factor: CGFloat) {
         userAdjustedViewport = true
-        withAnimation(.smooth(duration: 0.22)) { setScale(scale * factor) }
+        withAnimation(reduceMotion ? nil : OBMotion.panel) { setScale(scale * factor) }
         baseScale = scale
     }
 
@@ -820,11 +857,26 @@ struct KnowledgeGraphCanvasView: View {
         }
     }
 
-    // MARK: Overlays — Crisp AAA Chrome
+    // MARK: Controls and note preview
 
     private func sidebarOverlay(_ d: Derived) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            OBSearchField(placeholder: "Find node…", text: $searchQuery)
+            OBSearchField(placeholder: "Find a note…", text: $searchQuery)
+                .onSubmit {
+                    guard let matches else { return }
+                    selectedNoteID = graph.notes.first { matches.contains($0.id) }?.id
+                }
+            if let matches {
+                if matches.isEmpty {
+                    Text("No matching notes").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Menu("Matches (\(matches.count))", systemImage: "list.bullet") {
+                        ForEach(graph.notes.filter { matches.contains($0.id) }) { note in
+                            Button(note.title) { selectedNoteID = note.id }
+                        }
+                    }
+                }
+            }
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -857,7 +909,7 @@ struct KnowledgeGraphCanvasView: View {
         }
         .frame(width: 192)
         .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .obFloatingSurface(radius: 18)
         .padding(16)
     }
 
@@ -903,49 +955,49 @@ struct KnowledgeGraphCanvasView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
 
     private var controlsOverlay: some View {
-        HStack(spacing: 2) {
-            controlButton(.minus, help: "Zoom Out") { zoom(by: 1 / 1.25) }
-            Text("\(Int((scale * 100).rounded()))%")
-                .font(.system(size: 11.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 42)
-            controlButton(.plus, help: "Zoom In") { zoom(by: 1.25) }
-
-            Rectangle()
-                .fill(OBColor.divider(colorScheme))
-                .frame(width: 1, height: 15)
-                .padding(.horizontal, 4)
-
-            controlButton(.focus, help: "Fit Graph to Window") {
+        HStack(spacing: 4) {
+            controlButton("minus", help: "Zoom Out") { zoom(by: 1 / 1.25) }
+                .disabled(scale <= 0.30)
+            Text(Double(scale), format: .percent.precision(.fractionLength(0)))
+                .font(.callout.monospacedDigit())
+                .frame(minWidth: 42)
+                .accessibilityLabel("Zoom")
+                .accessibilityValue(Text(Double(scale), format: .percent.precision(.fractionLength(0))))
+                .accessibilityAdjustableAction { direction in
+                    zoom(by: direction == .increment ? 1.25 : 1 / 1.25)
+                }
+            controlButton("plus", help: "Zoom In") { zoom(by: 1.25) }
+                .disabled(scale >= 2.8)
+            Divider().frame(height: 16)
+            controlButton("arrow.up.left.and.arrow.down.right", help: "Fit Graph to Window") {
                 userAdjustedViewport = false
                 fitToView(animated: true)
             }
-            controlButton(.refresh, help: "Rebuild Layout") {
+            controlButton("arrow.clockwise", help: "Rebuild Layout") {
                 userAdjustedViewport = false
                 sim.scramble()
+                layoutRevision &+= 1
+                fitToView(animated: true)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .glassEffect(.regular, in: .capsule)
+        .padding(6)
+        .obFloatingSurface(radius: 22)
         .padding(16)
     }
 
-    private func controlButton(_ icon: OBIcon, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            OBIconView(icon: icon, size: 13.5)
-                .foregroundStyle(.primary.opacity(0.86))
-                .frame(width: 28, height: 26)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
+    private func controlButton(_ icon: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(help, systemImage: icon, action: action)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .controlSize(.large)
+            .frame(minWidth: 28, minHeight: 28)
+            .help(help)
     }
 
     @ViewBuilder
@@ -980,7 +1032,7 @@ struct KnowledgeGraphCanvasView: View {
                             selectedNoteID = nil
                         }
                     } label: {
-                        OBIconView(icon: .close, size: 12)
+                        Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                             .frame(width: 22, height: 22)
                             .contentShape(Circle())
@@ -1008,7 +1060,7 @@ struct KnowledgeGraphCanvasView: View {
 
                 HStack(spacing: 14) {
                     HStack(spacing: 4) {
-                        OBIconView(icon: .link, size: 11.5)
+                        Image(systemName: "link").accessibilityHidden(true)
                         Text("\(outCount) out · \(inCount) in")
                     }
                 }
@@ -1019,7 +1071,7 @@ struct KnowledgeGraphCanvasView: View {
                     onOpenNote(id)
                 } label: {
                     HStack(spacing: 6) {
-                        OBIconView(icon: .fileText, size: 13)
+                        Image(systemName: "doc.text").accessibilityHidden(true)
                         Text("Open Note")
                     }
                     .frame(maxWidth: .infinity)
