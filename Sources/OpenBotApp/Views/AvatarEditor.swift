@@ -2,49 +2,113 @@ import OpenBotCore
 import SwiftUI
 
 struct AvatarEditor: View {
-    @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
     @State var preview: ResidentAgent
     let apply: (ResidentAgent) -> Void
-    @State private var prompt = ""
-    @State private var message: String?
     @State private var generating = false
-    @State private var generation: Task<Void, Never>?
 
     var body: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 18) {
-                AgentFace(agent: preview, size: 92)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Avatar").font(.title2.bold())
-                    Picker("Color", selection: $preview.tint) {
-                        ForEach(ResidentAgent.Tint.allCases, id: \.self) { tint in
-                            Text(tint.chatColorName).tag(tint)
-                        }
-                    }
-                }
-                Button("Shuffle", systemImage: "shuffle") {
-                    preview.avatarJSON = AvatarGeometry.gallery.randomElement()
-                    preview.tint = ResidentAgent.Tint.allCases.randomElement() ?? .pearl
-                    message = nil
-                }
-                .buttonStyle(.glass)
-            }
-            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                let choices: [String?] = [nil] + AvatarGeometry.gallery.map(Optional.some)
-                ForEach(0..<((choices.count + 5) / 6), id: \.self) { row in
-                    GridRow {
-                        ForEach(0..<6, id: \.self) { col in
-                            let index = row * 6 + col
-                            if index < choices.count { option(choices[index]) }
-                        }
-                    }
-                }
+        VStack(spacing: 0) {
+            ScrollView {
+                AvatarPanel(preview: $preview, generating: $generating)
             }
             Divider()
             HStack {
-                TextField("Describe a character, e.g. a sleepy cactus", text: $prompt)
-                    .textFieldStyle(.roundedBorder)
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Use Avatar") {
+                    apply(preview)
+                    dismiss()
+                }.keyboardShortcut(.defaultAction).disabled(generating)
+            }.padding(16)
+        }.frame(width: 350, height: 590)
+    }
+}
+
+struct AvatarPanel: View {
+    @Environment(AppState.self) private var state
+    @Binding var preview: ResidentAgent
+    @Binding var generating: Bool
+    @State private var custom = false
+    @State private var prompt = ""
+    @State private var message: String?
+    @State private var generation: Task<Void, Never>?
+
+    private static let choices: [String?] = [nil] + AvatarGeometry.gallery.map(Optional.some)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Avatar").font(.title2.weight(.semibold))
+                Spacer()
+                Button("Shuffle", systemImage: "shuffle") {
+                    preview.avatarJSON = Self.choices.randomElement() ?? nil
+                    preview.tint = ResidentAgent.Tint.allCases.randomElement() ?? .pearl
+                    message = nil
+                }.disabled(generating)
+            }
+            AgentFace(agent: preview, size: 106)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Avatar preview")
+                .accessibilityValue("\(preview.tint.chatColorName) \(shapeName(preview.avatarJSON))")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Color").fontWeight(.medium)
+                    Spacer()
+                    Text(preview.tint.chatColorName).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 0) {
+                    ForEach(ResidentAgent.Tint.allCases, id: \.self) { tint in
+                        Button {
+                            preview.tint = tint
+                        } label: {
+                            Circle().fill(tint.chatColor)
+                                .frame(width: 24, height: 24)
+                                .overlay {
+                                    if preview.tint == tint {
+                                        Circle().strokeBorder(.primary, lineWidth: 2).padding(-4)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(tint.chatColorName).accessibilityLabel(tint.chatColorName)
+                        .accessibilityAddTraits(preview.tint == tint ? .isSelected : [])
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Shape").fontWeight(.medium)
+                    Spacer()
+                    Text(shapeName(preview.avatarJSON)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 6), spacing: 4) {
+                    ForEach(Self.choices, id: \.self) { option($0) }
+                }
+            }
+            Divider()
+            DisclosureGroup("Custom avatar", isExpanded: $custom) {
+                customControls.padding(.top, 8)
+            }
+        }
+        .padding(22)
+        .onDisappear { generation?.cancel() }
+    }
+
+    private var customControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Description").fontWeight(.medium)
+            TextField("Description", text: $prompt, prompt: Text("A sleepy cactus"), axis: .vertical)
+                .lineLimit(2...4).textFieldStyle(.roundedBorder).disabled(generating)
+            Text("Generate sends this description to your model and uses tokens.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Paste JSON") {
+                    accept(NSPasteboard.general.string(forType: .string) ?? "")
+                }.disabled(generating)
+                Spacer()
                 Button(generating ? "Generating…" : "Generate", systemImage: "sparkles") {
                     generating = true
                     message = nil
@@ -59,43 +123,42 @@ struct AvatarEditor: View {
                         }
                     }
                 }
-                .buttonStyle(.glass)
                 .disabled(generating || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Text(message ?? "Generate sends your description to the configured model and uses tokens.")
-                .font(.callout).foregroundStyle(message == nil ? Color.secondary : OBColor.critical)
-                .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-            HStack {
-                Button("Paste JSON", systemImage: "doc.on.clipboard") {
-                    accept(NSPasteboard.general.string(forType: .string) ?? "")
-                }.disabled(generating)
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Use Avatar") {
-                    apply(preview)
-                    dismiss()
-                }.keyboardShortcut(.defaultAction).disabled(generating)
+            if let message {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(24).frame(width: 520)
-        .onDisappear { generation?.cancel() }
+    }
+
+    private func shapeName(_ json: String?) -> String {
+        guard let json else { return "Orb" }
+        let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        return object?["name"] as? String ?? "Custom"
     }
 
     private func option(_ json: String?) -> some View {
         var sample = preview
         sample.avatarJSON = json
-        let name = json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }?["name"] as? String ?? "Orb"
+        let name = shapeName(json)
+        let selected = preview.avatarJSON == json
         return Button {
             preview.avatarJSON = json
             message = nil
         } label: {
-            AgentFace(agent: sample, size: 52, live: false).frame(width: 66, height: 56)
+            AgentFace(agent: sample, size: 32, live: false)
+                .allowsHitTesting(false)
+                .frame(maxWidth: .infinity, minHeight: 42)
                 .contentShape(Rectangle())
+                .background(.primary.opacity(selected ? 0.1 : 0.035), in: .rect(cornerRadius: 8))
+                .overlay {
+                    if selected { RoundedRectangle(cornerRadius: 8).strokeBorder(.primary, lineWidth: 2) }
+                }
         }
         .buttonStyle(.plain)
-        .glassEffect(preview.avatarJSON == json ? .regular : .identity, in: .rect(cornerRadius: 16))
         .help(name).accessibilityLabel(name)
-        .accessibilityAddTraits(preview.avatarJSON == json ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .disabled(generating)
     }
 
