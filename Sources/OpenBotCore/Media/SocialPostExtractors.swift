@@ -599,10 +599,10 @@ public enum SocialPostExtractors {
 
         // Media attachments (videos, images, carousels)
         var attachments: [MediaAttachmentSummary] = []
-        extractThreadsMedia(from: post, into: &attachments)
+        extractInstagramMedia(from: post, into: &attachments)
         if let carousel = post["carousel_media"] as? [[String: Any]] {
             for item in carousel {
-                extractThreadsMedia(from: item, into: &attachments)
+                extractInstagramMedia(from: item, into: &attachments)
             }
         }
 
@@ -659,7 +659,7 @@ public enum SocialPostExtractors {
         )
     }
 
-    private static func extractThreadsMedia(from post: [String: Any], into attachments: inout [MediaAttachmentSummary]) {
+    private static func extractInstagramMedia(from post: [String: Any], into attachments: inout [MediaAttachmentSummary]) {
         if let videos = post["video_versions"] as? [[String: Any]],
            let firstVideo = videos.first,
            let url = stringValue(firstVideo["url"]) {
@@ -698,7 +698,91 @@ public enum SocialPostExtractors {
         }
     }
 
-    // MARK: - Instagram OpenGraph Fallback (for photo/carousel posts when yt-dlp has no video)
+    // MARK: - Instagram posts
+
+    static func instagramPostCode(_ raw: String) -> String? {
+        guard let url = URL(string: raw), let host = url.host?.lowercased(),
+              ["instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am"].contains(host),
+              url.pathComponents.dropLast().last == "p",
+              let code = url.pathComponents.last,
+              code.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else { return nil }
+        return code
+    }
+
+    static func instagramSlide(_ raw: String) -> Int? {
+        guard let value = URLComponents(string: raw)?
+            .queryItems?.first(where: { $0.name == "img_index" })?.value,
+              let index = Int(value), index > 0 else { return nil }
+        return index
+    }
+
+    private static func instagramMedia(_ node: Any, code: String) -> [String: Any]? {
+        if let object = node as? [String: Any] {
+            if (object["code"] as? String ?? object["shortcode"] as? String) == code,
+               ["carousel_media", "edge_sidecar_to_children", "image_versions2", "display_url", "video_versions", "video_url"]
+                .contains(where: { object[$0] != nil }) {
+                return object
+            }
+            for child in object.values {
+                if let match = instagramMedia(child, code: code) { return match }
+            }
+        } else if let array = node as? [Any] {
+            for child in array {
+                if let match = instagramMedia(child, code: code) { return match }
+            }
+        }
+        return nil
+    }
+
+    static func parseInstagramPostHTML(_ html: String, fallbackURL: String) -> MediaVideoContext? {
+        guard let code = instagramPostCode(fallbackURL) else { return nil }
+        let selected = instagramSlide(fallbackURL)
+        let canonical = "https://www.instagram.com/p/\(code)/" + (selected.map { "?img_index=\($0)" } ?? "")
+        for match in html.matches(of: /(?is)<script\b[^>]*>(.*?)<\/script>/) {
+            let body = match.1
+            guard body.contains(code),
+                  let root = try? JSONSerialization.jsonObject(with: Data(body.utf8)),
+                  let post = instagramMedia(root, code: code) else { continue }
+            typealias Object = [String: Any]
+            func edges(_ key: String) -> [Object]? {
+                (post[key] as? Object)?["edges"] as? [Object]
+            }
+            let items = post["carousel_media"] as? [Object]
+                ?? edges("edge_sidecar_to_children")?.map { $0["node"] as? Object ?? [:] } ?? [post]
+            guard !items.isEmpty else { continue }
+            let attachments = items.map { item -> MediaAttachmentSummary in
+                var media: [MediaAttachmentSummary] = []
+                extractInstagramMedia(from: item, into: &media)
+                if let attachment = media.first { return attachment }
+                let video = stringValue(item["video_url"])
+                let isVideo = video != nil || item["is_video"] as? Bool == true || intValue(item["media_type"]) == 2
+                return MediaAttachmentSummary(
+                    kind: isVideo ? "video" : "photo",
+                    description: stringValue(item["accessibility_caption"]),
+                    url: isVideo ? video : stringValue(item["display_url"]),
+                    durationSeconds: doubleValue(item["video_duration"])
+                )
+            }
+            let author = post["user"] as? Object ?? post["owner"] as? Object
+            let handle = stringValue(author?["username"]).map { "@\($0)" }
+            let name = stringValue(author?["full_name"]) ?? handle ?? "Instagram Creator"
+            let captionNode = edges("edge_media_to_caption")?.first?["node"] as? Object
+            let caption = stringValue((post["caption"] as? Object)?["text"])
+                ?? stringValue(captionNode?["text"]) ?? stringValue(post["caption"])
+                ?? extractOpenGraphMeta(from: html)["og:description"] ?? ""
+            return MediaVideoContext(
+                id: code, platform: .instagram, postKind: .post, url: canonical,
+                title: makePostTitle(prefix: "Instagram by \(name)", body: caption),
+                description: caption,
+                uploadDate: formatUnixOrISODate(timestamp: intValue(post["taken_at"]), isoOrRaw: nil),
+                likeCount: intValue(post["like_count"]), commentCount: intValue(post["comment_count"]),
+                channel: MediaChannelInfo(platform: .instagram, name: name, handle: handle),
+                mediaAttachments: attachments,
+                warnings: selected.map { $0 > attachments.count ? ["Requested slide \($0) is unavailable."] : [] } ?? []
+            )
+        }
+        return parseInstagramOpenGraphHTML(html, fallbackURL: canonical)
+    }
 
     public static func fetchInstagramFallback(url rawURL: String) async throws -> MediaVideoContext {
         guard let targetURL = URL(string: rawURL.hasPrefix("http") ? rawURL : "https://\(rawURL)") else {
@@ -706,10 +790,12 @@ public enum SocialPostExtractors {
         }
         let data = try await httpGet(url: targetURL, accept: "text/html,application/xhtml+xml")
         guard let html = String(data: data, encoding: .utf8),
-              let parsed = parseInstagramOpenGraphHTML(html, fallbackURL: targetURL.absoluteString) else {
+              let parsed = instagramPostCode(rawURL) != nil
+                ? parseInstagramPostHTML(html, fallbackURL: rawURL)
+                : parseInstagramOpenGraphHTML(html, fallbackURL: targetURL.absoluteString) else {
             throw SocialMediaPluginError.processFailed(
                 exitCode: 1,
-                output: "Instagram page did not expose public OpenGraph metadata (enable browser cookies in Social Media settings for private or rate-limited posts)."
+                output: "Instagram did not expose this post publicly. Ask for the photos or screenshots."
             )
         }
         return parsed
@@ -719,14 +805,17 @@ public enum SocialPostExtractors {
         let og = extractOpenGraphMeta(from: html)
         let title = og["og:title"] ?? ""
         let desc = og["og:description"] ?? og["description"] ?? ""
-        guard !title.isEmpty || !desc.isEmpty else { return nil }
+        guard og["og:image"] != nil || og["og:video"] != nil || og["og:video:secure_url"] != nil
+                || title.localizedCaseInsensitiveContains(" on Instagram") else { return nil }
+        let slide = instagramSlide(fallbackURL)
+        let previewOnly = (slide ?? 1) > 1
 
         let isReel = fallbackURL.lowercased().contains("/reel/") || fallbackURL.lowercased().contains("/reels/")
         var attachments: [MediaAttachmentSummary] = []
         if let videoURL = og["og:video"] ?? og["og:video:secure_url"] {
             attachments.append(MediaAttachmentSummary(kind: "video", url: videoURL))
         }
-        if let imageURL = og["og:image"] {
+        if !previewOnly, let imageURL = og["og:image"] {
             attachments.append(MediaAttachmentSummary(kind: "photo", url: imageURL))
         }
 
@@ -748,7 +837,7 @@ public enum SocialPostExtractors {
             url: authorHandle.map { "https://www.instagram.com/\($0.dropFirst())/" }
         )
 
-        let postID = URL(string: fallbackURL)?.pathComponents
+        let postID = instagramPostCode(fallbackURL) ?? URL(string: fallbackURL)?.pathComponents
             .filter { $0 != "/" && $0 != "reel" && $0 != "reels" && $0 != "p" }
             .first ?? UUID().uuidString
 
@@ -756,11 +845,12 @@ public enum SocialPostExtractors {
             id: postID,
             platform: .instagram,
             postKind: isReel ? .reel : .post,
-            url: og["og:url"] ?? fallbackURL,
+            url: slide == nil ? (og["og:url"] ?? fallbackURL) : fallbackURL,
             title: title.isEmpty ? makePostTitle(prefix: "Instagram by \(authorHandle ?? authorName)", body: desc) : title,
             description: desc,
             channel: channel,
-            mediaAttachments: attachments
+            mediaAttachments: attachments,
+            warnings: previewOnly ? ["Requested slide \(slide ?? 1) is unavailable. Instagram only returned a preview."] : []
         )
     }
 

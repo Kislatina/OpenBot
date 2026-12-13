@@ -301,9 +301,26 @@ public final class SocialMediaPlugin: Sendable {
             fatalError("Unreachable")
         }
 
+        let isPost = platform == .instagram && SocialPostExtractors.instagramPostCode(normalizedURL) != nil
+        var post: MediaVideoContext?
+        var postError: Error?
+        if isPost {
+            do {
+                let context = try await SocialPostExtractors.fetchInstagramFallback(url: normalizedURL)
+                if !forceSTT && (context.mediaAttachments.count > 1 || !context.mediaAttachments.contains { $0.kind == "video" }) {
+                    return context
+                }
+                post = context
+            } catch {
+                postError = error
+            }
+        }
+
         guard let ytdlp = env.activeYtdlpPath else {
-            if platform == .instagram, let fallback = try? await SocialPostExtractors.fetchInstagramFallback(url: normalizedURL) {
-                return fallback
+            if let post { return post }
+            if let postError { throw postError }
+            if platform == .instagram {
+                return try await SocialPostExtractors.fetchInstagramFallback(url: normalizedURL)
             }
             throw SocialMediaPluginError.missingYtdlp
         }
@@ -324,25 +341,29 @@ public final class SocialMediaPlugin: Sendable {
         args.append(normalizedURL)
 
         let rawJSON: String
+        var context: MediaVideoContext
         do {
             rawJSON = try await runProcess(
                 executable: ytdlp,
                 arguments: args,
                 extraPathDirs: env.ffmpegPath.map { [URL(fileURLWithPath: $0).deletingLastPathComponent().path] } ?? []
             )
+            context = try Self.parseYtdlpVideoJSON(
+                extractJSONPayload(from: rawJSON), platform: platform, maxComments: commentLimit
+            )
         } catch {
-            // Instagram photo / carousel posts have no video stream; gracefully fall back to OpenGraph metadata
+            if let post { return post }
+            if let postError {
+                throw SocialMediaPluginError.processFailed(
+                    exitCode: 1,
+                    output: "Instagram post unavailable (\(postError.localizedDescription)). Ask for photos or screenshots."
+                )
+            }
             if platform == .instagram, let fallback = try? await SocialPostExtractors.fetchInstagramFallback(url: normalizedURL) {
                 return fallback
             }
             throw error
         }
-
-        var context = try Self.parseYtdlpVideoJSON(
-            extractJSONPayload(from: rawJSON),
-            platform: platform,
-            maxComments: commentLimit
-        )
         var warnings = context.warnings
 
         // Transcript pipeline: subtitles first (fast & zero-cost), then local STT fallback
@@ -1413,14 +1434,18 @@ public final class SocialMediaPlugin: Sendable {
         if !ctx.mediaAttachments.isEmpty {
             lines.append("")
             lines.append("Attachments (\(ctx.mediaAttachments.count)):")
-            for item in ctx.mediaAttachments.prefix(8) {
-                var detailParts: [String] = [item.kind.capitalized]
+            let isPost = ctx.platform == .instagram && ctx.postKind == .post
+            let selected = isPost ? SocialPostExtractors.instagramSlide(ctx.url) : nil
+            for (offset, item) in ctx.mediaAttachments.prefix(isPost ? 20 : 8).enumerated() {
+                var detailParts: [String] = []
+                if isPost { detailParts.append("Slide \(offset + 1)\(selected == offset + 1 ? " (selected)" : ""):") }
+                detailParts.append(item.kind.capitalized)
                 if let dur = item.durationSeconds {
                     detailParts.append("(\(formatDuration(dur)))")
                 }
                 if let desc = item.description, !desc.isEmpty {
                     detailParts.append("— \(desc.prefix(220))")
-                } else if let url = item.url, !url.isEmpty {
+                } else if !isPost, let url = item.url, !url.isEmpty {
                     detailParts.append("— \(url)")
                 }
                 lines.append("- \(detailParts.joined(separator: " "))")

@@ -15,7 +15,7 @@ public enum SocialMediaPlatform: String, Codable, CaseIterable, Sendable, Identi
         switch self {
         case .youtube: "YouTube"
         case .tiktok: "TikTok"
-        case .instagram: "Instagram Reels"
+        case .instagram: "Instagram"
         case .twitter: "X (Twitter)"
         case .threads: "Threads"
         }
