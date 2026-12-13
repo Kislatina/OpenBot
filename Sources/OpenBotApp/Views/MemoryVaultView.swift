@@ -17,13 +17,24 @@ struct MemoryVaultView: View {
     @State private var showSource = false
     @State private var showGraphMode: Bool = false
 
+    @State private var confirmReplacement = false
+    @State private var saveError: String?
+    @FocusState private var focusTitle: Bool
+    @OBReducedMotion private var reduced
+
     private var filteredNotes: [MemoryNote] {
-        guard !searchText.isEmpty else { return state.memoryGraph.notes }
-        let q = searchText.lowercased()
-        return state.memoryGraph.notes.filter {
-            $0.title.lowercased().contains(q)
-            || $0.content.lowercased().contains(q)
-            || $0.tags.contains(where: { $0.lowercased().contains(q) })
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return state.memoryGraph.notes }
+        if query.first == "#" {
+            let tag = String(query.dropFirst())
+            return state.memoryGraph.notes.filter { note in
+                note.tags.contains { tag.isEmpty || $0.localizedStandardContains(tag) }
+            }
+        }
+        return state.memoryGraph.notes.filter { note in
+            note.title.localizedStandardContains(query)
+            || note.tags.contains { $0.localizedStandardContains(query) }
+            || note.content.localizedStandardContains(query)
         }
     }
 
@@ -35,144 +46,105 @@ struct MemoryVaultView: View {
         @Bindable var bindable = state
 
         VStack(spacing: 0) {
-            vaultHeaderBar
-
             if state.memoryGraph.notes.isEmpty {
                 emptyVaultState
             } else if showGraphMode {
                 KnowledgeGraphCanvasView(
                     graph: state.memoryGraph,
                     selectedNoteID: $bindable.selectedNoteID,
-                    onOpenNote: { id in
-                        state.selectedNoteID = id
-                        showGraphMode = false
-                    }
+                    onOpenNote: openNote
                 )
             } else {
                 HSplitView {
                     notesSidebar
-                        .frame(minWidth: 236, idealWidth: 268, maxWidth: 320)
+                        .frame(minWidth: 202, idealWidth: 250, maxWidth: 320)
 
                     noteInspector
-                        .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
         .background(canvas)
+        .animation(reduced ? nil : OBMotion.panel, value: showGraphMode)
+        .navigationSubtitle(subtitle)
+        .toolbar { vaultToolbar }
+        .onChange(of: state.memoryStatusMessage) {
+            if !showNewNoteSheet { state.statusBanner = state.memoryStatusMessage }
+        }
         .onChange(of: state.config.memoryVaultPlugin.enabled) { state.saveConfig() }
         .sheet(isPresented: $showNewNoteSheet) {
             newNoteModal
         }
     }
 
-    // MARK: - Top Bar
+    private var subtitle: String {
+        guard state.config.memoryVaultPlugin.enabled else { return "Memory paused" }
+        return "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links"
+    }
 
-    private var vaultHeaderBar: some View {
-        @Bindable var bindable = state
-
-        return OBWorkspaceHeader(
-            icon: "brain.head.profile",
-            iconTint: state.config.memoryVaultPlugin.enabled ? OBColor.positive : nil,
-            title: "Memory",
-            badge: state.config.memoryVaultPlugin.enabled
-                ? "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links"
-                : "Paused",
-            badgeTint: state.config.memoryVaultPlugin.enabled ? nil : OBColor.warning,
-            subtitle: "Local notes and connections"
-        ) {
-            OBSegmentedControl(label: "Memory view",
-                options: [
-                    OBSegmentedOption(value: false, title: "Notes", icon: "doc.text"),
-                    OBSegmentedOption(value: true, title: "Graph", icon: "point.3.connected.trianglepath.dotted"),
-                ],
-                selection: $showGraphMode
-            )
-
-            Button {
+    @ToolbarContentBuilder private var vaultToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            OBSegmentedControl(label: "Memory view", options: [
+                OBSegmentedOption(value: false, title: "Notes", icon: "doc.text"),
+                OBSegmentedOption(value: true, title: "Graph", icon: "point.3.connected.trianglepath.dotted")
+            ], selection: $showGraphMode)
+            .disabled(state.memoryGraph.notes.isEmpty)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("New Note", systemImage: "square.and.pencil") {
+                saveError = nil
                 showNewNoteSheet = true
-            } label: {
-                Image(systemName: "plus").accessibilityLabel("New note")
             }
-            .buttonStyle(.glassProminent).buttonBorderShape(.circle)
             .help("New note")
-
-            Menu {
-                Button("Open USER.md") {
-                    state.selectedNoteID = "USER"
-                    showGraphMode = false
-                }
-                Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
-
-                Divider()
-
-                Button {
-                    Task {
-                        let added = await state.refreshDialecticalUserProfile()
-                        state.statusBanner = added > 0
-                            ? "Updated USER.md with \(added) new observation(s)."
-                            : "USER.md is already up to date."
-                    }
-                } label: {
-                    Label(
-                        state.isRefreshingUserProfile ? "Refreshing USER.md…" : "Refresh USER.md from Chats",
-                        systemImage: "sparkles"
-                    )
-                }
-                .disabled(state.isRefreshingUserProfile)
-
-                Button {
-                    state.initializeMemoryVault()
-                } label: {
-                    Label("Reload Vault from Disk", systemImage: "arrow.clockwise")
-                }
-
-                Button {
-                    let expanded = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
-                    NSWorkspace.shared.open(URL(fileURLWithPath: expanded))
-                } label: {
-                    Label("Reveal in Finder", systemImage: "folder")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 28, height: 28)
-                    .glassEffect(.regular.interactive(), in: .circle)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 28, height: 28)
-            .help("Vault actions")
+            vaultMenu
         }
     }
 
-    // MARK: - Empty State
+    private var vaultMenu: some View {
+        @Bindable var bindable = state
+        return Menu("Vault Actions", systemImage: "ellipsis.circle") {
+            Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
+            Section("User Profile") {
+                Button("Open USER.md", systemImage: "person.text.rectangle") {
+                    openNote("USER")
+                }
+                .disabled(!state.memoryGraph.notes.contains { $0.id == "USER" })
+                Button(state.isRefreshingUserProfile ? "Updating Profile…" : "Update Profile from Chats", systemImage: "sparkles") {
+                    Task {
+                        let count = await state.refreshDialecticalUserProfile()
+                        state.statusBanner = count > 0
+                            ? "Added \(count) new observations to USER.md."
+                            : "USER.md is up to date."
+                    }
+                }
+                .disabled(state.isRefreshingUserProfile)
+            }
+            Section("Local Files") {
+                Button("Reload Vault", systemImage: "arrow.clockwise") { state.reloadMemoryVault() }
+                Button("Reveal in Finder", systemImage: "folder") {
+                    let path = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
+                    NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                }
+            }
+        }
+        .help("Vault actions")
+    }
+
+    private func openNote(_ id: String) {
+        searchText = ""
+        state.selectedNoteID = id
+        showGraphMode = false
+    }
 
     private var emptyVaultState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "brain.head.profile")
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            Text("Memory Vault Not Initialized")
-                .font(.system(size: 17, weight: .semibold))
-                .tracking(-0.2)
-
-            Text("Create a local Obsidian Vault so the agent stores durable knowledge as Markdown notes with [[wikilinks]] and #tags.")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-
-            Button("Initialize Obsidian Vault") {
-                state.initializeMemoryVault()
-            }
-            .buttonStyle(.borderedProminent)
-            .padding(.top, 4)
+        ContentUnavailableView {
+            Label("Set Up Memory", systemImage: "brain.head.profile")
+        } description: {
+            Text("Keep your agent’s notes on this Mac in an Obsidian vault. Link Markdown files with [[wiki links]] and #tags.")
+        } actions: {
+            Button("Initialize Vault", systemImage: "folder.badge.plus") { state.initializeMemoryVault() }
+                .buttonStyle(.borderedProminent)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
     }
 
     // MARK: - Notes Sidebar
@@ -180,6 +152,7 @@ struct MemoryVaultView: View {
     private var notesSidebar: some View {
         @Bindable var bindable = state
 
+        let notes = filteredNotes
         return VStack(spacing: 0) {
             OBSearchField(placeholder: "Search notes and #tags…", text: $searchText)
                 .padding(.horizontal, 10)
@@ -189,7 +162,7 @@ struct MemoryVaultView: View {
                 .fill(OBColor.divider(scheme))
                 .frame(height: 1)
 
-            List(filteredNotes, selection: $bindable.selectedNoteID) { note in
+            List(notes, selection: $bindable.selectedNoteID) { note in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(note.title)
                         .font(.system(size: 13, weight: .medium))
@@ -197,13 +170,15 @@ struct MemoryVaultView: View {
 
                     HStack(spacing: 6) {
                         if !note.outgoingLinks.isEmpty {
-                            Text("→ \(note.outgoingLinks.count)")
+                            Label("\(note.outgoingLinks.count)", systemImage: "arrow.up.right")
+                                .accessibilityLabel("\(note.outgoingLinks.count) outgoing links")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         let incoming = state.memoryGraph.backlinks(for: note.id).count
                         if incoming > 0 {
-                            Text("← \(incoming)")
+                            Label("\(incoming)", systemImage: "arrow.down.left")
+                                .accessibilityLabel("\(incoming) incoming links")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -216,10 +191,19 @@ struct MemoryVaultView: View {
                     }
                 }
                 .padding(.vertical, 6)
+                .accessibilityElement(children: .combine)
+                .contextMenu {
+                    Button("Reveal in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([note.fileURL])
+                    }
+                }
                 .tag(note.id)
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            .overlay {
+                if notes.isEmpty { ContentUnavailableView.search(text: searchText) }
+            }
         }
     }
 
@@ -231,12 +215,12 @@ struct MemoryVaultView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .top, spacing: 12) {
-                        Text(note.title).font(.system(size: 24, weight: .semibold))
+                        Text(note.title).font(.title.weight(.semibold)).accessibilityAddTraits(.isHeader)
                             .textSelection(.enabled)
                         Spacer()
                         Button(showSource ? "Read" : "Source", systemImage: showSource ? "book" : "chevron.left.forwardslash.chevron.right") {
                             showSource.toggle()
-                        }.buttonStyle(.borderless).help(note.fileURL.lastPathComponent)
+                        }.buttonStyle(.bordered).help(note.fileURL.lastPathComponent)
                     }
                     if !note.tags.isEmpty {
                         Text(note.tags.map { "#" + $0 }.joined(separator: "   "))
@@ -261,6 +245,7 @@ struct MemoryVaultView: View {
             }
             .id(note.id)
             .background(canvas)
+            .animation(reduced ? nil : OBMotion.hover, value: showSource)
         } else {
             ContentUnavailableView("Select a Note", systemImage: "doc.text")
                 .background(canvas)
@@ -272,8 +257,9 @@ struct MemoryVaultView: View {
             VStack(alignment: .leading, spacing: 9) {
                 Text(title).font(.headline).foregroundStyle(.secondary)
                 ForEach(links, id: \.self) { link in
-                    Button(link, systemImage: "arrow.up.right") { state.selectedNoteID = link }
+                    Button(link, systemImage: "arrow.up.right") { openNote(link) }
                         .buttonStyle(.link)
+                        .disabled(!state.memoryGraph.notes.contains { $0.id == link })
                 }
             }
         }
@@ -282,81 +268,76 @@ struct MemoryVaultView: View {
     // MARK: - New Note Modal
 
     private var newNoteModal: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("New Note in Obsidian Vault")
-                .font(.system(size: 16, weight: .semibold))
-                .tracking(-0.2)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Title")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TextField("Note title", text: $newNoteTitle)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Folder")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    TextField("People, Projects, Events", text: $newNoteFolder)
-                        .textFieldStyle(.roundedBorder)
+        VStack(spacing: 0) {
+            Text("New Note").font(.title2.bold()).padding(.top, 20)
+            Form {
+                Section {
+                    TextField("Title", text: $newNoteTitle, prompt: Text("Note title"))
+                        .focused($focusTitle)
+                    TextField("Folder", text: $newNoteFolder, prompt: Text("Projects"))
                 }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Tags (comma-separated)")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.secondary)
-                    TextField("openbot, notes", text: $newNoteTags)
-                        .textFieldStyle(.roundedBorder)
+                Section {
+                    TextField("Tags", text: $newNoteTags, prompt: Text("openbot, notes"))
+                    TextField("Linked notes", text: $newNoteLinks, prompt: Text("Memory Index"))
+                } footer: {
+                    Text("Separate tags and note titles with commas.")
+                }
+                Section("Markdown") {
+                    TextEditor(text: $newNoteBody)
+                        .font(.body.monospaced())
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 140)
+                        .accessibilityLabel("Note content")
+                }
+                if let saveError {
+                    Label(saveError, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red).textSelection(.enabled)
                 }
             }
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Linked Notes ([[wikilinks]], comma-separated)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TextField("Memory Index", text: $newNoteLinks)
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Content (Markdown)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TextEditor(text: $newNoteBody)
-                    .font(.system(size: 13, design: .monospaced))
-                    .frame(height: 150)
-                    .padding(6)
-                    .background(OBColor.surface(scheme), in: RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OBRadius.control, style: .continuous)
-                            .strokeBorder(OBColor.border(scheme), lineWidth: 1)
-                    )
-            }
-
-            HStack(spacing: 8) {
+            .formStyle(.grouped)
+            HStack {
                 Spacer()
-                Button("Cancel") {
-                    showNewNoteSheet = false
-                }
-                .buttonStyle(.bordered)
-
+                Button("Cancel", role: .cancel) { showNewNoteSheet = false }
+                    .keyboardShortcut(.cancelAction)
                 Button("Create Note") {
-                    let tags = newNoteTags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                    let links = newNoteLinks.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-                    state.createMemoryNote(title: newNoteTitle, folder: newNoteFolder, body: newNoteBody, tags: tags, links: links)
-                    newNoteTitle = ""
-                    newNoteBody = ""
-                    showNewNoteSheet = false
+                    let title = ObsidianVaultPlugin.sanitizedNoteTitle(newNoteTitle)
+                    if state.memoryGraph.notes.contains(where: {
+                        $0.id.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+                    }) {
+                        confirmReplacement = true
+                    } else {
+                        saveNote()
+                    }
                 }
-                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
                 .disabled(newNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .confirmationDialog("Replace “\(ObsidianVaultPlugin.sanitizedNoteTitle(newNoteTitle))”?",
+                                    isPresented: $confirmReplacement, titleVisibility: .visible) {
+                    Button("Replace Note", role: .destructive) { saveNote() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("A note with this title already exists. Replacing it overwrites its contents in the original folder.")
+                }
             }
-            .padding(.top, 4)
+            .padding([.horizontal, .bottom], 20)
         }
-        .padding(22)
-        .frame(width: 490)
+        .frame(width: 500, height: 535)
+        .onAppear { focusTitle = true }
+    }
+
+    private func saveNote() {
+        func values(_ list: String) -> [String] {
+            list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        guard state.createMemoryNote(title: newNoteTitle, folder: newNoteFolder, body: newNoteBody,
+                                     tags: values(newNoteTags), links: values(newNoteLinks)) else {
+            saveError = state.memoryStatusMessage
+            return
+        }
+        openNote(ObsidianVaultPlugin.sanitizedNoteTitle(newNoteTitle))
+        newNoteTitle = ""
+        newNoteBody = ""
+        showNewNoteSheet = false
+        state.statusBanner = state.memoryStatusMessage
     }
 }

@@ -3866,7 +3866,8 @@ public final class AppState {
         }
     }
 
-    public func createMemoryNote(title: String, folder: String, body: String, tags: [String], links: [String]) {
+    @discardableResult
+    public func createMemoryNote(title: String, folder: String, body: String, tags: [String], links: [String]) -> Bool {
         do {
             _ = try memoryPlugin.saveNote(
                 title: title,
@@ -3877,10 +3878,12 @@ public final class AppState {
                 inVaultAt: config.memoryVaultPlugin.vaultPath
             )
             reloadMemoryVault()
-            selectedNoteID = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            selectedNoteID = ObsidianVaultPlugin.sanitizedNoteTitle(title)
             memoryStatusMessage = "Note \"\(title)\" saved"
+            return true
         } catch {
             memoryStatusMessage = "Note save error: \(error.localizedDescription)"
+            return false
         }
     }
 
