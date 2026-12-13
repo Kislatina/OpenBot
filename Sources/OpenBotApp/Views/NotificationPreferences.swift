@@ -98,8 +98,7 @@ struct NotificationPreferences: View {
     }
 
     private func hourMenu(_ label: String, _ value: Binding<Int>, range: ClosedRange<Int> = 0...23) -> some View {
-        Picker(label, selection: value) {
-            ForEach(range, id: \.self) { hour in Text(String(format: "%02d:00", hour)).tag(hour) }
-        }.labelsHidden().fixedSize()
+        OBDropdownPicker(label: label, selection: value,
+            options: range.map { OBDropdownOption(value: $0, title: String(format: "%02d:00", $0)) }).fixedSize()
     }
 }

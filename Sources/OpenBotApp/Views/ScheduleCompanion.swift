@@ -189,8 +189,9 @@ private struct CompanionPreferences: View {
             Toggle("Morning briefing when I first come online", isOn: settings.morningWakeUpBriefingEnabled)
                 .disabled(!settings.presenceDetectionEnabled.wrappedValue)
             if settings.morningWakeUpBriefingEnabled.wrappedValue {
-                Picker("Earliest briefing", selection: settings.wakeUpEarliestHour) {
-                    ForEach(4...12, id: \.self) { Text(String(format: "%02d:00", $0)).tag($0) }
+                LabeledContent("Earliest briefing") {
+                    OBDropdownPicker(label: "Earliest briefing", selection: settings.wakeUpEarliestHour,
+                        options: (4...12).map { OBDropdownOption(value: $0, title: String(format: "%02d:00", $0)) }).fixedSize()
                 }
                 .disabled(!settings.presenceDetectionEnabled.wrappedValue)
             }
@@ -213,8 +214,9 @@ private struct CompanionPreferences: View {
     }
 
     private func minutes(_ label: String, _ value: Binding<Int>, choices: [Int]) -> some View {
-        Picker(label, selection: value) {
-            ForEach(Set(choices + [value.wrappedValue]).sorted(), id: \.self) { Text("\($0) min").tag($0) }
+        LabeledContent(label) {
+            OBDropdownPicker(label: label, selection: value,
+                options: Set(choices + [value.wrappedValue]).sorted().map { OBDropdownOption(value: $0, title: "\($0) min") }).fixedSize()
         }
     }
 }

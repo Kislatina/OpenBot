@@ -75,14 +75,11 @@ struct VoicePreferences: View {
                     }
                     Divider().padding(.horizontal)
                     OBRow(title: "Speech language") {
-                        Picker("Speech language", selection: Binding(get: { active.language }, set: { language in
+                        OBDropdownPicker(label: "Speech language", selection: Binding(get: { active.language }, set: { language in
                             speaker.stop()
                             selected = voices.first { $0.language == language }?.identifier ?? ""
-                        })) {
-                            ForEach(Set(voices.map(\.language)).sorted(), id: \.self) { code in
-                                Text(Locale(identifier: "en").localizedString(forIdentifier: code) ?? code).tag(code)
-                            }
-                        }.labelsHidden().fixedSize()
+                        }),
+                            options: Set(voices.map(\.language)).sorted().map { OBDropdownOption(value: $0, title: Locale(identifier: "en").localizedString(forIdentifier: $0) ?? $0) }).fixedSize()
                     }
                 }
                 Text("Choose the speaker beside a reply to hear it in \(active.name)’s voice. Playback uses voices installed on this Mac.")

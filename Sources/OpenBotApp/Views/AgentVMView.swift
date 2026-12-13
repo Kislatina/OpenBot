@@ -612,12 +612,8 @@ struct AgentVMView: View {
                     OBDivider()
 
                     OBRow(title: "Network Mode") {
-                        Picker("Network Mode", selection: $bindable.config.agentVMPlugin.networkMode) {
-                            ForEach(AgentVMNetworkMode.allCases) { mode in
-                                Text(mode.displayName).tag(mode)
-                            }
-                        }
-                        .labelsHidden()
+                        OBDropdownPicker(label: "Network Mode", selection: $bindable.config.agentVMPlugin.networkMode,
+                            options: AgentVMNetworkMode.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                         .frame(width: 220)
                         .onChange(of: state.config.agentVMPlugin.networkMode) { _, _ in state.savePreference(\.agentVMPlugin.networkMode) }
                     }

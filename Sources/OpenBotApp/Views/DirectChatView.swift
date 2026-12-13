@@ -835,14 +835,10 @@ private struct SubagentSplitInspectorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 if subagents.count > 1 {
-                    Picker("Background task", selection: $selectedID) {
-                        ForEach(subagents) { record in
-                            Text("\(record.role) · \(record.status.rawValue) · \(record.task.prefix(60))")
-                                .tag(Optional(record.id))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
+                    OBDropdownPicker(label: "Background task", selection: $selectedID,
+                        options: subagents.map {
+                            OBDropdownOption(value: Optional($0.id), title: "\($0.role) · \($0.status.rawValue) · \($0.task.prefix(60))")
+                        })
                     .padding(12)
                     Divider()
                 }

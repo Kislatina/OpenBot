@@ -49,12 +49,8 @@ struct AIRoutingView: View {
             footer: "Used for background work and specialists. To use a ChatGPT account for Chief, choose ChatGPT above."
         ) {
             OBRow(title: "Provider", subtitle: "Select the inference endpoint used for chat, planning, and background tasks") {
-                Picker("Provider", selection: $bindable.config.ai.provider) {
-                    ForEach(AIProviderKind.allCases) { provider in
-                        Text(provider.displayName).tag(provider)
-                    }
-                }
-                .labelsHidden()
+                OBDropdownPicker(label: "Provider", selection: $bindable.config.ai.provider,
+                    options: AIProviderKind.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                 .frame(width: 220)
                 .onChange(of: state.config.ai.provider) { _, newProvider in
                     state.config.ai.baseURL = newProvider.defaultBaseURL
@@ -156,16 +152,11 @@ struct AIRoutingView: View {
                 OBDivider()
 
                 OBRow(title: "Loaded Provider Models", subtitle: "Quickly assign a verified model ID to Primary Model") {
-                    Picker("Select from loaded models", selection: $bindable.config.ai.primaryModel) {
-                        if !state.fetchedModels.prefix(80).contains(where: { $0.id == state.config.ai.primaryModel }) {
-                            Text(state.config.ai.primaryModel.isEmpty ? "Select a model" : state.config.ai.primaryModel)
-                                .tag(state.config.ai.primaryModel)
-                        }
-                        ForEach(state.fetchedModels.prefix(80)) { model in
-                            Text(model.id).tag(model.id)
-                        }
-                    }
-                    .labelsHidden()
+                    let current = state.config.ai.primaryModel
+                    let loaded = state.fetchedModels.prefix(80).map(\.id)
+                    let choices = loaded.contains(current) ? loaded : [current] + loaded
+                    OBDropdownPicker(label: "Select from loaded models", selection: $bindable.config.ai.primaryModel,
+                        options: choices.map { OBDropdownOption(value: $0, title: $0.isEmpty ? "Select a model" : $0) })
                     .frame(width: 280)
                 }
             }
@@ -177,12 +168,8 @@ struct AIRoutingView: View {
                     title: "OpenRouter Provider Routing",
                     subtitle: state.config.ai.openRouterRouting.routingMode.subtitle
                 ) {
-                    Picker("OpenRouter Provider Routing", selection: $bindable.config.ai.openRouterRouting.routingMode) {
-                        ForEach(OpenRouterRoutingMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
+                    OBDropdownPicker(label: "OpenRouter Provider Routing", selection: $bindable.config.ai.openRouterRouting.routingMode,
+                        options: OpenRouterRoutingMode.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                     .frame(width: 240)
                     .onChange(of: state.config.ai.openRouterRouting.routingMode) { _, _ in
                         state.savePreference(\.ai.openRouterRouting.routingMode)
@@ -403,12 +390,8 @@ struct AIRoutingView: View {
                         Text("Decision API")
                             .font(.system(size: 12.5, weight: .medium))
                         Spacer()
-                        Picker("Decision API", selection: $bindable.config.decisionModel.provider) {
-                            ForEach(DecisionProviderKind.allCases) { provider in
-                                Text(provider.displayName).tag(provider)
-                            }
-                        }
-                        .labelsHidden()
+                        OBDropdownPicker(label: "Decision API", selection: $bindable.config.decisionModel.provider,
+                            options: DecisionProviderKind.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                         .frame(width: 240)
                         .onChange(of: state.config.decisionModel.provider) { _, newProvider in
                             state.config.decisionModel.endpointURL = newProvider.defaultEndpoint
@@ -520,12 +503,8 @@ struct AIRoutingView: View {
                 title: "Model Reasoning Level",
                 subtitle: state.config.ai.reasoning.level.subtitle
             ) {
-                Picker("Model Reasoning Level", selection: $bindable.config.ai.reasoning.level) {
-                    ForEach(ModelReasoningLevel.allCases) { level in
-                        Text(level.displayName).tag(level)
-                    }
-                }
-                .labelsHidden()
+                OBDropdownPicker(label: "Model Reasoning Level", selection: $bindable.config.ai.reasoning.level,
+                    options: ModelReasoningLevel.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                 .frame(width: 240)
                 .onChange(of: state.config.ai.reasoning.level) { _, _ in
                     state.savePreference(\.ai.reasoning.level)
@@ -549,12 +528,8 @@ struct AIRoutingView: View {
                     title: "Auto Optimization Goal",
                     subtitle: state.config.ai.reasoning.optimizationGoal.subtitle
                 ) {
-                    Picker("Auto Optimization Goal", selection: $bindable.config.ai.reasoning.optimizationGoal) {
-                        ForEach(ReasoningOptimizationGoal.allCases) { goal in
-                            Text(goal.displayName).tag(goal)
-                        }
-                    }
-                    .labelsHidden()
+                    OBDropdownPicker(label: "Auto Optimization Goal", selection: $bindable.config.ai.reasoning.optimizationGoal,
+                        options: ReasoningOptimizationGoal.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                     .frame(width: 240)
                     .onChange(of: state.config.ai.reasoning.optimizationGoal) { _, _ in
                         state.savePreference(\.ai.reasoning.optimizationGoal)
@@ -770,12 +745,8 @@ struct AIRoutingView: View {
                     title: "Call Architecture Mode",
                     subtitle: "Choose native Realtime audio or the alternative STT → AI → TTS pipeline"
                 ) {
-                    Picker("Call Architecture Mode", selection: $bindable.config.realtimeVoice.callMode) {
-                        ForEach(VoiceCallMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
+                    OBDropdownPicker(label: "Call Architecture Mode", selection: $bindable.config.realtimeVoice.callMode,
+                        options: VoiceCallMode.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                     .frame(width: 280)
                     .onChange(of: state.config.realtimeVoice.callMode) { _, _ in
                         state.savePreference(\.realtimeVoice.callMode)
@@ -790,12 +761,8 @@ struct AIRoutingView: View {
                         title: "Pipeline STT Engine",
                         subtitle: "TinyASR streams with built-in Silero VAD & end-of-turn detection"
                     ) {
-                        Picker("Pipeline STT", selection: $bindable.config.realtimeVoice.pipeline.sttEngine) {
-                            ForEach(VoiceCallSTTEngine.allCases) { engine in
-                                Text(engine.displayName).tag(engine)
-                            }
-                        }
-                        .labelsHidden()
+                        OBDropdownPicker(label: "Pipeline STT", selection: $bindable.config.realtimeVoice.pipeline.sttEngine,
+                            options: VoiceCallSTTEngine.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                         .frame(width: 280)
                         .onChange(of: state.config.realtimeVoice.pipeline.sttEngine) { _, _ in
                             state.refreshRealtimeValidation()
@@ -816,12 +783,8 @@ struct AIRoutingView: View {
                         title: "TTS Provider",
                         subtitle: "Synthesizes agent replies into 48 kHz Telegram VoIP audio"
                     ) {
-                        Picker("TTS Provider", selection: $bindable.config.realtimeVoice.pipeline.ttsProvider) {
-                            ForEach(VoiceTTSProvider.allCases) { provider in
-                                Text(provider.displayName).tag(provider)
-                            }
-                        }
-                        .labelsHidden()
+                        OBDropdownPicker(label: "TTS Provider", selection: $bindable.config.realtimeVoice.pipeline.ttsProvider,
+                            options: VoiceTTSProvider.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                         .frame(width: 280)
                         .onChange(of: state.config.realtimeVoice.pipeline.ttsProvider) { _, newProvider in
                             if !newProvider.defaultEndpoint.isEmpty {
@@ -837,12 +800,8 @@ struct AIRoutingView: View {
 
                     if state.config.realtimeVoice.pipeline.ttsProvider == .macOSSay {
                         OBRow(title: "macOS Voice", subtitle: "\"auto\" picks Milena for Russian and Samantha for English") {
-                            Picker("macOS Voice", selection: $bindable.config.realtimeVoice.pipeline.ttsVoice) {
-                                ForEach(VoiceTTSProvider.macOSSay.defaultVoices, id: \.self) { voice in
-                                    Text(voice).tag(voice)
-                                }
-                            }
-                            .labelsHidden()
+                            OBDropdownPicker(label: "macOS Voice", selection: $bindable.config.realtimeVoice.pipeline.ttsVoice,
+                                options: VoiceTTSProvider.macOSSay.defaultVoices.map { OBDropdownOption(value: $0, title: $0) })
                             .frame(width: 180)
                         }
 
@@ -953,12 +912,8 @@ struct AIRoutingView: View {
                 OBDivider()
 
                 OBRow(title: "Call Provider") {
-                    Picker("Call Provider", selection: $bindable.config.realtimeVoice.provider) {
-                        ForEach(RealtimeVoiceProvider.allCases) { provider in
-                            Text(provider.displayName).tag(provider)
-                        }
-                    }
-                    .labelsHidden()
+                    OBDropdownPicker(label: "Call Provider", selection: $bindable.config.realtimeVoice.provider,
+                        options: RealtimeVoiceProvider.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                     .frame(width: 220)
                     .onChange(of: state.config.realtimeVoice.provider) { _, newProvider in
                         state.config.realtimeVoice.endpointURL = newProvider.defaultEndpoint
@@ -997,12 +952,8 @@ struct AIRoutingView: View {
                 OBDivider()
 
                 OBRow(title: "Voice") {
-                    Picker("Voice", selection: $bindable.config.realtimeVoice.voice) {
-                        ForEach(state.config.realtimeVoice.provider.defaultVoices, id: \.self) { voice in
-                            Text(voice).tag(voice)
-                        }
-                    }
-                    .labelsHidden()
+                    OBDropdownPicker(label: "Voice", selection: $bindable.config.realtimeVoice.voice,
+                        options: state.config.realtimeVoice.provider.defaultVoices.map { OBDropdownOption(value: $0, title: $0) })
                     .frame(width: 180)
                 }
 
@@ -1040,12 +991,8 @@ struct AIRoutingView: View {
                 OBDivider()
 
                 OBRow(title: "Escalation Policy") {
-                    Picker("Escalation Policy", selection: $bindable.config.realtimeVoice.escalationPolicy) {
-                        ForEach(CallEscalationPolicy.allCases) { policy in
-                            Text(policy.displayName).tag(policy)
-                        }
-                    }
-                    .labelsHidden()
+                    OBDropdownPicker(label: "Escalation Policy", selection: $bindable.config.realtimeVoice.escalationPolicy,
+                        options: CallEscalationPolicy.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                     .frame(width: 240)
                 }
 

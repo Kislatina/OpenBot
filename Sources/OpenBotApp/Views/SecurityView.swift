@@ -163,12 +163,8 @@ struct SecurityView: View {
         @Bindable var bindable = state
         return OBSection("Test a Mac or Linux command") {
             OBRow(title: "Agent Action Category") {
-                Picker("Agent action category", selection: $bindable.testActionCategory) {
-                    ForEach(AgentActionCategory.allCases) { cat in
-                        Text(cat.displayName).tag(cat)
-                    }
-                }
-                .labelsHidden()
+                OBDropdownPicker(label: "Agent action category", selection: $bindable.testActionCategory,
+                    options: AgentActionCategory.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                 .frame(width: 260)
             }
 
@@ -259,15 +255,11 @@ struct SecurityView: View {
                 title: "Permission Preset",
                 subtitle: state.actionPermissionState.preset.description
             ) {
-                Picker("Preset", selection: Binding(
+                OBDropdownPicker(label: "Preset", selection: Binding(
                     get: { state.actionPermissionState.preset },
                     set: { state.applyPermissionPreset($0) }
-                )) {
-                    ForEach(ActionPermissionPreset.allCases) { preset in
-                        Text(preset.displayName).tag(preset)
-                    }
-                }
-                .labelsHidden()
+                ),
+                    options: ActionPermissionPreset.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                 .frame(width: 220)
             }
 

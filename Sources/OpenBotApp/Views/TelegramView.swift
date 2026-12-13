@@ -569,13 +569,8 @@ struct TelegramView: View {
                     title: "Context Time Period",
                     subtitle: "How far back the agent may read messages from your personal account"
                 ) {
-                    Picker("Context Time Period", selection: $bindable.config.primaryTelegramPlugin.contextPeriod) {
-                        ForEach(PrimaryTelegramContextPeriod.allCases) { period in
-                            Text(period.displayName).tag(period)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
+                    OBDropdownPicker(label: "Context Time Period", selection: $bindable.config.primaryTelegramPlugin.contextPeriod,
+                        options: PrimaryTelegramContextPeriod.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                     .frame(width: 220)
                     .onChange(of: state.config.primaryTelegramPlugin.contextPeriod) { _, _ in
                         state.savePreference(\.primaryTelegramPlugin.contextPeriod)

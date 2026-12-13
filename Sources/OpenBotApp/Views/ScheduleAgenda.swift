@@ -147,14 +147,14 @@ private struct LedgerTaskRow: View {
                 .disabled(followingUp || !state.telegramAgentState.isRunning)
                 .help(state.telegramAgentState.isRunning ? "Follow up in Telegram" : "Start the Telegram agent to follow up")
             }
-            OBActionMenu("Task Actions", obIcon: "ellipsis.circle") { actions }
+            OBActionMenu("Task Actions", obIcon: "ellipsis.circle") { actions(inMenu: true) }
                 .labelStyle(.iconOnly)
                 .fixedSize().accessibilityLabel("Actions for \(item.title)").help("Task actions")
         }
         .padding(.vertical, 11)
         .padding(.horizontal, 6)
         .contentShape(Rectangle())
-        .contextMenu { actions }
+        .contextMenu { actions(inMenu: false) }
         .confirmationDialog("Delete “\(item.title)”?", isPresented: $deleting, titleVisibility: .visible) {
             Button("Delete Task", role: .destructive) { state.deleteLedgerTask(id: item.id) }
             Button("Cancel", role: .cancel) {}
@@ -178,12 +178,19 @@ private struct LedgerTaskRow: View {
         }
     }
 
-    @ViewBuilder private var actions: some View {
+    @ViewBuilder private func actions(inMenu: Bool) -> some View {
         Button("Edit Task…", obIcon: "pencil") { state.schedule.editor = .task(item) }
-        Picker("Status", selection: Binding(get: { item.status }, set: changeStatus)) {
-            ForEach(TaskLedgerStatus.allCases) { Text($0.displayName).tag($0) }
+        if inMenu {
+            OBMenuHeading("Status")
+            ForEach(TaskLedgerStatus.allCases) { status in
+                OBMenuChoice(title: status.displayName, checked: status == item.status) { changeStatus(status) }
+            }
+        } else {
+            Picker("Status", selection: Binding(get: { item.status }, set: changeStatus)) {
+                ForEach(TaskLedgerStatus.allCases) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.menu)
         }
-        .pickerStyle(.menu)
         Button("Copy Task ID", obIcon: "doc.on.doc") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.id, forType: .string)

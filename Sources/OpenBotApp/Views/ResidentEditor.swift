@@ -78,10 +78,9 @@ struct ResidentEditor: View {
             }
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                Picker("Tools", selection: $draft.scope) {
-                    ForEach(ResidentAgent.Scope.allCases, id: \.self) { scope in
-                        Text(scope.title).tag(scope)
-                    }
+                LabeledContent("Tools") {
+                    OBDropdownPicker(label: "Tools", selection: $draft.scope,
+                        options: ResidentAgent.Scope.allCases.map { OBDropdownOption(value: $0, title: $0.title) }).fixedSize()
                 }
                 if draft.scope.usesVM {
                     Text("Linux commands require the VM and shell access.")

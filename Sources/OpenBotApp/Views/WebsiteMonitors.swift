@@ -278,8 +278,9 @@ struct MonitorEditor: View {
                 }
             }
             Section("Watch for") {
-                Picker("Condition", selection: $draft.condition) {
-                    ForEach(WebMonitorCondition.allCases) { Text($0.displayName).tag($0) }
+                LabeledContent("Condition") {
+                    OBDropdownPicker(label: "Condition", selection: $draft.condition,
+                        options: WebMonitorCondition.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) }).fixedSize()
                 }
                 if draft.usesKeywords {
                     TextField("Keywords", text: $draft.keywords, prompt: Text("Available, in stock"), axis: .vertical)

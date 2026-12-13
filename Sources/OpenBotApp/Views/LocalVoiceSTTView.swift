@@ -94,12 +94,8 @@ struct LocalVoiceSTTView: View {
                 title: "Default STT Engine",
                 subtitle: "Switch anytime from Telegram with /voice stt tinyasr|parakeet|whisper"
             ) {
-                Picker("Default STT Engine", selection: $bindable.config.localVoiceSTTPlugin.primaryEngine) {
-                    ForEach(LocalSTTEngine.allCases) { engine in
-                        Text(engine.displayName).tag(engine)
-                    }
-                }
-                .labelsHidden()
+                OBDropdownPicker(label: "Default STT Engine", selection: $bindable.config.localVoiceSTTPlugin.primaryEngine,
+                    options: LocalSTTEngine.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                 .frame(width: 280)
                 .onChange(of: state.config.localVoiceSTTPlugin.primaryEngine) { _, _ in
                     state.savePreference(\.localVoiceSTTPlugin.primaryEngine)
@@ -126,12 +122,8 @@ struct LocalVoiceSTTView: View {
                 title: "TinyASR Multilingual Model",
                 subtitle: "Stored locally in Application Support (~30–36 MiB)"
             ) {
-                Picker("TinyASR Model", selection: $bindable.config.localVoiceSTTPlugin.tinyASRModel) {
-                    ForEach(TinyASRModelPreset.allCases) { preset in
-                        Text(preset.displayName).tag(preset)
-                    }
-                }
-                .labelsHidden()
+                OBDropdownPicker(label: "TinyASR Model", selection: $bindable.config.localVoiceSTTPlugin.tinyASRModel,
+                    options: TinyASRModelPreset.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                 .frame(width: 280)
                 .onChange(of: state.config.localVoiceSTTPlugin.tinyASRModel) { _, _ in
                     state.savePreference(\.localVoiceSTTPlugin.tinyASRModel)
@@ -244,12 +236,8 @@ struct LocalVoiceSTTView: View {
                 title: "MLX Fallback Model",
                 subtitle: state.config.localVoiceSTTPlugin.modelPreset.estimatedSizeDescription
             ) {
-                Picker("Local STT Model", selection: $bindable.config.localVoiceSTTPlugin.modelPreset) {
-                    ForEach(LocalSTTModelPreset.allCases) { preset in
-                        Text(preset.displayName).tag(preset)
-                    }
-                }
-                .labelsHidden()
+                OBDropdownPicker(label: "Local STT Model", selection: $bindable.config.localVoiceSTTPlugin.modelPreset,
+                    options: LocalSTTModelPreset.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                 .frame(width: 260)
                 .onChange(of: state.config.localVoiceSTTPlugin.modelPreset) { _, _ in
                 }
@@ -326,12 +314,12 @@ struct LocalVoiceSTTView: View {
             OBDivider()
 
             OBRow(title: "Recognition Language") {
-                Picker("Recognition language", selection: $bindable.config.localVoiceSTTPlugin.languageHint) {
-                    Text("Auto-detect").tag("auto")
-                    Text("Russian (ru)").tag("ru")
-                    Text("English (en)").tag("en")
-                }
-                .labelsHidden()
+                OBDropdownPicker(label: "Recognition language", selection: $bindable.config.localVoiceSTTPlugin.languageHint,
+                    options: [
+                        OBDropdownOption(value: "auto", title: "Auto-detect"),
+                        OBDropdownOption(value: "ru", title: "Russian (ru)"),
+                        OBDropdownOption(value: "en", title: "English (en)")
+                    ])
                 .frame(width: 180)
             }
 
@@ -339,11 +327,11 @@ struct LocalVoiceSTTView: View {
                 OBDivider()
 
                 OBRow(title: "Parakeet Decoding Mode") {
-                    Picker("Decoding mode", selection: $bindable.config.localVoiceSTTPlugin.decodingMode) {
-                        Text("Greedy (fastest)").tag("greedy")
-                        Text("Beam Search (higher accuracy)").tag("beam")
-                    }
-                    .labelsHidden()
+                    OBDropdownPicker(label: "Decoding mode", selection: $bindable.config.localVoiceSTTPlugin.decodingMode,
+                        options: [
+                            OBDropdownOption(value: "greedy", title: "Greedy (fastest)"),
+                            OBDropdownOption(value: "beam", title: "Beam Search (higher accuracy)")
+                        ])
                     .frame(width: 230)
                 }
             }

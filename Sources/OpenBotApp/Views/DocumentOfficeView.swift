@@ -89,12 +89,8 @@ struct DocumentOfficeView: View {
                     title: "Default PDF Page Size",
                     subtitle: "Used when creating PDFs without an explicit page size"
                 ) {
-                    Picker("Page Size", selection: $bindableState.config.documentOfficePlugin.defaultPageSize) {
-                        ForEach(DocumentPageSize.allCases) { size in
-                            Text(size.displayName).tag(size)
-                        }
-                    }
-                    .labelsHidden()
+                    OBDropdownPicker(label: "Page Size", selection: $bindableState.config.documentOfficePlugin.defaultPageSize,
+                        options: DocumentPageSize.allCases.map { OBDropdownOption(value: $0, title: $0.displayName) })
                     .frame(width: 190)
                     .onChange(of: state.config.documentOfficePlugin.defaultPageSize) { _, _ in
                         state.savePreference(\.documentOfficePlugin.defaultPageSize)
