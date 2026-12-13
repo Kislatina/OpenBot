@@ -1982,6 +1982,20 @@ public final class AppState {
         """
     }
 
+    func generateAvatar(_ description: String) async throws -> String {
+        guard let url = Bundle.module.url(forResource: "AvatarPrompt", withExtension: "txt") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let prompt = try String(contentsOf: url, encoding: .utf8)
+        let result = try await chatCompletion(
+            viaChatGPT: chatGPT.enabled, apiKey: try? secretStore.loadSecret(for: .aiProviderAPIKey),
+            messages: [ChatMessage(role: "system", content: prompt),
+                       ChatMessage(role: "user", content: String(description.prefix(1000)))],
+            maxTokens: 4096
+        )
+        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func chatCompletion(
         viaChatGPT: Bool, apiKey: String?, model: String? = nil, messages: [ChatMessage],
         maxTokens: Int? = nil, enablePromptCache: Bool = false, tools: [NativeToolDefinition]? = nil,

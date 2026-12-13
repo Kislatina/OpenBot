@@ -6,6 +6,7 @@ struct ResidentEditor: View {
     @Environment(\.dismiss) private var dismiss
     let initial: ResidentAgent
     @State private var draft: ResidentAgent
+    @State private var editingAvatar = false
     @State private var confirmDelete = false
     @State private var error: String?
     @FocusState private var nameFocused: Bool
@@ -25,19 +26,8 @@ struct ResidentEditor: View {
                     TextField("Agent name", text: $draft.name)
                         .font(.title2.weight(.semibold)).textFieldStyle(.plain)
                         .focused($nameFocused)
-                    HStack(spacing: 10) {
-                        ForEach(ResidentAgent.Tint.allCases, id: \.self) { tint in
-                            Button { draft.tint = tint } label: {
-                                Circle().fill(tint.chatColor).frame(width: 19, height: 19)
-                                    .overlay {
-                                        if draft.tint == tint {
-                                            Image(systemName: "checkmark").font(.caption.bold()).foregroundStyle(.black)
-                                        }
-                                    }
-                            }.buttonStyle(.plain).accessibilityLabel(tint.chatColorName)
-                                .accessibilityAddTraits(draft.tint == tint ? .isSelected : [])
-                        }
-                    }
+                    Button("Edit Avatar…", systemImage: "person.crop.circle") { editingAvatar = true }
+                        .buttonStyle(.glass)
                 }
             }.padding(.horizontal, 24).padding(.top, 14)
             if !existing {
@@ -54,7 +44,7 @@ struct ResidentEditor: View {
                                 ChatCharacter(agent: preset, size: 17)
                                 Text(preset.name)
                             }.padding(.horizontal, 8).frame(height: 30)
-                        }.buttonStyle(WorkspaceHoverButton()).background(.quaternary, in: Capsule())
+                        }.buttonStyle(.glass)
                             .help(preset.instructions)
                     }
                     Spacer()
@@ -107,6 +97,12 @@ struct ResidentEditor: View {
         .frame(minWidth: 460, idealWidth: 500, minHeight: 450, idealHeight: 560)
         .obDraftEditor(hasChanges: draft != initial)
         .onAppear { nameFocused = true }
+        .sheet(isPresented: $editingAvatar) {
+            AvatarEditor(preview: draft) { avatar in
+                draft.avatarJSON = avatar.avatarJSON
+                draft.tint = avatar.tint
+            }
+        }
         .confirmationDialog("Delete this agent and its local chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Agent", role: .destructive) {
                 do { try state.deleteResident(draft); dismiss() }

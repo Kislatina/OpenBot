@@ -7,11 +7,28 @@ struct OverviewView: View {
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
 
+    @AppStorage("chiefAvatar") private var chiefAvatar = ""
+    @AppStorage("chiefTint") private var chiefTint = ResidentAgent.Tint.pearl
+    @State private var editingAvatar = false
+
+    private var chief: ResidentAgent {
+        var preview = ResidentAgent(name: "Chief", tint: chiefTint)
+        preview.avatarJSON = chiefAvatar.isEmpty ? nil : chiefAvatar
+        return preview
+    }
+
     var body: some View {
         OBPageContainer {
             heroCard
             statusSection
             sandboxCard
+        }
+        .sheet(isPresented: $editingAvatar) {
+            AvatarEditor(preview: chief) { avatar in
+                chiefAvatar = avatar.avatarJSON ?? ""
+                chiefTint = avatar.tint
+                Task { await state.syncAgentProfileIdentityIfNeeded(force: false) }
+            }
         }
     }
 
@@ -23,7 +40,11 @@ struct OverviewView: View {
         let statusColor: Color = isOnline ? OBColor.positive : (isLinked ? OBColor.warning : .secondary)
 
         return HStack(alignment: .center, spacing: 18) {
-            AgentFace(size: 54)
+            Button { editingAvatar = true } label: {
+                AgentFace(size: 54).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Edit Chief’s avatar").accessibilityLabel("Edit Chief’s avatar")
 
             VStack(alignment: .leading, spacing: 7) {
                 Text("OpenBot")
@@ -72,6 +93,7 @@ struct OverviewView: View {
                 }
 
                 Menu {
+                    Button("Edit Chief’s Avatar…", systemImage: "person.crop.circle") { editingAvatar = true }
                     Button {
                         Task { await state.verifyAIConnection() }
                     } label: {
