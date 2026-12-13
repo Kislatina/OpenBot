@@ -6,11 +6,8 @@ import SwiftUI
 // Neutral window surfaces keep the agent colors and status indicators distinct.
 
 enum OBColor {
-    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.53, green: 0.81, blue: 0.71, alpha: 1)
-            : NSColor(srgbRed: 0.09, green: 0.42, blue: 0.34, alpha: 1)
-    })
+    static let accent = Color(nsColor: .controlAccentColor)
+    static let control = Color(nsColor: .labelColor)
 
     /// Semantic status tones — used strictly for real operational states.
     static let positive = Color(nsColor: .systemGreen)

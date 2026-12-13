@@ -113,6 +113,7 @@ struct ChatComposer: View {
                 }
                 .buttonStyle(.borderless)
                 .menuStyle(.borderlessButton)
+                .tint(OBColor.control)
                 .font(.callout)
             }
             .padding(12)

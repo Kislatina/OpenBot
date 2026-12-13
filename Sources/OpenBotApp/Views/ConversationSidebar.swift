@@ -138,7 +138,7 @@ struct ConversationSidebar: View {
                                 Label {
                                     Text(item.title)
                                 } icon: {
-                                    Image(systemName: item.systemImage).foregroundStyle(.primary)
+                                    Image(systemName: item.systemImage).foregroundStyle(OBColor.control)
                                 }
                                     .badge(item == .cronInbox ? state.activeActivityCount : 0)
                                     .padding(.vertical, 4)
@@ -167,12 +167,14 @@ struct ConversationSidebar: View {
                 Spacer()
                 Button("New Agent…", systemImage: "plus") { state.editingResident = ResidentAgent() }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
+                    .buttonStyle(.borderless)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
                     .disabled(state.rosterError != nil)
                     .help("New agent (⇧⌘N)")
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
+            .tint(OBColor.control)
+            .padding(.horizontal, 14).padding(.vertical, 8)
         }
     }
 }
