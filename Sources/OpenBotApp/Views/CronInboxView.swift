@@ -66,6 +66,7 @@ struct CronInboxView: View {
     @Environment(\.appearanceCanvas) private var canvas
     @OBReducedMotion private var reduced
     @State private var reloadID = 0
+    @State private var searching = false
 
     private var newItem: WorkspaceNewItem? {
         switch state.schedule.tab {
@@ -115,7 +116,7 @@ struct CronInboxView: View {
         .animation(reduced ? nil : OBMotion.panel, value: navigation.tab)
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.workspaceNewItem, navigation.editor == nil ? newItem : nil)
-        .workspaceSearch(prompt, text: search, inlineAt: 920) {
+        .workspaceSearch(prompt, text: search, inlineAt: 920, presentation: $searching) {
             OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
                 OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
             }, selection: $navigation.tab)
@@ -125,15 +126,37 @@ struct CronInboxView: View {
                 ToolbarItem(placement: .primaryAction) { ScheduleFilters() }
                     .sharedBackgroundVisibility(.hidden)
             }
-            ToolbarItemGroup(placement: .primaryAction) {
-                if let newItem {
-                    Button(newItem.title, obIcon: newItem.symbol, action: newItem.perform)
+            ToolbarItem(placement: .primaryAction) {
+                HStack(spacing: 0) {
+                    if search != nil && !searching {
+                        Button { withAnimation(reduced ? nil : .smooth(duration: 0.3)) { searching = true } } label: {
+                            Image(systemName: "magnifyingglass").frame(width: 36, height: 30)
+                        }
+                        .accessibilityLabel("Search")
+                        .help("\(prompt) (⌘F)")
+                        Divider().frame(height: 16)
+                    }
+                    if let newItem {
+                        Button(action: newItem.perform) {
+                            Image(systemName: newItem.symbol).frame(width: 34, height: 30)
+                        }
+                        .accessibilityLabel(newItem.title)
                         .help("\(newItem.title) (⌘N)")
-                }
-                Button("Refresh Schedule", obIcon: "arrow.clockwise") { reloadID += 1 }
+                    }
+                    Button { reloadID += 1 } label: {
+                        Image(systemName: "arrow.clockwise").frame(width: 34, height: 30)
+                    }
+                    .accessibilityLabel("Refresh Schedule")
                     .keyboardShortcut("r")
                     .help("Reload schedule, history and monitors (⌘R)")
+                }
+                .font(.system(size: 15, weight: .medium))
+                .buttonStyle(.plain)
+                .padding(2)
+                .glassEffect(.regular, in: .capsule)
+                .fixedSize()
             }
+            .sharedBackgroundVisibility(.hidden)
         }
         .task(id: reloadID) {
             await state.refreshSchedule()

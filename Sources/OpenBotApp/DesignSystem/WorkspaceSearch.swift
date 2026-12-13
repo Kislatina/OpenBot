@@ -6,9 +6,9 @@ extension FocusedValues {
 
 extension View {
     func workspaceSearch<Tabs: View>(_ prompt: String, text: Binding<String>?, inlineAt: CGFloat,
-                                     submit: @escaping () -> Void = {},
+                                     presentation: Binding<Bool>? = nil, submit: @escaping () -> Void = {},
                                      @ViewBuilder tabs: () -> Tabs) -> some View {
-        modifier(WorkspaceSearch(prompt: prompt, text: text, inlineAt: inlineAt, submit: submit, tabs: tabs()))
+        modifier(WorkspaceSearch(prompt: prompt, text: text, inlineAt: inlineAt, presentation: presentation, submit: submit, tabs: tabs()))
     }
 }
 
@@ -16,10 +16,18 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
     let prompt: String
     let text: Binding<String>?
     let inlineAt: CGFloat
+    let presentation: Binding<Bool>?
     let submit: () -> Void
     let tabs: Tabs
     @State private var width: CGFloat = 0
-    @State private var expanded = false
+    @State private var localPresentation = false
+    private var expanded: Bool {
+        get { presentation?.wrappedValue ?? localPresentation }
+        nonmutating set {
+            if let presentation { presentation.wrappedValue = newValue }
+            else { localPresentation = newValue }
+        }
+    }
     @State private var focusRequest = 0
     @OBReducedMotion private var reduced
 
@@ -68,7 +76,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
             .animation(animation, value: showing)
         }
         .sharedBackgroundVisibility(.hidden)
-        if text != nil && !showing {
+        if presentation == nil && text != nil && !showing {
             ToolbarItem(placement: .primaryAction) {
                 Button("Search", systemImage: "magnifyingglass", action: open)
                     .help("\(prompt) (⌘F)")
