@@ -231,7 +231,7 @@ struct OBIconBadge: View {
     var isHovered: Bool? = nil
 
     var body: some View {
-        Image(systemName: systemImage)
+        OBImage(name: systemImage, size: iconSize)
             .symbolRenderingMode(.hierarchical)
             .font(.system(size: iconSize, weight: .medium))
             .foregroundStyle(tint ?? OBColor.accent)
@@ -320,7 +320,7 @@ struct OBNavigationRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
 
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                    OBImage(name: "chevron.right", size: 11).font(.caption.weight(.semibold)).accessibilityHidden(true)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -486,7 +486,7 @@ struct OBSearchField: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            OBImage(name: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .focused($focused)
@@ -494,7 +494,7 @@ struct OBSearchField: View {
                     if text.isEmpty { focused = false } else { text = "" }
                 }
             if !text.isEmpty {
-                Button("Clear search", systemImage: "xmark.circle.fill") {
+                Button("Clear search", obIcon: "xmark.circle.fill") {
                     text = ""
                     focused = true
                 }
@@ -770,7 +770,7 @@ struct OBCheckChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: isReady ? "checkmark.circle.fill" : "circle.dashed")
+            OBImage(name: isReady ? "checkmark.circle.fill" : "circle.dashed", size: 11)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(isReady ? OBColor.positive : .secondary)
                 .accessibilityHidden(true)
@@ -830,7 +830,7 @@ struct OBInlineNotice: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 9) {
-            Image(systemName: tone.icon)
+            OBImage(name: tone.icon, size: 13)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(tone.color)
                 .padding(.top, 1)
@@ -847,7 +847,7 @@ struct OBInlineNotice: View {
 
             if let onDismiss {
                 Button(action: onDismiss) {
-                    Image(systemName: "xmark")
+                    OBImage(name: "xmark", size: 10.5)
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 22, height: 22)
@@ -916,7 +916,7 @@ struct OBConsoleBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "terminal").accessibilityHidden(true)
+                OBImage(name: "terminal").accessibilityHidden(true)
                     .foregroundStyle(OBColor.consoleMuted)
 
                 Text(title)
@@ -935,7 +935,7 @@ struct OBConsoleBox: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        OBImage(name: copied ? "checkmark" : "doc.on.doc")
                         Text(copied ? "Copied" : "Copy")
                             .font(.system(size: 11, weight: .medium))
                     }
@@ -983,13 +983,13 @@ struct OBToastBanner: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "info.circle").foregroundStyle(.secondary).accessibilityHidden(true)
+            OBImage(name: "info.circle").foregroundStyle(.secondary).accessibilityHidden(true)
             Text(message)
                 .font(.callout.weight(.medium))
                 .lineLimit(4)
                 .textSelection(.enabled)
                 .help(message)
-            Button("Dismiss notification", systemImage: "xmark.circle.fill", action: onDismiss)
+            Button("Dismiss notification", obIcon: "xmark.circle.fill", action: onDismiss)
                 .buttonStyle(.plain)
                 .labelStyle(.iconOnly)
                 .foregroundStyle(.secondary)

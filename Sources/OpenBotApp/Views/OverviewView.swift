@@ -93,13 +93,13 @@ struct OverviewView: View {
                 }
 
                 Menu {
-                    Button("Edit Chief’s Avatar…", systemImage: "person.crop.circle") { editingAvatar = true }
+                    Button("Edit Chief’s Avatar…", obIcon: "person.crop.circle") { editingAvatar = true }
                     Button {
                         Task { await state.verifyAIConnection() }
                     } label: {
                         Label(
                             state.isCheckingAI ? "Checking AI…" : "Check AI Connection",
-                            systemImage: "network"
+                            obIcon: "network"
                         )
                     }
                     .disabled(state.isCheckingAI)
@@ -107,7 +107,7 @@ struct OverviewView: View {
                     Button {
                         state.saveConfig()
                     } label: {
-                        Label("Save Configuration", systemImage: "checkmark.circle")
+                        Label("Save Configuration", obIcon: "checkmark.circle")
                     }
 
                     Divider()
@@ -115,14 +115,14 @@ struct OverviewView: View {
                     Button {
                         state.navigate(to: .init(section: .telegram, pane: .agent))
                     } label: {
-                        Label("Telegram Settings", systemImage: "paperplane")
+                        Label("Telegram Settings", obIcon: "paperplane")
                     }
 
                     Button {
                         state.selectedSection = .memory
                         openWindow(id: "main")
                     } label: {
-                        Label("Open Memory Vault", systemImage: "brain.head.profile")
+                        Label("Open Memory Vault", obIcon: "brain.head.profile")
                     }
                 } label: {
                     OBIconView(icon: .dotsHorizontal, size: 14)
@@ -318,7 +318,7 @@ struct OverviewView: View {
                         )
 
                     VStack(spacing: 6) {
-                        Image(systemName: "desktopcomputer")
+                        OBImage(name: "desktopcomputer", size: 20)
                             .font(.system(size: 20, weight: .regular))
                             .foregroundStyle(isRunning ? OBColor.consoleText : OBColor.consoleMuted)
 
@@ -350,7 +350,7 @@ struct OverviewView: View {
 
                 Spacer(minLength: 8)
 
-                Image(systemName: "chevron.right")
+                OBImage(name: "chevron.right", size: 12)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.tertiary)
             }

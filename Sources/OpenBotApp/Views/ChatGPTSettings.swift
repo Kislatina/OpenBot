@@ -83,7 +83,7 @@ struct ChatGPTSettings: View {
                     if connection.loggingIn {
                         Button("Cancel") { connection.cancel() }
                     } else {
-                        Button("Refresh", systemImage: "arrow.clockwise") { connection.refresh() }
+                        Button("Refresh", obIcon: "arrow.clockwise") { connection.refresh() }
                             .labelStyle(.iconOnly).disabled(connection.busy)
                         Button(connection.account == nil ? "Sign In" : "Sign Out") {
                             if connection.account == nil { connection.login() } else { connection.logout() }

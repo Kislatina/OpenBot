@@ -34,7 +34,7 @@ struct UsagePreferences: View {
             if let account = state.chatGPT.account, !account.windows.isEmpty {
                 PreferenceCard {
                     OBRow(title: "Codex usage", subtitle: account.plan.capitalized) {
-                        Button("Refresh", systemImage: "arrow.clockwise") { state.chatGPT.refresh() }
+                        Button("Refresh", obIcon: "arrow.clockwise") { state.chatGPT.refresh() }
                             .buttonStyle(.glass).disabled(state.chatGPT.busy)
                     }
                     ForEach(account.windows.indices, id: \.self) { index in
@@ -74,8 +74,8 @@ struct UsagePreferences: View {
                             }
                     }.frame(height: 9)
                     HStack(spacing: 24) {
-                        Label("\(stats.promptTokens.formatted()) input", systemImage: "circle.fill").tint(OBColor.accent)
-                        Label("\(stats.completionTokens.formatted()) output", systemImage: "circle.fill").foregroundStyle(.secondary)
+                        Label("\(stats.promptTokens.formatted()) input", obIcon: "circle.fill").tint(OBColor.accent)
+                        Label("\(stats.completionTokens.formatted()) output", obIcon: "circle.fill").foregroundStyle(.secondary)
                         Spacer()
                         if measured > 0 {
                             Text((stats.hasEstimatedCost ? "Estimated " : "") + DirectChatSessionMetrics.formatUSD(stats.costUSD))

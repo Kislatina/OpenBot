@@ -39,7 +39,7 @@ struct PersonalConnectorsView: View {
                                 ProgressView()
                                     .controlSize(.small)
                             } else {
-                                Image(systemName: "arrow.triangle.2.circlepath")
+                                OBImage(name: "arrow.triangle.2.circlepath")
                             }
                             Text(state.isSyncingConnectors ? "Syncing..." : "Sync Now")
                         }
@@ -334,7 +334,7 @@ struct PersonalConnectorsView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(state.connectorWarnings, id: \.self) { warning in
                             HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill")
+                                OBImage(name: "exclamationmark.triangle.fill", size: 12)
                                     .font(.system(size: 12))
                                     .foregroundStyle(OBColor.warning)
                                     .padding(.top, 2)
@@ -492,7 +492,7 @@ struct PersonalConnectorsView: View {
 
     private func emptyPreviewState(icon: String, title: String, subtitle: String) -> some View {
         VStack(spacing: 6) {
-            Image(systemName: icon)
+            OBImage(name: icon, size: 20)
                 .font(.system(size: 20))
                 .foregroundStyle(.secondary)
             Text(title)

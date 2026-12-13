@@ -305,7 +305,7 @@ struct AIRoutingView: View {
             OBDivider()
 
             OBRow(title: "Provider status", subtitle: state.aiHealth?.message ?? "Check that the provider accepts requests.") {
-                Button("Test Connection", systemImage: "network") {
+                Button("Test Connection", obIcon: "network") {
                     Task { await state.verifyAIConnection() }
                 }
                 .disabled(state.isCheckingAI)

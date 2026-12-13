@@ -49,7 +49,7 @@ struct SecurityView: View {
             }
         ) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "shield.lefthalf.filled")
+                OBImage(name: "shield.lefthalf.filled", size: 18)
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(state.config.security.commandRiskCheckEnabled ? OBColor.positive : OBColor.critical)
                     .padding(.top, 1)
@@ -317,7 +317,7 @@ struct SecurityView: View {
                 ForEach(ActionPermissionStore.builtInPresetBundles) { bundle in
                     let isEnabled = state.actionPermissionState.enabledPresetBundleIDs.contains(bundle.id)
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: bundle.iconName)
+                        OBImage(name: bundle.iconName, size: 14)
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(isEnabled ? OBColor.positive : .secondary)
                             .frame(width: 20, alignment: .center)

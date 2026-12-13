@@ -70,7 +70,7 @@ struct ScheduleAgenda: View {
             if filtered.isEmpty {
                 if navigation.agendaFilter != .all || navigation.day != nil || !navigation.agendaSearch.isEmpty {
                     ContentUnavailableView {
-                        Label("No Matching Tasks", systemImage: "line.3.horizontal.decrease")
+                        Label("No Matching Tasks", obIcon: "line.3.horizontal.decrease")
                     } description: {
                         Text("Try a different day, status or search term.")
                     } actions: {
@@ -79,11 +79,11 @@ struct ScheduleAgenda: View {
                     }
                 } else {
                     ContentUnavailableView {
-                        Label("No Tasks Yet", systemImage: "checklist")
+                        Label("No Tasks Yet", obIcon: "checklist")
                     } description: {
                         Text("Add a task with an optional deadline or Telegram reminder.")
                     } actions: {
-                        Button("New Task", systemImage: "plus") { navigation.editor = .task(nil) }
+                        Button("New Task", obIcon: "plus") { navigation.editor = .task(nil) }
                             .buttonStyle(.borderedProminent)
                     }
                 }
@@ -120,7 +120,7 @@ private struct LedgerTaskRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Button(completionTitle, systemImage: item.status == .done ? "checkmark.circle.fill"
+            Button(completionTitle, obIcon: item.status == .done ? "checkmark.circle.fill"
                    : item.status == .cancelled ? "xmark.circle" : "circle") {
                 changeStatus(item.status.isActive ? .done : .open)
             }
@@ -137,7 +137,7 @@ private struct LedgerTaskRow: View {
                     Text(item.details).foregroundStyle(.secondary).lineLimit(1).help(item.details)
                 }
                 if let person = item.counterparty, !person.isEmpty {
-                    Label(person, systemImage: "person").foregroundStyle(.secondary)
+                    Label(person, obIcon: "person").foregroundStyle(.secondary)
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) { metadata }.fixedSize()
@@ -148,7 +148,7 @@ private struct LedgerTaskRow: View {
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
             if item.status.isActive {
-                Button(followingUp ? "Following Up…" : "Follow Up in Telegram", systemImage: "paperplane") {
+                Button(followingUp ? "Following Up…" : "Follow Up in Telegram", obIcon: "paperplane") {
                     followingUp = true
                     Task {
                         await state.followUpLedgerTaskInChat(item)
@@ -159,7 +159,7 @@ private struct LedgerTaskRow: View {
                 .disabled(followingUp || !state.telegramAgentState.isRunning)
                 .help(state.telegramAgentState.isRunning ? "Follow up in Telegram" : "Start the Telegram agent to follow up")
             }
-            Menu("Task Actions", systemImage: "ellipsis.circle") { actions }
+            Menu("Task Actions", obIcon: "ellipsis.circle") { actions }
                 .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
                 .fixedSize().accessibilityLabel("Actions for \(item.title)").help("Task actions")
         }
@@ -177,31 +177,31 @@ private struct LedgerTaskRow: View {
     }
 
     @ViewBuilder private var metadata: some View {
-        Label(item.status.displayName, systemImage: item.status.isActive ? "circle.dotted" : "checklist")
+        Label(item.status.displayName, obIcon: item.status.isActive ? "circle.dotted" : "checklist")
             .foregroundStyle(.secondary)
         if item.priority != .normal {
-            Label(item.priority.displayName, systemImage: "flag.fill")
+            Label(item.priority.displayName, obIcon: "flag.fill")
                 .foregroundStyle(item.priority == .urgent ? OBColor.critical : .secondary)
         }
         if let due = item.dueAt {
             Label("\(overdue ? "Overdue" : "Due") \(due.formatted(date: .abbreviated, time: .shortened))",
-                  systemImage: overdue ? "exclamationmark.triangle" : "calendar")
+                  obIcon: overdue ? "exclamationmark.triangle" : "calendar")
                 .foregroundStyle(overdue ? OBColor.critical : .secondary)
         }
     }
 
     @ViewBuilder private var actions: some View {
-        Button("Edit Task…", systemImage: "pencil") { state.schedule.editor = .task(item) }
+        Button("Edit Task…", obIcon: "pencil") { state.schedule.editor = .task(item) }
         Picker("Status", selection: Binding(get: { item.status }, set: changeStatus)) {
             ForEach(TaskLedgerStatus.allCases) { Text($0.displayName).tag($0) }
         }
         .pickerStyle(.menu)
-        Button("Copy Task ID", systemImage: "doc.on.doc") {
+        Button("Copy Task ID", obIcon: "doc.on.doc") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(item.id, forType: .string)
         }
         Divider()
-        Button("Delete Task…", systemImage: "trash", role: .destructive) { deleting = true }
+        Button("Delete Task…", obIcon: "trash", role: .destructive) { deleting = true }
     }
 
     private func changeStatus(_ status: TaskLedgerStatus) {
@@ -306,10 +306,10 @@ private struct ScheduleMonth: View {
                 Text(month.formatted(.dateTime.month(.wide).year())).font(.headline)
                 Spacer()
                 ControlGroup {
-                    Button("Previous month", systemImage: "chevron.left") {
+                    Button("Previous month", obIcon: "chevron.left") {
                         page = calendar.date(byAdding: .month, value: -1, to: month)
                     }
-                    Button("Next month", systemImage: "chevron.right") {
+                    Button("Next month", obIcon: "chevron.right") {
                         page = calendar.date(byAdding: .month, value: 1, to: month)
                     }
                 }

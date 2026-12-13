@@ -33,7 +33,7 @@ struct ResidentEditor: View {
             }
             Divider()
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
+                Label(error, obIcon: "exclamationmark.triangle")
                     .padding(.horizontal).padding(.top, 12)
             }
             HStack {

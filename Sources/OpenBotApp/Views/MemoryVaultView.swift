@@ -128,7 +128,7 @@ struct MemoryVaultView: View {
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
-            Button(newNote.title, systemImage: newNote.symbol, action: newNote.perform)
+            Button(newNote.title, obIcon: newNote.symbol, action: newNote.perform)
                 .help(state.noteDraft.hasChanges ? "Resume unsaved note (⌘N)" : "New note (⌘N)")
             vaultMenu
         }
@@ -136,14 +136,14 @@ struct MemoryVaultView: View {
 
     private var vaultMenu: some View {
         @Bindable var bindable = state
-        return Menu("Vault Actions", systemImage: "ellipsis.circle") {
+        return Menu("Vault Actions", obIcon: "ellipsis.circle") {
             Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
             Section("User Profile") {
-                Button("Open USER.md", systemImage: "person.text.rectangle") {
+                Button("Open USER.md", obIcon: "person.text.rectangle") {
                     openNote("USER")
                 }
                 .disabled(!state.memoryGraph.notes.contains { $0.id == "USER" })
-                Button(state.isRefreshingUserProfile ? "Updating Profile…" : "Update Profile from Chats", systemImage: "sparkles") {
+                Button(state.isRefreshingUserProfile ? "Updating Profile…" : "Update Profile from Chats", obIcon: "sparkles") {
                     Task {
                         let count = await state.refreshDialecticalUserProfile()
                         state.statusBanner = count > 0
@@ -154,8 +154,8 @@ struct MemoryVaultView: View {
                 .disabled(state.isRefreshingUserProfile)
             }
             Section("Local Files") {
-                Button("Reload Vault", systemImage: "arrow.clockwise") { state.reloadMemoryVault() }
-                Button("Reveal in Finder", systemImage: "folder") {
+                Button("Reload Vault", obIcon: "arrow.clockwise") { state.reloadMemoryVault() }
+                Button("Reveal in Finder", obIcon: "folder") {
                     let path = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
                     NSWorkspace.shared.open(URL(fileURLWithPath: path))
                 }
@@ -173,11 +173,11 @@ struct MemoryVaultView: View {
 
     private var emptyVaultState: some View {
         ContentUnavailableView {
-            Label("Set Up Memory", systemImage: "brain.head.profile")
+            Label("Set Up Memory", obIcon: "brain.head.profile")
         } description: {
             Text("Keep your agent’s notes on this Mac in an Obsidian vault. Link Markdown files with [[wiki links]] and #tags.")
         } actions: {
-            Button("Initialize Vault", systemImage: "folder.badge.plus") { state.initializeMemoryVault() }
+            Button("Initialize Vault", obIcon: "folder.badge.plus") { state.initializeMemoryVault() }
                 .buttonStyle(.borderedProminent)
         }
     }
@@ -212,7 +212,7 @@ struct MemoryVaultView: View {
                 .padding(.vertical, 6)
                 .accessibilityElement(children: .combine)
                 .contextMenu {
-                    Button("Reveal in Finder", systemImage: "folder") {
+                    Button("Reveal in Finder", obIcon: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([note.fileURL])
                     }
                 }
@@ -223,7 +223,7 @@ struct MemoryVaultView: View {
             .overlay {
                 if notes.isEmpty && !searching {
                     ContentUnavailableView {
-                        Label("No matching notes", systemImage: "doc.text.magnifyingglass")
+                        Label("No matching notes", obIcon: "doc.text.magnifyingglass")
                     } actions: {
                         Button("Clear filters") {
                             searchText = ""
@@ -246,7 +246,7 @@ struct MemoryVaultView: View {
                         Text(note.title).font(.title.weight(.semibold)).accessibilityAddTraits(.isHeader)
                             .textSelection(.enabled)
                         Spacer()
-                        Button(showSource ? "Read" : "Source", systemImage: showSource ? "book" : "chevron.left.forwardslash.chevron.right") {
+                        Button(showSource ? "Read" : "Source", obIcon: showSource ? "book" : "chevron.left.forwardslash.chevron.right") {
                             showSource.toggle()
                         }.buttonStyle(.bordered).help(note.fileURL.lastPathComponent)
                     }
@@ -275,7 +275,9 @@ struct MemoryVaultView: View {
             .background(canvas)
             .animation(reduced ? nil : OBMotion.hover, value: showSource)
         } else {
-            ContentUnavailableView("Select a Note", systemImage: "doc.text")
+            ContentUnavailableView {
+                Label { Text("Select a Note") } icon: { OBImage(name: "doc.text", size: 44) }
+            }
                 .background(canvas)
         }
     }
@@ -285,7 +287,7 @@ struct MemoryVaultView: View {
             VStack(alignment: .leading, spacing: 9) {
                 Text(title).font(.headline).foregroundStyle(.secondary)
                 ForEach(links, id: \.self) { link in
-                    Button(link, systemImage: "arrow.up.right") { openNote(link) }
+                    Button(link, obIcon: "arrow.up.right") { openNote(link) }
                         .buttonStyle(.link)
                         .disabled(!state.memoryGraph.notes.contains { $0.id == link })
                 }
@@ -319,7 +321,7 @@ struct MemoryVaultView: View {
                         .accessibilityLabel("Note content")
                 }
                 if let saveError {
-                    Label(saveError, systemImage: "exclamationmark.triangle")
+                    Label(saveError, obIcon: "exclamationmark.triangle")
                         .foregroundStyle(.red).textSelection(.enabled)
                 }
             }

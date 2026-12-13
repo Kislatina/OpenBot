@@ -25,7 +25,7 @@ struct QuietHoursLandscape: View {
         let distance = abs((preview.startHour + 8) % 24 - (preview.endHour + 8) % 24)
         let stagger = CGFloat(distance) * width / 24 < 65
         return VStack(spacing: 4) {
-            Image(systemName: "pause.fill").font(.caption2)
+            OBImage(name: "pause.fill", size: 11).font(.caption2)
                 .foregroundStyle(.black.opacity(0.65))
                 .frame(width: 19, height: 38)
                 .background(.white, in: Capsule())

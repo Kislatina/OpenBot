@@ -667,7 +667,7 @@ struct TelegramView: View {
                 }
 
                 HStack(spacing: 6) {
-                    Image(systemName: "clock.arrow.circlepath")
+                    OBImage(name: "clock.arrow.circlepath", size: 11.5)
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                     Text("Active scope: \(state.config.primaryTelegramPlugin.contextScopeSummary)")
@@ -718,7 +718,7 @@ struct TelegramView: View {
                                                 state.config.primaryTelegramPlugin.excludedChatFilters.removeAll { $0 == item }
                                                 state.savePreference(\.primaryTelegramPlugin.excludedChatFilters)
                                             } label: {
-                                                Image(systemName: "xmark")
+                                                OBImage(name: "xmark", size: 9)
                                                     .font(.system(size: 9, weight: .bold))
                                                     .foregroundStyle(.secondary)
                                             }
@@ -768,7 +768,7 @@ struct TelegramView: View {
                             Text("Simulating")
                         }
                     } else {
-                        Label("Run Preview", systemImage: "play.fill")
+                        Label("Run Preview", obIcon: "play.fill")
                     }
                 }
                 .buttonStyle(.bordered)

@@ -88,7 +88,9 @@ struct VoicePreferences: View {
                 Text("Choose the speaker beside a reply to hear it in \(active.name)’s voice. Playback uses voices installed on this Mac.")
                     .foregroundStyle(.secondary).padding(.horizontal, 14)
             } else {
-                ContentUnavailableView("No speech voices available", systemImage: "speaker.slash")
+                ContentUnavailableView {
+                    Label { Text("No speech voices available") } icon: { OBImage(name: "speaker.slash", size: 44) }
+                }
             }
         }
         .onDisappear {
@@ -120,7 +122,7 @@ struct VoicePreferences: View {
                 Button {
                     speaker.toggle("Hello, I’m \(voice.name). This is how I sound in OpenBot.", id: id, voice: voice)
                 } label: {
-                    Image(systemName: playing ? "stop.fill" : "play.fill")
+                    OBImage(name: playing ? "stop.fill" : "play.fill", size: 11)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(width: 20, height: 20)
@@ -130,7 +132,7 @@ struct VoicePreferences: View {
                 .accessibilityLabel(playing ? "Stop preview" : "Preview " + voice.name)
             }
             Button { selected = voice.identifier } label: {
-                Label(voice.name, systemImage: chosen ? "largecircle.fill.circle" : "circle")
+                Label(voice.name, obIcon: chosen ? "largecircle.fill.circle" : "circle")
                     .foregroundStyle(chosen ? OBColor.accent : Color.primary)
             }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : [])
         }.frame(width: 124)

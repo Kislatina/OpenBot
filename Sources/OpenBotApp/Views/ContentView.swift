@@ -31,7 +31,7 @@ struct ContentView: View {
                 .navigationTitle(settings || current != .chat ? current.title : state.selectedResident?.name ?? "Chief")
                 .toolbar {
                     ToolbarItem(placement: .navigation) {
-                        Button("Toggle Sidebar", systemImage: "sidebar.left") {
+                        Button("Toggle Sidebar", obIcon: "sidebar.left") {
                             withAnimation(reduceMotion ? nil : .smooth(duration: 0.45)) {
                                 columns = columns == .detailOnly ? .all : .detailOnly
                             }
@@ -44,7 +44,7 @@ struct ContentView: View {
                         }
                         if current.offersSave || state.hasUnsavedSettings {
                             ToolbarItem(placement: .primaryAction) {
-                                Button("Save", systemImage: "checkmark") { state.saveSettings() }
+                                Button("Save", obIcon: "checkmark") { state.saveSettings() }
                                     .labelStyle(.titleAndIcon)
                                     .buttonStyle(.borderedProminent)
                                     .disabled(!state.hasUnsavedSettings)

@@ -78,15 +78,18 @@ struct ScheduleHistory: View {
                 case nil:
                     if !query.isEmpty || navigation.outcome != nil {
                         ContentUnavailableView {
-                            Label("No Matching Runs", systemImage: "magnifyingglass")
+                            Label("No Matching Runs", obIcon: "magnifyingglass")
                         } description: {
                             Text("Search the latest 80 schedule runs and recent background tasks.")
                         } actions: {
                             Button("Clear Filters") { navigation.runSearch = ""; navigation.outcome = nil }
                         }
                     } else {
-                        ContentUnavailableView("No Runs Yet", systemImage: "clock.arrow.circlepath",
-                                               description: Text("Schedule results and background tasks will appear here."))
+                        ContentUnavailableView {
+                            Label { Text("No Runs Yet") } icon: { OBImage(name: "clock.arrow.circlepath", size: 44) }
+                        } description: {
+                            Text("Schedule results and background tasks will appear here.")
+                        }
                     }
                 }
             }
@@ -126,7 +129,7 @@ private struct HistoryRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(color).accessibilityHidden(true)
+            OBImage(name: symbol).foregroundStyle(color).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(2)
                 Text(status).lineLimit(1)
@@ -149,7 +152,7 @@ private struct ScheduleRunInspector: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(run.loopName).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Label(run.status, systemImage: run.outcome.symbol)
+                Label(run.status, obIcon: run.outcome.symbol)
                     .foregroundStyle(run.outcome.color).font(.headline)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(run.startedAt, format: .dateTime.year().month().day().hour().minute().second())
@@ -162,7 +165,7 @@ private struct ScheduleRunInspector: View {
                     let closed = state.activityItems.first(where: { item in
                         item.schedules.contains(where: { $0.id == loop.id })
                     })?.task?.status.isActive == false
-                    Button("Run Again…", systemImage: "arrow.clockwise") { runNow = true }
+                    Button("Run Again…", obIcon: "arrow.clockwise") { runNow = true }
                         .disabled(closed || !state.telegramAgentState.isRunning || state.runningScheduleIDs.contains(loop.id))
                         .help(closed ? "Reopen the linked task first" : "Run this schedule using the Telegram agent")
                         .confirmScheduleRun(loop, isPresented: $runNow)
@@ -209,13 +212,13 @@ private struct ScheduleRunInspector: View {
             if !ready {
                 Text("Set a numeric owner ID and start the Telegram agent to send.")
                     .foregroundStyle(.secondary).font(.callout)
-                Button("Telegram Settings…", systemImage: "gearshape") {
+                Button("Telegram Settings…", obIcon: "gearshape") {
                     state.navigate(to: .init(section: .telegram, pane: .agent))
                     openWindow(id: "preferences")
                 }
                 .buttonStyle(.link)
             }
-            Button(busy ? "Sending…" : "Continue in Telegram", systemImage: "paperplane") {
+            Button(busy ? "Sending…" : "Continue in Telegram", obIcon: "paperplane") {
                 guard navigation.sending.insert(run.id).inserted else { return }
                 let instruction = prompt.wrappedValue
                 Task {

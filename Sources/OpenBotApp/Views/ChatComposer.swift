@@ -83,7 +83,7 @@ struct ChatComposer: View {
 
                 HStack(spacing: 10) {
                     if let agent {
-                        Button("Edit Agent", systemImage: "pencil") { state.editingResident = agent }
+                        Button("Edit Agent", obIcon: "pencil") { state.editingResident = agent }
                             .help("Edit \(agent.name)")
                         Text(shortModelName(model)).lineLimit(1).foregroundStyle(.secondary).help(model)
                     } else {
@@ -93,12 +93,12 @@ struct ChatComposer: View {
                                 modelMenu
                                 reasoningMenu
                             }.fixedSize()
-                            Menu("Model & Reasoning", systemImage: "cpu") {
+                            Menu("Model & Reasoning", obIcon: "cpu") {
                                 modelMenu
                                 reasoningMenu
                             }
                             .fixedSize()
-                            Menu("Model & Reasoning", systemImage: "cpu") {
+                            Menu("Model & Reasoning", obIcon: "cpu") {
                                 modelMenu
                                 reasoningMenu
                             }
@@ -136,11 +136,11 @@ struct ChatComposer: View {
     private var attachmentMenu: some View {
         Menu {
             Section("Images") {
-                Button("Attach Images…", systemImage: "photo.on.rectangle") { pickImageFiles() }
-                Button("Paste Image", systemImage: "doc.on.clipboard") { pasteImageFromClipboard() }
+                Button("Attach Images…", obIcon: "photo.on.rectangle") { pickImageFiles() }
+                Button("Paste Image", obIcon: "doc.on.clipboard") { pasteImageFromClipboard() }
             }
             Section("Tools") {
-                Button("Browse Commands", systemImage: "slash.circle") {
+                Button("Browse Commands", obIcon: "slash.circle") {
                     if draftText.isEmpty { draftText = "/" }
                     dismissedQuery = nil
                     isComposerFocused = true
@@ -148,7 +148,7 @@ struct ChatComposer: View {
                 .disabled(!draftText.isEmpty && slashCommandSuggestions.isEmpty)
             }
         } label: {
-            Label("Attachments and commands", systemImage: "plus")
+            Label("Attachments and commands", obIcon: "plus")
                 .labelStyle(.iconOnly)
                 .font(.body.weight(.medium))
                 .frame(width: 26, height: 26)
@@ -179,9 +179,9 @@ struct ChatComposer: View {
                 }
             }
             Divider()
-            Button("Models & Calls…", systemImage: "gearshape") { openModels(.provider) }
+            Button("Models & Calls…", obIcon: "gearshape") { openModels(.provider) }
         } label: {
-            Label(model.isEmpty ? "Choose Model" : shortModelName(model), systemImage: "cpu")
+            Label(model.isEmpty ? "Choose Model" : shortModelName(model), obIcon: "cpu")
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
         }
         .accessibilityLabel("Chat model")
@@ -209,7 +209,7 @@ struct ChatComposer: View {
                         state.savePreference(\.ai.reasoning)
                     } label: {
                         if state.config.ai.reasoning.level == .auto && state.config.ai.reasoning.optimizationGoal == goal {
-                            Label(goal.displayName, systemImage: "checkmark")
+                            Label(goal.displayName, obIcon: "checkmark")
                         } else {
                             Text(goal.displayName)
                         }
@@ -220,9 +220,9 @@ struct ChatComposer: View {
                 Section("Last turn") { Text(last.compactSummary) }
             }
             Divider()
-            Button("Decision Settings…", systemImage: "gearshape") { openModels(.decisions) }
+            Button("Decision Settings…", obIcon: "gearshape") { openModels(.decisions) }
         } label: {
-            Label(state.config.ai.reasoning.compactLabel, systemImage: "brain")
+            Label(state.config.ai.reasoning.compactLabel, obIcon: "brain")
         }
         .accessibilityLabel("Reasoning effort")
         .accessibilityValue(state.config.ai.reasoning.compactLabel)
@@ -232,7 +232,7 @@ struct ChatComposer: View {
     private var sendControls: some View {
         HStack(spacing: 8) {
             if working {
-                Button("Stop", systemImage: "stop.fill") {
+                Button("Stop", obIcon: "stop.fill") {
                     if let run { state.cancelSubagent(id: run.id) }
                     else { state.stopDirectChatResponse() }
                 }
@@ -240,7 +240,7 @@ struct ChatComposer: View {
                 .help("Stop response")
             }
             if !working && !ready {
-                Button("Dictate", systemImage: "mic.fill") {
+                Button("Dictate", obIcon: "mic.fill") {
                     isComposerFocused = true
                     DispatchQueue.main.async {
                         if !NSApp.sendAction(NSSelectorFromString("startDictation:"), to: nil, from: nil) {
@@ -251,7 +251,7 @@ struct ChatComposer: View {
                 .buttonStyle(.bordered)
                 .help("Start macOS Dictation")
             } else if ready && (agent == nil || !working) {
-                Button(working ? "Queue Follow-Up" : "Send Message", systemImage: working ? "text.append" : "arrow.up") {
+                Button(working ? "Queue Follow-Up" : "Send Message", obIcon: working ? "text.append" : "arrow.up") {
                     submitDraft()
                 }
                 .buttonStyle(.borderedProminent)
@@ -330,7 +330,7 @@ struct ChatComposer: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Preview \(URL(fileURLWithPath: attachment.filePath).lastPathComponent)")
                     .overlay(alignment: .topTrailing) {
-                        Button("Remove attachment", systemImage: "xmark.circle.fill") {
+                        Button("Remove attachment", obIcon: "xmark.circle.fill") {
                             pendingAttachments.removeAll { $0.id == attachment.id }
                         }
                         .labelStyle(.iconOnly)
@@ -422,7 +422,7 @@ struct ChatThumbnail: View {
             if let image {
                 Image(decorative: image, scale: displayScale).resizable().scaledToFill()
             } else {
-                Image(systemName: "photo").foregroundStyle(.secondary)
+                OBImage(name: "photo").foregroundStyle(.secondary)
             }
         }
         .frame(width: size, height: size)

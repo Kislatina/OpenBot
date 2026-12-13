@@ -112,10 +112,10 @@ struct CronInboxView: View {
             .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .primaryAction) {
                 if let newItem {
-                    Button(newItem.title, systemImage: newItem.symbol, action: newItem.perform)
+                    Button(newItem.title, obIcon: newItem.symbol, action: newItem.perform)
                         .help("\(newItem.title) (⌘N)")
                 }
-                Button("Refresh Schedule", systemImage: "arrow.clockwise") { reloadID += 1 }
+                Button("Refresh Schedule", obIcon: "arrow.clockwise") { reloadID += 1 }
                     .keyboardShortcut("r")
                     .help("Reload schedule, history and monitors (⌘R)")
             }
@@ -182,7 +182,7 @@ struct ScheduleForm<Fields: View>: View {
                 .formStyle(.grouped)
                 .disabled(saving)
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
+                Label(error, obIcon: "exclamationmark.triangle")
                     .foregroundStyle(OBColor.critical)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -234,21 +234,21 @@ struct ScheduleDeliveryMenu: View {
         @Bindable var model = state
         Menu {
             Toggle("Proactive Messages", isOn: $model.config.secondaryTelegram.allowProactiveMessages)
-            Button("Telegram Settings…", systemImage: "paperplane") {
+            Button("Telegram Settings…", obIcon: "paperplane") {
                 state.navigate(to: .init(section: .telegram, pane: .agent))
                 openWindow(id: "preferences")
             }
-            Button("Quiet Hours…", systemImage: "moon") {
+            Button("Quiet Hours…", obIcon: "moon") {
                 state.navigate(to: .init(section: .notifications))
                 openWindow(id: "preferences")
             }
             if state.schedule.tab == .agenda {
                 Divider()
-                Button("Pause All Schedules…", systemImage: "pause.circle", role: .destructive) { confirmPauseAll = true }
+                Button("Pause All Schedules…", obIcon: "pause.circle", role: .destructive) { confirmPauseAll = true }
                     .disabled(!state.proactiveLoops.contains(where: \.enabled))
             }
         } label: {
-            Label(delivery, systemImage: state.config.secondaryTelegram.allowProactiveMessages ? "bell" : "bell.slash")
+            Label(delivery, obIcon: state.config.secondaryTelegram.allowProactiveMessages ? "bell" : "bell.slash")
         }
         .fixedSize()
         .help("Automatic checks and reminders require proactive messages, a numeric owner ID and a running Telegram agent.")

@@ -45,16 +45,16 @@ struct WebsiteMonitors: View {
             Divider()
             if state.webMonitors.isEmpty {
                 ContentUnavailableView {
-                    Label("No Website Monitors", systemImage: "globe")
+                    Label("No Website Monitors", obIcon: "globe")
                 } description: {
                     Text("Watch a public page for keywords, price changes, new content or an HTTP status change.")
                 } actions: {
-                    Button("New Website Monitor", systemImage: "plus") { navigation.editor = .monitor(nil) }
+                    Button("New Website Monitor", obIcon: "plus") { navigation.editor = .monitor(nil) }
                         .buttonStyle(.borderedProminent)
                 }
             } else if monitors.isEmpty {
                 ContentUnavailableView {
-                    Label("No Matching Monitors", systemImage: "magnifyingglass")
+                    Label("No Matching Monitors", obIcon: "magnifyingglass")
                 } actions: {
                     Button("Clear Filters") { navigation.monitorSearch = ""; navigation.monitorFilter = .all }
                 }
@@ -79,7 +79,7 @@ private struct WebsiteMonitorRow: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Label(monitor.name, systemImage: monitor.condition.sfSymbol)
+                    Label(monitor.name, obIcon: monitor.condition.sfSymbol)
                         .font(.headline).accessibilityAddTraits(.isHeader)
                     Text(monitor.url).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                         .lineLimit(expanded ? nil : 1).truncationMode(.middle).help(monitor.url)
@@ -88,25 +88,25 @@ private struct WebsiteMonitorRow: View {
                 if checking {
                     ProgressView("Checking…").controlSize(.small)
                 } else {
-                    Button("Check Now", systemImage: "arrow.clockwise") { state.checkWebMonitorNow(id: monitor.id) }
+                    Button("Check Now", obIcon: "arrow.clockwise") { state.checkWebMonitorNow(id: monitor.id) }
                         .controlSize(.small).buttonStyle(.bordered)
                         .accessibilityLabel("Check \(monitor.name) now")
                         .help("Check this page now, bypassing the alert cooldown")
                 }
-                Button(monitor.enabled ? "Pause" : "Resume", systemImage: monitor.enabled ? "pause.fill" : "play.fill") {
+                Button(monitor.enabled ? "Pause" : "Resume", obIcon: monitor.enabled ? "pause.fill" : "play.fill") {
                     state.toggleWebMonitor(id: monitor.id, enabled: !monitor.enabled)
                 }
                 .disabled(checking)
                 .labelStyle(.iconOnly).buttonStyle(.borderless)
                 .accessibilityLabel("\(monitor.enabled ? "Pause" : "Resume") \(monitor.name)")
                 .help(monitor.enabled ? "Pause monitor" : "Resume monitor")
-                Menu("Monitor Actions", systemImage: "ellipsis.circle") { actions }
+                Menu("Monitor Actions", obIcon: "ellipsis.circle") { actions }
                     .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
                     .fixedSize().accessibilityLabel("Actions for \(monitor.name)").help("Monitor actions")
             }
             Text(monitor.conditionSummary).textSelection(.enabled).lineLimit(expanded ? nil : 2)
             if let error = monitor.lastError {
-                Label(error, systemImage: "exclamationmark.triangle")
+                Label(error, obIcon: "exclamationmark.triangle")
                     .foregroundStyle(OBColor.critical).lineLimit(expanded ? nil : 2).textSelection(.enabled)
             } else if let result = monitor.lastStatusMessage, !result.isEmpty, result != "Paused", result != "Resumed" {
                 Text(result).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
@@ -133,7 +133,7 @@ private struct WebsiteMonitorRow: View {
                 }
                 .font(.callout).monospacedDigit().textSelection(.enabled).padding(.top, 6)
             } label: {
-                Label(summary, systemImage: monitor.enabled ? "clock" : "pause.circle")
+                Label(summary, obIcon: monitor.enabled ? "clock" : "pause.circle")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
@@ -161,14 +161,14 @@ private struct WebsiteMonitorRow: View {
     }
 
     @ViewBuilder private var actions: some View {
-        Button("Edit Monitor…", systemImage: "pencil") { state.schedule.editor = .monitor(monitor) }
+        Button("Edit Monitor…", obIcon: "pencil") { state.schedule.editor = .monitor(monitor) }
             .disabled(checking)
-        Button("Copy URL", systemImage: "link") {
+        Button("Copy URL", obIcon: "link") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(monitor.url, forType: .string)
         }
         Divider()
-        Button("Delete Monitor…", systemImage: "trash", role: .destructive) { deleting = true }
+        Button("Delete Monitor…", obIcon: "trash", role: .destructive) { deleting = true }
             .disabled(checking)
     }
 }
@@ -283,7 +283,7 @@ struct MonitorEditor: View {
             } footer: {
                 if !draft.url.isEmpty && !draft.validURL {
                     Label("Enter a public HTTP or HTTPS address, such as https://example.com.",
-                          systemImage: "exclamationmark.triangle")
+                          obIcon: "exclamationmark.triangle")
                         .foregroundStyle(OBColor.critical)
                 } else {
                     Text("Active monitors check the page when you add it or change the matching rule.")

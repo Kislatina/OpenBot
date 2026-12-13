@@ -73,7 +73,7 @@ struct GeneralPreferences: View {
                                             RoundedRectangle(cornerRadius: 13).stroke(.tint, lineWidth: 2).padding(-4)
                                         }
                                     }
-                                Label(option.rawValue, systemImage: option == theme ? "largecircle.fill.circle" : "circle")
+                                Label(option.rawValue, obIcon: option == theme ? "largecircle.fill.circle" : "circle")
                                     .foregroundStyle(option == theme ? OBColor.accent : Color.primary)
                             }
                         }.buttonStyle(.plain)

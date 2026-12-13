@@ -87,9 +87,9 @@ struct ConversationSidebar: View {
                         AgentSidebarRow(agent: agent)
                             .tag(WorkspaceDestination.specialist(agent.id))
                             .contextMenu {
-                                Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
+                                Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
                                 Divider()
-                                Button("Delete Agent…", systemImage: "trash", role: .destructive) {
+                                Button("Delete Agent…", obIcon: "trash", role: .destructive) {
                                     state.pendingResidentDeletion = agent
                                 }
                                 .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
@@ -98,7 +98,7 @@ struct ConversationSidebar: View {
                 }
             }
             if let error = state.rosterError {
-                Label(error, systemImage: "exclamationmark.triangle")
+                Label(error, obIcon: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
@@ -138,7 +138,7 @@ struct ConversationSidebar: View {
                                 Label {
                                     Text(item.title)
                                 } icon: {
-                                    Image(systemName: item.systemImage).foregroundStyle(OBColor.control)
+                                    OBImage(name: item.systemImage).foregroundStyle(OBColor.control)
                                 }
                                     .badge(item == .cronInbox ? state.activeActivityCount : 0)
                                     .padding(.vertical, 4)
@@ -160,12 +160,12 @@ struct ConversationSidebar: View {
     private var sidebarActions: some View {
         Group {
             HStack {
-                Button("Settings…", systemImage: "gearshape") { openWindow(id: "preferences") }
+                Button("Settings…", obIcon: "gearshape") { openWindow(id: "preferences") }
                     .help("Settings (⌘,)")
                     .buttonStyle(.borderless)
                     .foregroundStyle(.primary)
                 Spacer()
-                Button("New Agent…", systemImage: "plus") { state.editingResident = ResidentAgent() }
+                Button("New Agent…", obIcon: "plus") { state.editingResident = ResidentAgent() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .frame(width: 28, height: 28)
@@ -207,7 +207,7 @@ private struct AgentSidebarRow: View {
             .lineLimit(1)
             Spacer(minLength: 0)
             if mood == .waiting || mood == .error {
-                Image(systemName: mood == .waiting ? "hand.raised.fill" : "exclamationmark.circle")
+                OBImage(name: mood == .waiting ? "hand.raised.fill" : "exclamationmark.circle")
                     .accessibilityHidden(true)
             }
         }

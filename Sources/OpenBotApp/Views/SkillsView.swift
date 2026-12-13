@@ -82,9 +82,9 @@ struct SkillsView: View {
             }
             .sharedBackgroundVisibility(.hidden)
             ToolbarItemGroup(placement: .primaryAction) {
-                Button(newSkill.title, systemImage: newSkill.symbol, action: newSkill.perform)
+                Button(newSkill.title, obIcon: newSkill.symbol, action: newSkill.perform)
                     .help("Create skill (⌘N)")
-                Button("Import Skill", systemImage: "square.and.arrow.down") { importing = true }
+                Button("Import Skill", obIcon: "square.and.arrow.down") { importing = true }
                     .help("Import from a URL, file or text")
                 actions
             }
@@ -112,12 +112,12 @@ struct SkillsView: View {
 
     private var actions: some View {
         @Bindable var bindable = state
-        return Menu("Skill Actions", systemImage: "ellipsis.circle") {
+        return Menu("Skill Actions", obIcon: "ellipsis.circle") {
             Toggle("Enable Skills", isOn: $bindable.config.skillsPlugin.enabled)
             Toggle("Allow Agent to Create Skills", isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills)
             Divider()
-            Button("Reload Skills", systemImage: "arrow.clockwise") { state.reloadSkills() }
-            Button("Show Skills Folder", systemImage: "folder") {
+            Button("Reload Skills", obIcon: "arrow.clockwise") { state.reloadSkills() }
+            Button("Show Skills Folder", obIcon: "folder") {
                 let path = (state.config.skillsPlugin.skillsDirectoryPath as NSString).expandingTildeInPath
                 do {
                     try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
@@ -131,7 +131,7 @@ struct SkillsView: View {
     @ViewBuilder private var installed: some View {
         if state.skills.isEmpty {
             ContentUnavailableView {
-                Label("No Skills Installed", systemImage: "wand.and.stars")
+                Label("No Skills Installed", obIcon: "wand.and.stars")
             } description: {
                 Text("Choose a starter skill, write your own or import a SKILL.md file. Enabled skills are available as Telegram commands.")
             } actions: {
@@ -163,7 +163,7 @@ struct SkillsView: View {
                 set: { if let id = $0 { state.selectedSkillID = id } }
             )) { skill in
                 HStack(spacing: 9) {
-                    Image(systemName: skill.isEnabled ? "checkmark.circle.fill" : "pause.circle")
+                    OBImage(name: skill.isEnabled ? "checkmark.circle.fill" : "pause.circle")
                         .foregroundStyle(skill.isEnabled ? OBColor.positive : .secondary)
                         .accessibilityLabel(skill.isEnabled ? "Enabled" : "Disabled")
                     VStack(alignment: .leading, spacing: 3) {
@@ -173,7 +173,7 @@ struct SkillsView: View {
                     .lineLimit(1)
                     Spacer(minLength: 0)
                     if skill.alwaysActive && skill.isEnabled {
-                        Image(systemName: "pin.fill").foregroundStyle(.secondary)
+                        OBImage(name: "pin.fill").foregroundStyle(.secondary)
                             .help("Always in the system prompt").accessibilityLabel("Always active")
                     }
                 }
@@ -183,7 +183,7 @@ struct SkillsView: View {
                     Button(skill.isEnabled ? "Disable Skill" : "Enable Skill") {
                         state.setSkillEnabled(skill.id, enabled: !skill.isEnabled)
                     }
-                    Button("Edit Skill…", systemImage: "pencil") { draft = SkillDraft(skill) }
+                    Button("Edit Skill…", obIcon: "pencil") { draft = SkillDraft(skill) }
                     skillActions(skill)
                 }
                 .tag(skill.id)
@@ -195,11 +195,11 @@ struct SkillsView: View {
     }
 
     @ViewBuilder private func skillActions(_ skill: AgentSkill) -> some View {
-        Button("Show SKILL.md in Finder", systemImage: "folder") {
+        Button("Show SKILL.md in Finder", obIcon: "folder") {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: skill.skillFilePath)])
         }
         Divider()
-        Button("Delete Skill…", systemImage: "trash", role: .destructive) { confirmation = .delete(skill) }
+        Button("Delete Skill…", obIcon: "trash", role: .destructive) { confirmation = .delete(skill) }
     }
 
     @ViewBuilder private func inspector(_ selection: AgentSkill?) -> some View {
@@ -211,8 +211,8 @@ struct SkillsView: View {
                             get: { skill.isEnabled }, set: { state.setSkillEnabled(skill.id, enabled: $0) }
                         )).toggleStyle(.switch).controlSize(.small)
                         Spacer()
-                        Button("Edit", systemImage: "pencil") { draft = SkillDraft(skill) }
-                        Menu("Skill Options", systemImage: "ellipsis.circle") { skillActions(skill) }
+                        Button("Edit", obIcon: "pencil") { draft = SkillDraft(skill) }
+                        Menu("Skill Options", obIcon: "ellipsis.circle") { skillActions(skill) }
                             .labelStyle(.iconOnly).menuIndicator(.hidden).help("Skill options")
                             .accessibilityLabel("Options for \(skill.name)")
                     }
@@ -223,7 +223,7 @@ struct SkillsView: View {
                     }
                     Text(skill.description).foregroundStyle(.secondary).textSelection(.enabled)
                     if !skill.triggers.isEmpty {
-                        Label(skill.triggers.joined(separator: ", "), systemImage: "bolt")
+                        Label(skill.triggers.joined(separator: ", "), obIcon: "bolt")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Divider()
@@ -233,8 +233,11 @@ struct SkillsView: View {
             }
             .id(skill.id)
         } else {
-            ContentUnavailableView("Select a Skill", systemImage: "wand.and.stars",
-                                   description: Text("Choose a skill to read or edit its instructions."))
+            ContentUnavailableView {
+                Label { Text("Select a Skill") } icon: { OBImage(name: "wand.and.stars", size: 44) }
+            } description: {
+                Text("Choose a skill to read or edit its instructions.")
+            }
         }
     }
 
@@ -411,7 +414,7 @@ private struct SkillEditor: View {
             }
             .formStyle(.grouped)
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle")
+                Label(error, obIcon: "exclamationmark.triangle")
                     .foregroundStyle(OBColor.critical).textSelection(.enabled).padding([.horizontal, .bottom])
             }
             HStack {
@@ -478,7 +481,7 @@ private struct SkillImport: View {
                 switch source {
                 case .file:
                     ContentUnavailableView {
-                        Label(selection?.lastPathComponent ?? "File or Folder", systemImage: "folder")
+                        Label(selection?.lastPathComponent ?? "File or Folder", obIcon: "folder")
                     } description: {
                         Text(selection?.path ?? "Choose a SKILL.md file or a folder containing skills.")
                             .textSelection(.enabled)
@@ -490,7 +493,7 @@ private struct SkillImport: View {
                     }
                 case .url:
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("SKILL.md, GitHub file or Git repository", systemImage: "link").font(.headline)
+                        Label("SKILL.md, GitHub file or Git repository", obIcon: "link").font(.headline)
                         TextField("Skill URL", text: $url, prompt: Text("https://github.com/user/repo"))
                             .textFieldStyle(.roundedBorder)
                     }

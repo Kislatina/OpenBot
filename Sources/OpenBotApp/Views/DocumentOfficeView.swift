@@ -22,7 +22,7 @@ struct DocumentOfficeView: View {
                     Button {
                         state.refreshDocumentOfficeEnvironment()
                     } label: {
-                        Label("Refresh", systemImage: "arrow.clockwise")
+                        Label("Refresh", obIcon: "arrow.clockwise")
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                 }
@@ -110,7 +110,7 @@ struct DocumentOfficeView: View {
                     Button {
                         state.revealDocumentOutputDirectory()
                     } label: {
-                        Label("Open in Finder", systemImage: "folder")
+                        Label("Open in Finder", obIcon: "folder")
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                 }

@@ -186,7 +186,7 @@ struct LocalVoiceSTTView: View {
                         } else {
                             Label(
                                 state.sttEnvironment.isTinyASRReady ? "Rebuild / Download TinyASR Model" : "Install TinyASR (Rust + Model)",
-                                systemImage: "bolt.circle"
+                                obIcon: "bolt.circle"
                             )
                         }
                     }
@@ -292,7 +292,7 @@ struct LocalVoiceSTTView: View {
                         } else {
                             Label(
                                 state.sttEnvironment.backendInstalled ? "Update Parakeet / MLX Weights" : "Install Parakeet v3 / MLX",
-                                systemImage: "arrow.down.circle"
+                                obIcon: "arrow.down.circle"
                             )
                         }
                     }
@@ -365,7 +365,7 @@ struct LocalVoiceSTTView: View {
                                 Text("Transcribing Audio")
                             }
                         } else {
-                            Label("Choose Audio File (.ogg, .m4a, .wav, .mp3)", systemImage: "waveform")
+                            Label("Choose Audio File (.ogg, .m4a, .wav, .mp3)", obIcon: "waveform")
                         }
                     }
                     .buttonStyle(.bordered)

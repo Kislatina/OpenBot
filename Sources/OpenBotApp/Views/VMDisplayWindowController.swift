@@ -142,7 +142,7 @@ private struct VMPopoutWindowView: View {
                     Button {
                         Task { await state.openBrowserInVM() }
                     } label: {
-                        Label("Open Browser", systemImage: "safari")
+                        Label("Open Browser", obIcon: "safari")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.borderedProminent)
@@ -150,7 +150,7 @@ private struct VMPopoutWindowView: View {
                     Button {
                         Task { await state.restartVMDesktop() }
                     } label: {
-                        Label("Restart GUI", systemImage: "arrow.clockwise")
+                        Label("Restart GUI", obIcon: "arrow.clockwise")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .buttonStyle(.bordered)
@@ -194,7 +194,7 @@ private struct VMPopoutWindowView: View {
                     LiveVMDisplayView(virtualMachine: liveVM)
                 } else {
                     VStack(spacing: 12) {
-                        Image(systemName: "desktopcomputer")
+                        OBImage(name: "desktopcomputer", size: 36)
                             .font(.system(size: 36))
                             .foregroundStyle(.secondary)
                         Text("Ubuntu VM is not running")

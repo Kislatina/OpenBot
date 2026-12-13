@@ -69,7 +69,7 @@ struct DirectChatView: View {
                     RoundedRectangle(cornerRadius: 22).stroke(OBColor.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                         .background(opaquePanels ? AnyShapeStyle(Color(nsColor: .controlBackgroundColor)) : AnyShapeStyle(.regularMaterial),
                                     in: .rect(cornerRadius: 22))
-                        .overlay { Label("Drop images to attach", systemImage: "photo.badge.plus").font(.title2) }
+                        .overlay { Label("Drop images to attach", obIcon: "photo.badge.plus").font(.title2) }
                         .padding(18).allowsHitTesting(false)
                 }
             }
@@ -94,19 +94,19 @@ struct DirectChatView: View {
             Menu {
                 if let agent {
                     Section(agent.name) {
-                        Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
+                        Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
                     }
                 }
-                Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
+                Button("New Chat…", obIcon: "square.and.pencil") { confirmNew = true }
                     .disabled(working || messages.isEmpty)
                 Divider()
-                Button("Models & Calls…", systemImage: "cpu") { openModels() }
-                Button("Usage…", systemImage: "chart.bar") {
+                Button("Models & Calls…", obIcon: "cpu") { openModels() }
+                Button("Usage…", obIcon: "chart.bar") {
                     state.navigate(to: .init(section: .usage))
                     openWindow(id: "preferences")
                 }
             } label: {
-                Label("Conversation options", systemImage: "bubble.left.and.bubble.right")
+                Label("Conversation options", obIcon: "bubble.left.and.bubble.right")
             }
             .accessibilityLabel("\(name) conversation options")
             .help("Conversation options")
@@ -114,15 +114,15 @@ struct DirectChatView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             if !messages.isEmpty {
                 ShareLink(item: SharedConversation(messages: messages, name: name), preview: SharePreview(name)) {
-                    Label("Share Conversation", systemImage: "square.and.arrow.up")
+                    Label("Share Conversation", obIcon: "square.and.arrow.up")
                 }
                     .disabled(!messages.contains(where: SharedConversation.canShare))
                     .help("Share conversation text")
             }
-            Button("Chat Display", systemImage: "slider.horizontal.3") { showDisplaySettings.toggle() }
+            Button("Chat Display", obIcon: "slider.horizontal.3") { showDisplaySettings.toggle() }
                 .help("Chat display and usage")
                 .popover(isPresented: $showDisplaySettings) { displaySettingsPopover }
-            Toggle("Background Tasks", systemImage: "sidebar.right", isOn: $showSubagentPane)
+            Toggle("Background Tasks", obIcon: "sidebar.right", isOn: $showSubagentPane)
                 .toggleStyle(.button)
                 .help("Show background tasks")
                 .keyboardShortcut("i", modifiers: [.option, .command])
@@ -168,7 +168,7 @@ struct DirectChatView: View {
             get: { state.config.directChatDisplay[keyPath: keyPath] },
             set: { value in state.updateDirectChatDisplaySettings { $0[keyPath: keyPath] = value } }
         )) {
-            Label(title, systemImage: symbol)
+            Label(title, obIcon: symbol)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -194,7 +194,7 @@ struct DirectChatView: View {
                         }
                     }.padding(.top, 8)
                     if agent == nil && !state.hasAIKey && state.config.ai.provider != .ollama && !state.chatGPT.enabled {
-                        Button("Set Up a Model…", systemImage: "cpu") { openModels() }
+                        Button("Set Up a Model…", obIcon: "cpu") { openModels() }
                             .buttonStyle(.link)
                             .padding(.top, 8)
                     }
@@ -234,7 +234,7 @@ struct DirectChatView: View {
             state.drafts[chatKey] = (state.drafts[chatKey] ?? "") + prompt
             focusedConversation = chatKey
         } label: {
-            Label(text, systemImage: symbol).lineLimit(1)
+            Label(text, obIcon: symbol).lineLimit(1)
         }
         .buttonStyle(.glass)
         .controlSize(.large)
@@ -263,7 +263,7 @@ struct DirectChatView: View {
                             HStack {
                                 ChatCharacter(agent: agent, size: 28, active: true)
                                 Text(run.events.last?.title ?? "Working…").foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right").font(.caption)
+                                OBImage(name: "chevron.right", size: 11).font(.caption)
                                 Spacer()
                             }
                         }.buttonStyle(.plain)
@@ -293,7 +293,7 @@ struct DirectChatView: View {
             }
             .overlay(alignment: .bottom) {
                 if !nearBottom {
-                    Button("Latest Message", systemImage: "arrow.down") {
+                    Button("Latest Message", obIcon: "arrow.down") {
                         withAnimation(reduceMotion ? nil : OBMotion.panel) { proxy.scrollTo("end", anchor: .bottom) }
                     }.labelStyle(.iconOnly)
                         .buttonStyle(.glass).buttonBorderShape(.circle).help("Latest message").padding(6)
@@ -325,7 +325,7 @@ struct DirectChatView: View {
     private func pendingHostApprovalCard(command: String, assessment: CommandRiskAssessment) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "shield.lefthalf.filled")
+                OBImage(name: "shield.lefthalf.filled", size: 13)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(OBColor.warning)
                 Text("Mac Command Approval Required")
@@ -369,7 +369,7 @@ struct DirectChatView: View {
     private func pendingLoopApprovalCard(request: ProactiveLoopCreateRequest) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "clock.badge.exclamationmark")
+                OBImage(name: "clock.badge.exclamationmark", size: 13)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(OBColor.warning)
                 Text("Proactive Loop Approval Required")
@@ -516,7 +516,7 @@ private struct DirectChatMessageRow: View {
                 // Error banner
                 if let errorMessage = message.errorMessage, !errorMessage.isEmpty {
                     HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        OBImage(name: "exclamationmark.triangle.fill", size: 12)
                             .font(.system(size: 12))
                             .foregroundStyle(OBColor.critical)
                         Text(errorMessage)
@@ -577,10 +577,10 @@ private struct DirectChatMessageRow: View {
     private var playing: Bool { ReplySpeaker.shared.playing == message.id }
 
     @ViewBuilder private var replyActions: some View {
-        Button(playing ? "Stop reading" : "Read aloud", systemImage: playing ? "stop.fill" : "speaker.wave.2") {
+        Button(playing ? "Stop reading" : "Read aloud", obIcon: playing ? "stop.fill" : "speaker.wave.2") {
             ReplySpeaker.shared.toggle(message.content, id: message.id)
         }.help(playing ? "Stop reading" : "Read aloud")
-        Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
+        Button(copied ? "Copied" : "Copy", obIcon: copied ? "checkmark" : "doc.on.doc") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(message.content, forType: .string)
             copied = true
@@ -635,7 +635,7 @@ private struct ChatReply: View {
                         HStack {
                             Text(parts.count == 2 ? String(parts[0]) : "Code").font(.caption)
                             Spacer()
-                            Button("Copy", systemImage: "doc.on.doc") {
+                            Button("Copy", obIcon: "doc.on.doc") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(code, forType: .string)
                             }.buttonStyle(.plain).font(.caption)
@@ -680,7 +680,7 @@ private struct ThinkingBlockDisclosureView: View {
                 }
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "brain").accessibilityHidden(true)
+                    OBImage(name: "brain", size: 11).accessibilityHidden(true)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)
 
@@ -696,7 +696,7 @@ private struct ThinkingBlockDisclosureView: View {
 
                     Spacer()
 
-                    Image(systemName: "chevron.right")
+                    OBImage(name: "chevron.right")
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.tertiary)
@@ -765,7 +765,7 @@ private struct InlineSubagentCardView: View {
                 onInspect()
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "rectangle.split.2x1")
+                    OBImage(name: "rectangle.split.2x1", size: 10.5)
                         .font(.system(size: 10.5))
                     Text("Inspect")
                         .font(.system(size: 11, weight: .semibold))
@@ -814,9 +814,9 @@ private struct SubagentSplitInspectorView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Label("Background tasks", systemImage: "person.2").font(.headline)
+                Label("Background tasks", obIcon: "person.2").font(.headline)
                 Spacer()
-                Button("Close background tasks", systemImage: "xmark", action: onClose)
+                Button("Close background tasks", obIcon: "xmark", action: onClose)
                     .labelStyle(.iconOnly).buttonStyle(.glass).buttonBorderShape(.circle)
             }
             .padding(14)
@@ -826,7 +826,7 @@ private struct SubagentSplitInspectorView: View {
                     Label {
                         Text("No background tasks")
                     } icon: {
-                        Image(systemName: "person.2").foregroundStyle(.secondary)
+                        OBImage(name: "person.2").foregroundStyle(.secondary)
                     }
                 } description: {
                     Text("When OpenBot delegates a task, its progress and results appear here.")
@@ -986,7 +986,7 @@ private struct SubagentSplitInspectorView: View {
     private func subagentEventRow(_ event: SubagentActivityEvent) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                Image(systemName: iconForEvent(event))
+                OBImage(name: iconForEvent(event), size: 10.5)
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(colorForEvent(event))
                 Text(event.title)

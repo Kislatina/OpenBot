@@ -129,7 +129,7 @@ struct AgentVMView: View {
                         .frame(height: 1)
 
                     HStack(spacing: 10) {
-                        Image(systemName: state.vmControlMode.isHumanInControl ? "hand.raised.fill" : "cpu")
+                        OBImage(name: state.vmControlMode.isHumanInControl ? "hand.raised.fill" : "cpu", size: 12)
                             .font(.system(size: 12))
                             .foregroundStyle(state.vmControlMode.isHumanInControl ? OBColor.warning : OBColor.positive)
 
@@ -172,7 +172,7 @@ struct AgentVMView: View {
                         Text("Installing...")
                     }
                 } else {
-                    Label("Create & Start Ubuntu VM", systemImage: "plus.circle.fill")
+                    Label("Create & Start Ubuntu VM", obIcon: "plus.circle.fill")
                 }
             }
             .buttonStyle(.borderedProminent)
@@ -181,7 +181,7 @@ struct AgentVMView: View {
             Button {
                 Task { await state.openBrowserInVM() }
             } label: {
-                Label("Open Browser", systemImage: "safari")
+                Label("Open Browser", obIcon: "safari")
             }
             .buttonStyle(.borderedProminent)
             .disabled(!state.vmGuestStatus.isDesktopReady)
@@ -195,7 +195,7 @@ struct AgentVMView: View {
             } label: {
                 Label(
                     state.isVMDisplayPoppedOut ? "Dock Screen" : "Pop Out Window",
-                    systemImage: state.isVMDisplayPoppedOut ? "rectangle.inset.filled" : "macwindow.badge.plus"
+                    obIcon: state.isVMDisplayPoppedOut ? "rectangle.inset.filled" : "macwindow.badge.plus"
                 )
             }
             .buttonStyle(.bordered)
@@ -213,7 +213,7 @@ struct AgentVMView: View {
             Button {
                 Task { await state.resumeAgentVM() }
             } label: {
-                Label("Resume", systemImage: "play.fill")
+                Label("Resume", obIcon: "play.fill")
             }
             .buttonStyle(.borderedProminent)
 
@@ -225,7 +225,7 @@ struct AgentVMView: View {
             Button {
                 Task { await state.startAgentVM() }
             } label: {
-                Label("Start VM", systemImage: "play.fill")
+                Label("Start VM", obIcon: "play.fill")
             }
             .buttonStyle(.borderedProminent)
             .disabled(!state.vmReadiness.readyToBoot || state.vmState.isBusy)
@@ -269,7 +269,7 @@ struct AgentVMView: View {
 
         case .cliOnly(let detail):
             HStack(spacing: 10) {
-                Image(systemName: "desktopcomputer")
+                OBImage(name: "desktopcomputer")
                     .foregroundStyle(OBColor.warning)
                 Text(detail)
                     .font(.system(size: 12))
@@ -299,7 +299,7 @@ struct AgentVMView: View {
 
         case .error(let detail):
             HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
+                OBImage(name: "exclamationmark.triangle.fill")
                     .foregroundStyle(OBColor.critical)
                 Text(detail)
                     .font(.system(size: 12))
@@ -327,7 +327,7 @@ struct AgentVMView: View {
 
     private var notProvisionedPlaceholder: some View {
         VStack(spacing: 14) {
-            Image(systemName: "desktopcomputer.and.macbook")
+            OBImage(name: "desktopcomputer.and.macbook", size: 40)
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.white.opacity(0.85))
 
@@ -351,7 +351,7 @@ struct AgentVMView: View {
             Button {
                 Task { await state.createAndStartUbuntuVM() }
             } label: {
-                Label("Create & Start Ubuntu VM", systemImage: "arrow.down.circle.fill")
+                Label("Create & Start Ubuntu VM", obIcon: "arrow.down.circle.fill")
             }
             .buttonStyle(.borderedProminent)
             .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil || !state.vmReadiness.entitlementPresent)
@@ -394,7 +394,7 @@ struct AgentVMView: View {
 
     private var stoppedPlaceholder: some View {
         VStack(spacing: 14) {
-            Image(systemName: "power.circle")
+            OBImage(name: "power.circle", size: 42)
                 .font(.system(size: 42, weight: .light))
                 .foregroundStyle(.white.opacity(0.75))
 
@@ -409,7 +409,7 @@ struct AgentVMView: View {
             Button {
                 Task { await state.startAgentVM() }
             } label: {
-                Label("Start Ubuntu Desktop", systemImage: "play.fill")
+                Label("Start Ubuntu Desktop", obIcon: "play.fill")
             }
             .buttonStyle(.borderedProminent)
             .disabled(!state.vmReadiness.readyToBoot || state.vmState.isBusy)
@@ -420,7 +420,7 @@ struct AgentVMView: View {
 
     private var pausedPlaceholder: some View {
         VStack(spacing: 14) {
-            Image(systemName: "pause.circle")
+            OBImage(name: "pause.circle", size: 42)
                 .font(.system(size: 42, weight: .light))
                 .foregroundStyle(OBColor.info)
 
@@ -435,7 +435,7 @@ struct AgentVMView: View {
             Button {
                 Task { await state.resumeAgentVM() }
             } label: {
-                Label("Resume Instantly", systemImage: "play.fill")
+                Label("Resume Instantly", obIcon: "play.fill")
             }
             .buttonStyle(.borderedProminent)
             .padding(.top, 4)
@@ -445,7 +445,7 @@ struct AgentVMView: View {
 
     private var poppedOutPlaceholder: some View {
         VStack(spacing: 14) {
-            Image(systemName: "macwindow.on.rectangle")
+            OBImage(name: "macwindow.on.rectangle", size: 38)
                 .font(.system(size: 38, weight: .light))
                 .foregroundStyle(.white.opacity(0.8))
 
@@ -488,14 +488,14 @@ struct AgentVMView: View {
                         let url = browserURLInput
                         Task { await state.openBrowserInVM(url: url) }
                     } label: {
-                        Label("Launch Firefox", systemImage: "safari")
+                        Label("Launch Firefox", obIcon: "safari")
                     }
                     .buttonStyle(.bordered)
 
                     Button {
                         Task { await state.restartVMDesktop() }
                     } label: {
-                        Label("Restart GUI", systemImage: "arrow.clockwise")
+                        Label("Restart GUI", obIcon: "arrow.clockwise")
                     }
                     .buttonStyle(.bordered)
                 }

@@ -219,7 +219,7 @@ private struct NotchView: View {
     private func statusMark(size: CGFloat) -> some View {
         ZStack {
             Circle().fill(mood.light)
-            Image(systemName: mood == .working ? "ellipsis" : mood.symbol)
+            OBImage(name: mood == .working ? "ellipsis" : mood.symbol, size: size * 0.65)
                 .font(.system(size: size * 0.65, weight: .heavy))
                 .foregroundStyle(.black)
         }
@@ -236,7 +236,7 @@ private struct NotchView: View {
             controls.frame(height: layout.height)
             Group {
                 if controller.dragging {
-                    Label("Drop images into the OpenBot draft", systemImage: "photo.badge.plus")
+                    Label("Drop images into the OpenBot draft", obIcon: "photo.badge.plus")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(tile, in: .rect(cornerRadius: 15))
                 } else if controller.composing {
@@ -283,7 +283,7 @@ private struct NotchView: View {
     }
 
     private func tab(_ symbol: String) -> some View {
-        Image(systemName: symbol)
+        OBImage(name: symbol, size: 11)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(.white.opacity(0.72))
             .frame(width: 26, height: 19)
@@ -337,13 +337,13 @@ private struct NotchView: View {
                 Text(name).font(.caption).lineLimit(1).foregroundStyle(.secondary)
                 if !state.mainAttachments.isEmpty {
                     Button { openChat() } label: {
-                        Label("\(state.mainAttachments.count)", systemImage: "photo")
+                        Label("\(state.mainAttachments.count)", obIcon: "photo")
                     }
                 }
                 Spacer()
                 Group {
                     Button { send() } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.title2)
+                        OBImage(name: "arrow.up.circle.fill", size: 20).font(.title2)
                     }.help("Send message")
                 }
             }

@@ -25,13 +25,13 @@ struct CommandTimeline: View {
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "terminal").accessibilityHidden(true)
+                        OBImage(name: "terminal").accessibilityHidden(true)
                         Text("Commands").fontWeight(.semibold)
                         Text("\(steps.count)").monospacedDigit()
                             .padding(.horizontal, 6).background(.quaternary, in: Capsule())
                         Spacer(minLength: 4)
                         Text(summary).foregroundStyle(.secondary)
-                        Image(systemName: "chevron.right").font(.caption.weight(.medium))
+                        OBImage(name: "chevron.right", size: 11).font(.caption.weight(.medium))
                             .rotationEffect(.degrees(expanded ? 90 : 0))
                     }
                     .font(.callout)
@@ -104,7 +104,7 @@ private struct CommandRow: View {
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: status.symbol)
+                        OBImage(name: status.symbol)
                             .foregroundStyle(status.color)
                             .symbolEffect(.pulse, isActive: step.status == .running && !reduceMotion)
                             .frame(width: 18)
@@ -119,7 +119,7 @@ private struct CommandRow: View {
                                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                                 .fixedSize()
                         }
-                        Image(systemName: "chevron.right").font(.caption)
+                        OBImage(name: "chevron.right", size: 11).font(.caption)
                             .foregroundStyle(.secondary)
                             .rotationEffect(.degrees(expanded ? 90 : 0))
                     }
@@ -140,7 +140,7 @@ private struct CommandRow: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
-                        Image(systemName: "chevron.left.forwardslash.chevron.right").accessibilityHidden(true)
+                        OBImage(name: "chevron.left.forwardslash.chevron.right", size: 11).accessibilityHidden(true)
                         Text(step.toolName).font(.caption.monospaced()).textSelection(.enabled)
                         Spacer()
                         Text(status.name).font(.caption.weight(.medium))
@@ -166,7 +166,7 @@ private struct CommandRow: View {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
                 } label: {
-                    Image(systemName: "doc.on.doc").frame(width: 22, height: 20)
+                    OBImage(name: "doc.on.doc").frame(width: 22, height: 20)
                 }
                 .buttonStyle(.plain).help("Copy \(label.lowercased())")
                 .accessibilityLabel("Copy \(label.lowercased())")

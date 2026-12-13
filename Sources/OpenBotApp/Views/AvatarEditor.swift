@@ -41,7 +41,7 @@ struct AvatarPanel: View {
             HStack {
                 Text("Avatar").font(.title2.weight(.semibold))
                 Spacer()
-                Button("Shuffle", systemImage: "shuffle") {
+                Button("Shuffle", obIcon: "shuffle") {
                     preview.avatarJSON = Self.choices.randomElement() ?? nil
                     preview.tint = ResidentAgent.Tint.allCases.randomElement() ?? .pearl
                     message = nil
@@ -109,7 +109,7 @@ struct AvatarPanel: View {
                     accept(NSPasteboard.general.string(forType: .string) ?? "")
                 }.disabled(generating)
                 Spacer()
-                Button(generating ? "Generating…" : "Generate", systemImage: "sparkles") {
+                Button(generating ? "Generating…" : "Generate", obIcon: "sparkles") {
                     generating = true
                     message = nil
                     generation = Task {
@@ -126,7 +126,7 @@ struct AvatarPanel: View {
                 .disabled(generating || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let message {
-                Label(message, systemImage: "exclamationmark.triangle")
+                Label(message, obIcon: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

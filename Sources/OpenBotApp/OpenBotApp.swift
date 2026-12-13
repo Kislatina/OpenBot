@@ -37,8 +37,11 @@ struct OpenBotApp: App {
                     .tint(OBColor.accent)
                     .frame(minWidth: 960, minHeight: 640)
             } else {
-                ContentUnavailableView("Review profile unavailable", systemImage: "person.crop.circle.badge.exclamationmark",
-                                       description: Text("No local profile was opened. Close this window and use the packaged review build."))
+                ContentUnavailableView {
+                    Label { Text("Review profile unavailable") } icon: { OBImage(name: "person.crop.circle.badge.exclamationmark", size: 44) }
+                } description: {
+                    Text("No local profile was opened. Close this window and use the packaged review build.")
+                }
                     .frame(width: 420, height: 240)
             }
         }
@@ -83,15 +86,15 @@ private struct NavigationCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…", systemImage: "gearshape") { openWindow(id: "preferences") }
+            Button("Settings…", obIcon: "gearshape") { openWindow(id: "preferences") }
                 .keyboardShortcut(",")
         }
         CommandGroup(after: .newItem) {
             if let newItem {
-                Button(newItem.title, systemImage: newItem.symbol, action: newItem.perform)
+                Button(newItem.title, obIcon: newItem.symbol, action: newItem.perform)
                     .keyboardShortcut("n")
             }
-            Button("New Agent…", systemImage: "person.crop.circle.badge.plus") {
+            Button("New Agent…", obIcon: "person.crop.circle.badge.plus") {
                 openWindow(id: "main")
                 appState.editingResident = ResidentAgent()
             }
@@ -99,17 +102,17 @@ private struct NavigationCommands: Commands {
             .disabled(appState.rosterError != nil || appState.editingResident != nil)
         }
         CommandGroup(replacing: .saveItem) {
-            Button("Save Configuration", systemImage: "square.and.arrow.down") { appState.saveSettings() }
+            Button("Save Configuration", obIcon: "square.and.arrow.down") { appState.saveSettings() }
                 .keyboardShortcut("s")
                 .disabled(!appState.hasUnsavedSettings)
         }
         CommandGroup(after: .textEditing) {
-            Button("Find", systemImage: "magnifyingglass") {
+            Button("Find", obIcon: "magnifyingglass") {
                 (findInSection ?? findInSidebar)?.wrappedValue = true
             }
             .keyboardShortcut("f")
             .disabled(findInSection == nil && findInSidebar == nil)
-            Button("Find in Sidebar", systemImage: "sidebar.left") { findInSidebar?.wrappedValue = true }
+            Button("Find in Sidebar", obIcon: "sidebar.left") { findInSidebar?.wrappedValue = true }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(findInSidebar == nil)
         }
@@ -118,7 +121,7 @@ private struct NavigationCommands: Commands {
                 destination(.chat)
                 ForEach(SidebarSection.workspace) { item in destination(item) }
             }
-            Menu("Chats", systemImage: "bubble.left.and.bubble.right") {
+            Menu("Chats", obIcon: "bubble.left.and.bubble.right") {
                 Button("Chief") { appState.openChat(nil); openWindow(id: "main") }
                 ForEach(appState.residents) { agent in
                     Button(agent.name) { appState.openChat(agent); openWindow(id: "main") }
@@ -135,7 +138,7 @@ private struct NavigationCommands: Commands {
 
     @ViewBuilder
     private func destination(_ section: SidebarSection) -> some View {
-        let button = Button(section.title, systemImage: section.systemImage) {
+        let button = Button(section.title, obIcon: section.systemImage) {
             if section.isWorkspace {
                 appState.selectedSection = section
                 openWindow(id: "main")

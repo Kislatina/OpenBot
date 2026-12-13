@@ -870,7 +870,7 @@ struct KnowledgeGraphCanvasView: View {
                 if matches.isEmpty {
                     Text("No matching notes").font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Menu("Matches (\(matches.count))", systemImage: "list.bullet") {
+                    Menu("Matches (\(matches.count))", obIcon: "list.bullet") {
                         ForEach(graph.notes.filter { matches.contains($0.id) }) { note in
                             Button(note.title) { selectedNoteID = note.id }
                         }
@@ -992,7 +992,7 @@ struct KnowledgeGraphCanvasView: View {
     }
 
     private func controlButton(_ icon: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(help, systemImage: icon, action: action)
+        Button(help, obIcon: icon, action: action)
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .controlSize(.large)
@@ -1032,7 +1032,7 @@ struct KnowledgeGraphCanvasView: View {
                             selectedNoteID = nil
                         }
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
+                        OBImage(name: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                             .frame(width: 22, height: 22)
                             .contentShape(Circle())
@@ -1060,7 +1060,7 @@ struct KnowledgeGraphCanvasView: View {
 
                 HStack(spacing: 14) {
                     HStack(spacing: 4) {
-                        Image(systemName: "link").accessibilityHidden(true)
+                        OBImage(name: "link").accessibilityHidden(true)
                         Text("\(outCount) out · \(inCount) in")
                     }
                 }
@@ -1071,7 +1071,7 @@ struct KnowledgeGraphCanvasView: View {
                     onOpenNote(id)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "doc.text").accessibilityHidden(true)
+                        OBImage(name: "doc.text").accessibilityHidden(true)
                         Text("Open Note")
                     }
                     .frame(maxWidth: .infinity)

@@ -26,7 +26,7 @@ struct PluginsView: View {
                     if index > 0 { OBDivider() }
 
                     HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: plugin.iconName)
+                        OBImage(name: plugin.iconName, size: 16)
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(.primary)
                             .frame(width: 36, height: 36)
@@ -58,7 +58,7 @@ struct PluginsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
 
                             HStack(spacing: 5) {
-                                Image(systemName: "cloud")
+                                OBImage(name: "cloud", size: 11)
                                     .font(.system(size: 11))
                                 Text("24/7 Server: \(plugin.serverMirror.rawValue)")
                                     .font(.system(size: 11.5))

@@ -26,7 +26,7 @@ struct ActivityScheduleRow: View {
                 } label: {
                     HStack(spacing: 6) {
                         Text(title).font(.body.weight(.medium)).multilineTextAlignment(.leading)
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        OBImage(name: expanded ? "chevron.up" : "chevron.down", size: 11)
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
@@ -52,7 +52,7 @@ struct ActivityScheduleRow: View {
             if running {
                 ProgressView().controlSize(.small).accessibilityLabel("Running \(loop.name)")
             } else if !loop.isFinished {
-                Button(loop.enabled ? "Pause" : "Resume", systemImage: loop.enabled ? "pause.fill" : "play.fill") {
+                Button(loop.enabled ? "Pause" : "Resume", obIcon: loop.enabled ? "pause.fill" : "play.fill") {
                     state.toggleProactiveLoop(id: loop.id, enabled: !loop.enabled)
                 }
                 .labelStyle(.iconOnly).buttonStyle(.borderless)
@@ -60,7 +60,7 @@ struct ActivityScheduleRow: View {
                 .accessibilityLabel("\(loop.enabled ? "Pause" : "Resume") \(loop.name)")
                 .disabled(!loop.enabled && closed)
             }
-            Menu("Schedule Actions", systemImage: "ellipsis.circle") { actions }
+            Menu("Schedule Actions", obIcon: "ellipsis.circle") { actions }
                 .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
                 .fixedSize().accessibilityLabel("Schedule actions for \(loop.name)").help("Schedule actions")
         }
@@ -82,7 +82,7 @@ struct ActivityScheduleRow: View {
                 Text(next, style: .time).font(.body.weight(.medium)).monospacedDigit()
                 Text(next.formatted(.dateTime.month(.abbreviated).day())).font(.caption).foregroundStyle(.secondary)
             } else {
-                Image(systemName: loop.isFinished ? "checkmark.circle" : loop.enabled ? "bell" : "pause.circle")
+                OBImage(name: loop.isFinished ? "checkmark.circle" : loop.enabled ? "bell" : "pause.circle")
                     .accessibilityHidden(true)
                 Text(loop.isFinished ? "Finished" : loop.enabled ? "Waiting" : "Paused").font(.caption)
             }
@@ -92,20 +92,20 @@ struct ActivityScheduleRow: View {
 
     @ViewBuilder private var actions: some View {
         if system {
-            Button("Daily Analysis Settings", systemImage: "gearshape") { state.schedule.tab = .companion }
+            Button("Daily Analysis Settings", obIcon: "gearshape") { state.schedule.tab = .companion }
         } else if !loop.isFinished {
-            Button("Edit Schedule…", systemImage: "pencil") { state.schedule.editor = .schedule(loop, taskID: task?.id) }
+            Button("Edit Schedule…", obIcon: "pencil") { state.schedule.editor = .schedule(loop, taskID: task?.id) }
                 .disabled(running)
         }
-        Button("Show History", systemImage: "clock.arrow.circlepath") { state.schedule.showHistory(for: loop) }
-        Button("Run Now…", systemImage: "play") { runNow = true }
+        Button("Show History", obIcon: "clock.arrow.circlepath") { state.schedule.showHistory(for: loop) }
+        Button("Run Now…", obIcon: "play") { runNow = true }
             .disabled(closed || running || !state.telegramAgentState.isRunning)
-        Button("Copy Schedule ID", systemImage: "doc.on.doc") {
+        Button("Copy Schedule ID", obIcon: "doc.on.doc") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(loop.id, forType: .string)
         }
         Divider()
-        Button("Delete Schedule…", systemImage: "trash", role: .destructive) { deleting = true }
+        Button("Delete Schedule…", obIcon: "trash", role: .destructive) { deleting = true }
             .disabled(running)
     }
 }

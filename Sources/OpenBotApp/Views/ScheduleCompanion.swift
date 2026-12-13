@@ -32,7 +32,7 @@ struct ScheduleCompanion: View {
                 HStack {
                     Text("Companion")
                     Spacer()
-                    Button(state.isRunningCompanionScan ? "Scanning…" : "Scan Now", systemImage: "arrow.clockwise") {
+                    Button(state.isRunningCompanionScan ? "Scanning…" : "Scan Now", obIcon: "arrow.clockwise") {
                         state.runProactiveCompanionScanNow()
                     }
                     .disabled(state.isRunningCompanionScan || !state.telegramAgentState.isRunning || !state.hasDeliveryOwner)
@@ -158,13 +158,13 @@ struct ScheduleCompanion: View {
                 }
             }
             if let note = state.lastWakeRecoveryNote { Text(note).foregroundStyle(.secondary) }
-            Button("Archive Expired Memories…", systemImage: "archivebox") { confirmArchive = true }
+            Button("Archive Expired Memories…", obIcon: "archivebox") { confirmArchive = true }
                 .disabled(!state.config.memoryVaultPlugin.enabled)
                 .confirmationDialog("Archive expired temporary notes?", isPresented: $confirmArchive, titleVisibility: .visible) {
                     Button("Archive") { state.compactExpiredMemoriesNow() }
                     Button("Cancel", role: .cancel) {}
                 }
-            Button("Export Backup…", systemImage: "square.and.arrow.up") { choosingBackupFolder = true }
+            Button("Export Backup…", obIcon: "square.and.arrow.up") { choosingBackupFolder = true }
                 .fileImporter(isPresented: $choosingBackupFolder, allowedContentTypes: [.folder]) { result in
                     do {
                         let url = try result.get()
@@ -233,7 +233,7 @@ private struct CompanionRuleRow: View {
             Text(directive.instructions).textSelection(.enabled)
             if directive.onlyIfUnread { Text("Unread only").foregroundStyle(.secondary) }
             if directive.bypassQuietHoursAndCooldown {
-                Label("Ignores quiet hours and cooldown", systemImage: "exclamationmark.triangle")
+                Label("Ignores quiet hours and cooldown", obIcon: "exclamationmark.triangle")
                     .foregroundStyle(OBColor.warning)
             }
             if !directive.sources.isEmpty { Text("Sources: \(directive.sources.joined(separator: ", "))") }
