@@ -19,6 +19,7 @@ struct DirectChatView: View {
     @State private var showSubagentPane: Bool = false
     @State private var previewAttachment: DirectChatAttachment? = nil
     @State private var confirmNew = false
+    @State private var greetingStarted = Date.now
     @State private var nearBottom = true
     private var agent: ResidentAgent? { state.selectedResident }
     private var chatKey: String { agent?.chatID ?? AppState.directChatID }
@@ -29,6 +30,10 @@ struct DirectChatView: View {
         if history.count == 1, history.first?.role == .system,
            history.first?.content.hasPrefix("Conversation history cleared and archived") == true { return [] }
         return history
+    }
+    private var showsWelcome: Bool {
+        messages.isEmpty && !working &&
+            (agent != nil || (state.pendingDirectChatHostApproval == nil && state.pendingDirectChatLoopApproval == nil))
     }
     private var run: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
     private var working: Bool { agent == nil ? state.isDirectChatResponding : run != nil }
@@ -80,6 +85,7 @@ struct DirectChatView: View {
             }
             .onChange(of: chatKey, initial: true) {
                 ReplySpeaker.shared.stop()
+                greetingStarted = .now
                 nearBottom = true
                 showDisplaySettings = false
                 confirmNew = false
@@ -107,7 +113,13 @@ struct DirectChatView: View {
                     openWindow(id: "preferences")
                 }
             } label: {
-                Label("Conversation options", systemImage: "bubble.left.and.bubble.right")
+                if showsWelcome {
+                    Label("Conversation options", systemImage: "bubble.left.and.bubble.right")
+                } else {
+                    AgentFace(agent: agent, size: 24, handsSince: greetingStarted)
+                        .frame(width: 40, height: 28)
+                        .accessibilityHidden(true)
+                }
             }
             .accessibilityLabel("\(name) conversation options")
             .help("Conversation options")
@@ -178,9 +190,11 @@ struct DirectChatView: View {
 
     private var mainChatColumn: some View {
         VStack(spacing: 0) {
-            if messages.isEmpty && !working && (agent != nil || (state.pendingDirectChatHostApproval == nil && state.pendingDirectChatLoopApproval == nil)) {
+            if showsWelcome {
                 VStack(spacing: 12) {
-                    ChatCharacter(agent: agent, size: 68)
+                    AgentFace(agent: agent, size: 68, handsSince: greetingStarted)
+                        .accessibilityHidden(true)
+                        .onAppear { greetingStarted = .now }
                         .frame(width: 76, height: 76)
                     Text(agent?.name ?? "How can I help?").font(.system(size: 23, weight: .semibold))
                     if let agent {
