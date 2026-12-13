@@ -39,7 +39,7 @@ struct OBActionMenu<Content: View, Trigger: View>: View {
 
     private var rows: some View {
         VStack(alignment: .leading, spacing: 2) { content() }
-            .buttonStyle(OBMenuActionStyle())
+            .buttonStyle(OBMenuActionStyle(expanded: $expanded))
             .toggleStyle(OBMenuToggleStyle())
             .labelStyle(.titleAndIcon)
             .controlSize(.regular)
@@ -56,11 +56,11 @@ extension OBActionMenu where Trigger == Label<Text, OBImage> {
 }
 
 private struct OBMenuActionStyle: PrimitiveButtonStyle {
-    @Environment(\.dismiss) private var dismiss
+    @Binding var expanded: Bool
 
     func makeBody(configuration: Configuration) -> some View {
         Button(role: configuration.role) {
-            dismiss()
+            expanded = false
             configuration.trigger()
         } label: {
             configuration.label
@@ -72,6 +72,10 @@ private struct OBMenuActionStyle: PrimitiveButtonStyle {
                 .contentShape(Rectangle())
         }
         .buttonStyle(OBMenuHighlight())
+        .accessibilityAction {
+            expanded = false
+            configuration.trigger()
+        }
     }
 }
 
@@ -114,12 +118,16 @@ struct OBMenuHeading: View {
 }
 
 struct OBMenuChoice: View {
+    @Environment(\.dismiss) private var dismiss
     let title: String
     let checked: Bool
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            dismiss()
+            action()
+        } label: {
             HStack {
                 Text(title).lineLimit(3)
                 Spacer(minLength: 6)
