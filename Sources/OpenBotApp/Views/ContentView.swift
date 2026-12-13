@@ -39,6 +39,15 @@ struct ContentView: View {
                         .help("Toggle sidebar")
                     }
                     if settings {
+                        ToolbarItem(placement: .navigation) {
+                            Text(current.title)
+                                .font(.headline)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .glassEffect()
+                        }
+                        .sharedBackgroundVisibility(.hidden)
                         if !current.panes.isEmpty {
                             ToolbarItem(placement: .principal) { panePicker }.sharedBackgroundVisibility(.hidden)
                         }

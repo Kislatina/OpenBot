@@ -55,12 +55,14 @@ struct OpenBotApp: App {
         Window("OpenBot Settings", id: "preferences") {
             if let appState {
                 ContentView(settings: true)
+                    .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                    .scrollEdgeEffectStyle(.soft, for: .top)
                     .environment(appState)
                     .tint(OBColor.accent)
                     .frame(minWidth: 960, minHeight: 640)
             }
         }
-        .windowToolbarStyle(.unified)
+        .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1080, height: 740)
         .defaultLaunchBehavior(.suppressed)
     }
