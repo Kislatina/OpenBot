@@ -231,26 +231,28 @@ struct ScheduleDeliveryMenu: View {
     }
 
     var body: some View {
-        @Bindable var model = state
-        Menu {
-            Toggle("Proactive Messages", isOn: $model.config.secondaryTelegram.allowProactiveMessages)
-            Button("Telegram Settings…", obIcon: "paperplane") {
+        let enabled = state.config.secondaryTelegram.allowProactiveMessages
+        ScheduleGlassMenu(title: delivery, symbol: enabled ? "bell" : "bell.slash",
+                          tint: enabled ? .accentColor : .secondary) {
+            ScheduleMenuRow(title: "Proactive Messages", symbol: "bell.badge", checked: enabled) {
+                state.config.secondaryTelegram.allowProactiveMessages.toggle()
+            }
+            ScheduleMenuRow(title: "Telegram Settings…", symbol: "paperplane") {
                 state.navigate(to: .init(section: .telegram, pane: .agent))
                 openWindow(id: "preferences")
             }
-            Button("Quiet Hours…", obIcon: "moon") {
+            ScheduleMenuRow(title: "Quiet Hours…", symbol: "moon") {
                 state.navigate(to: .init(section: .notifications))
                 openWindow(id: "preferences")
             }
             if state.schedule.tab == .agenda {
-                Divider()
-                Button("Pause All Schedules…", obIcon: "pause.circle", role: .destructive) { confirmPauseAll = true }
-                    .disabled(!state.proactiveLoops.contains(where: \.enabled))
+                Divider().padding(.horizontal, 9).frame(height: 9)
+                ScheduleMenuRow(title: "Pause All Schedules…", symbol: "pause.circle", role: .destructive) {
+                    confirmPauseAll = true
+                }
+                .disabled(!state.proactiveLoops.contains(where: \.enabled))
             }
-        } label: {
-            Label(delivery, obIcon: state.config.secondaryTelegram.allowProactiveMessages ? "bell" : "bell.slash")
         }
-        .fixedSize()
         .help("Automatic checks and reminders require proactive messages, a numeric owner ID and a running Telegram agent.")
         .onChange(of: state.config.secondaryTelegram.allowProactiveMessages) { state.savePreference(\.secondaryTelegram.allowProactiveMessages) }
         .confirmationDialog("Pause all schedules?", isPresented: $confirmPauseAll, titleVisibility: .visible) {
