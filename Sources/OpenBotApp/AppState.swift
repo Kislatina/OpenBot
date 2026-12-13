@@ -2229,7 +2229,7 @@ public final class AppState {
                         )
 
                         if isDirect, let directToolStepID {
-                            let launchedSubagentID = item.tag == "DELEGATE_TASK"
+                            let launchedSubagentID = ["DELEGATE_TASK", "MANAGE_AGENTS"].contains(item.tag)
                                 ? Self.extractLaunchedSubagentID(from: output)
                                 : nil
                             updateActiveDirectChatMessage { msg in
@@ -2849,7 +2849,7 @@ public final class AppState {
                 }
 
                 if let payload = extractBlock(named: "MANAGE_AGENTS", from: reply), step < effectiveMaxToolSteps {
-                    let result = manageResidents(payload, chatID: chatID, dryRun: isDryRun)
+                    let result = manageResidents(payload, chatID: chatID, dryRun: isDryRun || silentWhenNoAction)
                     workingMessages.append(ChatMessage(role: "assistant", content: reply))
                     workingMessages.append(ChatMessage(role: "user", content: result))
                     continue
@@ -10688,6 +10688,7 @@ public final class AppState {
         case "MEMORY_READ": "Memory Read"
         case "MEMORY_SEARCH": "Memory Search"
         case "MEMORY_SAVE": "Memory Save"
+        case "MANAGE_AGENTS": "Specialists"
         case "DELEGATE_TASK": "Subagent"
         case "CONNECTOR_QUERY": "Connectors"
         case "MEDIA_QUERY": "Social Media"
