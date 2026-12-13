@@ -173,17 +173,17 @@ extension SidebarSection {
         case .notifications: "Alerts and quiet hours"
         case .speech: "Read replies aloud"
         case .usage: "Local activity and tokens"
-        case .overview: "System status, agent controls, and workspace overview"
-        case .chat: "Direct in-app conversation with independent context, live thinking, tools, and subagents"
-        case .cronInbox: "Background proactive runs, interactive chat continuation, and Task Ledger"
-        case .aiAndCalls: "Language models, decision routing, and realtime voice calls"
-        case .localVoice: "Offline Apple Silicon MLX speech recognition"
+        case .overview: "Agent status and connected services"
+        case .chat: "Chat with Chief or a specialist"
+        case .cronInbox: "Tasks, reminders, schedules and run history"
+        case .aiAndCalls: "Set up chat, background work and voice calls"
+        case .localVoice: "Recognize speech locally on this Mac"
         case .memory: "Local Obsidian Markdown vault and knowledge graph"
         case .skills: "Modular SKILL.md instructions and chat slash commands"
         case .extensions: "Connectors, Social Media, PDF & Word Office, and modular plugins"
-        case .telegram: "MTProto agent account, context plugin, and live daemon"
+        case .telegram: "Manage the agent and personal accounts separately"
         case .agentVM: "Isolated Ubuntu ARM64 Linux sandbox and human takeover"
-        case .security: "Built-in command risk guard, permissions, and audit trail"
+        case .security: "Choose which actions need your approval"
         }
     }
 
@@ -396,6 +396,8 @@ struct OBBrandMark: View {
 
 struct OBPageContainer<Content: View>: View {
     var maxWidth: CGFloat = OBSpace.pageMaxWidth
+    var pageID: SettingsPane? = nil
+    @OBReducedMotion private var reduceMotion
     @ViewBuilder var content: () -> Content
     @Environment(\.appearanceCanvas) private var canvas
     @Environment(\.colorScheme) private var scheme
@@ -411,6 +413,9 @@ struct OBPageContainer<Content: View>: View {
             .padding(.top, 20)
             .padding(.bottom, 36)
         }
+        .id(pageID)
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : OBMotion.hover, value: pageID)
         .background(canvas)
         .scrollIndicators(.automatic)
     }

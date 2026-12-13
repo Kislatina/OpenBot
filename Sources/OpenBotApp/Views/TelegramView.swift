@@ -20,7 +20,7 @@ struct TelegramView: View {
     @State private var showEnableGuestAccessWarning: Bool = false
 
     var body: some View {
-        OBPageContainer {
+        OBPageContainer(pageID: state.settingsPane) {
             OBPageHeader(
                 title: "Telegram",
                 subtitle: SidebarSection.telegram.subtitle,
@@ -33,10 +33,12 @@ struct TelegramView: View {
                 )
             }
 
-            secondaryAccountSection
-            guestAccessSection
-            primaryContextSection
-            liveProgressSection
+            switch state.settingsPane {
+            case .context: primaryContextSection
+            case .guests: guestAccessSection
+            case .progress: liveProgressSection
+            default: secondaryAccountSection
+            }
         }
         .alert("Enable Guest Communication Mode?", isPresented: $showEnableGuestAccessWarning) {
             Button("Cancel", role: .cancel) {}
@@ -53,7 +55,7 @@ struct TelegramView: View {
     private var secondaryAccountSection: some View {
         @Bindable var bindable = state
         return OBSection(
-            "Secondary Telegram Account (Agent)",
+            "Agent account",
             footer: "Dedicated MTProto account for the agent. Verification codes arrive in the Telegram service chat on a signed-in device. Sessions live in ~/Library/Application Support/OpenBot/sessions.",
             trailing: {
                 OBTag(text: "Core")
@@ -317,7 +319,7 @@ struct TelegramView: View {
     private var guestAccessSection: some View {
         @Bindable var bindable = state
         return OBSection(
-            "External Users & Guest Isolation",
+            "Guest access",
             footer: "Disabled by default so OpenBot only responds to the verified owner. When enabled, unknown senders never reach the LLM — OpenBot notifies you for approval, and approved guests run in an isolated sandbox (no Mac/VM/memory/connector tools) guarded by the Decision Model and daily spend limits. Manage from Telegram with /users.",
             trailing: {
                 if state.config.guestAccess.enabled {
@@ -450,7 +452,7 @@ struct TelegramView: View {
     private var primaryContextSection: some View {
         @Bindable var bindable = state
         return OBSection(
-            "Primary Telegram Account (Context)",
+            "Personal account",
             footer: "Optional plugin that lets the agent read recent context from your personal chats. Strict read-only mode is enabled by default.",
             trailing: {
                 OBTag(text: "Plugin")

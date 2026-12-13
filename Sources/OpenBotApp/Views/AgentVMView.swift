@@ -10,15 +10,15 @@ struct AgentVMView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var showReinstallConfirm = false
-    @State private var showSettingsSection = false
-    @State private var showConsoleSection = false
+    @State private var showSettingsSection = true
+    @State private var showConsoleSection = true
     @State private var browserURLInput = ""
 
     var body: some View {
-        OBPageContainer {
+        OBPageContainer(pageID: state.settingsPane) {
             OBPageHeader(
                 title: "Linux VM",
-                subtitle: "Native Apple Virtualization Ubuntu 24.04 ARM64 desktop with Firefox browser",
+                subtitle: "Ubuntu desktop and shared workspace on this Mac",
                 icon: "desktopcomputer"
             ) {
                 OBStatusBadge(
@@ -35,19 +35,13 @@ struct AgentVMView: View {
                 )
             }
 
-            // Primary Live Ubuntu Desktop viewport + toolbar
-            liveDesktopSection
-
-            // Quick browser & shell tools when VM is running
-            if state.vmState.isActive {
-                quickActionsSection
+            switch state.settingsPane {
+            case .configuration: settingsSection
+            case .console: serialConsoleSection
+            default:
+                liveDesktopSection
+                if state.vmState.isActive { quickActionsSection }
             }
-
-            // Clean collapsible configuration
-            settingsSection
-
-            // Collapsible serial console for debugging
-            serialConsoleSection
         }
         .onAppear {
             state.refreshVMReadiness()

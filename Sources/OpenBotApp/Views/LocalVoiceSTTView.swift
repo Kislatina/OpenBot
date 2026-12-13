@@ -8,7 +8,7 @@ struct LocalVoiceSTTView: View {
     @State private var isImporterPresented: Bool = false
 
     var body: some View {
-        OBPageContainer {
+        OBPageContainer(pageID: state.settingsPane) {
             OBPageHeader(
                 title: "Transcription",
                 subtitle: SidebarSection.localVoice.subtitle,
@@ -22,11 +22,14 @@ struct LocalVoiceSTTView: View {
                 )
             }
 
-            engineSection
-            tinyASRSection
-            parakeetFallbackSection
-            pipelineSection
-            audioTestSection
+            switch state.settingsPane {
+            case .tinyASR: tinyASRSection
+            case .parakeet: parakeetFallbackSection
+            case .audio: audioTestSection
+            default:
+                engineSection
+                pipelineSection
+            }
 
             if !state.sttInstallLogs.isEmpty {
                 OBSection("Installation Log") {

@@ -7,7 +7,7 @@ struct SecurityView: View {
     @State private var showDisableConfirmAlert: Bool = false
 
     var body: some View {
-        OBPageContainer {
+        OBPageContainer(pageID: state.settingsPane) {
             OBPageHeader(
                 title: "Security",
                 subtitle: SidebarSection.security.subtitle,
@@ -19,10 +19,12 @@ struct SecurityView: View {
                 )
             }
 
-            coreProtectionSection
-            actionPermissionsSection
-            decisionCoverageSection
-            riskTesterSection
+            switch state.settingsPane {
+            case .permissions: actionPermissionsSection
+            case .coverage: decisionCoverageSection
+            case .check: riskTesterSection
+            default: coreProtectionSection
+            }
         }
         .alert("Disable command risk checking?", isPresented: $showDisableConfirmAlert) {
             Button("Cancel", role: .cancel) {}
@@ -159,7 +161,7 @@ struct SecurityView: View {
 
     private var riskTesterSection: some View {
         @Bindable var bindable = state
-        return OBSection("Interactive Decision Guard Tester (Mac & Linux VM)") {
+        return OBSection("Test a Mac or Linux command") {
             OBRow(title: "Agent Action Category") {
                 Picker("Agent action category", selection: $bindable.testActionCategory) {
                     ForEach(AgentActionCategory.allCases) { cat in
@@ -226,7 +228,7 @@ struct SecurityView: View {
 
                         if result.verdict == .handoverToHuman {
                             Button("Take Over Linux VM Control") {
-                                state.settingsSection = .agentVM
+                                state.navigate(to: SettingsDestination(section: .agentVM, pane: .desktop))
                                 state.takeOverVMControl(reason: "Login / 2FA required per Decision Guard")
                             }
                             .buttonStyle(.borderedProminent)
@@ -250,7 +252,7 @@ struct SecurityView: View {
 
     private var actionPermissionsSection: some View {
         OBSection(
-            "Action Permission Presets & Approve Always",
+            "Approval presets",
             footer: "Choose how autonomous OpenBot should be for routine manager actions (cron loops, skills, Companion tuning) and manage permanent 'Approve Always' rules. Critical destructive commands are NEVER overridden."
         ) {
             OBRow(

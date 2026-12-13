@@ -72,148 +72,155 @@ struct ChatCharacter: View {
     }
 }
 
+private enum WorkspaceDestination: Hashable {
+    case chief
+    case specialist(UUID)
+    case page(SidebarSection)
+}
+
 struct ConversationSidebar: View {
     @Environment(AppState.self) private var state
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var selection
-    @State private var searching = false
     @State private var query = ""
-    @State private var hovered: String?
-    @FocusState private var focused: Bool
-    private var matches: [ResidentAgent] {
-        state.residents.filter {
-            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-                || $0.scope.title.localizedCaseInsensitiveContains(query)
-        }
-    }
 
-    private var currentID: String {
-        state.selectedSection == .chat ? state.selectedResident?.chatID ?? AppState.directChatID : state.selectedSection.rawValue
+    private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var selection: Binding<WorkspaceDestination?> {
+        Binding {
+            guard state.selectedSection == .chat else { return .page(state.selectedSection) }
+            guard let selected = state.selectedResident else { return .chief }
+            return .specialist(selected.id)
+        } set: { destination in
+            switch destination {
+            case .chief: state.openChat(nil)
+            case let .specialist(id):
+                if let agent = state.residents.first(where: { $0.id == id }) { state.openChat(agent) }
+            case let .page(section): state.selectedSection = section
+            case nil: break
+            }
+        }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 5) {
-                Spacer(minLength: 72)
-                if searching {
-                    TextField("Find", text: $query)
-                        .textFieldStyle(.plain).focused($focused)
-                        .padding(.leading, 11).padding(.trailing, 6).frame(height: 32)
-                        .background(.thinMaterial, in: Capsule())
-                        .transition(.scale(scale: 0.1, anchor: .trailing).combined(with: .opacity))
-                        .onAppear { focused = true }
-                        .onExitCommand { toggleSearch() }
-                }
-                HStack(spacing: 1) {
-                    Button(action: toggleSearch) {
-                        Image(systemName: searching ? "xmark" : "magnifyingglass")
-                            .frame(width: 28, height: 28)
-                    }.keyboardShortcut("f").help("Search agents").accessibilityLabel("Search agents")
-                    Button { state.editingResident = ResidentAgent() } label: {
-                        Image(systemName: "plus").frame(width: 28, height: 28)
-                    }.disabled(state.rosterError != nil).help("Create agent").accessibilityLabel("Create agent")
-                }
-                .buttonStyle(WorkspaceHoverButton())
-                .padding(3).background(.primary.opacity(0.055), in: Capsule())
-                .overlay(Capsule().strokeBorder(.primary.opacity(0.06)))
-            }.frame(height: 52).padding(.horizontal, 10)
-            agentButton(nil, large: true).padding(.horizontal, 10)
-            Divider().padding(14)
-            ScrollView {
-                VStack(spacing: 4) {
-                    ForEach(matches) { agent in
-                        agentButton(agent, large: false)
+        let specialists = state.residents.filter {
+            search.isEmpty || $0.name.localizedStandardContains(search) || $0.scope.title.localizedStandardContains(search)
+        }
+        let showChief = search.isEmpty || "Chief main chat".localizedStandardContains(search)
+        let workspace = SidebarSection.workspace.filter {
+            search.isEmpty || $0.title.localizedStandardContains(search) || $0.searchKeywords.localizedStandardContains(search)
+        }
+        List(selection: selection) {
+            if showChief || !specialists.isEmpty {
+                Section("Chats") {
+                    if showChief {
+                        AgentSidebarRow(agent: nil)
+                            .tag(WorkspaceDestination.chief)
                     }
-                    if !query.isEmpty && matches.isEmpty {
-                        Text("No matching specialists").foregroundStyle(.secondary)
+                    ForEach(specialists) { agent in
+                        AgentSidebarRow(agent: agent)
+                            .tag(WorkspaceDestination.specialist(agent.id))
+                            .contextMenu {
+                                Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
+                                Divider()
+                                Button("Delete Agent…", systemImage: "trash", role: .destructive) {
+                                    state.pendingResidentDeletion = agent
+                                }
+                                .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
+                            }
                     }
-                    if let error = state.rosterError { Text(error).font(.caption).foregroundStyle(.red) }
-                }.padding(.horizontal, 10).padding(.top, 6)
+                }
             }
-            VStack(spacing: 3) {
-                ForEach([SidebarSection.cronInbox, .skills, .memory], id: \.self) { section in
-                    Button { state.selectedSection = section } label: {
-                        navigationLabel(section.title, section.systemImage)
-                            .background { highlight(section.rawValue) }
+            if let error = state.rosterError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if state.residents.isEmpty && search.isEmpty {
+                Button("Add a Specialist…", systemImage: "person.crop.circle.badge.plus") {
+                    state.editingResident = ResidentAgent()
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 4)
+                .help("Create an agent with its own instructions and tools")
+            }
+            if !workspace.isEmpty {
+                Section("Workspace") {
+                    ForEach(workspace) { item in
+                        Label(item.title, systemImage: item.systemImage)
+                            .badge(item == .cronInbox ? state.activeActivityCount : 0)
+                            .padding(.vertical, 5)
+                            .tag(WorkspaceDestination.page(item))
+                            .help(item.subtitle)
                     }
-                    .accessibilityAddTraits(currentID == section.rawValue ? .isSelected : [])
-                    .onHover { hovered = $0 ? section.rawValue : nil }
                 }
-                Divider().padding(6)
-                Button { openWindow(id: "preferences") } label: {
-                    navigationLabel("Settings", "gearshape").foregroundStyle(.secondary)
-                        .background { highlight("preferences") }
-                }.onHover { hovered = $0 ? "preferences" : nil }.help("Settings (⌘,)")
-            }.buttonStyle(.plain).padding(10)
+            }
         }
-        .frame(width: 248)
-        .background(scheme == .dark ? Color(red: 0.097, green: 0.098, blue: 0.093) : Color.black.opacity(0.045))
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: currentID)
-    }
-
-    private func toggleSearch() {
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
-            searching.toggle()
-            if !searching { query = "" }
+        .listStyle(.sidebar)
+        .overlay {
+            if !showChief && specialists.isEmpty && workspace.isEmpty && state.rosterError == nil {
+                ContentUnavailableView.search(text: query)
+            }
         }
-    }
-
-    private func navigationLabel(_ text: String, _ symbol: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol).frame(width: 20)
-            Text(text).font(.system(size: 13, weight: .medium))
-            Spacer()
-        }.padding(.horizontal, 12).frame(height: 36).contentShape(Rectangle())
-    }
-
-    @ViewBuilder private func highlight(_ id: String) -> some View {
-        if currentID == id {
-            RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(0.085))
-                .matchedGeometryEffect(id: "selection", in: selection)
-        } else if hovered == id {
-            RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(0.05))
+        .searchable(text: $query, placement: .sidebar, prompt: "Search OpenBot")
+        .onSubmit(of: .search) {
+            if showChief { state.openChat(nil) }
+            else if let first = specialists.first { state.openChat(first) }
+            else if let first = workspace.first { state.selectedSection = first }
         }
+        .safeAreaBar(edge: .bottom) {
+            HStack {
+                Button("Settings…", systemImage: "gearshape") { openWindow(id: "preferences") }
+                    .help("Settings (⌘,)")
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.primary)
+                Spacer()
+                Button("New Agent…", systemImage: "plus") { state.editingResident = ResidentAgent() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .disabled(state.rosterError != nil)
+                    .help("New agent (⇧⌘N)")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+        }
+        .navigationTitle("OpenBot")
+    }
+}
+
+/// Keep progress and transcript observations local to the row that displays them.
+private struct AgentSidebarRow: View {
+    @Environment(AppState.self) private var state
+    let agent: ResidentAgent?
+
+    private var preview: String {
+        let history = agent.map { state.residentMessages[$0.id] ?? [] } ?? state.directChatMessages
+        if let text = history.last(where: { !$0.content.isEmpty && $0.role != .system })?.content {
+            return text.prefix(100).replacingOccurrences(of: "\n", with: " ")
+        }
+        return agent?.scope.title ?? "Main conversation"
     }
 
-    private func agentButton(_ agent: ResidentAgent?, large: Bool) -> some View {
-        let id = agent?.chatID ?? AppState.directChatID
+    var body: some View {
+        let mood = state.mood(for: agent)
+        let active = mood == .working
         let name = agent?.name ?? "Chief"
-        let busy = state.mood(for: agent) == .working
-        let face = ChatCharacter(agent: agent, size: large ? 54 : 36, active: busy || hovered == id)
-        return Button { state.openChat(agent) } label: {
-            Group {
-                if large {
-                    VStack(spacing: 8) {
-                        face
-                        Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                    }.frame(maxWidth: .infinity).frame(height: 102)
-                } else {
-                    HStack(spacing: 9) {
-                        face
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(name).font(.system(size: 13, weight: .medium))
-                            Text(busy ? state.phase(for: agent) : preview(agent))
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
-                        }.lineLimit(1)
-                        Spacer(minLength: 0)
-                    }.padding(.horizontal, 8).frame(height: 53)
-                }
-            }.background { highlight(id) }.contentShape(Rectangle())
+        let detail = active || mood == .waiting || mood == .error ? state.phase(for: agent) : preview
+        HStack(spacing: 10) {
+            ChatCharacter(agent: agent, size: 34, active: active)
+                .frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.body.weight(.medium))
+                Text(detail).foregroundStyle(.secondary).font(.callout)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            if mood == .waiting || mood == .error {
+                Image(systemName: mood == .waiting ? "hand.raised.fill" : "exclamationmark.circle")
+                    .accessibilityHidden(true)
+            }
         }
-        .buttonStyle(.plain).onHover { hovered = $0 ? id : nil }
-        .accessibilityAddTraits(currentID == id ? .isSelected : [])
-        .contextMenu {
-            if let agent { Button("Edit Agent…") { state.editingResident = agent } }
-        }
-        .help(name + " · " + (busy ? state.phase(for: agent) : agent?.scope.title ?? "Main agent"))
-    }
-
-    private func preview(_ agent: ResidentAgent?) -> String {
-        let messages = agent.map { state.residentMessages[$0.id] ?? [] } ?? state.directChatMessages
-        return messages.last(where: { !$0.content.isEmpty && $0.role != .system })?.content
-            ?? agent?.scope.title ?? "Main agent"
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .help(name + " · " + (active ? detail : agent?.scope.title ?? "Main agent"))
     }
 }
 

@@ -16,7 +16,7 @@ struct AIRoutingView: View {
     @State private var ignoredProvidersInput: String = ""
 
     var body: some View {
-        OBPageContainer {
+        OBPageContainer(pageID: state.settingsPane) {
             OBPageHeader(
                 title: "Models & Calls",
                 subtitle: SidebarSection.aiAndCalls.subtitle,
@@ -28,11 +28,16 @@ struct AIRoutingView: View {
                 )
             }
 
-            ChatGPTSettings()
-            primaryAISection
-            promptCacheSection
-            quickTestSection
-            realtimeVoiceSection
+            switch state.settingsPane {
+            case .chatGPT: ChatGPTSettings()
+            case .decisions: decisionSection
+            case .calls: realtimeVoiceSection
+            case .efficiency: promptCacheSection
+            case .test:
+                connectionTestSection
+                quickTestSection
+            default: primaryAISection
+            }
         }
     }
 
@@ -41,8 +46,8 @@ struct AIRoutingView: View {
     private var primaryAISection: some View {
         @Bindable var bindable = state
         return OBSection(
-            "Primary AI Routing",
-            footer: "A Decision model (for example liquid/d1.3-ultra via OpenRouter /api/alpha/decisions) evaluates command and desktop action risk without generating text. Detailed rules live in Security."
+            "Primary model",
+            footer: "Used for background work and specialists. To use a ChatGPT account for Chief, choose ChatGPT above."
         ) {
             OBRow(title: "Provider", subtitle: "Select the inference endpoint used for chat, planning, and background tasks") {
                 Picker("Provider", selection: $bindable.config.ai.provider) {
@@ -153,6 +158,10 @@ struct AIRoutingView: View {
 
                 OBRow(title: "Loaded Provider Models", subtitle: "Quickly assign a verified model ID to Primary Model") {
                     Picker("Select from loaded models", selection: $bindable.config.ai.primaryModel) {
+                        if !state.fetchedModels.prefix(80).contains(where: { $0.id == state.config.ai.primaryModel }) {
+                            Text(state.config.ai.primaryModel.isEmpty ? "Select a model" : state.config.ai.primaryModel)
+                                .tag(state.config.ai.primaryModel)
+                        }
                         ForEach(state.fetchedModels.prefix(80)) { model in
                             Text(model.id).tag(model.id)
                         }
@@ -161,10 +170,6 @@ struct AIRoutingView: View {
                     .frame(width: 280)
                 }
             }
-
-            OBDivider()
-
-            reasoningControlsBlock
 
             if state.config.ai.provider == .openRouter {
                 OBDivider()
@@ -300,24 +305,17 @@ struct AIRoutingView: View {
 
             OBDivider()
 
-            OBFieldGroup(
-                label: "Decision Model (risk & action evaluation)",
-                badge: DecisionModelClient.isKnownDecisionModel(state.config.ai.riskEvaluatorModel) ? "Decision API" : nil,
-                badgeColor: OBColor.info
-            ) {
-                TextField("liquid/d1.3-ultra", text: $bindable.config.ai.riskEvaluatorModel)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .onChange(of: state.config.ai.riskEvaluatorModel) { _, newValue in
-                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            state.config.decisionModel.model = trimmed
-                        }
-                    }
+            OBRow(title: "Provider status", subtitle: state.aiHealth?.message ?? "Check that the provider accepts requests.") {
+                Button("Test Connection", systemImage: "network") {
+                    Task { await state.verifyAIConnection() }
+                }
+                .disabled(state.isCheckingAI)
             }
+        }
+    }
 
-            OBDivider()
-
+    private var connectionTestSection: some View {
+        OBSection("Connection tests") {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     Button {
@@ -369,6 +367,34 @@ struct AIRoutingView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+        }
+    }
+
+    private var decisionSection: some View {
+        @Bindable var bindable = state
+        return OBSection(
+            "Reasoning & decisions",
+            footer: "The decision model assesses actions and can choose reasoning effort. Review action rules in Security."
+        ) {
+            reasoningControlsBlock
+
+            OBDivider()
+
+            OBFieldGroup(
+                label: "Decision Model (risk & action evaluation)",
+                badge: DecisionModelClient.isKnownDecisionModel(state.config.ai.riskEvaluatorModel) ? "Decision API" : nil,
+                badgeColor: OBColor.info
+            ) {
+                TextField("liquid/d1.3-ultra", text: $bindable.config.ai.riskEvaluatorModel)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .onChange(of: state.config.ai.riskEvaluatorModel) { _, newValue in
+                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            state.config.decisionModel.model = trimmed
+                        }
+                    }
+            }
 
             OBDivider()
 
@@ -445,7 +471,10 @@ struct AIRoutingView: View {
                                 .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: $bindable.config.decisionModel.confidenceThreshold, in: 0.50...0.99, step: 0.01)
+                        Slider(value: $bindable.config.decisionModel.confidenceThreshold, in: 0.50...0.99, step: 0.01) {
+                            Text("Confidence threshold")
+                        }
+                        .labelsHidden()
                     }
 
                     HStack {

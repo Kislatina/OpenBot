@@ -8,7 +8,7 @@ import SwiftUI
 @preconcurrency import Virtualization
 #endif
 
-public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
+public enum SidebarSection: String, CaseIterable, Identifiable, Hashable, Sendable {
     case general, notifications, speech, usage
     case overview
 
@@ -30,7 +30,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: "General"
         case .notifications: "Notifications"
-        case .speech: "Voice"
+        case .speech: "Read Aloud"
         case .usage: "Usage"
         case .overview: "Overview"
         case .chat: "Chat"
@@ -70,12 +70,12 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: "appearance theme width motion notch"
         case .notifications: "alerts quiet hours briefing companion"
-        case .speech: "speech playback speed language"
+        case .speech: "speech playback speed voice language reading"
         case .usage: "tokens cost cache statistics runs"
         case .overview: "home status dashboard start stop"
         case .chat: "chief chat direct agent talk message conversation subagents thinking photos commands"
         case .cronInbox: "activity history tasks reminders loops schedules daily analysis proactive background"
-        case .aiAndCalls: "ai model llm openrouter decision realtime voice calls"
+        case .aiAndCalls: "ai model llm openrouter decision realtime voice calls provider api key chatgpt codex"
         case .localVoice: "stt speech transcription parakeet mlx dictation"
         case .memory: "obsidian vault notes graph user.md"
         case .skills: "skills commands slash prompts"
@@ -199,11 +199,14 @@ public final class AppState {
 
     // Navigation
     var settingsSection: SidebarSection = .general
+    var settingsPanes: [SidebarSection: SettingsPane] = [:]
     public var selectedSection: SidebarSection = .chat
     public var selectedExtensionTab: ExtensionTab = .catalog
 
     // Persisted Config
     public var config: AppConfig
+    private var savedConfig: AppConfig
+    var hasUnsavedSettings: Bool { config != savedConfig }
 
     // Secrets presence flags (the keys themselves are never stored in config)
     public var hasAIKey: Bool = false
@@ -457,6 +460,7 @@ public final class AppState {
 
         let loadedConfig = configStore.load()
         self.config = loadedConfig
+        self.savedConfig = loadedConfig
         self.proactiveLoops = proactiveLoopScheduler.allLoops()
         self.webMonitors = webMonitorService.allMonitors()
         self.proactiveCompanionState = proactiveCompanionEngine.currentState()
@@ -613,9 +617,14 @@ public final class AppState {
 
     // MARK: - Persistence
 
+    private func persistConfig() throws {
+        try configStore.save(config)
+        savedConfig = config
+    }
+
     public func saveConfig() {
         do {
-            try configStore.save(config)
+            try persistConfig()
             refreshRealtimeValidation()
             refreshVMReadiness()
             refreshSTTEnvironment()
@@ -1615,7 +1624,7 @@ public final class AppState {
         // Persist the verified owner's numeric chat ID for proactive loops and guest notifications.
         if config.secondaryTelegram.lastOwnerChatID != msg.chatID {
             config.secondaryTelegram.lastOwnerChatID = msg.chatID
-            try? configStore.save(config)
+            try? persistConfig()
         }
 
         // Periodically prune expired unsaved ephemeral inbox files (at most once per hour)
@@ -9324,7 +9333,7 @@ public final class AppState {
 
         if attemptedSeedCreation && !config.dailyAnalysis.loopsSeeded {
             config.dailyAnalysis.loopsSeeded = true
-            try? configStore.save(config)
+            try? persistConfig()
         }
         if changed {
             proactiveLoops = proactiveLoopScheduler.allLoops()
@@ -9939,7 +9948,7 @@ public final class AppState {
                 do {
                     try await telegramDaemon.setProfilePhoto(imagePath: avatarURL.path)
                     config.secondaryTelegram.lastSyncedAvatarSHA256 = sha
-                    try? configStore.save(config)
+                    try? persistConfig()
                     syncedParts.append("avatar")
                 } catch {
                     warnings.append("avatar: \(error.localizedDescription)")
@@ -9957,7 +9966,7 @@ public final class AppState {
                     year: targetBday.year
                 )
                 config.secondaryTelegram.lastSyncedBirthday = targetBday
-                try? configStore.save(config)
+                try? persistConfig()
                 syncedParts.append("birthday (\(targetBday.displayString))")
             } catch {
                 warnings.append("birthday: \(error.localizedDescription)")
@@ -10182,7 +10191,7 @@ public final class AppState {
     /// Persists updated display customization settings for the in-app direct chat view.
     public func updateDirectChatDisplaySettings(_ mutate: (inout DirectChatDisplaySettings) -> Void) {
         mutate(&config.directChatDisplay)
-        try? configStore.save(config)
+        try? persistConfig()
     }
 
     /// Cancels a running background subagent by ID and refreshes the observable list.

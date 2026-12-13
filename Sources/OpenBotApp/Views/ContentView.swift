@@ -6,44 +6,46 @@ struct ContentView: View {
     private var current: SidebarSection { settings ? state.settingsSection : state.selectedSection }
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
+    @OBReducedMotion private var reduceMotion
     @Environment(\.openWindow) private var openWindow
     @AppStorage("showCompanion") private var showCompanion = true
     @AppStorage("appearance") private var theme = Appearance.system
-    @AppStorage("reduceAnimations") private var reduced = false
-    @State private var sidebarQuery: String = ""
-    @State private var toastDismissTask: Task<Void, Never>?
+    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
         @Bindable var state = state
-        Group {
+        NavigationSplitView {
             if settings {
-                NavigationSplitView {
-                    sidebarContent.navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 310)
-                } detail: {
-                    detail
-                        .navigationTitle(current.title)
-                        .navigationSubtitle(current.subtitle)
-                        .toolbar {
-                            if ![.general, .speech, .usage, .notifications].contains(current) {
+                SettingsSidebar()
+                    .navigationSplitViewColumnWidth(min: 208, ideal: 234, max: 280)
+            } else {
+                ConversationSidebar()
+                    .navigationSplitViewColumnWidth(min: 210, ideal: 244, max: 310)
+            }
+        } detail: {
+            detail
+                .navigationTitle(settings || current != .chat ? current.title : state.selectedResident?.name ?? "Chief")
+                .toolbar {
+                    if settings {
+                        if !current.panes.isEmpty {
+                            ToolbarItem(placement: .principal) { panePicker }
+                        }
+                        if current.offersSave || state.hasUnsavedSettings {
+                            ToolbarItem(placement: .primaryAction) {
                                 Button("Save", systemImage: "checkmark") { state.saveConfig() }
-                                    .help("Save configuration (⌘S)")
+                                    .labelStyle(.titleAndIcon)
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(!state.hasUnsavedSettings)
+                                    .help(state.hasUnsavedSettings ? "Save configuration (⌘S)" : "Configuration is saved")
+                                    .accessibilityLabel("Save configuration")
                             }
                         }
+                    }
                 }
-            } else {
-                HStack(spacing: 0) {
-                    ConversationSidebar()
-                    detail
-                }
-                .ignoresSafeArea(.container, edges: .top)
-                .background(theme.canvas(scheme))
-            }
         }
         .preferredColorScheme(theme.scheme)
         .environment(\.appearanceCanvas, theme.canvas(scheme))
-        .transaction { if reduced || reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
+        .transaction { if reduceMotion { $0.disablesAnimations = true; $0.animation = nil } }
         .navigationSplitViewStyle(.balanced)
         .confirmationDialog("Delete this specialist and its local chat?", isPresented: Binding(
             get: { !settings && state.pendingResidentDeletion != nil },
@@ -60,7 +62,7 @@ struct ContentView: View {
             ResidentEditor(draft: profile)
         }
         .onChange(of: showCompanion, initial: true) {
-            guard !settings || !showCompanion else { return }
+            guard !settings else { return }
             if showCompanion {
                 NotchController.shared.install(state: state) { openWindow(id: "main") }
             } else {
@@ -69,129 +71,35 @@ struct ContentView: View {
         }
     }
 
+    private var panePicker: some View {
+        OBSegmentedControl(
+            label: current.title,
+            options: current.panes.map { OBSegmentedOption(value: $0, title: $0.rawValue) },
+            selection: Binding(
+                get: { state.settingsPane ?? .provider },
+                set: { state.navigate(to: SettingsDestination(section: current, pane: $0)) }
+            )
+        )
+    }
+
     private var detail: some View {
-        ZStack(alignment: .topTrailing) {
-            detailContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let banner = state.statusBanner, !banner.isEmpty {
-                OBToastBanner(message: banner) {
-                    withAnimation(OBMotion.resolve(OBMotion.fluid, reduceMotion: reduceMotion)) {
-                        state.statusBanner = nil
-                    }
-                }
-                .padding(20)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.96)),
-                            removal: .opacity
-                        )
-                )
-                .zIndex(50)
-            }
-        }
-        .animation(OBMotion.resolve(OBMotion.fluid, reduceMotion: reduceMotion), value: state.statusBanner)
-        .onChange(of: state.statusBanner) { _, newValue in
-            toastDismissTask?.cancel()
-            guard let newValue, !newValue.isEmpty else { return }
-            toastDismissTask = Task {
-                try? await Task.sleep(for: .seconds(3.5))
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    if state.statusBanner == newValue {
-                        withAnimation(OBMotion.resolve(OBMotion.panel, reduceMotion: reduceMotion)) {
-                            state.statusBanner = nil
+        detailContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(theme.canvas(scheme))
+            .animation(reduceMotion ? nil : OBMotion.hover, value: current)
+            .overlay(alignment: .topTrailing) {
+                if activeState == .key, let banner = state.statusBanner, !banner.isEmpty {
+                    OBToastBanner(message: banner) { state.statusBanner = nil }
+                        .padding(16)
+                        .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
+                        .task(id: banner) {
+                            AccessibilityNotification.Announcement(banner).post()
+                            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                            if banner == state.statusBanner { state.statusBanner = nil }
                         }
-                    }
                 }
             }
-        }
-    }
-
-    // MARK: - Sidebar
-
-    private var selection: Binding<String?> {
-        Binding(get: { current.rawValue }, set: { value in
-            if let value, let section = SidebarSection(rawValue: value) { state.settingsSection = section }
-        })
-    }
-
-    private var sidebarContent: some View {
-        VStack(spacing: 0) {
-            sidebarSearchField.padding(.horizontal, 12).padding(.vertical, 9)
-            List(selection: selection) {
-                if sidebarQuery.isEmpty || !filtered([.overview]).isEmpty {
-                    HStack(spacing: 10) {
-                        AgentFace(tint: .pearl, size: 38)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("OpenBot").font(.headline)
-                            Text("Overview").foregroundStyle(.secondary)
-                        }
-                    }.padding(.vertical, 5).tag(SidebarSection.overview.rawValue)
-                }
-                group("", [.general, .notifications, .speech, .usage])
-                group("How OpenBot works", [.aiAndCalls, .localVoice])
-                group("Connections & access", [.extensions, .telegram, .agentVM, .security])
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-        }
-    }
-
-    @ViewBuilder private func group(_ name: String, _ items: [SidebarSection]) -> some View {
-        let matches = filtered(items)
-        if !matches.isEmpty {
-            Section(name) {
-                ForEach(matches) { item in
-                    HStack(spacing: 10) {
-                        Image(systemName: item.systemImage).font(.system(size: 16)).frame(width: 22)
-                        Text(item.title).font(.system(size: 14, weight: current == item ? .semibold : .regular))
-                        Spacer(minLength: 0)
-                    }.frame(minHeight: 27).contentShape(Rectangle())
-                        .padding(.vertical, 3)
-                        .badge(item == .cronInbox ? state.activeActivityCount : 0)
-                        .tag(item.rawValue)
-                }
-            }
-        }
-    }
-
-    private var sidebarSearchField: some View {
-        HStack(spacing: 7) {
-            OBIconView(icon: .search, size: 13)
-                .foregroundStyle(.secondary)
-
-            TextField("Search settings", text: $sidebarQuery)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-
-            if !sidebarQuery.isEmpty {
-                Button {
-                    sidebarQuery = ""
-                } label: {
-                    OBIconView(icon: .close, size: 11.5)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 11)
-        .frame(height: 32)
-        .background(.quaternary.opacity(0.55), in: Capsule())
-        .overlay(Capsule().strokeBorder(.separator.opacity(0.45), lineWidth: 0.5))
-    }
-
-    private func filtered(_ sections: [SidebarSection]) -> [SidebarSection] {
-        let q = sidebarQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return sections }
-        return sections.filter {
-            $0.title.lowercased().contains(q)
-            || $0.searchKeywords.contains(q)
-        }
+            .animation(reduceMotion ? nil : OBMotion.fluid, value: state.statusBanner)
     }
 
     // MARK: - Detail Router
