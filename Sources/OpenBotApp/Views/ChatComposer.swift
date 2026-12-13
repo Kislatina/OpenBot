@@ -92,12 +92,6 @@ struct ChatComposer: View {
             .padding(.horizontal, 11)
             .padding(.vertical, 7)
             .obFloatingSurface(radius: 24)
-            .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(.tint.opacity(isComposerFocused ? 0.48 : 0), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-            .animation(reduced ? nil : OBMotion.hover, value: isComposerFocused)
             .animation(reduced ? nil : OBMotion.panel, value: pendingAttachments.count)
         }
         .onChange(of: draftText) {
