@@ -96,6 +96,7 @@ struct AgentFace: View {
     var mood: AgentMood = .idle
     var size: CGFloat = 88
     var live = true
+    var monochrome = false
     var playful = false
     var handsSince: Date?
     var onPull: (() -> Void)?
@@ -121,7 +122,7 @@ struct AgentFace: View {
             Canvas { context, bounds in
                 context.translateBy(x: (bounds.width - size) / 2, y: 0)
                 context.scaleBy(x: size / 100, y: size / 100)
-                pose.draw(in: &context, hands: hands)
+                pose.draw(in: &context, hands: hands, monochrome: monochrome)
             }
             .padding(.horizontal, hands == nil ? 0 : -size * 0.32)
         }
@@ -186,7 +187,7 @@ private struct FacePose {
         }
     }
 
-    func draw(in c: inout GraphicsContext, hands: Hands? = nil) {
+    func draw(in c: inout GraphicsContext, hands: Hands? = nil, monochrome: Bool = false) {
         let working = mood == .working || mood == .receiving
         let startled = sinceTap < 0.14
         let annoyed = taps == 2 && sinceTap < 1.05
@@ -200,7 +201,7 @@ private struct FacePose {
 
         hands?.draw(in: c)
         let disk = shape?.outline ?? Path(ellipseIn: CGRect(x: -47, y: -47, width: 94, height: 94))
-        let base = tint.chatColor
+        let base = monochrome ? Color(white: 0.58) : tint.chatColor
         let bottom: Color
         switch mood {
         case .working, .receiving: bottom = base.mix(with: .init(red: 0.28, green: 0.68, blue: 0.94), by: 0.78)

@@ -143,13 +143,11 @@ struct AvatarPanel: View {
         sample.avatarJSON = json
         let name = shapeName(json)
         let selected = preview.avatarJSON == json
-        if !selected { sample.tint = .pearl }
         return Button {
             preview.avatarJSON = json
             message = nil
         } label: {
-            AgentFace(agent: sample, size: 32, live: false)
-                .grayscale(selected ? 0 : 1)
+            AgentFace(agent: sample, size: 32, live: false, monochrome: !selected)
                 .allowsHitTesting(false)
                 .frame(maxWidth: .infinity, minHeight: 42)
                 .contentShape(Rectangle())
