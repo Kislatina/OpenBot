@@ -94,20 +94,21 @@ struct DirectChatView: View {
             Menu {
                 if let agent {
                     Section(agent.name) {
-                        Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
+                        Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
                     }
                 }
-                Button("New Chat…", obIcon: "square.and.pencil") { confirmNew = true }
+                Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
                     .disabled(working || messages.isEmpty)
                 Divider()
-                Button("Models & Calls…", obIcon: "cpu") { openModels() }
-                Button("Usage…", obIcon: "chart.bar") {
+                Button("Models & Calls…", systemImage: "cpu") { openModels() }
+                Button("Usage…", systemImage: "chart.bar") {
                     state.navigate(to: .init(section: .usage))
                     openWindow(id: "preferences")
                 }
             } label: {
-                Label("Conversation options", obIcon: "bubble.left.and.bubble.right")
+                Label("Conversation options", systemImage: "bubble.left.and.bubble.right")
             }
+            .menuIndicator(.hidden)
             .accessibilityLabel("\(name) conversation options")
             .help("Conversation options")
         }

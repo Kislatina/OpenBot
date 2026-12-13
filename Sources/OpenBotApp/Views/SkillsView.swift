@@ -112,12 +112,12 @@ struct SkillsView: View {
 
     private var actions: some View {
         @Bindable var bindable = state
-        return Menu("Skill Actions", obIcon: "ellipsis.circle") {
+        return Menu("Skill Actions", systemImage: "ellipsis.circle") {
             Toggle("Enable Skills", isOn: $bindable.config.skillsPlugin.enabled)
             Toggle("Allow Agent to Create Skills", isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills)
             Divider()
-            Button("Reload Skills", obIcon: "arrow.clockwise") { state.reloadSkills() }
-            Button("Show Skills Folder", obIcon: "folder") {
+            Button("Reload Skills", systemImage: "arrow.clockwise") { state.reloadSkills() }
+            Button("Show Skills Folder", systemImage: "folder") {
                 let path = (state.config.skillsPlugin.skillsDirectoryPath as NSString).expandingTildeInPath
                 do {
                     try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
@@ -125,6 +125,7 @@ struct SkillsView: View {
                 } catch { state.skillsStatusMessage = error.localizedDescription }
             }
         }
+        .menuIndicator(.hidden)
         .help("Skill actions")
     }
 

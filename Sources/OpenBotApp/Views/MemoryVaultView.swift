@@ -136,14 +136,14 @@ struct MemoryVaultView: View {
 
     private var vaultMenu: some View {
         @Bindable var bindable = state
-        return Menu("Vault Actions", obIcon: "ellipsis.circle") {
+        return Menu("Vault Actions", systemImage: "ellipsis.circle") {
             Toggle("Enable Memory Vault", isOn: $bindable.config.memoryVaultPlugin.enabled)
             Section("User Profile") {
-                Button("Open USER.md", obIcon: "person.text.rectangle") {
+                Button("Open USER.md", systemImage: "person.text.rectangle") {
                     openNote("USER")
                 }
                 .disabled(!state.memoryGraph.notes.contains { $0.id == "USER" })
-                Button(state.isRefreshingUserProfile ? "Updating Profile…" : "Update Profile from Chats", obIcon: "sparkles") {
+                Button(state.isRefreshingUserProfile ? "Updating Profile…" : "Update Profile from Chats", systemImage: "sparkles") {
                     Task {
                         let count = await state.refreshDialecticalUserProfile()
                         state.statusBanner = count > 0
@@ -154,13 +154,14 @@ struct MemoryVaultView: View {
                 .disabled(state.isRefreshingUserProfile)
             }
             Section("Local Files") {
-                Button("Reload Vault", obIcon: "arrow.clockwise") { state.reloadMemoryVault() }
-                Button("Reveal in Finder", obIcon: "folder") {
+                Button("Reload Vault", systemImage: "arrow.clockwise") { state.reloadMemoryVault() }
+                Button("Reveal in Finder", systemImage: "folder") {
                     let path = (state.config.memoryVaultPlugin.vaultPath as NSString).expandingTildeInPath
                     NSWorkspace.shared.open(URL(fileURLWithPath: path))
                 }
             }
         }
+        .menuIndicator(.hidden)
         .help("Vault actions")
     }
 
