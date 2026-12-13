@@ -20,7 +20,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
     let tabs: Tabs
     @State private var width: CGFloat = 0
     @State private var expanded = false
-    @FocusState private var focused: Bool
+    @State private var focusRequest = 0
     @OBReducedMotion private var reduced
 
     private var inline: Bool { width >= inlineAt }
@@ -54,7 +54,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
             HStack(spacing: 0) {
                 tabs.layoutPriority(1)
                 if inline, let text {
-                    let fieldWidth = min(320, 208 + width - inlineAt)
+                    let fieldWidth = min(320, 180 + width - inlineAt)
                     field(text)
                         .frame(width: fieldWidth)
                         .frame(width: showing ? fieldWidth : 0, alignment: .trailing)
@@ -77,12 +77,11 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
     }
 
     private func open() {
+        focusRequest &+= 1
         withAnimation(animation) { expanded = true }
-        focused = true
     }
 
     private func close() {
-        focused = false
         text?.wrappedValue = ""
         withAnimation(animation) { expanded = false }
     }
@@ -90,22 +89,75 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
     private func field(_ query: Binding<String>) -> some View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(prompt, text: query)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .onSubmit(submit)
-                .onExitCommand(perform: close)
-                .task(id: showing) {
-                    if showing {
-                        await Task.yield()
-                        if !Task.isCancelled { focused = true }
-                    }
-                }
+            WorkspaceQueryField(prompt: prompt, text: query, request: showing ? focusRequest : nil,
+                                submit: submit, close: close)
             Button("Close search", systemImage: "xmark", action: close)
                 .buttonStyle(.plain).labelStyle(.iconOnly).help("Close search (Esc)")
         }
         .padding(.horizontal, 11)
         .frame(height: 32)
         .glassEffect(.regular, in: .capsule)
+    }
+}
+
+/// Toolbar items live in a separate hosting view. Request focus from the field's own window.
+private struct WorkspaceQueryField: NSViewRepresentable {
+    let prompt: String
+    @Binding var text: String
+    let request: Int?
+    let submit: () -> Void
+    let close: () -> Void
+
+    final class Field: NSTextField, NSTextFieldDelegate {
+        var owner: WorkspaceQueryField?
+        var lastRequest: Int?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { requestFocus() }
+        }
+
+        func requestFocus() {
+            guard let request = owner?.request, lastRequest != request else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window, owner?.request == request, lastRequest != request else { return }
+                if window.makeFirstResponder(self) { lastRequest = request }
+            }
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            owner?.text = stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            switch command {
+            case #selector(NSResponder.cancelOperation(_:)): owner?.close()
+            case #selector(NSResponder.insertNewline(_:)): owner?.submit()
+            default: return false
+            }
+            return true
+        }
+    }
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field()
+        field.delegate = field
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: Field, context: Context) {
+        field.owner = self
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(prompt)
+        if field.stringValue != text { field.stringValue = text }
+        field.isEnabled = request != nil
+        if request == nil { field.lastRequest = nil }
+        field.requestFocus()
     }
 }

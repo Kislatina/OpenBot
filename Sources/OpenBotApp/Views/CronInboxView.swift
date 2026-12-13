@@ -115,7 +115,7 @@ struct CronInboxView: View {
         .animation(reduced ? nil : OBMotion.panel, value: navigation.tab)
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.workspaceNewItem, navigation.editor == nil ? newItem : nil)
-        .workspaceSearch(prompt, text: search, inlineAt: 960) {
+        .workspaceSearch(prompt, text: search, inlineAt: 920) {
             OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
                 OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
             }, selection: $navigation.tab)
