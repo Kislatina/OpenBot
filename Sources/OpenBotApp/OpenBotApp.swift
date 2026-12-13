@@ -23,10 +23,16 @@ struct OpenBotApp: App {
     @State private var appState: AppState? = AppState()
 #endif
 
+    @AppStorage("chiefAvatar") private var chiefAvatar = ""
+    @AppStorage("chiefTint") private var chiefTint = ResidentAgent.Tint.pearl
+
     var body: some Scene {
         Window("OpenBot", id: "main") {
             if let appState {
                 ContentView()
+                    .onChange(of: ChiefPortrait(avatar: chiefAvatar, tint: chiefTint), initial: true) { _, portrait in
+                        NSApp.applicationIconImage = portrait.render(telegram: false)
+                    }
                     .environment(appState)
                     .tint(OBColor.accent)
                     .frame(minWidth: 960, minHeight: 640)

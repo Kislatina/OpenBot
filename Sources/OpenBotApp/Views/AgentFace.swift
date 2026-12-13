@@ -249,3 +249,30 @@ private struct FacePose {
         }
     }
 }
+
+/// Static exports use the same pose as the sidebar, without timers or cursor sampling.
+struct ChiefPortrait: Equatable {
+    let avatar: String
+    let tint: ResidentAgent.Tint
+
+    static var saved: Self {
+        let defaults = UserDefaults.standard
+        return Self(avatar: defaults.string(forKey: "chiefAvatar") ?? "",
+                    tint: defaults.string(forKey: "chiefTint").flatMap(ResidentAgent.Tint.init(rawValue:)) ?? .pearl)
+    }
+
+    @MainActor func render(telegram: Bool) -> NSImage? {
+        let pose = FacePose(age: 3, gaze: .zero, mood: .idle, taps: 0, sinceTap: 10, tint: tint,
+                            shape: AvatarGeometry.load(avatar), small: false)
+        let drawing = Canvas { context, bounds in
+            context.scaleBy(x: bounds.width / 100, y: bounds.height / 100)
+            pose.draw(in: &context)
+        }
+        .frame(width: 920, height: 920)
+        .frame(width: 1024, height: 1024)
+        .background(telegram ? Color(white: 0.13) : Color.clear)
+        let renderer = ImageRenderer(content: drawing)
+        renderer.scale = 1
+        return renderer.nsImage
+    }
+}

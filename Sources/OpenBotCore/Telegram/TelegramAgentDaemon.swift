@@ -3814,7 +3814,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             raise RuntimeError("Profile photo exceeds 5 MB limit.")
                         uploaded = await client.upload_file(real_image_path)
                         await client(UploadProfilePhotoRequest(file=uploaded))
-                        emit({"event": "log", "message": "Agent Telegram profile photo updated to OpenBot logo."})
+                        emit({"event": "log", "message": "Agent Telegram profile photo updated to Chief’s avatar."})
                         emit({"event": "cmd_result", "req_id": req_id, "ok": True})
                         return
 

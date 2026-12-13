@@ -1003,10 +1003,7 @@ public final class AppState {
         }
         saveConfig()
         do {
-            let allowedAvatarDirs = [
-                Bundle.module.resourceURL?.path,
-                Bundle.main.resourceURL?.path
-            ].compactMap { $0 }
+            let allowedAvatarDirs = [avatarDirectory.path]
             try telegramDaemon.start(
                 apiID: config.secondaryTelegram.apiID,
                 apiHash: apiHash,
@@ -10143,7 +10140,7 @@ public final class AppState {
         var syncedParts: [String] = []
         var warnings: [String] = []
 
-        // 1. Sync OpenBot logo avatar (deduplicated by SHA-256 unless forced)
+        // 1. Sync Chief’s rendered portrait (deduplicated by SHA-256 unless forced)
         if let avatarURL = resolveOpenBotAvatarURL(),
            let sha = computeFileSHA256(at: avatarURL) {
             if force || config.secondaryTelegram.lastSyncedAvatarSHA256 != sha {
@@ -10156,6 +10153,8 @@ public final class AppState {
                     warnings.append("avatar: \(error.localizedDescription)")
                 }
             }
+        } else {
+            warnings.append("Could not export Chief’s avatar")
         }
 
         // 2. Sync agent birthday (deduplicated unless forced)
@@ -10200,16 +10199,20 @@ public final class AppState {
         }
     }
 
+    private var avatarDirectory: URL {
+        configStore.configURL.deletingLastPathComponent().appendingPathComponent("ChiefAvatar", isDirectory: true)
+    }
+
     private func resolveOpenBotAvatarURL() -> URL? {
-        if let bundled = Bundle.module.url(forResource: "OpenBotIcon", withExtension: "png"),
-           FileManager.default.fileExists(atPath: bundled.path) {
-            return bundled
-        }
-        if let mainBundled = Bundle.main.url(forResource: "OpenBotIcon", withExtension: "png"),
-           FileManager.default.fileExists(atPath: mainBundled.path) {
-            return mainBundled
-        }
-        return nil
+        guard let image = ChiefPortrait.saved.render(telegram: true),
+              let data = image.tiffRepresentation,
+              let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: avatarDirectory, withIntermediateDirectories: true)
+            let url = avatarDirectory.appendingPathComponent("Chief.png")
+            try png.write(to: url, options: .atomic)
+            return url
+        } catch { return nil }
     }
 
     private func computeFileSHA256(at url: URL) -> String? {
