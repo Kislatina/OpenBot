@@ -116,13 +116,13 @@ struct CronInboxView: View {
         .animation(reduced ? nil : OBMotion.panel, value: navigation.tab)
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.workspaceNewItem, navigation.editor == nil ? newItem : nil)
-        .workspaceSearch(prompt, text: search, inlineAt: 920, presentation: $searching) {
+        .workspaceSearch(prompt, text: search, inlineAt: 920, presentation: $searching, trailing: true) {
             OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
                 OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
             }, selection: $navigation.tab)
         }
         .toolbar {
-            if navigation.tab != .companion {
+            if navigation.tab != .companion && !(searching && search != nil) {
                 ToolbarItem(placement: .primaryAction) { ScheduleFilters() }
                     .sharedBackgroundVisibility(.hidden)
             }

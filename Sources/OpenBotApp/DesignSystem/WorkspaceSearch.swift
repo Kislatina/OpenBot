@@ -6,9 +6,9 @@ extension FocusedValues {
 
 extension View {
     func workspaceSearch<Tabs: View>(_ prompt: String, text: Binding<String>?, inlineAt: CGFloat,
-                                     presentation: Binding<Bool>? = nil, submit: @escaping () -> Void = {},
+                                     presentation: Binding<Bool>? = nil, trailing: Bool = false, submit: @escaping () -> Void = {},
                                      @ViewBuilder tabs: () -> Tabs) -> some View {
-        modifier(WorkspaceSearch(prompt: prompt, text: text, inlineAt: inlineAt, presentation: presentation, submit: submit, tabs: tabs()))
+        modifier(WorkspaceSearch(prompt: prompt, text: text, inlineAt: inlineAt, presentation: presentation, trailing: trailing, submit: submit, tabs: tabs()))
     }
 }
 
@@ -17,6 +17,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
     let text: Binding<String>?
     let inlineAt: CGFloat
     let presentation: Binding<Bool>?
+    let trailing: Bool
     let submit: () -> Void
     let tabs: Tabs
     @State private var width: CGFloat = 0
@@ -53,7 +54,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
         ToolbarItem(placement: .principal) {
             HStack(spacing: 0) {
                 tabs.layoutPriority(1)
-                if let text {
+                if !trailing, let text {
                     let fieldWidth = min(320, max(150, 180 + width - inlineAt))
                     field(text)
                         .frame(width: fieldWidth)
@@ -68,6 +69,19 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
             .animation(animation, value: showing)
         }
         .sharedBackgroundVisibility(.hidden)
+        if trailing, let text {
+            ToolbarItem(placement: .primaryAction) {
+                field(text)
+                    .frame(width: 300)
+                    .frame(width: showing ? 300 : 0, alignment: .trailing)
+                    .clipped()
+                    .opacity(showing ? 1 : 0)
+                    .disabled(!showing)
+                    .accessibilityHidden(!showing)
+                    .animation(animation, value: showing)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
         if presentation == nil && text != nil && !showing {
             ToolbarItem(placement: .primaryAction) {
                 Button("Search", systemImage: "magnifyingglass", action: open)
