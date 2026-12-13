@@ -269,16 +269,27 @@ struct OBDropdownPicker<Selection: Hashable>: View {
     var compact: Bool = true
 
     var body: some View {
-        Picker(label, selection: $selection) {
+        let current = options.first { $0.value == selection }?.title ?? label
+        OBActionMenu {
             ForEach(options) { option in
-                Text(option.title).tag(option.value)
+                OBMenuChoice(title: option.title, checked: option.value == selection) {
+                    selection = option.value
+                }
             }
+        } label: {
+            HStack(spacing: 8) {
+                Text(current).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(.caption.bold()).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 11)
+            .frame(minWidth: minWidth, maxWidth: maxWidth, minHeight: compact ? 28 : 34)
+            .background(.primary.opacity(0.06), in: Capsule())
+            .overlay(Capsule().strokeBorder(.primary.opacity(0.1)))
         }
-        .pickerStyle(.menu)
-        .labelsHidden()
-        .controlSize(compact ? .regular : .large)
-        .frame(minWidth: minWidth, maxWidth: maxWidth)
         .accessibilityLabel(label)
+        .accessibilityValue(current)
+        .help(current)
     }
 }
 
