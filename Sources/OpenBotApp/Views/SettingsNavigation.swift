@@ -192,7 +192,7 @@ struct SettingsSidebar: View {
                 }
             }
         } icon: {
-            Image(systemName: item.section.systemImage)
+            Image(systemName: item.section.systemImage).foregroundStyle(.primary)
         }
         .padding(.vertical, 4)
         .help(item.section.subtitle)

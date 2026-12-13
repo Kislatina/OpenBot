@@ -135,7 +135,11 @@ struct ConversationSidebar: View {
                     List(selection: selection) {
                         Section("Workspace") {
                             ForEach(workspace) { item in
-                                Label(item.title, systemImage: item.systemImage)
+                                Label {
+                                    Text(item.title)
+                                } icon: {
+                                    Image(systemName: item.systemImage).foregroundStyle(.primary)
+                                }
                                     .badge(item == .cronInbox ? state.activeActivityCount : 0)
                                     .padding(.vertical, 4)
                                     .tag(WorkspaceDestination.page(item))
@@ -144,7 +148,6 @@ struct ConversationSidebar: View {
                         }
                     }
                     .listStyle(.sidebar)
-                    .scrollDisabled(true)
                     .frame(height: 44 + CGFloat(workspace.count) * 40)
                 }
                 Divider()
