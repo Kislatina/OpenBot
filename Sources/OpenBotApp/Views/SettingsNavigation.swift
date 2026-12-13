@@ -116,7 +116,7 @@ extension AppState {
 
     func navigate(to destination: SettingsDestination) {
         guard !destination.section.isWorkspace else { return }
-        settingsSection = destination.section
+        if settingsSection != destination.section { settingsSection = destination.section }
         if let pane = destination.pane, settingsSection.panes.contains(pane) {
             if let tab = pane.extensionTab {
                 selectedExtensionTab = tab

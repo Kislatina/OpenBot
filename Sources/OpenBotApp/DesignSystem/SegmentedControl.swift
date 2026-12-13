@@ -21,6 +21,10 @@ struct OBSegmentedControl<Selection: Hashable>: View {
     @FocusState private var focused: Selection?
     @State private var hovered: Selection?
 
+    // A computed toolbar binding can refresh outside the original click transaction.
+    // Keep the visual selection local, just as for a State-backed workspace tab.
+    @State private var displayedSelection: Selection?
+
     private var workspace: Bool { options.allSatisfy { $0.icon != nil } }
     private var presentation: WorkspaceTabStyle { workspace ? style : .text }
 
@@ -37,7 +41,7 @@ struct OBSegmentedControl<Selection: Hashable>: View {
                     .fill(Color.accentColor)
                     .overlay(Capsule(style: .circular).stroke(.white.opacity(0.2), lineWidth: 0.7))
                     .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
-                    .matchedGeometryEffect(id: selection, in: track, isSource: false)
+                    .matchedGeometryEffect(id: displayedSelection ?? selection, in: track, isSource: false)
                     .allowsHitTesting(false)
             }
             .padding(miniature ? 2 : 3)
@@ -50,7 +54,6 @@ struct OBSegmentedControl<Selection: Hashable>: View {
             }
             .overlay(Capsule(style: .circular).stroke(.primary.opacity(scheme == .dark ? 0.15 : 0.1), lineWidth: 0.8))
             .fixedSize()
-            .animation(reduced ? nil : .smooth(duration: 0.3), value: selection)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(label)
 
@@ -61,10 +64,18 @@ struct OBSegmentedControl<Selection: Hashable>: View {
             .labelsHidden()
         }
         .opacity(enabled ? 1 : 0.55)
+        .onChange(of: selection, initial: true) { _, value in
+            let animate = !reduced && displayedSelection.map { previous in
+                options.contains { $0.value == previous }
+            } == true
+            withAnimation(animate ? .smooth(duration: 0.3) : nil) {
+                displayedSelection = value
+            }
+        }
     }
 
     private func segment(_ option: OBSegmentedOption<Selection>) -> some View {
-        let active = selection == option.value
+        let active = (displayedSelection ?? selection) == option.value
         let over = hovered == option.value && enabled
         return Button {
             selection = option.value
@@ -100,7 +111,7 @@ struct OBSegmentedControl<Selection: Hashable>: View {
         }
         .help(option.displayName)
         .accessibilityLabel(option.displayName)
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityAddTraits(selection == option.value ? .isSelected : [])
         .matchedGeometryEffect(id: option.value, in: track)
     }
 }
