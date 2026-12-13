@@ -9,6 +9,12 @@ enum OBColor {
     static let accent = Color(nsColor: .controlAccentColor)
     static let control = Color(nsColor: .labelColor)
 
+    static let supportingText = Color(nsColor: NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let value: CGFloat = dark ? 0.74 : 0.37
+        return NSColor(srgbRed: value, green: value, blue: value, alpha: 1)
+    })
+
     /// Semantic status tones — used strictly for real operational states.
     static let positive = Color(nsColor: .systemGreen)
     static let warning = Color(nsColor: .systemOrange)

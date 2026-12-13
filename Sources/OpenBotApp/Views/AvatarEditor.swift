@@ -55,7 +55,7 @@ struct AvatarPanel: View {
                 HStack {
                     Text("Color").fontWeight(.medium)
                     Spacer()
-                    Text(preview.tint.chatColorName).foregroundStyle(.secondary)
+                    Text(preview.tint.chatColorName).foregroundStyle(OBColor.supportingText)
                 }
                 HStack(spacing: 0) {
                     ForEach(ResidentAgent.Tint.allCases, id: \.self) { tint in
@@ -82,7 +82,7 @@ struct AvatarPanel: View {
                 HStack {
                     Text("Shape").fontWeight(.medium)
                     Spacer()
-                    Text(shapeName(preview.avatarJSON)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(shapeName(preview.avatarJSON)).foregroundStyle(OBColor.supportingText).lineLimit(1)
                 }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 6), spacing: 4) {
                     ForEach(Self.choices, id: \.self) { option($0) }
@@ -103,7 +103,7 @@ struct AvatarPanel: View {
             TextField("Description", text: $prompt, prompt: Text("A sleepy cactus"), axis: .vertical)
                 .lineLimit(2...4).textFieldStyle(.roundedBorder).disabled(generating)
             Text("Generate sends this description to your model and uses tokens.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).foregroundStyle(OBColor.supportingText).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("Paste JSON") {
                     accept(NSPasteboard.general.string(forType: .string) ?? "")
@@ -143,11 +143,13 @@ struct AvatarPanel: View {
         sample.avatarJSON = json
         let name = shapeName(json)
         let selected = preview.avatarJSON == json
+        if !selected { sample.tint = .pearl }
         return Button {
             preview.avatarJSON = json
             message = nil
         } label: {
             AgentFace(agent: sample, size: 32, live: false)
+                .grayscale(selected ? 0 : 1)
                 .allowsHitTesting(false)
                 .frame(maxWidth: .infinity, minHeight: 42)
                 .contentShape(Rectangle())

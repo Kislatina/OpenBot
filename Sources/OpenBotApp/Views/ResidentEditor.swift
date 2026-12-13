@@ -85,14 +85,14 @@ struct ResidentEditor: View {
                 }
                 if draft.scope.usesVM {
                     Text("Linux commands require the VM and shell access.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(OBColor.supportingText)
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Model ID").fontWeight(.medium)
                 TextField("Model ID", text: $draft.model, prompt: Text(state.config.ai.primaryModel))
                 Text("Leave blank to use the primary provider’s default model.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(OBColor.supportingText)
             }
             if state.config.skillsPlugin.enabled && state.skills.contains(where: \.isEnabled) {
                 DisclosureGroup("Skills (\(draft.skillIDs.count))") {
