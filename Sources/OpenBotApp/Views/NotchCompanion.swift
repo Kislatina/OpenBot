@@ -256,13 +256,18 @@ private struct NotchView: View {
 
     private var controls: some View {
         HStack(spacing: 5) {
-            Button {
-                typing = false
-                controller.composing = false
-            } label: { tab("house.fill", selected: !controller.composing) }
-            .help("Agent activity")
-            Button { compose() } label: { tab("bubble.left.fill", selected: controller.composing) }
-                .help("Message \(name)")
+            OBSegmentedControl(label: "Companion view", options: [
+                OBSegmentedOption(value: false, title: "Live"),
+                OBSegmentedOption(value: true, title: "Chat")
+            ], selection: Binding(get: { controller.composing }, set: { writing in
+                if writing {
+                    compose()
+                } else {
+                    typing = false
+                    controller.composing = false
+                }
+            }), miniature: true)
+            .fixedSize()
             Button {
                 state.editingResident = ResidentAgent()
                 controller.openApp()
@@ -277,12 +282,11 @@ private struct NotchView: View {
         .padding(.horizontal, 3)
     }
 
-    private func tab(_ symbol: String, selected: Bool = false) -> some View {
+    private func tab(_ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.white.opacity(selected ? 1 : 0.58))
+            .foregroundStyle(.white.opacity(0.72))
             .frame(width: 26, height: 19)
-            .background(.white.opacity(selected ? 0.12 : 0), in: Capsule())
             .contentShape(Rectangle())
     }
 

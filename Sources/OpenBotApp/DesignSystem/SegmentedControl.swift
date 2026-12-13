@@ -10,6 +10,7 @@ struct OBSegmentedControl<Selection: Hashable>: View {
     let label: String
     let options: [OBSegmentedOption<Selection>]
     @Binding var selection: Selection
+    var miniature = false
     @AppStorage("workspaceTabStyle") private var style = WorkspaceTabStyle.both
     @Namespace private var track
     @OBReducedMotion private var reduced
@@ -39,7 +40,7 @@ struct OBSegmentedControl<Selection: Hashable>: View {
                     .matchedGeometryEffect(id: selection, in: track, isSource: false)
                     .allowsHitTesting(false)
             }
-            .padding(3)
+            .padding(miniature ? 2 : 3)
             .background {
                 if opaque {
                     Capsule(style: .circular).fill(Color(nsColor: .controlBackgroundColor))
@@ -73,12 +74,12 @@ struct OBSegmentedControl<Selection: Hashable>: View {
                     OBIconView(icon: icon, size: 16, strokeWidth: 1.35, isHovered: over && !reduced)
                 }
                 if presentation != .icons {
-                    Text(option.displayName).font(.system(size: 13, weight: .medium))
+                    Text(option.displayName).font(.system(size: miniature ? 10 : 13, weight: .medium))
                 }
             }
             .foregroundStyle(active ? Color.white : Color.primary.opacity(over ? 1 : 0.82))
-            .padding(.horizontal, workspace ? 12 : 11)
-            .frame(height: workspace ? 29 : 26)
+            .padding(.horizontal, miniature ? 6 : workspace ? 12 : 11)
+            .frame(height: miniature ? 16 : workspace ? 29 : 26)
             .background(.primary.opacity(over && !active ? 0.07 : 0), in: Capsule(style: .circular))
             .contentShape(Capsule(style: .circular))
         }
