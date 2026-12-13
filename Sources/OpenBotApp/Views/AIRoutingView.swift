@@ -17,15 +17,14 @@ struct AIRoutingView: View {
 
     var body: some View {
         OBPageContainer(pageID: state.settingsPane) {
-            OBPageHeader(
-                title: "Models & Calls",
-                subtitle: SidebarSection.aiAndCalls.subtitle,
-                icon: "cpu"
-            ) {
-                OBStatusBadge(
-                    text: (state.hasAIKey || state.config.ai.provider == .ollama) ? state.config.ai.provider.displayName : "API Key Required",
-                    color: (state.hasAIKey || state.config.ai.provider == .ollama) ? OBColor.positive : OBColor.warning
-                )
+            if state.settingsPane == .provider {
+                let ready = state.hasAIKey || state.config.ai.provider == .ollama
+                OBPageHeader(title: "Model provider", subtitle: "Choose a default model and a backup for outages.", icon: "cpu") {
+                    OBStatusBadge(
+                        text: ready ? state.config.ai.provider.displayName : "API key required",
+                        color: ready ? OBColor.positive : OBColor.warning
+                    )
+                }
             }
 
             switch state.settingsPane {
@@ -110,6 +109,7 @@ struct AIRoutingView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                     TextField("Model ID", text: $bindable.config.ai.primaryModel)
+                        .accessibilityLabel("Primary model ID")
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5, design: .monospaced))
                 }
@@ -120,6 +120,7 @@ struct AIRoutingView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                     TextField("Model ID", text: $bindable.config.ai.backgroundModel)
+                        .accessibilityLabel("Background model ID")
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5, design: .monospaced))
                 }

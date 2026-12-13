@@ -25,7 +25,7 @@ enum OBColor {
     /// Elevated card surface — clean contrast step above canvas.
     static func surface(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(nsColor: .controlBackgroundColor)
+            ? Color(nsColor: .controlBackgroundColor).mix(with: .white, by: 0.055)
             : Color(nsColor: .textBackgroundColor)
     }
 

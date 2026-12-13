@@ -167,8 +167,15 @@ struct SettingsSidebar: View {
         }
         .listStyle(.sidebar)
         .searchable(text: $query, placement: .sidebar, prompt: "Search settings")
-        .onSubmit(of: .search) {
+        .onSubmit(of: [.search, .text]) {
             if let result = SettingsDestination.results(for: query).first { state.navigate(to: result) }
+        }
+        .task(id: query) {
+            // Reveal unambiguous matches without navigating through every prefix as the user types.
+            let results = SettingsDestination.results(for: query)
+            guard results.count == 1, let result = results.first else { return }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            if !Task.isCancelled { state.navigate(to: result) }
         }
         .navigationTitle("Settings")
     }
