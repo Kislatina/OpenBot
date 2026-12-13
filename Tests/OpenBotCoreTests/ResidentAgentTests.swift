@@ -13,6 +13,8 @@ struct ResidentAgentTests {
         #expect(profiles.map(\.scope) == [.research, .linux])
         let first = try #require(profiles.first)
         store.transcript(for: first.id).save([DirectChatMessage(role: .user, content: "Remember the paper")])
+        #expect(first.avatarJSON == nil)
+        profiles[0].avatarJSON = #"{"version":1,"id":"orb","name":"Orb","body":{"path":"M20 20 H80 V80 H20 Z"},"eyes":{"x":50,"y":46,"spacing":15,"scale":1}}"#
         profiles[0].name = "Analyst"
         profiles[0].model = "specialist"
         profiles[0].skillIDs = ["research"]
