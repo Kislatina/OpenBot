@@ -51,43 +51,16 @@ struct ChatComposer: View {
                 if !pendingAttachments.isEmpty {
                     attachments
                 }
-                TextField("Message \(name)", text: Binding(get: { draftText }, set: { draftText = $0 }), axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .lineLimit(1...7)
-                    .focused(focus, equals: chatKey)
-                    .padding(.horizontal, 6)
-                    .padding(.top, 4)
-                    .accessibilityHint(agent == nil ? "Return to send. Shift-Return for a new line. Type a slash for commands."
-                                                    : "Return to send. Shift-Return for a new line.")
-                    .onKeyPress(.return, phases: [.down, .repeat]) { press in
-                        guard press.modifiers.contains(.shift) else { return .ignored }
-                        insertLineBreak()
-                        return .handled
-                    }
-                    .onSubmit {
-                        if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { insertLineBreak() }
-                        else { submitDraft() }
-                    }
-                    .onKeyPress(keys: [.upArrow, .downArrow, .tab, .escape]) { key in
-                        guard !suggestions.isEmpty, key.modifiers.isDisjoint(with: [.command, .shift, .option, .control]) else { return .ignored }
-                        switch key.key {
-                        case .upArrow: highlighted = (highlighted - 1 + suggestions.count) % suggestions.count
-                        case .downArrow: highlighted = (highlighted + 1) % suggestions.count
-                        case .tab: select(suggestions[min(highlighted, suggestions.count - 1)])
-                        case .escape: dismissedQuery = draftText
-                        default: return .ignored
-                        }
-                        return .handled
-                    }
-
-                HStack(spacing: 10) {
+                HStack(spacing: 9) {
                     if let agent {
                         Button("Edit Agent", obIcon: "pencil") { state.editingResident = agent }
+                            .labelStyle(.iconOnly)
                             .help("Edit \(agent.name)")
-                        Text(shortModelName(model)).lineLimit(1).foregroundStyle(.secondary).help(model)
                     } else {
                         attachmentMenu
+                    }
+                    messageField
+                    if agent == nil {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 12) {
                                 modelMenu
@@ -97,25 +70,27 @@ struct ChatComposer: View {
                                 modelActions
                                 reasoningActions
                             }
-                            .fixedSize()
-                            OBActionMenu("Model & Reasoning", obIcon: "cpu") {
-                                modelActions
-                                reasoningActions
-                            }
                             .labelStyle(.iconOnly)
+                            .fixedSize()
+                            .help("Model and reasoning")
                         }
-                        if let skill = state.directChatActiveSkillIDs.first {
-                            Text("/\(skill)").font(.caption.monospaced()).lineLimit(1).foregroundStyle(.secondary)
-                        }
+                    } else {
+                        Text(shortModelName(model)).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: 150, alignment: .trailing).foregroundStyle(.secondary).help(model)
                     }
-                    Spacer(minLength: 2)
                     sendControls
                 }
                 .buttonStyle(.borderless)
                 .tint(OBColor.control)
-                .font(.callout)
+                .font(.system(size: 12, weight: .medium))
+                .frame(minHeight: 32)
+                if agent == nil, let skill = state.directChatActiveSkillIDs.first {
+                    Text("/\(skill)").font(.caption.monospaced()).lineLimit(1).foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                }
             }
-            .padding(12)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
             .obFloatingSurface(radius: 24)
             .overlay {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -130,6 +105,45 @@ struct ChatComposer: View {
             dismissedQuery = nil
         }
         .animation(reduced ? nil : OBMotion.panel, value: suggestions.isEmpty)
+    }
+
+    private var messageField: some View {
+        TextField("Message \(name)", text: Binding(get: { draftText }, set: { draftText = $0 }), axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(.system(size: 14))
+            .lineLimit(1...7)
+            .focused(focus, equals: chatKey)
+            .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
+            .accessibilityHint(agent == nil ? "Return to send. Shift-Return for a new line. Type a slash for commands."
+                                            : "Return to send. Shift-Return for a new line.")
+            .onKeyPress(.return, phases: [.down, .repeat]) { press in
+                guard press.modifiers.contains(.shift) else { return .ignored }
+                insertLineBreak()
+                return .handled
+            }
+            .onSubmit {
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { insertLineBreak() }
+                else { submitDraft() }
+            }
+            .onKeyPress(keys: [.upArrow, .downArrow, .tab, .escape]) { key in
+                guard !suggestions.isEmpty, key.modifiers.isDisjoint(with: [.command, .shift, .option, .control]) else { return .ignored }
+                switch key.key {
+                case .upArrow: highlighted = (highlighted - 1 + suggestions.count) % suggestions.count
+                case .downArrow: highlighted = (highlighted + 1) % suggestions.count
+                case .tab: select(suggestions[min(highlighted, suggestions.count - 1)])
+                case .escape: dismissedQuery = draftText
+                default: return .ignored
+                }
+                return .handled
+            }
+    }
+
+    private func pickerLabel(_ title: String) -> some View {
+        HStack(spacing: 5) {
+            Text(title).lineLimit(1).truncationMode(.middle)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+        }
+        .frame(minHeight: 26)
     }
 
     private var attachmentMenu: some View {
@@ -180,8 +194,7 @@ struct ChatComposer: View {
 
     private var modelMenu: some View {
         OBActionMenu { modelActions } label: {
-            Label(model.isEmpty ? "Choose Model" : shortModelName(model), obIcon: "cpu")
-                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
+            pickerLabel(model.isEmpty ? "Choose Model" : shortModelName(model)).frame(maxWidth: 180)
         }
         .accessibilityLabel("Chat model")
         .accessibilityValue(model)
@@ -224,7 +237,7 @@ struct ChatComposer: View {
 
     private var reasoningMenu: some View {
         OBActionMenu { reasoningActions } label: {
-            Label(state.config.ai.reasoning.compactLabel, obIcon: "brain")
+            pickerLabel(state.config.ai.reasoning.compactLabel)
         }
         .accessibilityLabel("Reasoning effort")
         .accessibilityValue(state.config.ai.reasoning.compactLabel)
@@ -242,7 +255,7 @@ struct ChatComposer: View {
                 .help("Stop response")
             }
             if !working && !ready {
-                Button("Dictate", obIcon: "mic.fill") {
+                Button("Dictate", obIcon: "mic") {
                     isComposerFocused = true
                     DispatchQueue.main.async {
                         if !NSApp.sendAction(NSSelectorFromString("startDictation:"), to: nil, from: nil) {
@@ -250,7 +263,9 @@ struct ChatComposer: View {
                         }
                     }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
+                .font(.system(size: 15))
+                .frame(width: 26, height: 26)
                 .help("Start macOS Dictation")
             } else if ready && (agent == nil || !working) {
                 Button(working ? "Queue Follow-Up" : "Send Message", obIcon: working ? "text.append" : "arrow.up") {
@@ -262,7 +277,7 @@ struct ChatComposer: View {
         }
         .buttonBorderShape(.circle)
         .labelStyle(.iconOnly)
-        .controlSize(.large)
+        .controlSize(.regular)
         .animation(reduced ? nil : OBMotion.hover, value: ready)
         .animation(reduced ? nil : OBMotion.hover, value: working)
     }
