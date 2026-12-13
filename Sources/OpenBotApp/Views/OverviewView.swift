@@ -66,7 +66,7 @@ struct OverviewView: View {
                     .buttonStyle(.borderedProminent)
                 } else {
                     Button("Connect Telegram") {
-                        state.settingsSection = .telegram
+                        state.navigate(to: .init(section: .telegram, pane: .agent))
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -91,14 +91,14 @@ struct OverviewView: View {
                     Divider()
 
                     Button {
-                        state.settingsSection = .telegram
+                        state.navigate(to: .init(section: .telegram, pane: .agent))
                     } label: {
                         Label("Telegram Settings", systemImage: "paperplane")
                     }
 
                     Button {
                         state.selectedSection = .memory
-                openWindow(id: "main")
+                        openWindow(id: "main")
                     } label: {
                         Label("Open Memory Vault", systemImage: "brain.head.profile")
                     }
@@ -158,7 +158,7 @@ struct OverviewView: View {
                 statusDot: telegramStatusDot,
                 isLive: state.telegramAgentState.isRunning
             ) {
-                state.settingsSection = .telegram
+                state.navigate(to: .init(section: .telegram, pane: .agent))
             }
 
             OBDivider(inset: 54)
@@ -169,7 +169,7 @@ struct OverviewView: View {
                 value: state.config.ai.primaryModel,
                 statusDot: (state.hasAIKey || state.config.ai.provider == .ollama) ? OBColor.positive : OBColor.warning
             ) {
-                state.settingsSection = .aiAndCalls
+                state.navigate(to: .init(section: .aiAndCalls, pane: .provider))
             }
 
             OBDivider(inset: 54)
@@ -180,7 +180,7 @@ struct OverviewView: View {
                 value: voiceStatusValue,
                 statusDot: (state.realtimeValidation.isReady || state.sttEnvironment.isReadyToTranscribe) ? OBColor.positive : nil
             ) {
-                state.settingsSection = .localVoice
+                state.navigate(to: .init(section: .localVoice, pane: .engine))
             }
 
             OBDivider(inset: 54)
@@ -212,7 +212,7 @@ struct OverviewView: View {
                 title: "Extensions",
                 value: extensionsStatusValue
             ) {
-                state.settingsSection = .extensions
+                state.navigate(to: .init(section: .extensions, pane: .catalog))
             }
 
             OBDivider(inset: 54)
@@ -224,7 +224,7 @@ struct OverviewView: View {
                 valueColor: state.config.security.commandRiskCheckEnabled ? .secondary : OBColor.critical,
                 statusDot: state.config.security.commandRiskCheckEnabled ? OBColor.positive : OBColor.critical
             ) {
-                state.settingsSection = .security
+                state.navigate(to: .init(section: .security, pane: .protection))
             }
         }
     }
@@ -283,7 +283,7 @@ struct OverviewView: View {
             if isRunning {
                 state.openVMDisplayWindow()
             } else {
-                state.settingsSection = .agentVM
+                state.navigate(to: .init(section: .agentVM, pane: .desktop))
             }
         } label: {
             HStack(spacing: 18) {

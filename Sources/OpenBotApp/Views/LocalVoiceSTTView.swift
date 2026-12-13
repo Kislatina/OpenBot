@@ -65,9 +65,7 @@ struct LocalVoiceSTTView: View {
                 }
             }
         }
-        .onAppear {
-            state.refreshSTTEnvironment()
-        }
+        .task(id: state.config.localVoiceSTTPlugin) { await state.inspectSTTForDisplay() }
     }
 
     // MARK: - Engine & Environment
@@ -86,7 +84,7 @@ struct LocalVoiceSTTView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .onChange(of: state.config.localVoiceSTTPlugin.enabled) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.localVoiceSTTPlugin.enabled)
                     }
             }
 
@@ -104,8 +102,7 @@ struct LocalVoiceSTTView: View {
                 .labelsHidden()
                 .frame(width: 280)
                 .onChange(of: state.config.localVoiceSTTPlugin.primaryEngine) { _, _ in
-                    state.saveConfig()
-                    state.refreshSTTEnvironment()
+                    state.savePreference(\.localVoiceSTTPlugin.primaryEngine)
                 }
             }
 
@@ -137,8 +134,7 @@ struct LocalVoiceSTTView: View {
                 .labelsHidden()
                 .frame(width: 280)
                 .onChange(of: state.config.localVoiceSTTPlugin.tinyASRModel) { _, _ in
-                    state.saveConfig()
-                    state.refreshSTTEnvironment()
+                    state.savePreference(\.localVoiceSTTPlugin.tinyASRModel)
                 }
             }
 
@@ -198,8 +194,7 @@ struct LocalVoiceSTTView: View {
                     .disabled(state.isInstallingTinyASR || !state.sttEnvironment.canInstallTinyASR)
 
                     Button("Check Environment") {
-                        state.refreshSTTEnvironment()
-                    }
+                        }
                     .buttonStyle(.bordered)
                 }
             }
@@ -223,7 +218,7 @@ struct LocalVoiceSTTView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .onChange(of: state.config.localVoiceSTTPlugin.enableParakeetFallback) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.localVoiceSTTPlugin.enableParakeetFallback)
                     }
             }
 
@@ -238,7 +233,7 @@ struct LocalVoiceSTTView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .onChange(of: state.config.localVoiceSTTPlugin.autoFallbackToParakeetOnLowQuality) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.localVoiceSTTPlugin.autoFallbackToParakeetOnLowQuality)
                         }
                 }
             }
@@ -257,7 +252,6 @@ struct LocalVoiceSTTView: View {
                 .labelsHidden()
                 .frame(width: 260)
                 .onChange(of: state.config.localVoiceSTTPlugin.modelPreset) { _, _ in
-                    state.refreshSTTEnvironment()
                 }
             }
 

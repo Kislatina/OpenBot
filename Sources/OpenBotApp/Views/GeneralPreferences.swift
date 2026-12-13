@@ -53,6 +53,9 @@ struct GeneralPreferences: View {
     @AppStorage("appearance") private var theme = Appearance.system
     @AppStorage("transcriptWidth") private var width = TranscriptWidth.medium
     @AppStorage("reduceAnimations") private var reduced = false
+    @AppStorage("opaquePanels") private var opaque = false
+    @Environment(\.accessibilityReduceMotion) private var systemMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemTransparency
     @AppStorage("showCompanion") private var companion = true
 
     var body: some View {
@@ -83,9 +86,18 @@ struct GeneralPreferences: View {
                     }, selection: $width)
                 }
                 Divider().padding(.horizontal)
-                OBRow(title: "Motion", subtitle: "Follow macOS or reduce interface animations.") {
+                OBRow(title: "Motion", subtitle: systemMotion ? "Reduce Motion is on in macOS." : "Follow macOS or reduce interface animations.") {
                     OBSegmentedControl(label: "Motion", options: [OBSegmentedOption(value: false, title: "System"),
                                                  OBSegmentedOption(value: true, title: "Reduced")], selection: $reduced)
+                }
+                Divider().padding(.horizontal)
+                OBRow(title: "Floating panels", subtitle: systemTransparency
+                      ? "Reduce Transparency is on in macOS."
+                      : "Use solid backgrounds for the composer, graph controls and notifications.") {
+                    OBSegmentedControl(label: "Floating panels", options: [
+                        OBSegmentedOption(value: false, title: "System"),
+                        OBSegmentedOption(value: true, title: "Opaque")
+                    ], selection: $opaque)
                 }
             }
             PreferenceCard {
@@ -95,13 +107,25 @@ struct GeneralPreferences: View {
             }
             Text("Keyboard shortcuts").font(.headline).padding(.leading, 14)
             PreferenceCard {
-                OBRow(title: "Settings") { Text("⌘ ,") }
-                Divider().padding(.horizontal)
-                OBRow(title: "Chat") { Text("⌘ 2") }
-                Divider().padding(.horizontal)
-                OBRow(title: "Schedule") { Text("⌘ 3") }
+                shortcut("Settings", "⌘ ,")
+                shortcut("Save configuration", "⌘ S")
+                shortcut("Find in the current view", "⌘ F")
+                shortcut("Find in the sidebar", "⇧ ⌘ F")
+                shortcut("New task, monitor, note or skill", "⌘ N")
+                shortcut("New agent", "⇧ ⌘ N")
+                shortcut("Background tasks in chat", "⌥ ⌘ I")
+                shortcut("Chat", "⌘ 2")
+                shortcut("Schedule", "⌘ 3")
+                shortcut("Refresh schedule", "⌘ R")
+                shortcut("Memory", "⌘ 6")
+                shortcut("Skills", "⌘ 7", last: true)
             }
         }
+    }
+    @ViewBuilder private func shortcut(_ action: String, _ keys: String, last: Bool = false) -> some View {
+        OBRow(title: action) { Text(keys).monospaced() }
+            .accessibilityElement(children: .combine)
+        if !last { Divider().padding(.horizontal) }
     }
 }
 

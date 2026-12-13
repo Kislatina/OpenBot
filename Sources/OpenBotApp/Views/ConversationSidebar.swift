@@ -82,6 +82,7 @@ struct ConversationSidebar: View {
     @Environment(AppState.self) private var state
     @Environment(\.openWindow) private var openWindow
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
 
     private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -161,10 +162,25 @@ struct ConversationSidebar: View {
             }
         }
         .searchable(text: $query, placement: .sidebar, prompt: "Search OpenBot")
-        .onSubmit(of: .search) {
+        .searchFocused($searchFocused)
+        .focusedSceneValue(\.findInSidebar, $searchFocused)
+        .onChange(of: selection.wrappedValue) { _, destination in
+            guard !search.isEmpty else { return }
+            switch destination {
+            case .chief where !showChief: query = ""
+            case let .specialist(id) where !specialists.contains(where: { $0.id == id }): query = ""
+            case let .page(section) where !workspace.contains(section): query = ""
+            default: break
+            }
+        }
+        .onSubmit(of: [.search, .text]) {
+            guard !search.isEmpty else { return }
             if showChief { state.openChat(nil) }
             else if let first = specialists.first { state.openChat(first) }
             else if let first = workspace.first { state.selectedSection = first }
+            else { return }
+            query = ""
+            searchFocused = false
         }
         .safeAreaBar(edge: .bottom) {
             HStack {

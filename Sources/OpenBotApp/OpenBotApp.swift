@@ -17,19 +17,7 @@ struct OpenBotApp: App {
             return nil
         }
         UserDefaults.standard.register(defaults: ["showCompanion": false, "chatGPTMainChat": false])
-        let state = AppState(secretStore: InMemorySecretStore())
-        if ProcessInfo.processInfo.environment["OPENBOT_SAMPLES"] == "1" {
-            for resident in ResidentAgent.presets {
-                if !state.residents.contains(where: { $0.name == resident.name }) {
-                    try? state.saveResident(resident, select: false)
-                }
-            }
-            state.directChatMessages = [
-                DirectChatMessage(role: .user, content: "Help me prepare for the design review."),
-                DirectChatMessage(role: .assistant, content: "I’d start with a short walkthrough of the workspace, then leave time for feedback.\n\n- Show how to switch between agents.\n- Find a setting by name.\n- Check the schedule and open a note.")
-            ]
-        }
-        return state
+        return try? UIReview.makeState()
     }()
 #else
     @State private var appState: AppState? = AppState()
@@ -69,9 +57,23 @@ struct OpenBotApp: App {
     }
 }
 
+/// Published by the active workspace view so the menu and toolbar open the same editor.
+struct WorkspaceNewItem {
+    let title: String
+    let symbol: String
+    let perform: @MainActor () -> Void
+}
+
+extension FocusedValues {
+    @Entry var workspaceNewItem: WorkspaceNewItem?
+}
+
 private struct NavigationCommands: Commands {
     let appState: AppState
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.workspaceNewItem) private var newItem
+    @FocusedValue(\.findInSection) private var findInSection
+    @FocusedValue(\.findInSidebar) private var findInSidebar
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
@@ -79,6 +81,10 @@ private struct NavigationCommands: Commands {
                 .keyboardShortcut(",")
         }
         CommandGroup(after: .newItem) {
+            if let newItem {
+                Button(newItem.title, systemImage: newItem.symbol, action: newItem.perform)
+                    .keyboardShortcut("n")
+            }
             Button("New Agent…", systemImage: "person.crop.circle.badge.plus") {
                 openWindow(id: "main")
                 appState.editingResident = ResidentAgent()
@@ -87,8 +93,19 @@ private struct NavigationCommands: Commands {
             .disabled(appState.rosterError != nil || appState.editingResident != nil)
         }
         CommandGroup(replacing: .saveItem) {
-            Button("Save Configuration", systemImage: "square.and.arrow.down") { appState.saveConfig() }
+            Button("Save Configuration", systemImage: "square.and.arrow.down") { appState.saveSettings() }
                 .keyboardShortcut("s")
+                .disabled(!appState.hasUnsavedSettings)
+        }
+        CommandGroup(after: .textEditing) {
+            Button("Find", systemImage: "magnifyingglass") {
+                (findInSection ?? findInSidebar)?.wrappedValue = true
+            }
+            .keyboardShortcut("f")
+            .disabled(findInSection == nil && findInSidebar == nil)
+            Button("Find in Sidebar", systemImage: "sidebar.left") { findInSidebar?.wrappedValue = true }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(findInSidebar == nil)
         }
         CommandMenu("Navigate") {
             Section("Workspace") {

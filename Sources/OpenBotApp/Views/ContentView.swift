@@ -32,7 +32,7 @@ struct ContentView: View {
                         }
                         if current.offersSave || state.hasUnsavedSettings {
                             ToolbarItem(placement: .primaryAction) {
-                                Button("Save", systemImage: "checkmark") { state.saveConfig() }
+                                Button("Save", systemImage: "checkmark") { state.saveSettings() }
                                     .labelStyle(.titleAndIcon)
                                     .buttonStyle(.borderedProminent)
                                     .disabled(!state.hasUnsavedSettings)
@@ -87,11 +87,11 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvas(scheme))
             .animation(reduceMotion ? nil : OBMotion.hover, value: current)
-            .overlay(alignment: .topTrailing) {
+            .overlay(alignment: current == .chat ? .topTrailing : .bottomTrailing) {
                 if activeState == .key, let banner = state.statusBanner, !banner.isEmpty {
                     OBToastBanner(message: banner) { state.statusBanner = nil }
                         .padding(16)
-                        .transition(reduceMotion ? .identity : .move(edge: .top).combined(with: .opacity))
+                        .transition(reduceMotion ? .identity : .move(edge: current == .chat ? .top : .bottom).combined(with: .opacity))
                         .task(id: banner) {
                             AccessibilityNotification.Announcement(banner).post()
                             do { try await Task.sleep(for: .seconds(4)) } catch { return }

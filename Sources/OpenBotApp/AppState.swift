@@ -68,13 +68,13 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable, Sendab
 
     public var searchKeywords: String {
         switch self {
-        case .general: "appearance theme width motion notch"
+        case .general: "appearance theme width motion transparency opaque panels notch keyboard shortcuts"
         case .notifications: "alerts quiet hours briefing companion"
         case .speech: "speech playback speed voice language reading"
         case .usage: "tokens cost cache statistics runs"
         case .overview: "home status dashboard start stop"
         case .chat: "chief chat direct agent talk message conversation subagents thinking photos commands"
-        case .cronInbox: "activity history tasks reminders loops schedules daily analysis proactive background"
+        case .cronInbox: "agenda activity history tasks reminders loops schedules websites monitors watch companion daily analysis proactive background"
         case .aiAndCalls: "ai model llm openrouter decision realtime voice calls provider api key chatgpt codex"
         case .localVoice: "stt speech transcription parakeet mlx dictation"
         case .memory: "obsidian vault notes graph user.md"
@@ -206,7 +206,12 @@ public final class AppState {
     // Persisted Config
     public var config: AppConfig
     private var savedConfig: AppConfig
-    var hasUnsavedSettings: Bool { config != savedConfig }
+    private var ownerIDEdit: String?
+    var ownerIDInput: String {
+        get { ownerIDEdit ?? config.secondaryTelegram.ownerUsernameOrID }
+        set { ownerIDEdit = newValue == config.secondaryTelegram.ownerUsernameOrID ? nil : newValue }
+    }
+    var hasUnsavedSettings: Bool { ownerIDEdit != nil || config != savedConfig }
 
     // Secrets presence flags (the keys themselves are never stored in config)
     public var hasAIKey: Bool = false
@@ -289,10 +294,21 @@ public final class AppState {
     }
 
     // Proactive Loops, Website Monitors, Proactive Companion, Cron Inbox, Task Ledger, External Guest Access & Profile Identity state
-    public var proactiveLoops: [ProactiveLoop] = []
+    let schedule = ScheduleNavigation()
+    @ObservationIgnored private var activityRefresh: Task<Void, Never>?
+    private(set) var activityItems: [ActivityItem] = []
+    private(set) var activeActivityCount = 0
+    private(set) var checkingMonitorIDs = Set<String>()
+    private(set) var runningScheduleIDs = Set<String>()
+
+    public var proactiveLoops: [ProactiveLoop] = [] {
+        didSet { if oldValue != proactiveLoops { refreshActivityItems() } }
+    }
     public var webMonitors: [WebMonitorRule] = []
     public var proactiveRunHistory: [ProactiveRunRecord] = []
-    public var taskLedgerItems: [TaskLedgerItem] = []
+    public var taskLedgerItems: [TaskLedgerItem] = [] {
+        didSet { if oldValue != taskLedgerItems { refreshActivityItems() } }
+    }
     public var ownerPresenceState: OwnerPresenceState = .active
     public var proactiveCompanionState: ProactiveCompanionState = ProactiveCompanionState()
     public var isRunningCompanionScan: Bool = false
@@ -304,6 +320,7 @@ public final class AppState {
     // Memory Vault & USER.md Dialectical Profile state
     public var memoryGraph: MemoryKnowledgeGraph = .empty
     public var selectedNoteID: String?
+    var noteDraft = NewNoteDraft()
     public var memoryStatusMessage: String?
     public var userProfileDocument: UserProfileDocument?
     public var isRefreshingUserProfile: Bool = false
@@ -478,6 +495,8 @@ public final class AppState {
 #if OPENBOT_UI_REVIEW
         if secretStore is InMemorySecretStore {
             residents = (try? residentStore.load()) ?? []
+            directChatMessages = directChatStore.load()
+            for agent in residents { residentMessages[agent.id] = residentStore.transcript(for: agent.id).load() }
             reloadMemoryVault()
             reloadSkills()
             reloadCronInboxAndLedger()
@@ -631,12 +650,64 @@ public final class AppState {
         savedConfig = config
     }
 
-    public func saveConfig() {
+    /// Immediately applied controls must not commit unrelated edits in the Settings window.
+    @discardableResult
+    func savePreference<Value: Equatable>(_ path: WritableKeyPath<AppConfig, Value>) -> Bool {
+        guard savedConfig[keyPath: path] != config[keyPath: path] else { return true }
+        var updated = savedConfig
+        updated[keyPath: path] = config[keyPath: path]
         do {
-            try persistConfig()
-            refreshRealtimeValidation()
-            refreshVMReadiness()
-            refreshSTTEnvironment()
+            try configStore.save(updated)
+            let previous = savedConfig
+            savedConfig = updated
+            if previous.secondaryTelegram.ownerUsernameOrID != updated.secondaryTelegram.ownerUsernameOrID {
+                syncOwnerIdentityToDaemonAndStore()
+            }
+            if previous.realtimeVoice != updated.realtimeVoice || previous.secondaryTelegram != updated.secondaryTelegram
+                || previous.localVoiceSTTPlugin != updated.localVoiceSTTPlugin || previous.ai.provider != updated.ai.provider {
+                refreshRealtimeValidation()
+                syncTelegramCallConfig()
+            }
+            return true
+        } catch {
+            statusBanner = "Could not save this preference. \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func saveQuietHours() {
+        savePreference(\.realtimeVoice.quietHours)
+    }
+
+    /// Do not let a partial numeric ID become a delivery address while the user is typing.
+    func saveSettings() {
+        guard let edit = ownerIDEdit else { saveConfig(); return }
+        let value = edit.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.isEmpty || OwnerIdentityVerifier.parseNumericOwnerID(value) != nil else {
+            statusBanner = "Enter a numeric Telegram owner ID or clear the field before saving."
+            return
+        }
+        var updated = config
+        updated.secondaryTelegram.ownerUsernameOrID = value
+        saveConfiguration(updated, applyingOwnerEdit: true)
+    }
+
+    public func saveConfig() {
+        saveConfiguration(config, applyingOwnerEdit: false)
+    }
+
+    private func saveConfiguration(_ updated: AppConfig, applyingOwnerEdit: Bool) {
+        do {
+            let previous = savedConfig
+            try configStore.save(updated)
+            savedConfig = updated
+            if applyingOwnerEdit {
+                config = updated
+                ownerIDEdit = nil
+            }
+            if previous.agentVMPlugin != config.agentVMPlugin { refreshVMReadiness() }
+            if previous.localVoiceSTTPlugin != config.localVoiceSTTPlugin { refreshSTTEnvironment() }
+            else { refreshRealtimeValidation() }
             syncOwnerIdentityToDaemonAndStore()
             syncTelegramCallConfig()
             statusBanner = "Settings saved"
@@ -915,6 +986,12 @@ public final class AppState {
     // MARK: - Live Telegram Agent Daemon (Online Presence + AI Replies + VM Execution)
 
     public func startTelegramAgent() {
+#if OPENBOT_UI_REVIEW
+        if secretStore is InMemorySecretStore {
+            statusBanner = "Telegram is disabled in UI Review."
+            return
+        }
+#endif
         guard secondaryTGState.isConnected else {
             telegramAgentState = .error("Connect the secondary Telegram account first.")
             return
@@ -3889,8 +3966,21 @@ public final class AppState {
 
     // MARK: - Agent Linux VM (Apple Virtualization.framework · UEFI)
 
+    func inspectVMForDisplay() async {
+        let settings = config.agentVMPlugin
+        let readiness = await Task.detached(priority: .utility) { [agentVMPlugin] in
+            agentVMPlugin.inspectReadiness(config: settings)
+        }.value
+        guard !Task.isCancelled, settings == config.agentVMPlugin else { return }
+        applyVMReadiness(readiness)
+    }
+
     public func refreshVMReadiness() {
-        vmReadiness = agentVMPlugin.inspectReadiness(config: config.agentVMPlugin)
+        applyVMReadiness(agentVMPlugin.inspectReadiness(config: config.agentVMPlugin))
+    }
+
+    private func applyVMReadiness(_ readiness: AgentVMHostReadiness) {
+        vmReadiness = readiness
         vmSerialLogs = agentVMPlugin.readSerialLogs()
         if !vmState.isActive && !vmState.isBusy {
             if case .error = vmState {
@@ -4339,6 +4429,16 @@ public final class AppState {
 
     // MARK: - Local Voice STT Plugin (TinyASR Rust Default + Parakeet v3 / MLX Fallback)
 
+    func inspectSTTForDisplay() async {
+        let settings = config.localVoiceSTTPlugin
+        let environment = await Task.detached(priority: .utility) { [localSTTPlugin] in
+            localSTTPlugin.inspectEnvironment(config: settings)
+        }.value
+        guard !Task.isCancelled, settings == config.localVoiceSTTPlugin else { return }
+        sttEnvironment = environment
+        refreshRealtimeValidation()
+    }
+
     public func refreshSTTEnvironment() {
         sttEnvironment = localSTTPlugin.inspectEnvironment(config: config.localVoiceSTTPlugin)
         refreshRealtimeValidation()
@@ -4694,8 +4794,33 @@ public final class AppState {
         SkillManager.starterPresets
     }
 
-    public var chatCommandsCatalog: [ChatCommandDescriptor] {
-        ChatCommandRouter.builtInCommands
+    func chatCommands(matching query: String) -> [ChatCommandDescriptor] {
+        ChatCommandRouter.commands(matching: query, skills: config.skillsPlugin.enabled ? skills : [])
+    }
+
+    // An edit or import completed during a background read takes precedence over that snapshot.
+    func refreshSkillsForDisplay() async {
+        let settings = config.skillsPlugin
+        let previous = skills
+        do {
+            let loaded = try await Self.readSkills(manager: skillManager, settings: settings)
+            guard !Task.isCancelled, settings == config.skillsPlugin, previous == skills else { return }
+            applySkills(loaded)
+        } catch {
+            if !Task.isCancelled { skillsStatusMessage = "Failed to load skills: \(error.localizedDescription)" }
+        }
+    }
+
+    @concurrent private static func readSkills(manager: SkillManager, settings: SkillsPluginConfig) async throws -> [AgentSkill] {
+        try manager.loadSkills(at: settings.skillsDirectoryPath, disabledIDs: Set(settings.disabledSkillIDs),
+                               alwaysActiveIDs: Set(settings.alwaysActiveSkillIDs))
+    }
+
+    private func applySkills(_ loaded: [AgentSkill]) {
+        skills = loaded
+        if !loaded.contains(where: { $0.id == selectedSkillID }) {
+            selectedSkillID = loaded.first?.id
+        }
     }
 
     public func reloadSkills() {
@@ -4708,15 +4833,13 @@ public final class AppState {
                 disabledIDs: Set(config.skillsPlugin.disabledSkillIDs),
                 alwaysActiveIDs: Set(config.skillsPlugin.alwaysActiveSkillIDs)
             )
-            skills = loaded
-            if selectedSkillID == nil || !loaded.contains(where: { $0.id == selectedSkillID }) {
-                selectedSkillID = loaded.first?.id
-            }
+            applySkills(loaded)
         } catch {
             skillsStatusMessage = "Failed to load skills: \(error.localizedDescription)"
         }
     }
 
+    @discardableResult
     public func createSkill(
         slug: String? = nil,
         name: String,
@@ -4725,7 +4848,7 @@ public final class AppState {
         triggers: [String] = [],
         tags: [String] = [],
         alwaysActive: Bool = false
-    ) {
+    ) -> Bool {
         do {
             let created = try skillManager.createSkill(
                 slug: slug,
@@ -4741,26 +4864,31 @@ public final class AppState {
             )
             if alwaysActive && !config.skillsPlugin.alwaysActiveSkillIDs.contains(created.id) {
                 config.skillsPlugin.alwaysActiveSkillIDs.append(created.id)
-                saveConfig()
+                savePreference(\.skillsPlugin)
             }
             reloadSkills()
             selectedSkillID = created.id
             skillsStatusMessage = "Skill \"\(created.name)\" created (/\(created.id))"
+            return true
         } catch {
             skillsStatusMessage = error.localizedDescription
+            return false
         }
     }
 
-    public func saveEditedSkill(_ skill: AgentSkill) {
+    @discardableResult
+    public func saveEditedSkill(_ skill: AgentSkill) -> Bool {
         do {
             let saved = try skillManager.updateSkill(skill)
             setSkillAlwaysActive(saved.id, alwaysActive: saved.alwaysActive, persist: false)
-            saveConfig()
+            savePreference(\.skillsPlugin)
             reloadSkills()
             selectedSkillID = saved.id
             skillsStatusMessage = "Skill \"\(saved.name)\" saved"
+            return true
         } catch {
             skillsStatusMessage = "Failed to save skill: \(error.localizedDescription)"
+            return false
         }
     }
 
@@ -4772,7 +4900,7 @@ public final class AppState {
             for chatID in activeChatSkills.keys {
                 activeChatSkills[chatID]?.removeAll { $0 == id }
             }
-            saveConfig()
+            savePreference(\.skillsPlugin)
             reloadSkills()
             skillsStatusMessage = "Skill \"\(id)\" deleted"
         } catch {
@@ -4786,7 +4914,7 @@ public final class AppState {
         } else if !config.skillsPlugin.disabledSkillIDs.contains(id) {
             config.skillsPlugin.disabledSkillIDs.append(id)
         }
-        saveConfig()
+        savePreference(\.skillsPlugin)
         reloadSkills()
     }
 
@@ -4799,12 +4927,13 @@ public final class AppState {
             config.skillsPlugin.alwaysActiveSkillIDs.removeAll { $0 == id }
         }
         if persist {
-            saveConfig()
+            savePreference(\.skillsPlugin)
             reloadSkills()
         }
     }
 
-    public func installSkillPreset(_ presetID: String) {
+    @discardableResult
+    public func installSkillPreset(_ presetID: String) -> Bool {
         do {
             let installed = try skillManager.installPreset(
                 presetID,
@@ -4812,17 +4941,20 @@ public final class AppState {
                 overwrite: true
             )
             config.skillsPlugin.disabledSkillIDs.removeAll { $0 == installed.id }
-            saveConfig()
+            savePreference(\.skillsPlugin)
             reloadSkills()
             selectedSkillID = installed.id
             skillsStatusMessage = "Installed skill \"\(installed.name)\" (/\(installed.id))"
+            return true
         } catch {
             skillsStatusMessage = error.localizedDescription
+            return false
         }
     }
 
-    public func installSkillFromURLOrGit(_ rawURL: String) async {
-        guard !isInstallingSkill else { return }
+    @discardableResult
+    public func installSkillFromURLOrGit(_ rawURL: String) async -> Bool {
+        guard !isInstallingSkill else { return false }
         isInstallingSkill = true
         skillsStatusMessage = "Downloading and installing skill..."
         defer { isInstallingSkill = false }
@@ -4838,12 +4970,15 @@ public final class AppState {
                 selectedSkillID = first.id
             }
             skillsStatusMessage = result.summary
+            return true
         } catch {
             skillsStatusMessage = error.localizedDescription
+            return false
         }
     }
 
-    public func installSkillFromLocalPath(_ path: String) {
+    @discardableResult
+    public func installSkillFromLocalPath(_ path: String) -> Bool {
         do {
             let result = try skillManager.installFromLocalPath(
                 path,
@@ -4855,12 +4990,15 @@ public final class AppState {
                 selectedSkillID = first.id
             }
             skillsStatusMessage = result.summary
+            return true
         } catch {
             skillsStatusMessage = error.localizedDescription
+            return false
         }
     }
 
-    public func installSkillFromRawMarkdown(_ raw: String, preferredSlug: String? = nil) {
+    @discardableResult
+    public func installSkillFromRawMarkdown(_ raw: String, preferredSlug: String? = nil) -> Bool {
         do {
             let installed = try skillManager.installFromRawMarkdown(
                 raw,
@@ -4872,8 +5010,10 @@ public final class AppState {
             reloadSkills()
             selectedSkillID = installed.id
             skillsStatusMessage = "Installed skill \"\(installed.name)\" (/\(installed.id))"
+            return true
         } catch {
             skillsStatusMessage = error.localizedDescription
+            return false
         }
     }
 
@@ -5537,7 +5677,9 @@ public final class AppState {
     // MARK: - Personal Connectors (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
 
     public func refreshConnectorPermissions() {
+#if !OPENBOT_UI_REVIEW
         appleCalendarPermission = connectorsPlugin.apple.calendarAuthorizationState()
+#endif
     }
 
     public func requestAppleCalendarAccess() async {
@@ -6920,6 +7062,9 @@ public final class AppState {
         )
         guard !dueMonitors.isEmpty else { return }
 
+        let pending = Set(dueMonitors.map(\.id))
+        checkingMonitorIDs.formUnion(pending)
+        defer { checkingMonitorIDs.subtract(pending) }
         for monitor in dueMonitors {
             let result = await webMonitorService.executeClaimedMonitor(monitor)
             webMonitors = webMonitorService.allMonitors()
@@ -7007,38 +7152,31 @@ public final class AppState {
         webMonitors = webMonitorService.allMonitors()
     }
 
-    public func createWebMonitor(from request: WebMonitorCreateRequest) {
-        do {
-            let created = try webMonitorService.createMonitor(from: request)
-            webMonitors = webMonitorService.allMonitors()
-            statusBanner = "Website monitor '\(created.name)' created. Running initial baseline check…"
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let result = try? await self.webMonitorService.checkMonitor(id: created.id)
-                self.webMonitors = self.webMonitorService.allMonitors()
-                if let result {
-                    self.statusBanner = "Baseline checked for '\(created.name)': \(result.reason)"
-                    if result.triggered, let targetChatID = self.resolveOwnerChatID(), !targetChatID.isEmpty, self.telegramAgentState.isRunning {
-                        await self.deliverWebMonitorAlert(result, targetChatID: targetChatID)
-                    }
-                }
-            }
-        } catch {
-            statusBanner = "Failed to create website monitor: \(error.localizedDescription)"
-        }
+    func saveWebMonitor(id: String?, request: WebMonitorCreateRequest) async throws {
+        let saved = try await Task.detached(priority: .userInitiated) { [webMonitorService] in
+            if let id { return try webMonitorService.updateMonitor(id: id, from: request) }
+            return try webMonitorService.createMonitor(from: request)
+        }.value
+        refreshWebMonitors()
+        statusBanner = id == nil ? "Added “\(saved.name)”." : "Saved “\(saved.name)”."
+        if saved.enabled && saved.lastCheckedAt == nil { checkWebMonitorNow(id: saved.id, baseline: true) }
     }
 
-    public func checkWebMonitorNow(id: String) {
-        Task { @MainActor [weak self] in
+    public func checkWebMonitorNow(id: String, baseline: Bool = false) {
+        guard checkingMonitorIDs.insert(id).inserted else { return }
+        Task { [weak self] in
             guard let self else { return }
+            defer {
+                self.checkingMonitorIDs.remove(id)
+                self.refreshWebMonitors()
+            }
             do {
-                let result = try await self.webMonitorService.checkMonitor(id: id, bypassCooldown: true)
-                self.webMonitors = self.webMonitorService.allMonitors()
-                self.statusBanner = result.triggered
-                    ? "Triggered '\(result.monitor.name)': \(result.reason)"
-                    : "Checked '\(result.monitor.name)': \(result.reason)"
-                if result.triggered, let targetChatID = self.resolveOwnerChatID(), !targetChatID.isEmpty, self.telegramAgentState.isRunning {
-                    await self.deliverWebMonitorAlert(result, targetChatID: targetChatID)
+                let result = try await self.webMonitorService.checkMonitor(id: id, bypassCooldown: !baseline)
+                self.refreshWebMonitors()
+                let action = result.error != nil ? "Check failed for" : result.triggered ? "Triggered" : "Checked"
+                self.statusBanner = "\(action) “\(result.monitor.name)”. \(result.reason)"
+                if result.triggered, let owner = self.resolveOwnerChatID(), self.telegramAgentState.isRunning {
+                    await self.deliverWebMonitorAlert(result, targetChatID: owner)
                 }
             } catch {
                 self.statusBanner = "Check failed: \(error.localizedDescription)"
@@ -7224,9 +7362,16 @@ public final class AppState {
         webhookPayload: String? = nil
     ) async {
         let startedAt = Date()
+        runningScheduleIDs.insert(loop.id)
+        defer {
+            runningScheduleIDs.remove(loop.id)
+            proactiveLoops = proactiveLoopScheduler.allLoops()
+            proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
+        }
         if let task = ActivityItem.linkedTask(loop, tasks: taskLedgerItems), !task.status.isActive {
             proactiveLoopScheduler.completeRun(id: loop.id, succeeded: true, status: "Skipped (task closed)")
-            proactiveLoops = proactiveLoopScheduler.allLoops()
+            sessionMemoryStore?.recordProactiveRun(loopID: loop.id, loopName: loop.name, triggerType: triggerType,
+                                                   status: "Skipped (task closed)", startedAt: startedAt)
             return
         }
         let targetChatID = loop.ownerChatID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -7247,7 +7392,6 @@ public final class AppState {
                 error: "Owner @username or ID is not configured.",
                 startedAt: startedAt
             )
-            proactiveLoops = proactiveLoopScheduler.allLoops()
             return
         }
 
@@ -7267,7 +7411,6 @@ public final class AppState {
                     resultPreview: reason,
                     startedAt: startedAt
                 )
-                proactiveLoops = proactiveLoopScheduler.allLoops()
                 return
             case .blocked(let reason):
                 proactiveLoopScheduler.completeRun(
@@ -7284,7 +7427,6 @@ public final class AppState {
                     error: reason,
                     startedAt: startedAt
                 )
-                proactiveLoops = proactiveLoopScheduler.allLoops()
                 return
             }
         }
@@ -7391,8 +7533,6 @@ public final class AppState {
             )
         }
 
-        proactiveLoops = proactiveLoopScheduler.allLoops()
-        proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
     }
 
     // MARK: - Background Subagent Delegation (`[[DELEGATE_TASK]]`)
@@ -7664,12 +7804,18 @@ public final class AppState {
             statusBanner = "Specialist messages can contain up to 4,000 characters."
             return false
         }
+#if OPENBOT_UI_REVIEW
+        appendResidentMessage(DirectChatMessage(role: .user, content: task), to: agent)
+        appendResidentMessage(DirectChatMessage(role: .assistant, content: "Local preview from \(agent.name). No tools ran."), to: agent)
+        return true
+#else
         let result = handleSubagentDelegationPayload(task, chatID: agent.chatID, target: agent)
         if result.hasPrefix("[SUBAGENT_ERROR]") {
             statusBanner = result.replacingOccurrences(of: "[SUBAGENT_ERROR] ", with: "")
             return false
         }
         return true
+#endif
     }
 
     private func appendResidentMessage(_ message: DirectChatMessage, to agent: ResidentAgent) {
@@ -8195,29 +8341,62 @@ public final class AppState {
 
     // MARK: - Task Ledger & Cron Inbox
 
-    public var activityItems: [ActivityItem] {
-        ActivityItem.merge(tasks: taskLedgerItems, loops: proactiveLoops)
-    }
-
-    public var activeActivityCount: Int { activityItems.filter(\.isActive).count }
-
-    public func saveSchedule(_ loop: ProactiveLoop, taskID: String?) {
-        do {
-            let changed = proactiveLoopScheduler.loop(withID: loop.id)?.schedule != loop.schedule
-            _ = try proactiveLoopScheduler.updateLoop(
-                id: loop.id, name: loop.name, prompt: loop.prompt,
-                schedule: changed ? loop.schedule : nil,
-                respectQuietHours: loop.respectQuietHours, ledgerTaskID: taskID
-            )
-            reloadCronInboxAndLedger()
-        } catch {
-            statusBanner = error.localizedDescription
+    // A single snapshot feeds the sidebar badge, day counts and agenda. Never perform
+    // legacy reminder matching while drawing a row or typing in a search field.
+    private func refreshActivityItems() {
+        activityRefresh?.cancel()
+        activityRefresh = Task { [weak self, proactiveLoops, taskLedgerItems] in
+            guard !Task.isCancelled else { return }
+            let items = await Self.buildAgenda(tasks: taskLedgerItems, loops: proactiveLoops)
+            guard !Task.isCancelled, let self else { return }
+            self.activityItems = items
+            self.activeActivityCount = items.count(where: \.isActive)
         }
     }
 
+    @concurrent private static func buildAgenda(tasks: [TaskLedgerItem], loops: [ProactiveLoop]) async -> [ActivityItem] {
+        ActivityItem.merge(tasks: tasks, loops: loops)
+    }
+
+    func refreshSchedule() async {
+        let oldTasks = taskLedgerItems
+        let oldHistory = proactiveRunHistory
+        let (tasks, history) = await Task.detached(priority: .userInitiated) { [taskLedgerStore, sessionMemoryStore] in
+            (taskLedgerStore?.listTasks(includeCompleted: true, limit: 150) ?? [],
+             sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? [])
+        }.value
+        guard !Task.isCancelled else { return }
+        // A live background update may have arrived while SQLite was busy.
+        if oldTasks == taskLedgerItems { taskLedgerItems = tasks }
+        if oldHistory == proactiveRunHistory { proactiveRunHistory = history }
+        proactiveLoops = proactiveLoopScheduler.allLoops()
+        refreshWebMonitors()
+        subagentRuns = subagentRunner.allRecords()
+    }
+
+    var hasReminderOwner: Bool { resolveOwnerChatID() != nil }
+    var hasDeliveryOwner: Bool { OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID) != nil }
+
+    func saveSchedule(_ loop: ProactiveLoop, original: ProactiveLoop, taskID: String?) async throws {
+        try await Task.detached(priority: .userInitiated) { [proactiveLoopScheduler] in
+            guard let current = proactiveLoopScheduler.loop(withID: loop.id),
+                  !current.isFinished, current.schedule == original.schedule, current.prompt == original.prompt,
+                  current.name == original.name, current.respectQuietHours == original.respectQuietHours else {
+                throw TaskLedgerStoreError.invalidPayload("The schedule has changed. Copy your edits and reopen it.")
+            }
+            _ = try proactiveLoopScheduler.updateLoop(
+                id: loop.id, name: loop.name, prompt: loop.prompt,
+                schedule: original.schedule == loop.schedule ? nil : loop.schedule,
+                respectQuietHours: loop.respectQuietHours, ledgerTaskID: taskID
+            )
+        }.value
+        proactiveLoops = proactiveLoopScheduler.allLoops()
+        statusBanner = "Schedule saved."
+    }
+
     private func pauseTaskReminders(_ id: String) {
-        guard let entry = activityItems.first(where: { $0.task?.id == id }) else { return }
-        for loop in entry.schedules where loop.enabled {
+        // Use the source records, even if a replacement agenda is still being computed.
+        for loop in proactiveLoops where loop.enabled && ActivityItem.linkedTask(loop, tasks: taskLedgerItems)?.id == id {
             toggleProactiveLoop(id: loop.id, enabled: false)
         }
     }
@@ -8229,55 +8408,44 @@ public final class AppState {
         subagentRuns = subagentRunner.allRecords()
     }
 
-    @discardableResult
-    public func createLedgerTask(
-        title: String,
-        details: String = "",
-        priority: TaskLedgerPriority = .normal,
-        dueAt: Date? = nil,
-        remindAtDueDate: Bool = false,
-        source: String = "manual",
-        chatID: String? = nil
-    ) -> Bool {
+    func saveLedgerTask(original: TaskLedgerItem?, title: String, details: String, priority: TaskLedgerPriority,
+                        dueAt: Date?, remindAtDueDate: Bool) async throws {
         guard let store = taskLedgerStore else {
-            statusBanner = "Task Ledger database is unavailable."
-            return false
+            throw TaskLedgerStoreError.invalidPayload("The task database is unavailable.")
         }
-        do {
+        let owner = resolveOwnerChatID()
+        try await Task.detached(priority: .userInitiated) { [proactiveLoopScheduler, taskLedgerItems] in
+            if let original {
+                // Older reminders may have been matched by title and time. Pin the link
+                // before changing either field so their own delivery times stay intact.
+                for loop in proactiveLoopScheduler.allLoops() where loop.ledgerTaskID == nil && loop.id != original.loopID {
+                    if ActivityItem.linkedTask(loop, tasks: taskLedgerItems)?.id == original.id {
+                        try proactiveLoopScheduler.updateLoop(id: loop.id, ledgerTaskID: original.id)
+                    }
+                }
+                try store.editTask(original, title: title, details: details, priority: priority, dueAt: dueAt)
+                return
+            }
             var reminder: ProactiveLoop?
             if remindAtDueDate {
-                guard let dueAt, dueAt > Date(), let owner = resolveOwnerChatID() else {
-                    statusBanner = "Set a future due date and configure your Telegram owner ID."
-                    return false
+                guard let dueAt, dueAt > Date(), let owner else {
+                    throw TaskLedgerStoreError.invalidPayload("Choose a future time and set a numeric Telegram owner ID.")
                 }
                 reminder = try proactiveLoopScheduler.createLoop(
                     from: ProactiveLoopCreateRequest(name: title, prompt: title, schedule: .oneShot(fireAt: dueAt),
-                                                    actionMode: .simpleReminder),
-                    ownerChatID: owner
+                                                    actionMode: .simpleReminder), ownerChatID: owner
                 )
             }
-            var stored = false
-            defer {
-                if !stored, let reminder { _ = try? proactiveLoopScheduler.deleteLoop(id: reminder.id) }
+            do {
+                try store.createTask(title: title, details: details, priority: priority, source: "manual",
+                                     chatID: reminder?.ownerChatID, loopID: reminder?.id, dueAt: dueAt)
+            } catch {
+                if let reminder { try proactiveLoopScheduler.deleteLoop(id: reminder.id) }
+                throw error
             }
-            let item = try store.createTask(
-                title: title,
-                details: details,
-                priority: priority,
-                source: source,
-                chatID: chatID ?? reminder?.ownerChatID,
-                loopID: reminder?.id,
-                dueAt: dueAt
-            )
-            stored = true
-            proactiveLoops = proactiveLoopScheduler.allLoops()
-            taskLedgerItems = store.listTasks(includeCompleted: true, limit: 150)
-            statusBanner = "Added task \"\(item.title)\" (\(item.id))."
-            return true
-        } catch {
-            statusBanner = "Failed to create task: \(error.localizedDescription)"
-            return false
-        }
+        }.value
+        await refreshSchedule()
+        statusBanner = original == nil ? "Task added." : "Task saved."
     }
 
     public func setLedgerTaskStatus(id: String, status: TaskLedgerStatus) {
@@ -8306,14 +8474,14 @@ public final class AppState {
 
     /// Continues a background Cron / Proactive run interactively in the owner's Telegram chat
     /// with full context from the run's output, pre-check, or error.
-    public func continueProactiveRunInChat(run: ProactiveRunRecord, followUpPrompt: String = "") async {
+    func continueProactiveRunInChat(run: ProactiveRunRecord, followUpPrompt: String = "") async -> Bool {
         guard let ownerChatID = resolveOwnerChatID(), !ownerChatID.isEmpty else {
             statusBanner = "Configure Owner @username or numeric ID in Telegram settings first."
-            return
+            return false
         }
         guard telegramAgentState.isRunning else {
             statusBanner = "Start the Telegram Agent daemon first to continue this run in chat."
-            return
+            return false
         }
 
         let trimmedFollowUp = followUpPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -8341,6 +8509,7 @@ public final class AppState {
             userMessage: sections.joined(separator: "\n\n"),
             allowOutgoingCall: false
         )
+        return !Task.isCancelled
     }
 
     /// Triggers an interactive Telegram follow-up turn for a specific Task Ledger commitment.
@@ -9206,20 +9375,27 @@ public final class AppState {
     }
 
     public func toggleProactiveLoop(id: String, enabled: Bool) {
-        _ = try? proactiveLoopScheduler.setEnabled(id: id, enabled: enabled)
-        proactiveLoops = proactiveLoopScheduler.allLoops()
-        proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
+        do {
+            try proactiveLoopScheduler.setEnabled(id: id, enabled: enabled)
+            proactiveLoops = proactiveLoopScheduler.allLoops()
+        } catch { statusBanner = error.localizedDescription }
     }
 
     public func deleteProactiveLoop(id: String) {
-        _ = try? proactiveLoopScheduler.deleteLoop(id: id)
-        proactiveLoops = proactiveLoopScheduler.allLoops()
-        proactiveRunHistory = sessionMemoryStore?.recentProactiveRuns(limit: 80) ?? []
+        do {
+            try proactiveLoopScheduler.deleteLoop(id: id)
+            proactiveLoops = proactiveLoopScheduler.allLoops()
+            statusBanner = "Schedule deleted."
+        } catch { statusBanner = error.localizedDescription }
     }
 
     public func runProactiveLoopNow(id: String) async {
-        guard let loop = proactiveLoopScheduler.claimForManualRun(id: id) else { return }
-        await executeProactiveLoop(loop)
+        guard telegramAgentState.isRunning else { statusBanner = "Start the Telegram agent first."; return }
+        guard let loop = proactiveLoopScheduler.claimForManualRun(id: id) else {
+            statusBanner = "This schedule is already running or no longer exists."
+            return
+        }
+        await executeProactiveLoop(loop, triggerType: "manual")
     }
 
     // MARK: - Daily Analysis (Twice-Daily Capture Audit)
@@ -9245,7 +9421,7 @@ public final class AppState {
     /// Called when the owner toggles Daily Analysis on/off in Settings: persists config and
     /// reconciles the system loops (create/re-enable when turned on, pause when turned off).
     public func applyDailyAnalysisEnabledToggle() {
-        saveConfig()
+        guard savePreference(\.dailyAnalysis) else { return }
         let enabled = config.dailyAnalysis.enabled
         syncDailyAnalysisLoops(
             forceRecreateMissing: enabled,
@@ -9257,7 +9433,7 @@ public final class AppState {
     /// Called when the owner changes a Daily Analysis sweep time in Settings. Updates the
     /// seeded loops' schedules in place without touching their pause state or prompts.
     public func applyDailyAnalysisTimeChange() {
-        saveConfig()
+        guard savePreference(\.dailyAnalysis) else { return }
         syncDailyAnalysisLoops()
     }
 
@@ -9345,7 +9521,7 @@ public final class AppState {
 
         if attemptedSeedCreation && !config.dailyAnalysis.loopsSeeded {
             config.dailyAnalysis.loopsSeeded = true
-            try? persistConfig()
+            savePreference(\.dailyAnalysis)
         }
         if changed {
             proactiveLoops = proactiveLoopScheduler.allLoops()
@@ -10203,7 +10379,7 @@ public final class AppState {
     /// Persists updated display customization settings for the in-app direct chat view.
     public func updateDirectChatDisplaySettings(_ mutate: (inout DirectChatDisplaySettings) -> Void) {
         mutate(&config.directChatDisplay)
-        try? persistConfig()
+        savePreference(\.directChatDisplay)
     }
 
     /// Cancels a running background subagent by ID and refreshes the observable list.
@@ -10318,6 +10494,7 @@ public final class AppState {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
 
+#if !OPENBOT_UI_REVIEW
         // `/btw <question>` runs immediately in parallel without blocking the active turn
         if attachments.isEmpty, case .btw(let question) = ChatCommandRouter.parse(trimmed) {
             directChatMessages.append(DirectChatMessage(role: .user, content: trimmed))
@@ -10328,6 +10505,7 @@ public final class AppState {
             return
         }
 
+#endif
         // Cancel any previous in-flight turn if the user explicitly sends `/new` or `/clear`
         if attachments.isEmpty,
            let parsed = ChatCommandRouter.parse(trimmed, availableSkills: config.skillsPlugin.enabled ? skills : []) {
@@ -10396,7 +10574,13 @@ public final class AppState {
         directChatTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { self.finishDirectTurn() } }
+#if OPENBOT_UI_REVIEW
+            _ = self.beginDirectChatAssistantMessage(phase: "Local preview")
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+            self.finalizeActiveDirectChatMessage(content: "Local preview reply. No request was sent to a provider.")
+#else
             await self.processDirectChatTurn(userText: trimmed, attachments: attachments)
+#endif
         }
     }
 

@@ -5,10 +5,28 @@ struct UsagePreferences: View {
     @Environment(AppState.self) private var state
     @State private var includeResidents = true
 
+    @State private var stats = DirectChatSessionMetrics.compute(from: [])
+
+    /// A streaming text change does not change usage. Recalculate for a new message or new totals.
+    private struct Transcript: Equatable {
+        let count: Int
+        let lastID: String?
+        let usage: TokenUsage?
+
+        init(_ messages: [DirectChatMessage]) {
+            count = messages.count
+            lastID = messages.last?.id
+            usage = messages.last?.usage
+        }
+    }
+
+    @concurrent private static func aggregate(_ conversations: [[DirectChatMessage]]) async -> DirectChatSessionMetrics {
+        DirectChatSessionMetrics.compute(conversations: conversations)
+    }
+
     var body: some View {
-        let messages = state.directChatMessages + (includeResidents ? state.residentMessages.values.flatMap { $0 } : [])
-        let stats = DirectChatSessionMetrics.compute(from: messages)
-        let measured = messages.filter { $0.usage != nil }.count
+        let conversations = [state.directChatMessages] + (includeResidents ? Array(state.residentMessages.values) : [])
+        let measured = stats.measuredMessageCount
         let loops = state.proactiveLoops
         let runs = state.proactiveRunHistory
         let skills = state.skills
@@ -88,9 +106,13 @@ struct UsagePreferences: View {
                 OBRow(title: "Check-ins today") { Text(state.proactiveCompanionState.nudgesToday.formatted()) }
             }
         }
-        .onAppear {
-            state.reloadCronInboxAndLedger()
+        .task(id: conversations.map(Transcript.init)) {
+            let result = await Self.aggregate(conversations)
+            if !Task.isCancelled { stats = result }
+        }
+        .task {
             if state.chatGPT.enabled { state.chatGPT.refresh() }
+            await state.refreshSchedule()
         }
     }
 

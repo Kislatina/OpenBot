@@ -140,14 +140,12 @@ struct AIRoutingView: View {
                     TextField("Optional backup model ID (e.g. google/gemini-2.5-flash)", text: $bindable.config.ai.fallbackModel)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5, design: .monospaced))
-                        .onChange(of: state.config.ai.fallbackModel) { _, _ in
-                            state.saveConfig()
-                        }
+                        .obAutosave(\.ai.fallbackModel)
 
                     if !state.config.ai.fallbackModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Button("Clear") {
                             state.config.ai.fallbackModel = ""
-                            state.saveConfig()
+                            state.savePreference(\.ai.fallbackModel)
                         }
                         .buttonStyle(.bordered).controlSize(.small)
                     }
@@ -187,7 +185,7 @@ struct AIRoutingView: View {
                     .labelsHidden()
                     .frame(width: 240)
                     .onChange(of: state.config.ai.openRouterRouting.routingMode) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.ai.openRouterRouting.routingMode)
                     }
                 }
 
@@ -204,8 +202,8 @@ struct AIRoutingView: View {
                                 .font(.system(size: 12.5, design: .monospaced))
                                 .onChange(of: preferredProvidersInput) { _, newValue in
                                     state.config.ai.openRouterRouting.preferredProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
-                                    state.saveConfig()
                                 }
+                                .obAutosave(\.ai.openRouterRouting.preferredProviders)
                         }
 
                         HStack(alignment: .top, spacing: 12) {
@@ -218,8 +216,8 @@ struct AIRoutingView: View {
                                     .font(.system(size: 12.5, design: .monospaced))
                                     .onChange(of: onlyProvidersInput) { _, newValue in
                                         state.config.ai.openRouterRouting.onlyProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
-                                        state.saveConfig()
                                     }
+                                    .obAutosave(\.ai.openRouterRouting.onlyProviders)
                             }
                             .frame(maxWidth: .infinity)
 
@@ -232,8 +230,8 @@ struct AIRoutingView: View {
                                     .font(.system(size: 12.5, design: .monospaced))
                                     .onChange(of: ignoredProvidersInput) { _, newValue in
                                         state.config.ai.openRouterRouting.ignoredProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
-                                        state.saveConfig()
                                     }
+                                    .obAutosave(\.ai.openRouterRouting.ignoredProviders)
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -251,7 +249,7 @@ struct AIRoutingView: View {
                                 .toggleStyle(.switch)
                                 .labelsHidden()
                                 .onChange(of: state.config.ai.openRouterRouting.allowFallbacks) { _, _ in
-                                    state.saveConfig()
+                                    state.savePreference(\.ai.openRouterRouting.allowFallbacks)
                                 }
                         }
 
@@ -268,7 +266,7 @@ struct AIRoutingView: View {
                                 .toggleStyle(.switch)
                                 .labelsHidden()
                                 .onChange(of: state.config.ai.openRouterRouting.denyDataCollection) { _, _ in
-                                    state.saveConfig()
+                                    state.savePreference(\.ai.openRouterRouting.denyDataCollection)
                                 }
                         }
 
@@ -280,7 +278,7 @@ struct AIRoutingView: View {
                                     preferredProvidersInput = ""
                                     onlyProvidersInput = ""
                                     ignoredProvidersInput = ""
-                                    state.saveConfig()
+                                    state.savePreference(\.ai.openRouterRouting)
                                 }
                                 .buttonStyle(.bordered).controlSize(.small)
                             }
@@ -491,7 +489,7 @@ struct AIRoutingView: View {
                             .toggleStyle(.switch)
                             .labelsHidden()
                             .onChange(of: state.config.decisionModel.useForReasoningSelection) { _, _ in
-                                state.saveConfig()
+                                state.savePreference(\.decisionModel.useForReasoningSelection)
                             }
                     }
                 }
@@ -530,7 +528,7 @@ struct AIRoutingView: View {
                 .labelsHidden()
                 .frame(width: 240)
                 .onChange(of: state.config.ai.reasoning.level) { _, _ in
-                    state.saveConfig()
+                    state.savePreference(\.ai.reasoning.level)
                 }
             }
 
@@ -559,7 +557,7 @@ struct AIRoutingView: View {
                     .labelsHidden()
                     .frame(width: 240)
                     .onChange(of: state.config.ai.reasoning.optimizationGoal) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.ai.reasoning.optimizationGoal)
                     }
                 }
 
@@ -574,7 +572,7 @@ struct AIRoutingView: View {
                             .toggleStyle(.switch)
                             .labelsHidden()
                             .onChange(of: state.config.ai.reasoning.allowNoReasoning) { _, _ in
-                                state.saveConfig()
+                                state.savePreference(\.ai.reasoning.allowNoReasoning)
                             }
                     }
                 }
@@ -614,7 +612,7 @@ struct AIRoutingView: View {
                 Toggle("Prompt Cache", isOn: $bindable.config.ai.promptCacheEnabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .onChange(of: state.config.ai.promptCacheEnabled) { _, _ in state.saveConfig() }
+                    .onChange(of: state.config.ai.promptCacheEnabled) { _, _ in state.savePreference(\.ai.promptCacheEnabled) }
             }
 
             OBRow(
@@ -624,7 +622,7 @@ struct AIRoutingView: View {
                 Toggle("Tool Pruning", isOn: $bindable.config.ai.toolResultPruningEnabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .onChange(of: state.config.ai.toolResultPruningEnabled) { _, _ in state.saveConfig() }
+                    .onChange(of: state.config.ai.toolResultPruningEnabled) { _, _ in state.savePreference(\.ai.toolResultPruningEnabled) }
             }
 
             OBRow(
@@ -634,7 +632,7 @@ struct AIRoutingView: View {
                 Toggle("Native Tool Calling", isOn: $bindable.config.ai.nativeToolCallingEnabled)
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .onChange(of: state.config.ai.nativeToolCallingEnabled) { _, _ in state.saveConfig() }
+                    .onChange(of: state.config.ai.nativeToolCallingEnabled) { _, _ in state.savePreference(\.ai.nativeToolCallingEnabled) }
             }
 
             OBRow(
@@ -644,7 +642,7 @@ struct AIRoutingView: View {
                 Toggle("Two-Tier Triage", isOn: $bindable.config.ai.useBackgroundModelForCompanionTriage)
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .onChange(of: state.config.ai.useBackgroundModelForCompanionTriage) { _, _ in state.saveConfig() }
+                    .onChange(of: state.config.ai.useBackgroundModelForCompanionTriage) { _, _ in state.savePreference(\.ai.useBackgroundModelForCompanionTriage) }
             }
 
             OBRow(
@@ -659,7 +657,7 @@ struct AIRoutingView: View {
                         step: 0.05
                     )
                     .frame(width: 120)
-                    .onChange(of: state.config.ai.backgroundScanMaxCostUSD) { _, _ in state.saveConfig() }
+                    .onChange(of: state.config.ai.backgroundScanMaxCostUSD) { _, _ in state.savePreference(\.ai.backgroundScanMaxCostUSD) }
                 }
             }
 
@@ -670,7 +668,7 @@ struct AIRoutingView: View {
                 Toggle("Agent Config Proposals", isOn: $bindable.config.ai.allowAgentConfigProposals)
                     .toggleStyle(.switch)
                     .labelsHidden()
-                    .onChange(of: state.config.ai.allowAgentConfigProposals) { _, _ in state.saveConfig() }
+                    .onChange(of: state.config.ai.allowAgentConfigProposals) { _, _ in state.savePreference(\.ai.allowAgentConfigProposals) }
             }
 
             OBRow(
@@ -780,7 +778,7 @@ struct AIRoutingView: View {
                     .labelsHidden()
                     .frame(width: 280)
                     .onChange(of: state.config.realtimeVoice.callMode) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.realtimeVoice.callMode)
                         state.refreshRealtimeValidation()
                     }
                 }

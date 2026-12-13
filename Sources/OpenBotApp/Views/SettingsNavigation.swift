@@ -131,19 +131,16 @@ struct SettingsSidebar: View {
     @Environment(AppState.self) private var state
     @State private var query = ""
 
-    private var selection: Binding<SettingsDestination?> {
-        Binding {
-            let selection = SettingsDestination(section: state.settingsSection, pane: state.settingsPane)
-            if !query.isEmpty && SettingsDestination.results(for: query).contains(selection) {
-                return selection
-            }
-            return SettingsDestination(section: state.settingsSection)
-        } set: { value in
-            if let value { state.navigate(to: value) }
-        }
-    }
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
+        let results = SettingsDestination.results(for: query)
+        let current = SettingsDestination(section: state.settingsSection, pane: state.settingsPane)
+        let section = SettingsDestination(section: current.section)
+        let selection = Binding<SettingsDestination?>(
+            get: { results.contains(current) ? current : section },
+            set: { if let value = $0 { state.navigate(to: value) } }
+        )
         List(selection: selection) {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 ForEach(SidebarSection.preferences, id: \.name) { group in
@@ -154,7 +151,6 @@ struct SettingsSidebar: View {
                     }
                 }
             } else {
-                let results = SettingsDestination.results(for: query)
                 if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                         .listRowSeparator(.hidden)
@@ -167,15 +163,22 @@ struct SettingsSidebar: View {
         }
         .listStyle(.sidebar)
         .searchable(text: $query, placement: .sidebar, prompt: "Search settings")
+        .searchFocused($searchFocused)
+        .focusedSceneValue(\.findInSidebar, $searchFocused)
+        .onChange(of: current) {
+            // A menu shortcut or a link from another window can point outside the results.
+            if !query.isEmpty && !results.contains(current) && !results.contains(section) { query = "" }
+        }
         .onSubmit(of: [.search, .text]) {
-            if let result = SettingsDestination.results(for: query).first { state.navigate(to: result) }
+            if let result = results.first { state.navigate(to: result) }
         }
         .task(id: query) {
             // Reveal unambiguous matches without navigating through every prefix as the user types.
-            let results = SettingsDestination.results(for: query)
             guard results.count == 1, let result = results.first else { return }
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
-            if !Task.isCancelled { state.navigate(to: result) }
+            guard !Task.isCancelled, state.settingsSection == current.section,
+                  state.settingsPane == current.pane else { return }
+            state.navigate(to: result)
         }
         .navigationTitle("Settings")
     }
@@ -194,5 +197,37 @@ struct SettingsSidebar: View {
         .padding(.vertical, 4)
         .help(item.section.subtitle)
         .tag(item)
+    }
+}
+
+extension View {
+    /// Preserve automatic saving during text entry without writing the configuration on each key.
+    func obAutosave<Value: Equatable>(_ path: WritableKeyPath<AppConfig, Value>) -> some View {
+        modifier(PreferenceAutosave(path: path))
+    }
+}
+
+private struct PreferenceAutosave<Value: Equatable>: ViewModifier {
+    @Environment(AppState.self) private var state
+    let path: WritableKeyPath<AppConfig, Value>
+    @State private var pending: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: state.config[keyPath: path]) {
+                pending?.cancel()
+                pending = Task {
+                    do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                    save()
+                }
+            }
+            .onSubmit { save() }
+            .onDisappear { if pending != nil { save() } }
+    }
+
+    private func save() {
+        pending?.cancel()
+        pending = nil
+        state.savePreference(path)
     }
 }

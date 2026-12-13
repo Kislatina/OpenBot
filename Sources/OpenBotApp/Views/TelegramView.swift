@@ -143,20 +143,18 @@ struct TelegramView: View {
 
             OBFieldGroup(
                 label: "Owner Numeric Telegram User ID (Required)",
-                helper: "Strictly numeric Telegram User ID (e.g. 123456789). Usernames are never accepted for owner authorization to prevent username-takeover impersonation."
+                helper: "Enter a numeric Telegram user ID and press Return or Save to apply it. A username cannot identify the owner."
             ) {
-                TextField("123456789", text: $bindable.config.secondaryTelegram.ownerUsernameOrID)
+                TextField("123456789", text: $bindable.ownerIDInput)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12.5, design: .monospaced))
-                    .onChange(of: state.config.secondaryTelegram.ownerUsernameOrID) { _, _ in
-                        state.saveConfig()
-                    }
+                    .onSubmit { state.saveSettings() }
             }
 
-            if !state.config.secondaryTelegram.ownerUsernameOrID.isEmpty,
-               OwnerIdentityVerifier.parseNumericOwnerID(state.config.secondaryTelegram.ownerUsernameOrID) == nil {
+            if !state.ownerIDInput.isEmpty,
+               OwnerIdentityVerifier.parseNumericOwnerID(state.ownerIDInput) == nil {
                 OBInlineNotice(
-                    message: "Owner ID must be strictly numeric (no @username). Until a numeric Telegram User ID is set, all incoming messages are treated as untrusted external guests.",
+                    message: "Use a numeric ID, without an @username. The previous setting stays in effect until you save a valid ID or clear the field.",
                     tone: .critical
                 )
                 .padding(.horizontal, 16)
@@ -170,7 +168,7 @@ struct TelegramView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .onChange(of: state.config.secondaryTelegram.allowOutgoingCalls) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.secondaryTelegram.allowOutgoingCalls)
                     }
             }
 
@@ -181,7 +179,7 @@ struct TelegramView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .onChange(of: state.config.secondaryTelegram.allowIncomingCalls) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.secondaryTelegram.allowIncomingCalls)
                     }
             }
 
@@ -195,7 +193,7 @@ struct TelegramView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .onChange(of: state.config.secondaryTelegram.restrictCallsToOwnerOnly) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.secondaryTelegram.restrictCallsToOwnerOnly)
                     }
             }
 
@@ -216,7 +214,7 @@ struct TelegramView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .onChange(of: state.config.secondaryTelegram.enforceTelegramCallPrivacy) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.secondaryTelegram.enforceTelegramCallPrivacy)
                         }
                 }
             }
@@ -239,7 +237,7 @@ struct TelegramView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .onChange(of: state.config.secondaryTelegram.autoSyncProfileIdentity) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.secondaryTelegram.autoSyncProfileIdentity)
                         }
                 }
             }
@@ -378,7 +376,7 @@ struct TelegramView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .onChange(of: state.config.guestAccess.notifyOwnerOnUnknownMessage) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.guestAccess.notifyOwnerOnUnknownMessage)
                         }
                 }
 
@@ -392,7 +390,7 @@ struct TelegramView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .onChange(of: state.config.guestAccess.failClosedOnDecisionError) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.guestAccess.failClosedOnDecisionError)
                         }
                 }
 
@@ -405,7 +403,7 @@ struct TelegramView: View {
                     TextField(state.config.ai.backgroundModel, text: $bindable.config.guestAccess.guestModelOverride)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5, design: .monospaced))
-                        .onSubmit { state.saveConfig() }
+                        .onSubmit { state.savePreference(\.guestAccess.guestModelOverride) }
                 }
 
                 if !state.externalUsers.isEmpty {
@@ -469,7 +467,7 @@ struct TelegramView: View {
                         if !enabled {
                             Task { await state.disconnectPrimaryTelegram() }
                         }
-                        state.saveConfig()
+                        state.savePreference(\.primaryTelegramPlugin.enabled)
                     }
             }
 
@@ -512,7 +510,7 @@ struct TelegramView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .onChange(of: state.config.primaryTelegramPlugin.readOnlyEnforced) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.primaryTelegramPlugin.readOnlyEnforced)
                         }
                 }
 
@@ -580,7 +578,7 @@ struct TelegramView: View {
                     .pickerStyle(.menu)
                     .frame(width: 220)
                     .onChange(of: state.config.primaryTelegramPlugin.contextPeriod) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.primaryTelegramPlugin.contextPeriod)
                     }
                 }
 
@@ -600,7 +598,7 @@ struct TelegramView: View {
                         )
                         .font(.system(size: 13).monospacedDigit())
                         .onChange(of: state.config.primaryTelegramPlugin.customContextPeriodDays) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.primaryTelegramPlugin.customContextPeriodDays)
                         }
                     }
                 }
@@ -615,7 +613,7 @@ struct TelegramView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .onChange(of: state.config.primaryTelegramPlugin.unlimitedContextMessages) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.primaryTelegramPlugin.unlimitedContextMessages)
                         }
                 }
 
@@ -633,7 +631,7 @@ struct TelegramView: View {
                                 )
                                 .font(.system(size: 13).monospacedDigit())
                                 .onChange(of: state.config.primaryTelegramPlugin.maxContextMessagesPerChat) { _, _ in
-                                    state.saveConfig()
+                                    state.savePreference(\.primaryTelegramPlugin.maxContextMessagesPerChat)
                                 }
 
                                 Spacer()
@@ -647,7 +645,7 @@ struct TelegramView: View {
                                     let isSelected = state.config.primaryTelegramPlugin.maxContextMessagesPerChat == preset
                                     Button("\(preset)") {
                                         state.config.primaryTelegramPlugin.maxContextMessagesPerChat = preset
-                                        state.saveConfig()
+                                        state.savePreference(\.primaryTelegramPlugin.maxContextMessagesPerChat)
                                     }
                                     .buttonStyle(.plain)
                                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium).monospacedDigit())
@@ -701,7 +699,7 @@ struct TelegramView: View {
                                 guard !trimmed.isEmpty else { return }
                                 if !state.config.primaryTelegramPlugin.excludedChatFilters.contains(trimmed) {
                                     state.config.primaryTelegramPlugin.excludedChatFilters.append(trimmed)
-                                    state.saveConfig()
+                                    state.savePreference(\.primaryTelegramPlugin.excludedChatFilters)
                                 }
                                 excludedChatInput = ""
                             }
@@ -718,7 +716,7 @@ struct TelegramView: View {
                                                 .font(.system(size: 11.5, weight: .medium))
                                             Button {
                                                 state.config.primaryTelegramPlugin.excludedChatFilters.removeAll { $0 == item }
-                                                state.saveConfig()
+                                                state.savePreference(\.primaryTelegramPlugin.excludedChatFilters)
                                             } label: {
                                                 Image(systemName: "xmark")
                                                     .font(.system(size: 9, weight: .bold))

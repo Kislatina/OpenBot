@@ -4,9 +4,16 @@ import SwiftUI
 struct ResidentEditor: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
-    @State var draft: ResidentAgent
+    let initial: ResidentAgent
+    @State private var draft: ResidentAgent
     @State private var confirmDelete = false
     @State private var error: String?
+    @FocusState private var nameFocused: Bool
+
+    init(draft: ResidentAgent) {
+        initial = draft
+        _draft = State(initialValue: draft)
+    }
 
     private var existing: Bool { state.residents.contains { $0.id == draft.id } }
 
@@ -17,6 +24,7 @@ struct ResidentEditor: View {
                 VStack(alignment: .leading, spacing: 9) {
                     TextField("Agent name", text: $draft.name)
                         .font(.title2.weight(.semibold)).textFieldStyle(.plain)
+                        .focused($nameFocused)
                     HStack(spacing: 10) {
                         ForEach(ResidentAgent.Tint.allCases, id: \.self) { tint in
                             Button { draft.tint = tint } label: {
@@ -27,6 +35,7 @@ struct ResidentEditor: View {
                                         }
                                     }
                             }.buttonStyle(.plain).accessibilityLabel(tint.chatColorName)
+                                .accessibilityAddTraits(draft.tint == tint ? .isSelected : [])
                         }
                     }
                 }
@@ -86,17 +95,19 @@ struct ResidentEditor: View {
                         .disabled(state.activeRun(for: draft) != nil)
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                OBDraftCancelButton()
                 Button(existing ? "Save" : "Create Agent") {
                     do { try state.saveResident(draft); dismiss() }
                     catch { self.error = error.localizedDescription }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(draft == initial || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(20)
         }
-        .frame(width: 470, height: 580)
-        .confirmationDialog("Delete this agent and its local chat?", isPresented: $confirmDelete) {
+        .frame(minWidth: 460, idealWidth: 500, minHeight: 450, idealHeight: 560)
+        .obDraftEditor(hasChanges: draft != initial)
+        .onAppear { nameFocused = true }
+        .confirmationDialog("Delete this agent and its local chat?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Agent", role: .destructive) {
                 do { try state.deleteResident(draft); dismiss() }
                 catch { self.error = error.localizedDescription }

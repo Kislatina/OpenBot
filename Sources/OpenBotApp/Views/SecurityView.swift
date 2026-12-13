@@ -30,7 +30,7 @@ struct SecurityView: View {
             Button("Cancel", role: .cancel) {}
             Button("Disable at My Own Risk", role: .destructive) {
                 state.config.security.commandRiskCheckEnabled = false
-                state.saveConfig()
+                state.savePreference(\.security.commandRiskCheckEnabled)
                 state.evaluateTestCommandLocally()
             }
         } message: {
@@ -82,7 +82,7 @@ struct SecurityView: View {
                                 showDisableConfirmAlert = true
                             } else {
                                 state.config.security.commandRiskCheckEnabled = true
-                                state.saveConfig()
+                                state.savePreference(\.security.commandRiskCheckEnabled)
                                 state.evaluateTestCommandLocally()
                             }
                         }

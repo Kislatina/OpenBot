@@ -2,6 +2,39 @@ import AppKit
 import OpenBotCore
 import SwiftUI
 
+/// Kept in memory while switching workspaces. Only Create Note writes to the vault.
+@MainActor @Observable
+final class NewNoteDraft {
+    var title = ""
+    var folder = "Projects"
+    var tags = "openbot"
+    var links = "Memory Index"
+    var body = ""
+
+    var hasChanges: Bool {
+        !title.isEmpty || !body.isEmpty || folder != "Projects" || tags != "openbot" || links != "Memory Index"
+    }
+}
+
+private struct NoteSearch: Equatable, Sendable {
+    let query: String
+    let notes: [MemoryNote]
+
+    @concurrent func results() async throws -> [MemoryNote] {
+        try await Task.sleep(for: .milliseconds(100))
+        let tag = String(query.dropFirst())
+        return try notes.filter { note in
+            try Task.checkCancellation()
+            if query.first == "#" {
+                return note.tags.contains { tag.isEmpty || $0.localizedStandardContains(tag) }
+            }
+            return note.title.localizedStandardContains(query)
+                || note.tags.contains { $0.localizedStandardContains(query) }
+                || note.content.localizedStandardContains(query)
+        }
+    }
+}
+
 struct MemoryVaultView: View {
     @Environment(AppState.self) private var state
     @Environment(\.appearanceCanvas) private var canvas
@@ -9,11 +42,9 @@ struct MemoryVaultView: View {
 
     @State private var searchText: String = ""
     @State private var showNewNoteSheet: Bool = false
-    @State private var newNoteTitle: String = ""
-    @State private var newNoteFolder: String = "Projects"
-    @State private var newNoteTags: String = "openbot"
-    @State private var newNoteLinks: String = "Memory Index"
-    @State private var newNoteBody: String = ""
+    @State private var confirmDiscard = false
+    @State private var matches: [MemoryNote] = []
+    @State private var completedSearch: NoteSearch?
     @State private var showSource = false
     @State private var showGraphMode: Bool = false
 
@@ -21,26 +52,6 @@ struct MemoryVaultView: View {
     @State private var saveError: String?
     @FocusState private var focusTitle: Bool
     @OBReducedMotion private var reduced
-
-    private var filteredNotes: [MemoryNote] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return state.memoryGraph.notes }
-        if query.first == "#" {
-            let tag = String(query.dropFirst())
-            return state.memoryGraph.notes.filter { note in
-                note.tags.contains { tag.isEmpty || $0.localizedStandardContains(tag) }
-            }
-        }
-        return state.memoryGraph.notes.filter { note in
-            note.title.localizedStandardContains(query)
-            || note.tags.contains { $0.localizedStandardContains(query) }
-            || note.content.localizedStandardContains(query)
-        }
-    }
-
-    private var selectedNote: MemoryNote? {
-        state.memoryGraph.notes.first(where: { $0.id == state.selectedNoteID })
-    }
 
     var body: some View {
         @Bindable var bindable = state
@@ -55,12 +66,27 @@ struct MemoryVaultView: View {
                     onOpenNote: openNote
                 )
             } else {
+                let request = NoteSearch(query: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         notes: state.memoryGraph.notes)
+                let searching = !request.query.isEmpty && completedSearch != request
+                let visible = request.query.isEmpty || completedSearch == nil ? request.notes : matches
+                let selected = visible.first { $0.id == state.selectedNoteID } ?? visible.first
                 HSplitView {
-                    notesSidebar
+                    notesSidebar(visible, selection: selected?.id, searching: searching)
                         .frame(minWidth: 202, idealWidth: 250, maxWidth: 320)
 
-                    noteInspector
+                    noteInspector(selected)
                         .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if searching { ProgressView().controlSize(.small).padding(10) }
+                }
+                .task(id: request) {
+                    guard !request.query.isEmpty else { matches = []; completedSearch = nil; return }
+                    if let result = try? await request.results(), !Task.isCancelled {
+                        matches = result
+                        completedSearch = request
+                    }
                 }
             }
         }
@@ -68,10 +94,11 @@ struct MemoryVaultView: View {
         .animation(reduced ? nil : OBMotion.panel, value: showGraphMode)
         .navigationSubtitle(subtitle)
         .toolbar { vaultToolbar }
+        .focusedSceneValue(\.workspaceNewItem, showNewNoteSheet ? nil : newNote)
         .onChange(of: state.memoryStatusMessage) {
             if !showNewNoteSheet { state.statusBanner = state.memoryStatusMessage }
         }
-        .onChange(of: state.config.memoryVaultPlugin.enabled) { state.saveConfig() }
+        .onChange(of: state.config.memoryVaultPlugin.enabled) { state.savePreference(\.memoryVaultPlugin.enabled) }
         .sheet(isPresented: $showNewNoteSheet) {
             newNoteModal
         }
@@ -80,6 +107,13 @@ struct MemoryVaultView: View {
     private var subtitle: String {
         guard state.config.memoryVaultPlugin.enabled else { return "Memory paused" }
         return "\(state.memoryGraph.notes.count) notes · \(state.memoryGraph.edges.count) links"
+    }
+
+    private var newNote: WorkspaceNewItem {
+        WorkspaceNewItem(title: state.noteDraft.hasChanges ? "Resume Draft…" : "New Note…", symbol: "square.and.pencil") {
+            saveError = nil
+            showNewNoteSheet = true
+        }
     }
 
     @ToolbarContentBuilder private var vaultToolbar: some ToolbarContent {
@@ -91,11 +125,8 @@ struct MemoryVaultView: View {
             .disabled(state.memoryGraph.notes.isEmpty)
         }
         ToolbarItemGroup(placement: .primaryAction) {
-            Button("New Note", systemImage: "square.and.pencil") {
-                saveError = nil
-                showNewNoteSheet = true
-            }
-            .help("New note")
+            Button(newNote.title, systemImage: newNote.symbol, action: newNote.perform)
+                .help(state.noteDraft.hasChanges ? "Resume unsaved note (⌘N)" : "New note (⌘N)")
             vaultMenu
         }
     }
@@ -149,10 +180,7 @@ struct MemoryVaultView: View {
 
     // MARK: - Notes Sidebar
 
-    private var notesSidebar: some View {
-        @Bindable var bindable = state
-
-        let notes = filteredNotes
+    private func notesSidebar(_ notes: [MemoryNote], selection: String?, searching: Bool) -> some View {
         return VStack(spacing: 0) {
             OBSearchField(placeholder: "Search notes and #tags…", text: $searchText)
                 .padding(.horizontal, 10)
@@ -162,7 +190,10 @@ struct MemoryVaultView: View {
                 .fill(OBColor.divider(scheme))
                 .frame(height: 1)
 
-            List(notes, selection: $bindable.selectedNoteID) { note in
+            List(notes, selection: Binding(
+                get: { selection },
+                set: { if let id = $0 { state.selectedNoteID = id } }
+            )) { note in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(note.title)
                         .font(.system(size: 13, weight: .medium))
@@ -202,7 +233,7 @@ struct MemoryVaultView: View {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .overlay {
-                if notes.isEmpty { ContentUnavailableView.search(text: searchText) }
+                if notes.isEmpty && !searching { ContentUnavailableView.search(text: searchText) }
             }
         }
     }
@@ -210,7 +241,7 @@ struct MemoryVaultView: View {
     // MARK: - Note Inspector
 
     @ViewBuilder
-    private var noteInspector: some View {
+    private func noteInspector(_ selectedNote: MemoryNote?) -> some View {
         if let note = selectedNote {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -268,22 +299,23 @@ struct MemoryVaultView: View {
     // MARK: - New Note Modal
 
     private var newNoteModal: some View {
-        VStack(spacing: 0) {
+        @Bindable var draft = state.noteDraft
+        return VStack(spacing: 0) {
             Text("New Note").font(.title2.bold()).padding(.top, 20)
             Form {
                 Section {
-                    TextField("Title", text: $newNoteTitle, prompt: Text("Note title"))
+                    TextField("Title", text: $draft.title, prompt: Text("Note title"))
                         .focused($focusTitle)
-                    TextField("Folder", text: $newNoteFolder, prompt: Text("Projects"))
+                    TextField("Folder", text: $draft.folder, prompt: Text("Projects"))
                 }
                 Section {
-                    TextField("Tags", text: $newNoteTags, prompt: Text("openbot, notes"))
-                    TextField("Linked notes", text: $newNoteLinks, prompt: Text("Memory Index"))
+                    TextField("Tags", text: $draft.tags, prompt: Text("openbot, notes"))
+                    TextField("Linked notes", text: $draft.links, prompt: Text("Memory Index"))
                 } footer: {
                     Text("Separate tags and note titles with commas.")
                 }
                 Section("Markdown") {
-                    TextEditor(text: $newNoteBody)
+                    TextEditor(text: $draft.body)
                         .font(.body.monospaced())
                         .scrollContentBackground(.hidden)
                         .frame(minHeight: 140)
@@ -296,11 +328,22 @@ struct MemoryVaultView: View {
             }
             .formStyle(.grouped)
             HStack {
+                if draft.hasChanges {
+                    Button("Discard Draft…", role: .destructive) { confirmDiscard = true }
+                        .confirmationDialog("Discard this note?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                            Button("Discard Draft", role: .destructive) {
+                                state.noteDraft = NewNoteDraft()
+                                showNewNoteSheet = false
+                            }
+                            Button("Keep Editing", role: .cancel) {}
+                        }
+                }
                 Spacer()
-                Button("Cancel", role: .cancel) { showNewNoteSheet = false }
+                Button(draft.hasChanges ? "Keep Draft" : "Cancel", role: .cancel) { showNewNoteSheet = false }
+                    .help("Keep this draft in memory until you quit OpenBot.")
                     .keyboardShortcut(.cancelAction)
                 Button("Create Note") {
-                    let title = ObsidianVaultPlugin.sanitizedNoteTitle(newNoteTitle)
+                    let title = ObsidianVaultPlugin.sanitizedNoteTitle(draft.title)
                     if state.memoryGraph.notes.contains(where: {
                         $0.id.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
                     }) {
@@ -310,8 +353,8 @@ struct MemoryVaultView: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(newNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .confirmationDialog("Replace “\(ObsidianVaultPlugin.sanitizedNoteTitle(newNoteTitle))”?",
+                .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .confirmationDialog("Replace “\(ObsidianVaultPlugin.sanitizedNoteTitle(draft.title))”?",
                                     isPresented: $confirmReplacement, titleVisibility: .visible) {
                     Button("Replace Note", role: .destructive) { saveNote() }
                     Button("Cancel", role: .cancel) {}
@@ -326,17 +369,17 @@ struct MemoryVaultView: View {
     }
 
     private func saveNote() {
+        let draft = state.noteDraft
         func values(_ list: String) -> [String] {
             list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         }
-        guard state.createMemoryNote(title: newNoteTitle, folder: newNoteFolder, body: newNoteBody,
-                                     tags: values(newNoteTags), links: values(newNoteLinks)) else {
+        guard state.createMemoryNote(title: draft.title, folder: draft.folder, body: draft.body,
+                                     tags: values(draft.tags), links: values(draft.links)) else {
             saveError = state.memoryStatusMessage
             return
         }
-        openNote(ObsidianVaultPlugin.sanitizedNoteTitle(newNoteTitle))
-        newNoteTitle = ""
-        newNoteBody = ""
+        openNote(ObsidianVaultPlugin.sanitizedNoteTitle(draft.title))
+        state.noteDraft = NewNoteDraft()
         showNewNoteSheet = false
         state.statusBanner = state.memoryStatusMessage
     }

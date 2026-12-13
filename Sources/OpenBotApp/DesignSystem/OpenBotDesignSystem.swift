@@ -103,6 +103,13 @@ struct OBReducedMotion: DynamicProperty {
     var wrappedValue: Bool { system || local }
 }
 
+@propertyWrapper
+struct OBOpaquePanels: DynamicProperty {
+    @Environment(\.accessibilityReduceTransparency) private var system
+    @AppStorage("opaquePanels") private var local = false
+    var wrappedValue: Bool { system || local }
+}
+
 enum OBMotion {
     static let press = Animation.easeOut(duration: 0.10)
     static let hover = Animation.easeOut(duration: 0.14)
@@ -127,7 +134,7 @@ extension View {
 
 private struct OBFloatingSurface: ViewModifier {
     let radius: CGFloat
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @OBOpaquePanels private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
@@ -528,6 +535,11 @@ struct OBWorkspaceHeader<Trailing: View>: View {
 
 // MARK: - Inline search
 
+extension FocusedValues {
+    @Entry var findInSection: FocusState<Bool>.Binding?
+    @Entry var findInSidebar: FocusState<Bool>.Binding?
+}
+
 struct OBSearchField: View {
     let placeholder: String
     @Binding var text: String
@@ -556,8 +568,54 @@ struct OBSearchField: View {
         .padding(.horizontal, 10)
         .frame(minHeight: 30)
         .background(.quaternary.opacity(0.6), in: Capsule())
+        .focusedSceneValue(\.findInSection, $focused)
         .overlay {
             if focused { Capsule().strokeBorder(.tint, lineWidth: 1.5).allowsHitTesting(false) }
+        }
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var draftDiscardConfirmation: Binding<Bool>?
+}
+
+extension View {
+    /// Handle Escape at the sheet root, including when a form field has focus.
+    func obDraftEditor(hasChanges: Bool, busy: Bool = false) -> some View {
+        modifier(OBDraftProtection(hasChanges: hasChanges, busy: busy))
+    }
+}
+
+private struct OBDraftProtection: ViewModifier {
+    let hasChanges: Bool
+    let busy: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirming = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.draftDiscardConfirmation, hasChanges ? $confirming : nil)
+            .interactiveDismissDisabled(hasChanges || busy)
+            .onExitCommand(perform: cancel)
+            .confirmationDialog("Discard your changes?", isPresented: $confirming, titleVisibility: .visible) {
+                Button("Discard Changes", role: .destructive) { dismiss() }
+                Button("Keep Editing", role: .cancel) {}
+            }
+    }
+
+    private func cancel() {
+        guard !busy else { return }
+        if hasChanges { confirming = true } else { dismiss() }
+    }
+}
+
+struct OBDraftCancelButton: View {
+    @Environment(\.draftDiscardConfirmation) private var confirming
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button("Cancel") {
+            if let confirming { confirming.wrappedValue = true } else { dismiss() }
         }
     }
 }

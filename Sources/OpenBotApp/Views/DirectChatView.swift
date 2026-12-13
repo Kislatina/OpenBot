@@ -32,7 +32,8 @@ struct DirectChatView: View {
     }
     private var run: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
     private var working: Bool { agent == nil ? state.isDirectChatResponding : run != nil }
-    @FocusState private var isComposerFocused: Bool
+    @OBOpaquePanels private var opaquePanels
+    @FocusState private var focusedConversation: String?
 
     private var display: DirectChatDisplaySettings {
         state.config.directChatDisplay
@@ -65,7 +66,8 @@ struct DirectChatView: View {
             .overlay {
                 if isDropTargeted && agent == nil {
                     RoundedRectangle(cornerRadius: 22).stroke(OBColor.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                        .background(.regularMaterial, in: .rect(cornerRadius: 22))
+                        .background(opaquePanels ? AnyShapeStyle(Color(nsColor: .controlBackgroundColor)) : AnyShapeStyle(.regularMaterial),
+                                    in: .rect(cornerRadius: 22))
                         .overlay { Label("Drop images to attach", systemImage: "photo.badge.plus").font(.title2) }
                         .padding(18).allowsHitTesting(false)
                 }
@@ -78,7 +80,6 @@ struct DirectChatView: View {
             .onChange(of: chatKey, initial: true) {
                 ReplySpeaker.shared.stop()
                 nearBottom = true
-                isComposerFocused = true
                 showDisplaySettings = false
                 confirmNew = false
                 state.inspectedSubagentID = run?.id
@@ -100,7 +101,7 @@ struct DirectChatView: View {
                 Divider()
                 Button("Models & Calls…", systemImage: "cpu") { openModels() }
                 Button("Usage…", systemImage: "chart.bar") {
-                    state.settingsSection = .usage
+                    state.navigate(to: .init(section: .usage))
                     openWindow(id: "preferences")
                 }
             } label: {
@@ -111,8 +112,10 @@ struct DirectChatView: View {
         }
         ToolbarItemGroup(placement: .primaryAction) {
             if !messages.isEmpty {
-                ShareLink(item: shareText) { Label("Share Conversation", systemImage: "square.and.arrow.up") }
-                    .disabled(shareText.isEmpty)
+                ShareLink(item: SharedConversation(messages: messages, name: name), preview: SharePreview(name)) {
+                    Label("Share Conversation", systemImage: "square.and.arrow.up")
+                }
+                    .disabled(!messages.contains(where: SharedConversation.canShare))
                     .help("Share conversation text")
             }
             Button("Chat Display", systemImage: "slider.horizontal.3") { showDisplaySettings.toggle() }
@@ -171,13 +174,6 @@ struct DirectChatView: View {
 
     // MARK: - Main chat
 
-    private var shareText: String {
-        messages.compactMap { message in
-            guard message.role != .system, !message.isWorking, !message.content.isEmpty else { return nil }
-            return (message.role == .user ? "You" : name) + ": " + message.content
-        }.joined(separator: "\n\n")
-    }
-
     private var mainChatColumn: some View {
         VStack(spacing: 0) {
             if messages.isEmpty && !working && (agent != nil || (state.pendingDirectChatHostApproval == nil && state.pendingDirectChatLoopApproval == nil)) {
@@ -205,9 +201,14 @@ struct DirectChatView: View {
             } else {
                 transcript.id(chatKey)
             }
-            ChatComposer(agent: agent, working: working, focus: $isComposerFocused,
+            ChatComposer(agent: agent, working: working, focus: $focusedConversation,
                          openModels: openModels, preview: { previewAttachment = $0 })
                 .id(chatKey)
+                .task(id: chatKey) {
+                    // The previous text field relinquishes focus during the switch.
+                    await Task.yield()
+                    if !Task.isCancelled { focusedConversation = chatKey }
+                }
                 .frame(maxWidth: width.points)
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -230,7 +231,7 @@ struct DirectChatView: View {
     private func starter(_ text: String, _ symbol: String, _ prompt: String) -> some View {
         Button {
             state.drafts[chatKey] = (state.drafts[chatKey] ?? "") + prompt
-            isComposerFocused = true
+            focusedConversation = chatKey
         } label: {
             Label(text, systemImage: symbol).lineLimit(1)
         }
@@ -279,17 +280,14 @@ struct DirectChatView: View {
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            // Follow layout changes (streaming, tools, composer resizing) only while at the end.
+            .defaultScrollAnchor(nearBottom ? .bottom : nil, for: .sizeChanges)
+            .accessibilityLabel("Conversation with \(name)")
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentSize.height - geometry.visibleRect.maxY < 85
             } action: { _, value in nearBottom = value }
             .onChange(of: messages.last?.id) { _, _ in
                 if nearBottom || messages.last?.role == .user { proxy.scrollTo("end", anchor: .bottom) }
-            }
-            .onChange(of: messages.last?.content.count) {
-                if nearBottom { proxy.scrollTo("end", anchor: .bottom) }
-            }
-            .onChange(of: messages.last?.toolSteps.count) {
-                if nearBottom { proxy.scrollTo("end", anchor: .bottom) }
             }
             .overlay(alignment: .bottom) {
                 if !nearBottom {
@@ -396,6 +394,24 @@ struct DirectChatView: View {
 }
 
 // MARK: - Message Row
+
+/// Format the transcript only when a share destination requests its text.
+private struct SharedConversation: Transferable {
+    let messages: [DirectChatMessage]
+    let name: String
+
+    static func canShare(_ message: DirectChatMessage) -> Bool {
+        message.role != .system && !message.isWorking && !message.content.isEmpty
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: { (chat: Self) in
+            chat.messages.lazy.filter(canShare).map { message in
+                (message.role == .user ? "You" : chat.name) + ": " + message.content
+            }.joined(separator: "\n\n")
+        })
+    }
+}
 
 private struct DirectChatMessageRow: View {
     let message: DirectChatMessage
@@ -780,6 +796,7 @@ private struct InlineSubagentCardView: View {
 private struct SubagentSplitInspectorView: View {
     let subagents: [SubagentRunRecord]
     @Binding var selectedID: String?
+    @OBOpaquePanels private var opaquePanels
     let onCancel: (String) -> Void
     let onClose: () -> Void
 
@@ -852,7 +869,7 @@ private struct SubagentSplitInspectorView: View {
                 }
             }
         }
-        .background(.regularMaterial)
+        .background(opaquePanels ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.regularMaterial))
     }
 
     private func subagentDetailBody(_ rec: SubagentRunRecord) -> some View {

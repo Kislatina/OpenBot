@@ -10,7 +10,7 @@ struct ChatComposer: View {
     @OBReducedMotion private var reduced
     let agent: ResidentAgent?
     let working: Bool
-    let focus: FocusState<Bool>.Binding
+    let focus: FocusState<String?>.Binding
     let openModels: (SettingsPane) -> Void
     let preview: (DirectChatAttachment) -> Void
     @State private var highlighted = 0
@@ -20,8 +20,8 @@ struct ChatComposer: View {
     private var chatKey: String { agent?.chatID ?? AppState.directChatID }
     private var run: SubagentRunRecord? { agent.flatMap { state.activeRun(for: $0) } }
     private var isComposerFocused: Bool {
-        get { focus.wrappedValue }
-        nonmutating set { focus.wrappedValue = newValue }
+        get { focus.wrappedValue == chatKey }
+        nonmutating set { focus.wrappedValue = newValue ? chatKey : nil }
     }
     private var draftText: String {
         get { state.drafts[chatKey] ?? "" }
@@ -55,11 +55,20 @@ struct ChatComposer: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 14))
                     .lineLimit(1...7)
-                    .focused(focus)
+                    .focused(focus, equals: chatKey)
                     .padding(.horizontal, 6)
                     .padding(.top, 4)
-                    .accessibilityHint("Return to send. Shift-Return for a new line. Type a slash for commands.")
-                    .onSubmit { if !NSEvent.modifierFlags.contains(.shift) { submitDraft() } }
+                    .accessibilityHint(agent == nil ? "Return to send. Shift-Return for a new line. Type a slash for commands."
+                                                    : "Return to send. Shift-Return for a new line.")
+                    .onKeyPress(.return, phases: [.down, .repeat]) { press in
+                        guard press.modifiers.contains(.shift) else { return .ignored }
+                        insertLineBreak()
+                        return .handled
+                    }
+                    .onSubmit {
+                        if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { insertLineBreak() }
+                        else { submitDraft() }
+                    }
                     .onKeyPress(keys: [.upArrow, .downArrow, .tab, .escape]) { key in
                         guard !suggestions.isEmpty, key.modifiers.isDisjoint(with: [.command, .shift, .option, .control]) else { return .ignored }
                         switch key.key {
@@ -135,7 +144,7 @@ struct ChatComposer: View {
                     dismissedQuery = nil
                     isComposerFocused = true
                 }
-                .disabled(!draftText.isEmpty && !draftText.hasPrefix("/"))
+                .disabled(!draftText.isEmpty && slashCommandSuggestions.isEmpty)
             }
         } label: {
             Label("Attachments and commands", systemImage: "plus")
@@ -184,7 +193,7 @@ struct ChatComposer: View {
             Section("Reasoning effort") {
                 Picker("Effort", selection: Binding(
                     get: { state.config.ai.reasoning.level },
-                    set: { state.config.ai.reasoning.level = $0; state.saveConfig() }
+                    set: { state.config.ai.reasoning.level = $0; state.savePreference(\.ai.reasoning) }
                 )) {
                     ForEach(ModelReasoningLevel.allCases) { Text($0.displayName).tag($0) }
                 }
@@ -196,7 +205,7 @@ struct ChatComposer: View {
                     Button {
                         state.config.ai.reasoning.optimizationGoal = goal
                         state.config.ai.reasoning.level = .auto
-                        state.saveConfig()
+                        state.savePreference(\.ai.reasoning)
                     } label: {
                         if state.config.ai.reasoning.level == .auto && state.config.ai.reasoning.optimizationGoal == goal {
                             Label(goal.displayName, systemImage: "checkmark")
@@ -255,16 +264,18 @@ struct ChatComposer: View {
         .animation(reduced ? nil : OBMotion.hover, value: working)
     }
 
-    private func select(_ item: SlashSuggestionItem) {
-        draftText = item.insertText + " "
+    private func select(_ item: ChatCommandDescriptor) {
+        // Some aliases (e.g. /stt) imply a subcommand. Keep the typed alias intact.
+        let alias = item.aliases.first { $0.hasPrefix(draftText.lowercased()) && draftText.count > 1 }
+        draftText = (alias ?? "/\(item.id)") + " "
         dismissedQuery = draftText
         isComposerFocused = true
     }
 
-    private func suggestionList(_ suggestions: [SlashSuggestionItem]) -> some View {
+    private func suggestionList(_ suggestions: [ChatCommandDescriptor]) -> some View {
         VStack(spacing: 4) {
             HStack {
-                Text("Commands").font(.headline)
+                Text("Commands").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text("↑ ↓ Choose    ⇥ Insert    Esc Close").font(.caption).foregroundStyle(.secondary)
             }
@@ -276,6 +287,7 @@ struct ChatComposer: View {
                             Button { select(item) } label: {
                                 HStack(spacing: 10) {
                                     Text(item.usage).font(.callout.monospaced().weight(.medium))
+                                        .layoutPriority(1)
                                     Text(item.summary).foregroundStyle(.secondary).font(.callout)
                                     Spacer(minLength: 0)
                                     Text(item.category).font(.caption).foregroundStyle(.secondary)
@@ -289,12 +301,15 @@ struct ChatComposer: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(index == highlighted ? .isSelected : [])
+                            .help(([item.usage] + item.aliases + [item.summary]).joined(separator: "\n"))
                             .onHover { if $0 { highlighted = index } }
                             .id(index)
                         }
                     }
                 }
                 .frame(height: CGFloat(min(5, suggestions.count)) * 31)
+                .accessibilityLabel("Command suggestions")
+                .onChange(of: draftText) { proxy.scrollTo(0, anchor: .top) }
                 .onChange(of: highlighted) { proxy.scrollTo(highlighted) }
             }
         }
@@ -331,40 +346,15 @@ struct ChatComposer: View {
         .scrollIndicators(.automatic)
     }
 
-    private var slashCommandSuggestions: [SlashSuggestionItem] {
-        let trimmed = draftText
-        guard agent == nil, trimmed.hasPrefix("/"), !trimmed.contains(where: \.isWhitespace) else {
-            return []
-        }
-        let needle = String(trimmed.dropFirst()).lowercased()
-        var items: [SlashSuggestionItem] = ChatCommandRouter.builtInCommands.map { cmd in
-            SlashSuggestionItem(
-                id: "cmd-\(cmd.id)",
-                insertText: "/\(cmd.id)",
-                usage: cmd.usage,
-                summary: cmd.summary,
-                category: cmd.category
-            )
-        }
-        if state.config.skillsPlugin.enabled {
-            for skill in state.skills where skill.isEnabled {
-                items.append(SlashSuggestionItem(
-                    id: "skill-\(skill.id)",
-                    insertText: "/\(skill.id)",
-                    usage: "/\(skill.id) [prompt]",
-                    summary: skill.description.isEmpty ? skill.name : skill.description,
-                    category: "Skill"
-                ))
-            }
-        }
-        if needle.isEmpty {
-            return Array(items.prefix(10))
-        }
-        return Array(items.filter {
-            $0.insertText.lowercased().contains(needle)
-            || $0.summary.lowercased().contains(needle)
-            || $0.category.lowercased().contains(needle)
-        }.prefix(10))
+    private var slashCommandSuggestions: [ChatCommandDescriptor] {
+        guard agent == nil, draftText.hasPrefix("/"), !draftText.contains(where: \.isWhitespace) else { return [] }
+        return state.chatCommands(matching: draftText)
+    }
+
+    private func insertLineBreak() {
+        // Use the focused editor to preserve the insertion point, selection, undo and input method.
+        guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+        editor.insertText("\n", replacementRange: editor.selectedRange())
     }
 
     private func submitDraft() {
@@ -417,16 +407,6 @@ struct ChatComposer: View {
         }
         return modelID
     }
-}
-
-// MARK: - Slash Suggestion Item
-
-private struct SlashSuggestionItem: Identifiable {
-    let id: String
-    let insertText: String
-    let usage: String
-    let summary: String
-    let category: String
 }
 
 /// Decode a small preview off the main actor. Full resolution is only needed in the lightbox.

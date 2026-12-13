@@ -51,7 +51,7 @@ struct DocumentOfficeView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .onChange(of: state.config.documentOfficePlugin.enabled) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.documentOfficePlugin.enabled)
                         }
                 }
 
@@ -65,7 +65,7 @@ struct DocumentOfficeView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .onChange(of: state.config.documentOfficePlugin.allowDocumentCreationAndEditing) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.documentOfficePlugin.allowDocumentCreationAndEditing)
                         }
                 }
 
@@ -79,7 +79,7 @@ struct DocumentOfficeView: View {
                         .labelsHidden()
                         .toggleStyle(.switch)
                         .onChange(of: state.config.documentOfficePlugin.allowFormatConversion) { _, _ in
-                            state.saveConfig()
+                            state.savePreference(\.documentOfficePlugin.allowFormatConversion)
                         }
                 }
 
@@ -97,7 +97,7 @@ struct DocumentOfficeView: View {
                     .labelsHidden()
                     .frame(width: 190)
                     .onChange(of: state.config.documentOfficePlugin.defaultPageSize) { _, _ in
-                        state.saveConfig()
+                        state.savePreference(\.documentOfficePlugin.defaultPageSize)
                     }
                 }
 

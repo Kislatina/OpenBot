@@ -45,7 +45,7 @@ struct NotificationPreferences: View {
                     }
                 }
             }
-            .onChange(of: hours) { state.saveConfig() }
+            .onChange(of: hours) { state.saveQuietHours() }
 
             Text("Alerts on this Mac").font(.headline).padding(.leading, 14)
             PreferenceCard {
@@ -81,14 +81,14 @@ struct NotificationPreferences: View {
             PreferenceCard {
                 OBRow(title: "Check-ins", subtitle: "Enable the companion and its configured background checks.") {
                     Toggle("Check-ins", isOn: $model.config.proactiveCompanion.enabled).labelsHidden()
-                        .onChange(of: state.config.proactiveCompanion.enabled) { state.saveConfig() }
+                        .onChange(of: state.config.proactiveCompanion.enabled) { state.savePreference(\.proactiveCompanion) }
                 }
                 Divider().padding(.horizontal)
                 OBRow(title: "Morning brief", subtitle: "When you first come online after the selected hour. Configure presence detection in Schedule → Companion.") {
-                    hourMenu("After", $model.config.proactiveCompanion.wakeUpEarliestHour, range: 5...12)
-                        .onChange(of: state.config.proactiveCompanion.wakeUpEarliestHour) { state.saveConfig() }
+                    hourMenu("After", $model.config.proactiveCompanion.wakeUpEarliestHour, range: 4...12)
+                        .onChange(of: state.config.proactiveCompanion.wakeUpEarliestHour) { state.savePreference(\.proactiveCompanion) }
                     Toggle("Morning brief", isOn: $model.config.proactiveCompanion.morningWakeUpBriefingEnabled).labelsHidden()
-                        .onChange(of: state.config.proactiveCompanion.morningWakeUpBriefingEnabled) { state.saveConfig() }
+                        .onChange(of: state.config.proactiveCompanion.morningWakeUpBriefingEnabled) { state.savePreference(\.proactiveCompanion) }
                 }
                 .disabled(!state.config.proactiveCompanion.enabled || !state.config.proactiveCompanion.presenceDetectionEnabled)
             }

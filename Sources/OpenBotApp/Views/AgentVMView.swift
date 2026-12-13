@@ -8,6 +8,7 @@ import SwiftUI
 struct AgentVMView: View {
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var scheme
+    @OBOpaquePanels private var opaquePanels
 
     @State private var showReinstallConfirm = false
     @State private var showSettingsSection = true
@@ -43,9 +44,7 @@ struct AgentVMView: View {
                 if state.vmState.isActive { quickActionsSection }
             }
         }
-        .onAppear {
-            state.refreshVMReadiness()
-        }
+        .task(id: state.config.agentVMPlugin) { await state.inspectVMForDisplay() }
         .confirmationDialog(
             "Reinstall Ubuntu VM?",
             isPresented: $showReinstallConfirm,
@@ -264,8 +263,7 @@ struct AgentVMView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(.ultraThinMaterial.opacity(0.95))
-            .background(Color.black.opacity(0.55))
+            .background(Color.black.opacity(opaquePanels ? 1 : 0.8))
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .padding(12)
 
@@ -570,7 +568,7 @@ struct AgentVMView: View {
                             .toggleStyle(.switch)
                             .labelsHidden()
                             .onChange(of: state.config.agentVMPlugin.enabled) { _, _ in
-                                state.saveConfig()
+                                state.savePreference(\.agentVMPlugin.enabled)
                             }
                     }
 
@@ -583,7 +581,7 @@ struct AgentVMView: View {
                             in: 2...max(2, state.vmReadiness.hostCPUCount)
                         )
                         .font(.system(size: 13).monospacedDigit())
-                        .onChange(of: state.config.agentVMPlugin.cpuCount) { _, _ in state.saveConfig() }
+                        .onChange(of: state.config.agentVMPlugin.cpuCount) { _, _ in state.savePreference(\.agentVMPlugin.cpuCount) }
                     }
 
                     OBDivider()
@@ -595,7 +593,7 @@ struct AgentVMView: View {
                             in: 2...max(4, state.vmReadiness.hostMemoryGB / 2)
                         )
                         .font(.system(size: 13).monospacedDigit())
-                        .onChange(of: state.config.agentVMPlugin.memoryGB) { _, _ in state.saveConfig() }
+                        .onChange(of: state.config.agentVMPlugin.memoryGB) { _, _ in state.savePreference(\.agentVMPlugin.memoryGB) }
                     }
 
                     OBDivider()
@@ -608,7 +606,7 @@ struct AgentVMView: View {
                             step: 4
                         )
                         .font(.system(size: 13).monospacedDigit())
-                        .onChange(of: state.config.agentVMPlugin.diskSizeGB) { _, _ in state.saveConfig() }
+                        .onChange(of: state.config.agentVMPlugin.diskSizeGB) { _, _ in state.savePreference(\.agentVMPlugin.diskSizeGB) }
                     }
 
                     OBDivider()
@@ -621,7 +619,7 @@ struct AgentVMView: View {
                         }
                         .labelsHidden()
                         .frame(width: 220)
-                        .onChange(of: state.config.agentVMPlugin.networkMode) { _, _ in state.saveConfig() }
+                        .onChange(of: state.config.agentVMPlugin.networkMode) { _, _ in state.savePreference(\.agentVMPlugin.networkMode) }
                     }
 
                     OBDivider()
@@ -633,7 +631,7 @@ struct AgentVMView: View {
                         Toggle("Smart Auto-Pause", isOn: $bindable.config.agentVMPlugin.smartAutoPauseEnabled)
                             .toggleStyle(.switch)
                             .labelsHidden()
-                            .onChange(of: state.config.agentVMPlugin.smartAutoPauseEnabled) { _, _ in state.saveConfig() }
+                            .onChange(of: state.config.agentVMPlugin.smartAutoPauseEnabled) { _, _ in state.savePreference(\.agentVMPlugin.smartAutoPauseEnabled) }
                     }
 
                     OBDivider()

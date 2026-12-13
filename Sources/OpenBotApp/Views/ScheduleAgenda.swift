@@ -1,0 +1,341 @@
+import OpenBotCore
+import SwiftUI
+
+enum AgendaFilter: String, CaseIterable {
+    case all = "All"
+    case active = "Active"
+    case overdue = "Overdue"
+    case scheduled = "Scheduled"
+    case paused = "Paused"
+    case done = "Done"
+    case cancelled = "Cancelled"
+
+    func includes(_ item: ActivityItem, now: Date) -> Bool {
+        switch self {
+        case .all: true
+        case .active: item.isActive
+        case .overdue: item.task?.status.isActive == true && (item.task?.dueAt ?? .distantFuture) < now
+        case .scheduled: item.schedules.contains(where: \.enabled)
+        case .paused: item.isPaused
+        case .done: item.task?.status == .done || (item.task == nil && item.schedules.allSatisfy(\.isFinished))
+        case .cancelled: item.task?.status == .cancelled
+        }
+    }
+}
+
+struct ScheduleAgenda: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        @Bindable var navigation = state.schedule
+        TimelineView(.everyMinute) { clock in
+            let matching = state.activityItems.filter {
+                navigation.agendaFilter.includes($0, now: clock.date) && $0.matches(navigation.agendaSearch)
+            }
+            let filtered = navigation.day.map { day in matching.filter { $0.occurs(on: day) } } ?? matching
+            VStack(spacing: 0) {
+                ScheduleWeek(items: matching, today: Calendar.current.startOfDay(for: clock.date), selection: $navigation.day)
+                    .padding(.horizontal, 16).padding(.top, 12)
+                HStack(spacing: 12) {
+                    OBSearchField(placeholder: "Search tasks and schedules", text: $navigation.agendaSearch)
+                        .frame(maxWidth: 360)
+                    Spacer(minLength: 0)
+                    Picker("Show", selection: $navigation.agendaFilter) {
+                        ForEach(AgendaFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .labelsHidden().fixedSize().accessibilityLabel("Task filter")
+                    ScheduleDeliveryMenu()
+                }
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                Divider()
+                if filtered.isEmpty {
+                    if navigation.agendaFilter != .all || navigation.day != nil || !navigation.agendaSearch.isEmpty {
+                        ContentUnavailableView {
+                            Label("No Matching Tasks", systemImage: "line.3.horizontal.decrease")
+                        } description: {
+                            Text("Try a different day, status or search term.")
+                        } actions: {
+                            Button("Clear Filters") { navigation.clearAgendaFilters() }
+                            Button("New Task") { navigation.editor = .task(nil) }
+                        }
+                    } else {
+                        ContentUnavailableView {
+                            Label("No Tasks Yet", systemImage: "checklist")
+                        } description: {
+                            Text("Add a task with an optional deadline or Telegram reminder.")
+                        } actions: {
+                            Button("New Task", systemImage: "plus") { navigation.editor = .task(nil) }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
+                } else {
+                    ScheduleActionList(title: "Agenda", items: filtered) { item in
+                        VStack(spacing: 0) {
+                            if let task = item.task {
+                                LedgerTaskRow(item: task, hasReminders: !item.schedules.isEmpty,
+                                              overdue: task.status.isActive && (task.dueAt ?? .distantFuture) < clock.date)
+                            }
+                            ForEach(item.schedules) { loop in
+                                if item.task != nil || loop.id != item.schedules.first?.id { Divider() }
+                                ActivityScheduleRow(loop: loop, task: item.task)
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct LedgerTaskRow: View {
+    @Environment(AppState.self) private var state
+    let item: TaskLedgerItem
+    let hasReminders: Bool
+    let overdue: Bool
+    @State private var deleting = false
+    @State private var followingUp = false
+
+    private var completionTitle: String {
+        item.status.isActive ? "Mark “\(item.title)” done" : "Reopen “\(item.title)”"
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Button(completionTitle, systemImage: item.status == .done ? "checkmark.circle.fill"
+                   : item.status == .cancelled ? "xmark.circle" : "circle") {
+                changeStatus(item.status.isActive ? .done : .open)
+            }
+            .labelStyle(.iconOnly)
+            .font(.title2)
+            .foregroundStyle(item.status == .done ? OBColor.positive : .secondary)
+            .buttonStyle(.plain)
+            .help(completionTitle)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.title).font(.headline).strikethrough(!item.status.isActive)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !item.details.isEmpty {
+                    Text(item.details).foregroundStyle(.secondary).lineLimit(3).help(item.details)
+                }
+                if let person = item.counterparty, !person.isEmpty {
+                    Label(person, systemImage: "person").foregroundStyle(.secondary)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { metadata }.fixedSize()
+                    VStack(alignment: .leading, spacing: 3) { metadata }
+                }
+                .font(.callout)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if item.status.isActive {
+                Button(followingUp ? "Following Up…" : "Follow Up in Telegram", systemImage: "paperplane") {
+                    followingUp = true
+                    Task {
+                        await state.followUpLedgerTaskInChat(item)
+                        followingUp = false
+                    }
+                }
+                .labelStyle(.iconOnly)
+                .disabled(followingUp || !state.telegramAgentState.isRunning)
+                .help(state.telegramAgentState.isRunning ? "Follow up in Telegram" : "Start the Telegram agent to follow up")
+            }
+            Menu("Task Actions", systemImage: "ellipsis.circle") { actions }
+                .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden)
+                .fixedSize().accessibilityLabel("Actions for \(item.title)").help("Task actions")
+        }
+        .padding(.vertical, 11)
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+        .contextMenu { actions }
+        .confirmationDialog("Delete “\(item.title)”?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete Task", role: .destructive) { state.deleteLedgerTask(id: item.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(hasReminders ? "The task will be removed. Its schedules will be paused and kept separately."
+                              : "This removes the task from the local list.")
+        }
+    }
+
+    @ViewBuilder private var metadata: some View {
+        Label(item.status.displayName, systemImage: item.status.isActive ? "circle.dotted" : "checklist")
+            .foregroundStyle(.secondary)
+        if item.priority != .normal {
+            Label(item.priority.displayName, systemImage: "flag.fill")
+                .foregroundStyle(item.priority == .urgent ? OBColor.critical : .secondary)
+        }
+        if let due = item.dueAt {
+            Label("\(overdue ? "Overdue" : "Due") \(due.formatted(date: .abbreviated, time: .shortened))",
+                  systemImage: overdue ? "exclamationmark.triangle" : "calendar")
+                .foregroundStyle(overdue ? OBColor.critical : .secondary)
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Edit Task…", systemImage: "pencil") { state.schedule.editor = .task(item) }
+        Picker("Status", selection: Binding(get: { item.status }, set: changeStatus)) {
+            ForEach(TaskLedgerStatus.allCases) { Text($0.displayName).tag($0) }
+        }
+        .pickerStyle(.menu)
+        Button("Copy Task ID", systemImage: "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(item.id, forType: .string)
+        }
+        Divider()
+        Button("Delete Task…", systemImage: "trash", role: .destructive) { deleting = true }
+    }
+
+    private func changeStatus(_ status: TaskLedgerStatus) {
+        guard status != item.status else { return }
+        state.setLedgerTaskStatus(id: item.id, status: status)
+    }
+}
+
+struct LedgerTaskEditor: View {
+    private struct Draft: Equatable {
+        var title: String
+        var details: String
+        var priority: TaskLedgerPriority
+        var hasDeadline: Bool
+        var due: Date
+        var remind = false
+    }
+
+    @Environment(AppState.self) private var state
+    private let item: TaskLedgerItem?
+    @State private var initial: Draft
+    @State private var draft: Draft
+    @FocusState private var focused: Bool
+
+    init(item: TaskLedgerItem?, selectedDay: Date?) {
+        self.item = item
+        let now = Date()
+        let calendar = Calendar.current
+        let proposed = selectedDay.flatMap { day in
+            calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day).map { max(now, $0) }
+        } ?? calendar.date(byAdding: .day, value: 1, to: now) ?? now
+        let initial = Draft(title: item?.title ?? "", details: item?.details ?? "", priority: item?.priority ?? .normal,
+                            hasDeadline: item?.dueAt != nil || (item == nil && selectedDay != nil), due: item?.dueAt ?? proposed)
+        _initial = State(initialValue: initial)
+        _draft = State(initialValue: initial)
+    }
+
+    private var reminder: Bool { draft.hasDeadline && draft.remind }
+    private var valid: Bool {
+        !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!reminder || (draft.due > Date() && state.hasReminderOwner))
+    }
+
+    var body: some View {
+        ScheduleForm(title: item == nil ? "New Task" : "Edit Task", action: item == nil ? "Add Task" : "Save Changes",
+                     changed: draft != initial, valid: valid, save: save) {
+            Section {
+                TextField("Title", text: $draft.title, prompt: Text("Task or commitment"))
+                    .focused($focused)
+                TextField("Details", text: $draft.details, prompt: Text("Optional context"), axis: .vertical)
+                    .lineLimit(2...6)
+                Picker("Priority", selection: $draft.priority) {
+                    ForEach(TaskLedgerPriority.allCases) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section {
+                Toggle("Set a deadline", isOn: $draft.hasDeadline)
+                if draft.hasDeadline {
+                    DatePicker("Due", selection: $draft.due)
+                    if item == nil { Toggle("Remind me in Telegram", isOn: $draft.remind) }
+                }
+            } footer: {
+                if let item, state.activityItems.contains(where: { $0.task?.id == item.id && !$0.schedules.isEmpty }) {
+                    Text("Changing this deadline keeps linked reminders at their own times. Edit each reminder in Agenda.")
+                } else if reminder {
+                    if draft.due <= Date() {
+                        Text("Choose a future time for this reminder.").foregroundStyle(OBColor.critical)
+                    } else if !state.hasReminderOwner {
+                        Text("Set a numeric owner ID in Telegram settings or turn off the reminder to save a local task.")
+                    } else if !state.config.secondaryTelegram.allowProactiveMessages || !state.telegramAgentState.isRunning || !state.hasDeliveryOwner {
+                        Text("Delivery requires proactive messages, a numeric owner ID and a running Telegram agent.")
+                    }
+                }
+            }
+        }
+        .onAppear { focused = true }
+    }
+
+    private func save() async throws {
+        try await state.saveLedgerTask(original: item, title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                       details: draft.details, priority: draft.priority, dueAt: draft.hasDeadline ? draft.due : nil,
+                                       remindAtDueDate: reminder)
+        if item == nil { state.schedule.clearAgendaFilters() }
+    }
+}
+
+private struct ScheduleWeek: View {
+    let items: [ActivityItem]
+    let today: Date
+    @Binding var selection: Date?
+    @Namespace private var highlight
+    @OBReducedMotion private var reduced
+
+    var body: some View {
+        let calendar = Calendar.current
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
+        let counts = dayCounts(calendar: calendar)
+        HStack(spacing: 5) {
+            dayButton(nil, title: "All dates", count: items.count)
+            ForEach(days, id: \.self) { day in
+                dayButton(day, title: day == today ? "Today" : day.formatted(.dateTime.weekday(.abbreviated)),
+                          count: counts[day, default: 0])
+            }
+        }
+        .onChange(of: today, initial: true) {
+            if let selection, !days.contains(selection) { self.selection = nil }
+        }
+    }
+
+    private func dayCounts(calendar: Calendar) -> [Date: Int] {
+        var counts: [Date: Int] = [:]
+        for item in items {
+            var days: Set<Date> = []
+            if let due = item.task?.dueAt { days.insert(calendar.startOfDay(for: due)) }
+            for loop in item.schedules where loop.enabled {
+                if let next = loop.nextRunAt { days.insert(calendar.startOfDay(for: next)) }
+            }
+            for day in days { counts[day, default: 0] += 1 }
+        }
+        return counts
+    }
+
+    private func dayButton(_ day: Date?, title: String, count: Int) -> some View {
+        let active = selection == day
+        let label = day?.formatted(date: .complete, time: .omitted) ?? title
+        let info = count == 1 ? "1 item" : "\(count) items"
+        return Button {
+            withAnimation(reduced ? nil : OBMotion.panel) { selection = active ? nil : day }
+        } label: {
+            VStack(spacing: 3) {
+                Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let day {
+                    Text(day.formatted(.dateTime.day())).font(.title3.weight(.semibold)).monospacedDigit()
+                } else {
+                    Image(systemName: "calendar").font(.title3)
+                }
+                Circle().fill(.tint).frame(width: 4, height: 4).opacity(count > 0 ? 1 : 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .background {
+                if active {
+                    RoundedRectangle(cornerRadius: 13).fill(.tint.opacity(0.13))
+                        .matchedGeometryEffect(id: "date", in: highlight)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(label) · \(info)")
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityValue(info)
+    }
+}

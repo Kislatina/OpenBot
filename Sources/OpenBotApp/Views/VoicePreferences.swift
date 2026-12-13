@@ -123,12 +123,11 @@ struct VoicePreferences: View {
                     Image(systemName: playing ? "stop.fill" : "play.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .frame(width: 30, height: 30)
-                        .background(.background, in: Circle())
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .shadow(color: .black.opacity(0.13), radius: 3, y: 1)
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(playing ? "Stop preview" : "Preview " + voice.name)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(playing ? "Stop preview" : "Preview " + voice.name)
             }
             Button { selected = voice.identifier } label: {
                 Label(voice.name, systemImage: chosen ? "largecircle.fill.circle" : "circle")
