@@ -38,10 +38,7 @@ struct ScheduleAgenda: View {
                     OBSearchField(placeholder: "Search tasks and schedules", text: $navigation.agendaSearch)
                         .frame(maxWidth: 360)
                     Spacer(minLength: 0)
-                    Picker("Show", selection: $navigation.agendaFilter) {
-                        ForEach(AgendaFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
-                    .labelsHidden().fixedSize().accessibilityLabel("Task filter")
+                    ScheduleFilterMenu(label: "Task filter", selection: $navigation.agendaFilter)
                     ScheduleDeliveryMenu()
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)

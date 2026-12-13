@@ -35,10 +35,7 @@ struct WebsiteMonitors: View {
                 OBSearchField(placeholder: "Search monitors and URLs", text: $navigation.monitorSearch)
                     .frame(maxWidth: 360)
                 Spacer(minLength: 0)
-                Picker("Monitor status", selection: $navigation.monitorFilter) {
-                    ForEach(MonitorFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .labelsHidden().accessibilityLabel("Monitor status").fixedSize()
+                ScheduleFilterMenu(label: "Monitor status", selection: $navigation.monitorFilter)
                 ScheduleDeliveryMenu()
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
