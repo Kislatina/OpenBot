@@ -23,6 +23,7 @@ struct ContentView: View {
                     ConversationSidebar()
                 }
             }
+            .frame(minWidth: 210, idealWidth: 240, maxWidth: 310)
             .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 310)
             .toolbar(removing: .sidebarToggle)
         } detail: {
