@@ -315,8 +315,9 @@ struct DirectChatView: View {
             conversationBar
             if messages.isEmpty && !working && (agent != nil || (state.pendingDirectChatHostApproval == nil && state.pendingDirectChatLoopApproval == nil)) {
                 VStack(spacing: 12) {
-                    ChatCharacter(agent: agent, size: 68, active: true)
-                    Text(name).font(.system(size: 23, weight: .semibold))
+                    ChatCharacter(agent: agent, size: 68)
+                        .frame(width: 76, height: 76)
+                    Text(agent?.name ?? "How can I help?").font(.system(size: 23, weight: .semibold))
                     if let agent {
                         Text(agent.instructions.isEmpty ? agent.scope.title : agent.instructions)
                             .multilineTextAlignment(.center).lineLimit(2).foregroundStyle(.secondary)
@@ -353,7 +354,7 @@ struct DirectChatView: View {
         } label: {
             Label(text, systemImage: symbol).font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 4)
-        }.buttonStyle(.plain)
+        }.buttonStyle(WorkspaceHoverButton())
     }
 
     private var transcript: some View {

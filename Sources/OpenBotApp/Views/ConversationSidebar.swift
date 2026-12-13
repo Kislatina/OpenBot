@@ -82,6 +82,13 @@ struct ConversationSidebar: View {
     @State private var query = ""
     @State private var hovered: String?
     @FocusState private var focused: Bool
+    private var matches: [ResidentAgent] {
+        state.residents.filter {
+            query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
+                || $0.scope.title.localizedCaseInsensitiveContains(query)
+        }
+    }
+
     private var currentID: String {
         state.selectedSection == .chat ? state.selectedResident?.chatID ?? AppState.directChatID : state.selectedSection.rawValue
     }
@@ -116,15 +123,10 @@ struct ConversationSidebar: View {
             Divider().padding(14)
             ScrollView {
                 VStack(spacing: 4) {
-                    ForEach(state.residents.filter {
-                        query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-                            || $0.scope.title.localizedCaseInsensitiveContains(query)
-                    }) { agent in
+                    ForEach(matches) { agent in
                         agentButton(agent, large: false)
                     }
-                    if !query.isEmpty && !state.residents.contains(where: {
-                        $0.name.localizedCaseInsensitiveContains(query) || $0.scope.title.localizedCaseInsensitiveContains(query)
-                    }) {
+                    if !query.isEmpty && matches.isEmpty {
                         Text("No matching specialists").foregroundStyle(.secondary)
                     }
                     if let error = state.rosterError { Text(error).font(.caption).foregroundStyle(.red) }

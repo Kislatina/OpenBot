@@ -1539,7 +1539,7 @@ private struct ScheduleWeek: View {
             let today = calendar.startOfDay(for: context.date)
             let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
             HStack(spacing: 5) {
-                dayButton(nil, title: "All dates", detail: "All")
+                dayButton(nil, title: "All dates", detail: "")
                 ForEach(days, id: \.self) { day in
                     let count = items.filter { $0.occurs(on: day, calendar: calendar) }.count
                     dayButton(day, title: day == today ? "Today" : day.formatted(.dateTime.weekday(.abbreviated)),
@@ -1562,7 +1562,11 @@ private struct ScheduleWeek: View {
         } label: {
             VStack(spacing: 3) {
                 Text(title).font(.caption).foregroundStyle(.secondary)
-                Text(detail).font(.system(size: 18, weight: .medium, design: .rounded)).monospacedDigit()
+                if day == nil {
+                    Image(systemName: "calendar").font(.system(size: 17)).frame(height: 22)
+                } else {
+                    Text(detail).font(.system(size: 18, weight: .medium, design: .rounded)).monospacedDigit()
+                }
                 Circle().fill(Color.accentColor).frame(width: 4, height: 4).opacity((count ?? 0) > 0 ? 1 : 0)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 7)
