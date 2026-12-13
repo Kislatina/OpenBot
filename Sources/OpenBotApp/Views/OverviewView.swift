@@ -23,7 +23,7 @@ struct OverviewView: View {
         let statusColor: Color = isOnline ? OBColor.positive : (isLinked ? OBColor.warning : .secondary)
 
         return HStack(alignment: .center, spacing: 18) {
-            OBBrandMark(size: 54, radius: 13)
+            AgentFace(size: 54)
 
             VStack(alignment: .leading, spacing: 7) {
                 Text("OpenBot")

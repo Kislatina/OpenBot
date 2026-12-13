@@ -2,19 +2,6 @@ import AppKit
 import OpenBotCore
 import SwiftUI
 
-extension ResidentAgent.Tint {
-    var color: Color {
-        switch self {
-        case .pearl: Color(red: 0.66, green: 0.81, blue: 1)
-        case .seafoam: Color(red: 0.30, green: 0.78, blue: 0.69)
-        case .lilac: Color(red: 0.59, green: 0.42, blue: 0.97)
-        case .apricot: Color(red: 1, green: 0.66, blue: 0.26)
-        case .rose: Color(red: 1, green: 0.41, blue: 0.55)
-        case .sky: Color(red: 0.18, green: 0.69, blue: 1)
-        }
-    }
-}
-
 enum AgentMood: String {
     case idle = "Ready"
     case working = "Working"
@@ -101,9 +88,11 @@ private struct CursorAnchor: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }
 
-/// A matte disk. Expression comes from eye shape, gaze and head movement.
+/// Every surface uses the same silhouette, expression and eye placement.
 struct AgentFace: View {
-    var tint: ResidentAgent.Tint = .pearl
+    var agent: ResidentAgent?
+    @AppStorage("chiefAvatar") private var chiefAvatar = ""
+    @AppStorage("chiefTint") private var chiefTint = ResidentAgent.Tint.pearl
     var mood: AgentMood = .idle
     var size: CGFloat = 88
     var live = true
@@ -111,7 +100,7 @@ struct AgentFace: View {
     var handsSince: Date?
     var onPull: (() -> Void)?
     @GestureState private var pull = CGSize.zero
-    @Environment(\.accessibilityReduceMotion) private var reduced
+    @OBReducedMotion private var reduced
     @State private var anchor = FaceAnchor()
     @State private var appeared = Date.now
     @State private var touched = Date.distantPast
@@ -119,13 +108,15 @@ struct AgentFace: View {
 
     var body: some View {
         let moving = live && !reduced
+        let tint = agent?.tint ?? chiefTint
+        let shape = AvatarGeometry.load(agent == nil ? chiefAvatar : agent?.avatarJSON)
         TimelineView(.animation(minimumInterval: size > 40 ? 1/48 : 1/24, paused: !moving)) { clock in
             let now = clock.date
             let elapsed = moving ? max(0, now.timeIntervalSince(appeared)) : 3
             let sinceTap = max(0, now.timeIntervalSince(touched))
             let pose = FacePose(age: elapsed, gaze: moving ? anchor.gaze : .zero,
                                 mood: mood, taps: taps, sinceTap: moving ? sinceTap : 10,
-                                tint: tint, small: size < 18)
+                                tint: tint, shape: shape, small: size < 18)
             let hands = handsSince.map { FacePose.Hands(elapsed: moving ? now.timeIntervalSince($0) : 0) }
             Canvas { context, bounds in
                 context.translateBy(x: (bounds.width - size) / 2, y: 0)
@@ -168,6 +159,7 @@ private struct FacePose {
     let taps: Int
     let sinceTap: Double
     let tint: ResidentAgent.Tint
+    let shape: AvatarGeometry?
     let small: Bool
 
     struct Hands {
@@ -207,8 +199,8 @@ private struct FacePose {
         c.translateBy(x: 50 + shake, y: 50 + nod + 3 * recoil)
 
         hands?.draw(in: c)
-        let disk = Path(ellipseIn: CGRect(x: -47, y: -47, width: 94, height: 94))
-        let base = tint == .pearl ? Color(white: 0.91) : tint.color
+        let disk = shape?.outline ?? Path(ellipseIn: CGRect(x: -47, y: -47, width: 94, height: 94))
+        let base = tint.chatColor
         let bottom: Color
         switch mood {
         case .working, .receiving: bottom = base.mix(with: .init(red: 0.28, green: 0.68, blue: 0.94), by: 0.78)
@@ -224,6 +216,21 @@ private struct FacePose {
         let blinkTime = phase.truncatingRemainder(dividingBy: 5.2)
         let blink = min(1, abs(blinkTime - 1.83) * 11, abs(blinkTime - 4.93) * 13)
         let scan = working ? 6 * tanh(2 * sin(age * 3.2)) : 0
+        if let shape {
+            let eyes = shape.eyes
+            let dx = max(-1, min(1, gaze.x + scan / 8))
+            let dy = gaze.y
+            let scale = eyes.scale
+            let x = eyes.x - 50 + dx * (dx < 0 ? shape.range.left : shape.range.right) * 1.5 * scale
+            let y = eyes.y - 50 + dy * (dy < 0 ? shape.range.up : shape.range.down) * 1.1 * scale
+            let height = max(2, (startled || annoyed ? 5 : 13) * scale * blink)
+            for side in [-1.0, 1.0] {
+                let rect = CGRect(x: x + side * eyes.spacing / 2 - 2.5 * scale, y: y - height / 2,
+                                  width: 5 * scale, height: height)
+                c.fill(Path(roundedRect: rect, cornerRadius: 2.5 * scale), with: .color(.black))
+            }
+            return
+        }
         let lookX = gaze.x * (working ? 12 : 20) + scan
         let lookY = gaze.y * (working ? 9 : 15) + (working ? 6 : 1)
         let worried = mood == .error || mood == .waiting

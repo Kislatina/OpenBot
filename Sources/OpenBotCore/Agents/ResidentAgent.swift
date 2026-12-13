@@ -49,6 +49,7 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
     public var instructions: String
     public var scope: Scope
     public var tint: Tint
+    public var avatarJSON: String?
     public var model: String
     public var skillIDs: [String]
     public var chatID: String { "resident-\(id.uuidString)" }

@@ -135,7 +135,6 @@ private struct NotchView: View {
         if controller.dragging { return .receiving }
         return activity == .success && !justFinished ? .idle : activity
     }
-    private var tint: ResidentAgent.Tint { .pearl }
     private var chatKey: String { AppState.directChatID }
 
     var body: some View {
@@ -203,7 +202,7 @@ private struct NotchView: View {
     private var compact: some View {
         let diameter = min(24, layout.height - 6)
         return HStack(spacing: 0) {
-            AgentFace(tint: tint, mood: mood, size: diameter, live: !revealed)
+            AgentFace(mood: mood, size: diameter, live: !revealed)
                 .overlay(alignment: .topLeading) {
                     if mood != .idle { statusMark(size: diameter * 0.32) }
                 }
@@ -291,7 +290,7 @@ private struct NotchView: View {
 
     private var focusCard: some View {
         HStack(spacing: 23) {
-            AgentFace(tint: tint, mood: mood, size: 63, playful: true,
+            AgentFace(mood: mood, size: 63, playful: true,
                       handsSince: controller.openedAt, onPull: compose)
                 .overlay(alignment: .topLeading) {
                     if mood != .idle { statusMark(size: 16).allowsHitTesting(false) }
@@ -330,7 +329,7 @@ private struct NotchView: View {
                 .onSubmit { send() }
             Spacer(minLength: 0)
             HStack(spacing: 8) {
-                AgentFace(tint: tint, mood: mood, size: 18, live: false)
+                AgentFace(mood: mood, size: 18, live: false)
                 Text(name).font(.caption).lineLimit(1).foregroundStyle(.secondary)
                 if !state.mainAttachments.isEmpty {
                     Button { openChat() } label: {

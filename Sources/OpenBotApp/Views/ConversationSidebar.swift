@@ -30,45 +30,11 @@ struct ChatCharacter: View {
     var agent: ResidentAgent?
     var size: CGFloat
     var active = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("reduceAnimations") private var reduced = false
-
-    private var style: ResidentAgent.Tint { agent?.tint ?? .pearl }
-    var color: Color { style.chatColor }
+    var color: Color { (agent?.tint ?? .pearl).chatColor }
 
     var body: some View {
-        let moving = active && !reduceMotion && !reduced
-        ZStack {
-            switch style {
-            case .pearl: Circle()
-            case .seafoam:
-                RoundedRectangle(cornerRadius: size * 0.11).padding(size * 0.065)
-            case .apricot: Capsule().frame(height: size * 0.68)
-            case .lilac, .rose, .sky:
-                let petals = style == .lilac ? 6 : 4
-                ForEach(0..<petals, id: \.self) { i in
-                    Circle().frame(width: size * 0.55).offset(y: -size * 0.235)
-                        .rotationEffect(.degrees(Double(i) * 360 / Double(petals)))
-                }
-            }
-        }
-        .foregroundStyle(color)
-        .frame(width: size, height: size)
-        .overlay {
-            HStack(spacing: size * 0.085) {
-                ForEach(0..<2, id: \.self) { _ in
-                    Capsule().fill(Color(white: 0.105))
-                        .frame(width: size * 0.096, height: size * 0.245)
-                }
-            }
-            .rotationEffect(.degrees(style == .pearl ? -12 : -7))
-            .offset(x: size * (style == .pearl ? 0.18 : 0.085), y: -size * (style == .pearl ? 0.13 : 0.02))
-        }
-        .rotationEffect(.degrees(style == .seafoam ? -21 : -17))
-        .phaseAnimator(moving ? [0.0, 1.0, 0.0, -1.0] : [0.0]) { view, phase in
-            view.rotationEffect(.degrees(phase * 9)).offset(y: -abs(phase) * size * 0.065)
-        } animation: { _ in .easeInOut(duration: 0.32) }
-        .accessibilityHidden(true)
+        AgentFace(agent: agent, mood: active ? .working : .idle, size: size, live: active || size >= 54)
+            .accessibilityHidden(true)
     }
 }
 

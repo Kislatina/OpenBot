@@ -367,41 +367,6 @@ struct OBNavigationRow: View {
     }
 }
 
-// MARK: - Brand Mark (Clean, Zero Glow Halo)
-
-struct OBBrandMark: View {
-    var size: CGFloat = 32
-    var radius: CGFloat = 8
-
-    var body: some View {
-        Group {
-            if let url = Bundle.module.url(forResource: "OpenBotIcon", withExtension: "png"),
-               let nsImage = NSImage(contentsOf: url) {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: size, height: size)
-                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
-                    )
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(Color(white: 0.14))
-                    Image(systemName: "sparkles")
-                        .font(.system(size: size * 0.44, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: size, height: size)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Page Layout Container
 
 struct OBPageContainer<Content: View>: View {
