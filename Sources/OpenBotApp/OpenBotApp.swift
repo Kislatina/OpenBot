@@ -3,27 +3,65 @@ import SwiftUI
 
 @main
 struct OpenBotApp: App {
-    @State private var appState = AppState()
+#if OPENBOT_UI_REVIEW
+    // LaunchServices may reopen the app without its build shell. Never fall back to the live profile.
+    @State private var appState: AppState? = {
+        let root = NSHomeDirectory()
+        guard Bundle.main.bundleIdentifier?.hasPrefix("io.openbot.ui-review.") == true,
+              let expected = ProcessInfo.processInfo.environment["OPENBOT_CHECK_HOME"],
+              expected == root,
+              root.contains("/.build/interface-checks/"),
+              ConfigStore().configURL.path.hasPrefix(root + "/"),
+              FileManager.default.homeDirectoryForCurrentUser.path == root,
+              ("~/Documents" as NSString).expandingTildeInPath == root + "/Documents" else {
+            return nil
+        }
+        UserDefaults.standard.register(defaults: ["showCompanion": false, "chatGPTMainChat": false])
+        let state = AppState(secretStore: InMemorySecretStore())
+        if ProcessInfo.processInfo.environment["OPENBOT_SAMPLES"] == "1" {
+            for resident in ResidentAgent.presets {
+                if !state.residents.contains(where: { $0.name == resident.name }) {
+                    try? state.saveResident(resident, select: false)
+                }
+            }
+            state.directChatMessages = [
+                DirectChatMessage(role: .user, content: "Help me prepare for the design review."),
+                DirectChatMessage(role: .assistant, content: "I’d start with a short walkthrough of the workspace, then leave time for feedback.\n\n- Show how to switch between agents.\n- Find a setting by name.\n- Check the schedule and open a note.")
+            ]
+        }
+        return state
+    }()
+#else
+    @State private var appState: AppState? = AppState()
+#endif
 
     var body: some Scene {
         Window("OpenBot", id: "main") {
-            ContentView()
-                .environment(appState)
-                .tint(OBColor.accent)
-                .frame(minWidth: 960, minHeight: 640)
+            if let appState {
+                ContentView()
+                    .environment(appState)
+                    .tint(OBColor.accent)
+                    .frame(minWidth: 960, minHeight: 640)
+            } else {
+                ContentUnavailableView("Review profile unavailable", systemImage: "person.crop.circle.badge.exclamationmark",
+                                       description: Text("No local profile was opened. Close this window and use the packaged review build."))
+                    .frame(width: 420, height: 240)
+            }
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1160, height: 760)
         .commands {
             SidebarCommands()
-            NavigationCommands(appState: appState)
+            if let appState { NavigationCommands(appState: appState) }
         }
 
         Window("OpenBot Settings", id: "preferences") {
-            ContentView(settings: true)
-                .environment(appState)
-                .tint(OBColor.accent)
-                .frame(minWidth: 960, minHeight: 640)
+            if let appState {
+                ContentView(settings: true)
+                    .environment(appState)
+                    .tint(OBColor.accent)
+                    .frame(minWidth: 960, minHeight: 640)
+            }
         }
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1080, height: 740)

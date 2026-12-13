@@ -14,9 +14,16 @@ final class ChatGPTConnection {
         didSet { UserDefaults.standard.set(enabled, forKey: "chatGPTMainChat") }
     }
 
-    func refresh() { start { try await self.client.account() } }
+    func refresh() {
+#if !OPENBOT_UI_REVIEW
+        start { try await self.client.account() }
+#endif
+    }
 
     func login() {
+#if OPENBOT_UI_REVIEW
+        status = "Account access is disabled in UI Review."
+#else
         guard !busy else { return }
         loggingIn = true
         start {
@@ -26,16 +33,19 @@ final class ChatGPTConnection {
             self.enabled = true
             return result
         }
+#endif
     }
 
     func cancel() { operation?.cancel() }
 
     func logout() {
+#if !OPENBOT_UI_REVIEW
         start {
             try await self.client.logout()
             self.enabled = false
             return nil
         }
+#endif
     }
 
     private func start(_ action: @escaping @MainActor () async throws -> ChatGPTAccount?) {

@@ -475,6 +475,15 @@ public final class AppState {
         self.socialMediaEnv = socialMediaPlugin.inspectEnvironment()
         self.documentOfficeEnv = documentOfficePlugin.inspectEnvironment()
 
+#if OPENBOT_UI_REVIEW
+        if secretStore is InMemorySecretStore {
+            residents = (try? residentStore.load()) ?? []
+            reloadMemoryVault()
+            reloadSkills()
+            reloadCronInboxAndLedger()
+            return
+        }
+#endif
         refreshSecretFlags()
         refreshConnectorPermissions()
         restoreTelegramSessions()
