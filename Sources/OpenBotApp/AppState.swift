@@ -204,14 +204,23 @@ public final class AppState {
     public var selectedExtensionTab: ExtensionTab = .catalog
 
     // Persisted Config
-    public var config: AppConfig
+    @ObservationIgnored private var pendingConfigSave: Task<Void, Never>?
+    public var config: AppConfig {
+        didSet {
+            pendingConfigSave?.cancel()
+            guard config != savedConfig else { return }
+            pendingConfigSave = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                self?.flushConfigChanges()
+            }
+        }
+    }
     private var savedConfig: AppConfig
     private var ownerIDEdit: String?
     var ownerIDInput: String {
         get { ownerIDEdit ?? config.secondaryTelegram.ownerUsernameOrID }
         set { ownerIDEdit = newValue == config.secondaryTelegram.ownerUsernameOrID ? nil : newValue }
     }
-    var hasUnsavedSettings: Bool { ownerIDEdit != nil || config != savedConfig }
 
     // Secrets presence flags (the keys themselves are never stored in config)
     public var hasAIKey: Bool = false
@@ -625,6 +634,7 @@ public final class AppState {
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flushConfigChanges() }
             if let deleter = self?.telegramMessageAutoDeleter {
                 Task { await deleter.cancelAll() }
             }
@@ -650,7 +660,14 @@ public final class AppState {
         savedConfig = config
     }
 
-    /// Immediately applied controls must not commit unrelated edits in the Settings window.
+    func flushConfigChanges() {
+        pendingConfigSave?.cancel()
+        pendingConfigSave = nil
+        guard config != savedConfig else { return }
+        saveConfiguration(config, applyingOwnerEdit: false)
+    }
+
+    /// Immediate controls persist independently of text still being edited.
     @discardableResult
     func savePreference<Value: Equatable>(_ path: WritableKeyPath<AppConfig, Value>) -> Bool {
         guard savedConfig[keyPath: path] != config[keyPath: path] else { return true }
@@ -680,11 +697,11 @@ public final class AppState {
     }
 
     /// Do not let a partial numeric ID become a delivery address while the user is typing.
-    func saveSettings() {
-        guard let edit = ownerIDEdit else { saveConfig(); return }
+    func commitOwnerID() {
+        guard let edit = ownerIDEdit else { return }
         let value = edit.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.isEmpty || OwnerIdentityVerifier.parseNumericOwnerID(value) != nil else {
-            statusBanner = "Enter a numeric Telegram owner ID or clear the field before saving."
+            statusBanner = "Enter a numeric Telegram owner ID or clear the field."
             return
         }
         var updated = config
@@ -710,7 +727,6 @@ public final class AppState {
             else { refreshRealtimeValidation() }
             syncOwnerIdentityToDaemonAndStore()
             syncTelegramCallConfig()
-            statusBanner = "Settings saved"
         } catch {
             statusBanner = "Save error: \(error.localizedDescription)"
         }
@@ -728,7 +744,8 @@ public final class AppState {
         hasGoogleOAuthTokens = existing.contains(.googleOAuthAccessToken) || existing.contains(.googleOAuthRefreshToken)
     }
 
-    public func saveSecret(_ value: String, for key: SecretKey) {
+    @discardableResult
+    public func saveSecret(_ value: String, for key: SecretKey) -> Bool {
         do {
             try secretStore.saveSecret(value, for: key)
             refreshSecretFlags()
@@ -736,9 +753,10 @@ public final class AppState {
             if key == .realtimeVoiceAPIKey || key == .voiceTTSAPIKey || key == .aiProviderAPIKey {
                 syncTelegramCallConfig()
             }
-            statusBanner = "Secret saved to macOS Keychain"
+            return true
         } catch {
             statusBanner = error.localizedDescription
+            return false
         }
     }
 
