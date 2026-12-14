@@ -96,14 +96,17 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
                     .sharedBackgroundVisibility(.hidden)
             }
             .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
-                if filtersBelow && !find.expanded {
-                    filters.padding(.trailing, 12).padding(.bottom, 6)
-                } else if separateRow && find.expanded {
-                    field.frame(width: 268, height: 36)
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(.trailing, 12).padding(.bottom, 6)
-                        .transition(.scale(scale: 0.1, anchor: .topTrailing).combined(with: .opacity))
+                Group {
+                    if filtersBelow && !find.expanded {
+                        filters.padding(.trailing, 12).padding(.bottom, 6)
+                    } else if separateRow && find.expanded {
+                        field.frame(width: 268, height: 36)
+                            .glassEffect(.regular, in: .capsule)
+                            .padding(.trailing, 12).padding(.bottom, 6)
+                            .transition(.scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity))
+                    }
                 }
+                .animation(reveal, value: find.expanded)
             }
             .onChange(of: prompt, initial: true) { find.expanded = !text.isEmpty }
             .onChange(of: text, initial: true) {
@@ -154,13 +157,14 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { filterWidth = $0 }
                 .offset(x: filtersOnLeft ? max(0, tabOrigin - filterWidth - 8) : available - filterWidth)
                 .opacity(find.expanded || filtersBelow ? 0 : 1)
+                .animation(reveal, value: find.expanded)
                 .allowsHitTesting(!find.expanded && !filtersBelow)
                 .accessibilityHidden(find.expanded || filtersBelow)
             HStack(spacing: 0) { tabs }
                 .fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabWidth = $0 }
                 .offset(x: tabOrigin)
-                .animation(reduced ? nil : .smooth(duration: 0.35), value: tabOrigin)
+                .animation(reveal, value: tabOrigin)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 if subtitle == nil { actionGroup }
@@ -196,7 +200,7 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
                             .animation(reveal, value: find.expanded)
                     }
                     .opacity(find.expanded ? 1 : 0)
-                    .animation(reduced ? nil : .linear(duration: 0.12), value: find.expanded)
+                    .animation(reveal, value: find.expanded)
                     .allowsHitTesting(find.expanded)
                     .accessibilityHidden(!find.expanded)
             }
@@ -208,6 +212,7 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
                     .frame(width: 29, height: 29)
                     .background(find.expanded ? Color.primary.opacity(0.14) : .clear, in: .circle)
                     .frame(width: 36, height: 36)
+                    .animation(reveal, value: find.expanded)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular, in: .circle)
@@ -218,7 +223,7 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
     }
 
     private var reveal: Animation? {
-        reduced ? nil : .timingCurve(0.25, 0, 0.3, 1, duration: 0.17)
+        reduced ? nil : OBMotion.control
     }
 
     private func open() {
@@ -243,6 +248,7 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
             } label: {
                 Text("Aa").font(.system(size: 12, weight: .semibold)).frame(width: 25, height: 26)
                     .foregroundStyle(find.caseSensitive ? Color.accentColor : .secondary)
+                    .animation(reveal, value: find.caseSensitive)
             }
             .help("Match case")
             .accessibilityLabel("Match case")
@@ -355,9 +361,12 @@ extension View {
 }
 
 private struct WorkspaceActionStyle: ButtonStyle {
+    @OBReducedMotion private var reduced
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.frame(width: 32, height: 30)
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.55 : 1)
+            .animation(reduced ? nil : OBMotion.press, value: configuration.isPressed)
     }
 }
