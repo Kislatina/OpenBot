@@ -441,6 +441,21 @@ struct SocialMediaPluginTests {
         #expect(ogCtx?.description == "Testing new Threads features & video.")
         #expect(ogCtx?.channel?.handle == "@zuck")
         #expect(ogCtx?.mediaAttachments.first?.kind == "photo")
+
+        let shareOgHTML = """
+        <html><head>
+        <meta property="og:title" content="Dmitry (@dmitry.content) on Threads" />
+        <meta property="og:description" content="Threads is currently the easiest platform to get clients." />
+        <meta property="og:url" content="https://www.threads.com/@dmitry.content/post/DTestShare1" />
+        </head></html>
+        """
+        let shareCtx = SocialPostExtractors.parseThreadsHTML(
+            shareOgHTML,
+            fallbackURL: "https://www.threads.com/share/_g6GVH1EJ"
+        )
+        #expect(shareCtx?.channel?.handle == "@dmitry.content")
+        #expect(shareCtx?.url == "https://www.threads.com/@dmitry.content/post/DTestShare1")
+        #expect(shareCtx?.description.contains("easiest platform") == true)
     }
 
     @Test("SocialPostExtractors parses Instagram OpenGraph fallback for photo posts and Reels")

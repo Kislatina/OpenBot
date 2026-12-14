@@ -362,6 +362,14 @@ public final class SocialMediaPlugin: Sendable {
             if platform == .instagram, let fallback = try? await SocialPostExtractors.fetchInstagramFallback(url: normalizedURL) {
                 return fallback
             }
+            if platform == .instagram,
+               cookies == .none,
+               error.localizedDescription.contains("429") {
+                throw SocialMediaPluginError.processFailed(
+                    exitCode: 429,
+                    output: "Instagram rate-limited anonymous access (HTTP 429). Enable browser cookies in Settings → Social Media → Instagram or forward the video file."
+                )
+            }
             throw error
         }
         var warnings = context.warnings

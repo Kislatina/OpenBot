@@ -7,6 +7,8 @@ import Foundation
 public enum SocialPostExtractors {
     private static let browserUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+    private static let previewCrawlerUserAgent =
+        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
 
     // MARK: - Twitter / X
 
@@ -371,30 +373,34 @@ public enum SocialPostExtractors {
 
     // MARK: - Threads (Meta)
 
-    /// Fetches a Threads post (`threads.net` / `threads.com`), extracting embedded Relay `thread_items`
-    /// JSON (main post + replies + quoted post + media), with OpenGraph and oEmbed fallbacks.
+    /// Fetches a Threads post (`threads.com` / `threads.net`, including `/share/...` links),
+    /// resolving redirects and extracting embedded Relay `thread_items` JSON (main post + replies +
+    /// quoted post + media), with OpenGraph crawler and oEmbed fallbacks.
     public static func fetchThreadsPost(
         url rawURL: String,
         includeReplies: Bool = true,
         maxReplies: Int = 20
     ) async throws -> MediaVideoContext {
-        let normalizedURL = rawURL
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "threads.com", with: "threads.net")
-
-        guard let targetURL = URL(string: normalizedURL.hasPrefix("http") ? normalizedURL : "https://\(normalizedURL)") else {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let targetURL = URL(string: trimmed.hasPrefix("http") ? trimmed : "https://\(trimmed)") else {
             throw SocialMediaPluginError.unsupportedURL(rawURL)
         }
 
         var errors: [String] = []
+        var resolvedURL = targetURL
 
-        // Tier 1: Fetch SSR HTML & parse embedded Relay JSON / OpenGraph tags
+        // Tier 1: Fetch SSR HTML with browser UA (resolves /share/... redirects & gets Relay JSON when present)
         do {
-            let data = try await httpGet(url: targetURL, accept: "text/html,application/xhtml+xml")
+            let (data, finalURL) = try await httpGetWithFinalURL(
+                url: targetURL,
+                accept: "text/html,application/xhtml+xml",
+                userAgent: browserUserAgent
+            )
+            resolvedURL = finalURL
             if let html = String(data: data, encoding: .utf8),
                let parsed = parseThreadsHTML(
                    html,
-                   fallbackURL: targetURL.absoluteString,
+                   fallbackURL: resolvedURL.absoluteString,
                    includeReplies: includeReplies,
                    maxReplies: maxReplies
                ) {
@@ -405,14 +411,38 @@ public enum SocialPostExtractors {
             errors.append("Threads HTML fetch: \(error.localizedDescription)")
         }
 
-        // Tier 2: Threads oEmbed fallback
-        let encoded = targetURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? targetURL.absoluteString
-        if let oembedURL = URL(string: "https://www.threads.net/oembed?url=\(encoded)") {
-            do {
-                let data = try await httpGet(url: oembedURL, accept: "application/json")
-                return try parseThreadsOEmbedJSON(data, fallbackURL: targetURL.absoluteString)
-            } catch {
-                errors.append("Threads oEmbed: \(error.localizedDescription)")
+        // Tier 1b: OpenGraph preview crawler UA (Threads serves full SSR og:title / og:description to link preview crawlers)
+        do {
+            let (data, finalURL) = try await httpGetWithFinalURL(
+                url: resolvedURL,
+                accept: "text/html,application/xhtml+xml",
+                userAgent: previewCrawlerUserAgent
+            )
+            resolvedURL = finalURL
+            if let html = String(data: data, encoding: .utf8),
+               let parsed = parseThreadsHTML(
+                   html,
+                   fallbackURL: resolvedURL.absoluteString,
+                   includeReplies: includeReplies,
+                   maxReplies: maxReplies
+               ) {
+                return parsed
+            }
+            errors.append("No OpenGraph metadata found via preview crawler")
+        } catch {
+            errors.append("Threads crawler fetch: \(error.localizedDescription)")
+        }
+
+        // Tier 2: Threads oEmbed fallback on the resolved canonical URL
+        let encoded = resolvedURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? resolvedURL.absoluteString
+        for oembedHost in ["https://www.threads.com", "https://www.threads.net"] {
+            if let oembedURL = URL(string: "\(oembedHost)/oembed?url=\(encoded)") {
+                do {
+                    let data = try await httpGet(url: oembedURL, accept: "application/json")
+                    return try parseThreadsOEmbedJSON(data, fallbackURL: resolvedURL.absoluteString)
+                } catch {
+                    errors.append("Threads oEmbed (\(oembedHost)): \(error.localizedDescription)")
+                }
             }
         }
 
@@ -450,6 +480,8 @@ public enum SocialPostExtractors {
         guard let desc = ogDesc, !desc.isEmpty else { return nil }
 
         let handleFromURL = extractThreadsHandle(from: fallbackURL)
+            ?? extractThreadsHandle(from: og["og:url"] ?? "")
+            ?? extractHandleFromTitle(ogTitle)
         let authorName = ogTitle
             .map { $0.replacingOccurrences(of: #" on Threads$"#, with: "", options: .regularExpression) }
             ?? handleFromURL
@@ -459,7 +491,7 @@ public enum SocialPostExtractors {
             platform: .threads,
             name: authorName,
             handle: handleFromURL,
-            url: handleFromURL.map { "https://www.threads.net/\($0)" }
+            url: handleFromURL.map { "https://www.threads.com/\($0)" }
         )
 
         var attachments: [MediaAttachmentSummary] = []
@@ -788,17 +820,24 @@ public enum SocialPostExtractors {
         guard let targetURL = URL(string: rawURL.hasPrefix("http") ? rawURL : "https://\(rawURL)") else {
             throw SocialMediaPluginError.unsupportedURL(rawURL)
         }
-        let data = try await httpGet(url: targetURL, accept: "text/html,application/xhtml+xml")
-        guard let html = String(data: data, encoding: .utf8),
-              let parsed = instagramPostCode(rawURL) != nil
+        let userAgents = [browserUserAgent, previewCrawlerUserAgent]
+        for ua in userAgents {
+            if let (data, finalURL) = try? await httpGetWithFinalURL(
+                url: targetURL,
+                accept: "text/html,application/xhtml+xml",
+                userAgent: ua
+            ),
+               let html = String(data: data, encoding: .utf8),
+               let parsed = instagramPostCode(rawURL) != nil
                 ? parseInstagramPostHTML(html, fallbackURL: rawURL)
-                : parseInstagramOpenGraphHTML(html, fallbackURL: targetURL.absoluteString) else {
-            throw SocialMediaPluginError.processFailed(
-                exitCode: 1,
-                output: "Instagram did not expose this post publicly. Ask for the photos or screenshots."
-            )
+                : parseInstagramOpenGraphHTML(html, fallbackURL: finalURL.absoluteString) {
+                return parsed
+            }
         }
-        return parsed
+        throw SocialMediaPluginError.processFailed(
+            exitCode: 1,
+            output: "Instagram did not expose this post publicly. Enable browser cookies in Settings → Social Media → Instagram or forward the media/screenshot."
+        )
     }
 
     public static func parseInstagramOpenGraphHTML(_ html: String, fallbackURL: String) -> MediaVideoContext? {
@@ -995,10 +1034,26 @@ public enum SocialPostExtractors {
         return nil
     }
 
+    private static func extractHandleFromTitle(_ title: String?) -> String? {
+        guard let title,
+              let range = title.range(of: #"@([A-Za-z0-9._]+)"#, options: .regularExpression) else {
+            return nil
+        }
+        return String(title[range])
+    }
+
     private static func httpGet(url: URL, accept: String) async throws -> Data {
+        try await httpGetWithFinalURL(url: url, accept: accept, userAgent: browserUserAgent).data
+    }
+
+    private static func httpGetWithFinalURL(
+        url: URL,
+        accept: String,
+        userAgent: String
+    ) async throws -> (data: Data, finalURL: URL) {
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "GET"
-        request.setValue(browserUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
 
@@ -1009,7 +1064,7 @@ public enum SocialPostExtractors {
                 output: "HTTP \(http.statusCode) from \(url.host ?? url.absoluteString)"
             )
         }
-        return data
+        return (data, response.url ?? url)
     }
 
     private static func stringValue(_ value: Any?) -> String? {
