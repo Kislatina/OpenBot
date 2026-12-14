@@ -217,7 +217,7 @@ struct TelegramView: View {
 
             OBRow(
                 title: "Auto-sync Chief’s avatar & birthday",
-                subtitle: "Sets the agent's Telegram photo to Chief’s avatar and birthday to \(state.config.secondaryTelegram.profileBirthday.displayString)"
+                subtitle: "Deletes all previous Telegram profile photos and sets the agent’s birthday to \(state.config.secondaryTelegram.profileBirthday.displayString)"
             ) {
                 HStack(spacing: 10) {
                     if state.telegramAgentState.isRunning {

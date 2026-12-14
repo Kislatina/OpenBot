@@ -876,11 +876,14 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
     // MARK: - Profile Identity, Privacy & User Blocking
 
-    public func setProfilePhoto(imagePath: String) async throws {
-        _ = try await sendCommand([
-            "cmd": "set_profile_photo",
-            "image_path": imagePath
-        ])
+    /// Returns a cleanup warning separately so a successful upload can still be cached.
+    public func syncProfilePhoto(imagePath: String?) async throws -> String? {
+        var payload: [String: Any] = ["cmd": "prune_profile_photos"]
+        if let imagePath {
+            payload = ["cmd": "set_profile_photo", "image_path": imagePath]
+        }
+        let result = try await sendCommand(payload)
+        return result["cleanup_warning"] as? String
     }
 
     public func setProfileBirthday(day: Int, month: Int, year: Int?) async throws {
@@ -1248,7 +1251,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         from telethon.tl.functions.contacts import BlockRequest, UnblockRequest
         from telethon.tl.functions.messages import ReadMessageContentsRequest, SetTypingRequest
         from telethon.tl.functions.phone import DiscardCallRequest
-        from telethon.tl.functions.photos import UploadProfilePhotoRequest
+        from telethon.tl.functions.photos import DeletePhotosRequest, UploadProfilePhotoRequest
+        from telethon.utils import get_input_photo
         from telethon.tl.types import (
             InputChannel,
             InputPeerChannel,
@@ -1341,6 +1345,22 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         INBOUND_BATCH_FRAMES = 4      # 40 ms chunks (25 WS messages/sec)
         INBOUND_BATCH_BYTES = FRAME_BYTES * INBOUND_BATCH_FRAMES
 
+
+        async def prune_profile_photos(client, uploaded_id):
+            photos = await client.get_profile_photos("me", limit=None)
+            if len(photos) < 2:
+                return
+            # Snapshot before deleting so pagination cannot skip older entries.
+            for start in range(1, len(photos), 100):
+                me = await client.get_me()
+                current = getattr(me.photo, "photo_id", None)
+                if not current or photos[0].id != current or (uploaded_id is not None and current != uploaded_id):
+                    raise RuntimeError("Cannot verify the current Telegram avatar. Cleanup skipped.")
+                batch = [get_input_photo(p) for p in photos[start:start + 100] if p.id != current]
+                if batch:
+                    deleted = await client(DeletePhotosRequest(id=batch))
+                    if set(deleted) != {p.id for p in batch}:
+                        raise RuntimeError("Telegram did not delete all previous profile photos.")
 
         def emit(obj: dict) -> None:
             print(PREFIX + json.dumps(obj, ensure_ascii=False), flush=True)
@@ -3795,27 +3815,38 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             emit({"event": "cmd_result", "req_id": req_id, "ok": False, "error": "Failed to verify Telegram call privacy after retries."})
                         return
 
-                    if cmd == "set_profile_photo":
-                        image_path = str(req.get("image_path") or "").strip()
-                        if not image_path or not os.path.isfile(image_path) or os.path.islink(image_path):
-                            raise RuntimeError("Invalid or missing profile photo file.")
-                        real_image_path = os.path.realpath(image_path)
-                        if allowed_avatar_dirs:
-                            in_allowed = any(
-                                os.path.commonpath([real_image_path, d]) == d
-                                for d in allowed_avatar_dirs
-                            )
-                            if not in_allowed:
-                                raise RuntimeError("Profile photo path is outside allowed resource directories.")
-                        ext = os.path.splitext(real_image_path)[1].lower()
-                        if ext not in (".png", ".jpg", ".jpeg"):
-                            raise RuntimeError(f"Unsupported profile photo format: {ext}")
-                        if os.path.getsize(real_image_path) > 5 * 1024 * 1024:
-                            raise RuntimeError("Profile photo exceeds 5 MB limit.")
-                        uploaded = await client.upload_file(real_image_path)
-                        await client(UploadProfilePhotoRequest(file=uploaded))
-                        emit({"event": "log", "message": "Agent Telegram profile photo updated to Chief’s avatar."})
-                        emit({"event": "cmd_result", "req_id": req_id, "ok": True})
+                    if cmd in ("set_profile_photo", "prune_profile_photos"):
+                        uploaded_id = None
+                        if cmd == "set_profile_photo":
+                            image_path = str(req.get("image_path") or "").strip()
+                            if not image_path or not os.path.isfile(image_path) or os.path.islink(image_path):
+                                raise RuntimeError("Invalid or missing profile photo file.")
+                            real_image_path = os.path.realpath(image_path)
+                            if allowed_avatar_dirs:
+                                in_allowed = any(
+                                    os.path.commonpath([real_image_path, d]) == d
+                                    for d in allowed_avatar_dirs
+                                )
+                                if not in_allowed:
+                                    raise RuntimeError("Profile photo path is outside allowed resource directories.")
+                            ext = os.path.splitext(real_image_path)[1].lower()
+                            if ext not in (".png", ".jpg", ".jpeg"):
+                                raise RuntimeError(f"Unsupported profile photo format: {ext}")
+                            if os.path.getsize(real_image_path) > 5 * 1024 * 1024:
+                                raise RuntimeError("Profile photo exceeds 5 MB limit.")
+                            uploaded = await client.upload_file(real_image_path)
+                            result = await client(UploadProfilePhotoRequest(file=uploaded))
+                            uploaded_id = result.photo.id
+                            if not uploaded_id:
+                                raise RuntimeError("Telegram returned no avatar ID.")
+                            emit({"event": "log", "message": "Agent Telegram profile photo updated to Chief’s avatar."})
+                        warning = None
+                        try:
+                            await prune_profile_photos(client, uploaded_id)
+                        except Exception as exc:
+                            warning = f"Avatar cleanup: {exc}"
+                            emit({"event": "log", "message": warning})
+                        emit({"event": "cmd_result", "req_id": req_id, "ok": True, "cleanup_warning": warning})
                         return
 
                     if cmd == "set_profile_birthday":

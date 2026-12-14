@@ -10161,15 +10161,18 @@ public final class AppState {
         // 1. Sync Chief’s rendered portrait (deduplicated by SHA-256 unless forced)
         if let avatarURL = resolveOpenBotAvatarURL(),
            let sha = computeFileSHA256(at: avatarURL) {
-            if force || config.secondaryTelegram.lastSyncedAvatarSHA256 != sha {
-                do {
-                    try await telegramDaemon.setProfilePhoto(imagePath: avatarURL.path)
+            let upload = force || config.secondaryTelegram.lastSyncedAvatarSHA256 != sha
+            do {
+                if let warning = try await telegramDaemon.syncProfilePhoto(imagePath: upload ? avatarURL.path : nil) {
+                    warnings.append(warning)
+                }
+                if upload {
                     config.secondaryTelegram.lastSyncedAvatarSHA256 = sha
                     try? persistConfig()
                     syncedParts.append("avatar")
-                } catch {
-                    warnings.append("avatar: \(error.localizedDescription)")
                 }
+            } catch {
+                warnings.append("avatar: \(error.localizedDescription)")
             }
         } else {
             warnings.append("Could not export Chief’s avatar")
