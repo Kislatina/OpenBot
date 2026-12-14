@@ -44,6 +44,7 @@ struct QuietHoursLandscape: View {
                 }
                 .onEnded { event in
                     let selected = hour(at: event.location.x, width: width)
+                    if hours.autoAdapt { hours.autoAdapt = false }
                     if start { hours.startHour = selected }
                     else { hours.endHour = selected }
                 }

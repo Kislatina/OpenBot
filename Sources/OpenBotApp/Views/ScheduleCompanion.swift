@@ -60,6 +60,7 @@ struct ScheduleCompanion: View {
             DisclosureGroup("Activity") {
                 LabeledContent("Mac", value: state.ownerPresenceState.displayName)
                 LabeledContent("Telegram", value: state.proactiveCompanionState.telegramOnline ? "Online" : "Offline")
+                LabeledContent("Typical bedtime", value: state.proactiveCompanionState.typicalSleepTimeFormatted ?? "Learning")
                 LabeledContent("Typical wake time", value: state.proactiveCompanionState.typicalWakeUpTimeFormatted ?? "Learning")
                 LabeledContent("Completed scans", value: state.proactiveCompanionState.totalScansCompleted.formatted())
                 if let summary = state.proactiveCompanionState.lastScanSummary, !summary.isEmpty {
