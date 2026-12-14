@@ -127,6 +127,7 @@ struct ConversationSidebar: View {
     private var sidebarActions: some View {
         HStack {
             Button("Settings…", obIcon: "gearshape") { openWindow(id: "preferences") }
+            ToolbarSpacer(.flexible, placement: .primaryAction)
                 .help("Settings (⌘,)")
                 .buttonStyle(.borderless)
                 .foregroundStyle(.primary)
