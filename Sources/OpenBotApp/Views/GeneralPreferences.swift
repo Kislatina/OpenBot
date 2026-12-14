@@ -117,7 +117,6 @@ struct GeneralPreferences: View {
             Text("Keyboard shortcuts").font(.headline).padding(.leading, 14)
             PreferenceCard {
                 shortcut("Settings", "⌘ ,")
-                shortcut("Save configuration", "⌘ S")
                 shortcut("Find in the current view", "⌘ F")
                 shortcut("Find in the sidebar", "⇧ ⌘ F")
                 shortcut("New task, monitor, note or skill", "⌘ N")

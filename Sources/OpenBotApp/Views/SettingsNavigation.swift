@@ -22,13 +22,6 @@ extension SidebarSection {
         default: []
         }
     }
-
-    var offersSave: Bool {
-        switch self {
-        case .aiAndCalls, .localVoice, .telegram, .extensions, .agentVM, .security: true
-        default: false
-        }
-    }
 }
 
 enum SettingsPane: String, Hashable, Identifiable {
@@ -196,33 +189,42 @@ struct SettingsSidebar: View {
 }
 
 extension View {
-    /// Preserve automatic saving during text entry without writing the configuration on each key.
-    func obAutosave<Value: Equatable>(_ path: WritableKeyPath<AppConfig, Value>) -> some View {
-        modifier(PreferenceAutosave(path: path))
+    func commitOnEditingEnd(_ commit: @escaping () -> Void) -> some View {
+        modifier(CommitOnEditingEnd(commit: commit))
+    }
+
+    func autosaveSecret(_ input: Binding<String>, for key: SecretKey) -> some View {
+        modifier(SecretAutosave(input: input, key: key))
     }
 }
 
-private struct PreferenceAutosave<Value: Equatable>: ViewModifier {
-    @Environment(AppState.self) private var state
-    let path: WritableKeyPath<AppConfig, Value>
-    @State private var pending: Task<Void, Never>?
+/// Keep incomplete credentials and delivery addresses out of persistent storage while typing.
+private struct CommitOnEditingEnd: ViewModifier {
+    @FocusState private var focused: Bool
+    let commit: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: state.config[keyPath: path]) {
-                pending?.cancel()
-                pending = Task {
-                    do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-                    save()
-                }
+            .focused($focused)
+            .onSubmit(commit)
+            .onChange(of: focused) { if !focused { commit() } }
+            .onDisappear(perform: commit)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                commit()
             }
-            .onSubmit { save() }
-            .onDisappear { if pending != nil { save() } }
     }
+}
 
-    private func save() {
-        pending?.cancel()
-        pending = nil
-        state.savePreference(path)
+private struct SecretAutosave: ViewModifier {
+    @Environment(AppState.self) private var state
+    @Binding var input: String
+    let key: SecretKey
+
+    func body(content: Content) -> some View {
+        content.commitOnEditingEnd {
+            let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, state.saveSecret(value, for: key) else { return }
+            input = ""
+        }
     }
 }

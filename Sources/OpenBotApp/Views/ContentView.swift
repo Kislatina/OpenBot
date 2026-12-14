@@ -76,16 +76,8 @@ struct ContentView: View {
                 .workspaceSearch("Search settings", text: $settingsQuery, find: settingsFind, title: current.title,
                                  resultCount: SettingsDestination.results(for: settingsFind.query(settingsQuery)).count) {
                     if !current.panes.isEmpty { panePicker.obPageFade(for: current) }
-                } actions: {
-                    if current.offersSave || state.hasUnsavedSettings {
-                        Button("Save", obIcon: "checkmark") { state.saveSettings() }
-                            .labelStyle(.titleAndIcon)
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!state.hasUnsavedSettings)
-                            .help(state.hasUnsavedSettings ? "Save configuration (⌘S)" : "Configuration is saved")
-                            .accessibilityLabel("Save configuration")
-                    }
-                }
+                } actions: { EmptyView() }
+                .onDisappear { state.flushConfigChanges() }
                 .onChange(of: settingsFind.expanded) {
                     if settingsFind.expanded { columns = .all }
                 }

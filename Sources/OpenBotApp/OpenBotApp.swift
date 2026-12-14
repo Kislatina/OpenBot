@@ -103,11 +103,7 @@ private struct NavigationCommands: Commands {
             .keyboardShortcut("n", modifiers: [.command, .shift])
             .disabled(appState.rosterError != nil || appState.editingResident != nil)
         }
-        CommandGroup(replacing: .saveItem) {
-            Button("Save Configuration", obIcon: "square.and.arrow.down") { appState.saveSettings() }
-                .keyboardShortcut("s")
-                .disabled(!appState.hasUnsavedSettings)
-        }
+        CommandGroup(replacing: .saveItem) {}
         CommandGroup(after: .textEditing) {
             Button("Find", obIcon: "magnifyingglass") {
                 if let openWorkspaceSearch { openWorkspaceSearch.wrappedValue = true }

@@ -129,13 +129,7 @@ struct TelegramView: View {
                         text: $secondaryAPIHashInput
                     )
                     .textFieldStyle(.roundedBorder)
-
-                    Button("Save Key") {
-                        state.saveSecret(secondaryAPIHashInput, for: .secondaryTelegramAPIHash)
-                        secondaryAPIHashInput = ""
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(secondaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .autosaveSecret($secondaryAPIHashInput, for: .secondaryTelegramAPIHash)
                 }
             }
 
@@ -143,18 +137,18 @@ struct TelegramView: View {
 
             OBFieldGroup(
                 label: "Owner Numeric Telegram User ID (Required)",
-                helper: "Enter a numeric Telegram user ID and press Return or Save to apply it. A username cannot identify the owner."
+                helper: "Enter a numeric Telegram user ID and press Return or leave the field to apply it. A username cannot identify the owner."
             ) {
                 TextField("123456789", text: $bindable.ownerIDInput)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12.5, design: .monospaced))
-                    .onSubmit { state.saveSettings() }
+                    .commitOnEditingEnd { state.commitOwnerID() }
             }
 
             if !state.ownerIDInput.isEmpty,
                OwnerIdentityVerifier.parseNumericOwnerID(state.ownerIDInput) == nil {
                 OBInlineNotice(
-                    message: "Use a numeric ID, without an @username. The previous setting stays in effect until you save a valid ID or clear the field.",
+                    message: "Use a numeric ID, without an @username. The previous setting stays in effect until you enter a valid ID or clear the field.",
                     tone: .critical
                 )
                 .padding(.horizontal, 16)
@@ -553,13 +547,7 @@ struct TelegramView: View {
                             text: $primaryAPIHashInput
                         )
                         .textFieldStyle(.roundedBorder)
-
-                        Button("Save Key") {
-                            state.saveSecret(primaryAPIHashInput, for: .primaryTelegramAPIHash)
-                            primaryAPIHashInput = ""
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(primaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .autosaveSecret($primaryAPIHashInput, for: .primaryTelegramAPIHash)
                     }
                 }
 
@@ -878,7 +866,7 @@ struct TelegramView: View {
             Button("Connect Secondary Account") {
                 let pendingHash = secondaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !pendingHash.isEmpty {
-                    state.saveSecret(pendingHash, for: .secondaryTelegramAPIHash)
+                    guard state.saveSecret(pendingHash, for: .secondaryTelegramAPIHash) else { return }
                     secondaryAPIHashInput = ""
                 }
                 Task { await state.startSecondaryTelegramAuth() }
@@ -959,7 +947,7 @@ struct TelegramView: View {
             Button("Connect Primary Account (Read-Only)") {
                 let pendingHash = primaryAPIHashInput.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !pendingHash.isEmpty {
-                    state.saveSecret(pendingHash, for: .primaryTelegramAPIHash)
+                    guard state.saveSecret(pendingHash, for: .primaryTelegramAPIHash) else { return }
                     primaryAPIHashInput = ""
                 }
                 Task { await state.startPrimaryTelegramAuth() }

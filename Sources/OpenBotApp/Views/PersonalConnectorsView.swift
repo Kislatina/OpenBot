@@ -253,16 +253,11 @@ struct PersonalConnectorsView: View {
                             text: $googleClientSecretInput
                         )
                         .textFieldStyle(.roundedBorder)
-
-                        Button("Save") {
-                            state.saveSecret(googleClientSecretInput, for: .googleOAuthClientSecret)
-                            googleClientSecretInput = ""
-                        }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .disabled(googleClientSecretInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .autosaveSecret($googleClientSecretInput, for: .googleOAuthClientSecret)
 
                         if state.hasGoogleClientSecret {
                             Button("Clear") {
+                                googleClientSecretInput = ""
                                 state.deleteSecret(for: .googleOAuthClientSecret)
                             }
                             .buttonStyle(.bordered).tint(.red).controlSize(.small)

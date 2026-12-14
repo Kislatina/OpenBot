@@ -193,7 +193,7 @@ public final class TelegramAccountManager: Sendable {
         }
 
         if !apiHashPresent {
-            issues.append(TelegramValidationIssue(field: "API Hash", message: "Enter API Hash and click \"Save to Keychain\" (stored securely in macOS Keychain)."))
+            issues.append(TelegramValidationIssue(field: "API Hash", message: "Enter the API Hash. It is stored automatically in macOS Keychain when you leave the field."))
         } else if let apiHashValue, !isValidAPIHash(apiHashValue) {
             issues.append(TelegramValidationIssue(field: "API Hash", message: "API Hash must be 32 hex characters (check the value at my.telegram.org)."))
         }

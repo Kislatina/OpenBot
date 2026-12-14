@@ -104,12 +104,6 @@ struct OverviewView: View {
                     }
                     .disabled(state.isCheckingAI)
 
-                    Button {
-                        state.saveConfig()
-                    } label: {
-                        Label("Save Configuration", obIcon: "checkmark.circle")
-                    }
-
                     Divider()
 
                     Button {

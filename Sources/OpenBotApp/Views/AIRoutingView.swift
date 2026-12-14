@@ -79,16 +79,11 @@ struct AIRoutingView: View {
                             text: $aiAPIKeyInput
                         )
                         .textFieldStyle(.roundedBorder)
-
-                        Button("Save Key") {
-                            state.saveSecret(aiAPIKeyInput, for: .aiProviderAPIKey)
-                            aiAPIKeyInput = ""
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(aiAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .autosaveSecret($aiAPIKeyInput, for: .aiProviderAPIKey)
 
                         if state.hasAIKey {
                             Button("Remove", role: .destructive) {
+                                aiAPIKeyInput = ""
                                 state.deleteSecret(for: .aiProviderAPIKey)
                             }
                             .buttonStyle(.bordered).tint(.red)
@@ -136,7 +131,6 @@ struct AIRoutingView: View {
                     TextField("Optional backup model ID (e.g. google/gemini-2.5-flash)", text: $bindable.config.ai.fallbackModel)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12.5, design: .monospaced))
-                        .obAutosave(\.ai.fallbackModel)
 
                     if !state.config.ai.fallbackModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Button("Clear") {
@@ -190,7 +184,6 @@ struct AIRoutingView: View {
                                 .onChange(of: preferredProvidersInput) { _, newValue in
                                     state.config.ai.openRouterRouting.preferredProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
                                 }
-                                .obAutosave(\.ai.openRouterRouting.preferredProviders)
                         }
 
                         HStack(alignment: .top, spacing: 12) {
@@ -204,7 +197,6 @@ struct AIRoutingView: View {
                                     .onChange(of: onlyProvidersInput) { _, newValue in
                                         state.config.ai.openRouterRouting.onlyProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
                                     }
-                                    .obAutosave(\.ai.openRouterRouting.onlyProviders)
                             }
                             .frame(maxWidth: .infinity)
 
@@ -218,7 +210,6 @@ struct AIRoutingView: View {
                                     .onChange(of: ignoredProvidersInput) { _, newValue in
                                         state.config.ai.openRouterRouting.ignoredProviders = OpenRouterProviderPreferences.parseProviderList(newValue)
                                     }
-                                    .obAutosave(\.ai.openRouterRouting.ignoredProviders)
                             }
                             .frame(maxWidth: .infinity)
                         }
@@ -427,16 +418,11 @@ struct AIRoutingView: View {
                                 text: $decisionAPIKeyInput
                             )
                             .textFieldStyle(.roundedBorder)
-
-                            Button("Save Key") {
-                                state.saveSecret(decisionAPIKeyInput, for: .decisionModelAPIKey)
-                                decisionAPIKeyInput = ""
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(decisionAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .autosaveSecret($decisionAPIKeyInput, for: .decisionModelAPIKey)
 
                             if state.hasDecisionKey {
                                 Button("Remove", role: .destructive) {
+                                    decisionAPIKeyInput = ""
                                     state.deleteSecret(for: .decisionModelAPIKey)
                                 }
                                 .buttonStyle(.bordered).tint(.red)
@@ -883,16 +869,11 @@ struct AIRoutingView: View {
                                     text: $ttsAPIKeyInput
                                 )
                                 .textFieldStyle(.roundedBorder)
-
-                                Button("Save Key") {
-                                    state.saveSecret(ttsAPIKeyInput, for: .voiceTTSAPIKey)
-                                    ttsAPIKeyInput = ""
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(ttsAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                .autosaveSecret($ttsAPIKeyInput, for: .voiceTTSAPIKey)
 
                                 if state.hasVoiceTTSKey {
                                     Button("Remove", role: .destructive) {
+                                        ttsAPIKeyInput = ""
                                         state.deleteSecret(for: .voiceTTSAPIKey)
                                     }
                                     .buttonStyle(.bordered).tint(.red)
@@ -970,16 +951,11 @@ struct AIRoutingView: View {
                             text: $realtimeAPIKeyInput
                         )
                         .textFieldStyle(.roundedBorder)
-
-                        Button("Save Key") {
-                            state.saveSecret(realtimeAPIKeyInput, for: .realtimeVoiceAPIKey)
-                            realtimeAPIKeyInput = ""
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(realtimeAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .autosaveSecret($realtimeAPIKeyInput, for: .realtimeVoiceAPIKey)
 
                         if state.hasRealtimeKey {
                             Button("Remove", role: .destructive) {
+                                realtimeAPIKeyInput = ""
                                 state.deleteSecret(for: .realtimeVoiceAPIKey)
                             }
                             .buttonStyle(.bordered).tint(.red)
