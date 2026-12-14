@@ -98,14 +98,13 @@ struct MemoryVaultView: View {
         .animation(reduced ? nil : OBMotion.panel, value: showGraphMode)
         .navigationSubtitle(subtitle)
         .workspaceSearch(showGraphMode ? "Find a note…" : "Search notes and #tags…",
-                         text: showGraphMode ? $graphSearch : $searchText, find: find) {
+                         text: showGraphMode ? $graphSearch : $searchText, find: find, title: "Memory", subtitle: subtitle) {
             OBSegmentedControl(label: "Memory view", options: [
                 OBSegmentedOption(value: false, title: "Notes", icon: .fileText),
                 OBSegmentedOption(value: true, title: "Graph", icon: .brainCircuit)
             ], selection: $showGraphMode)
             .disabled(state.memoryGraph.notes.isEmpty)
-        }
-        .toolbar { vaultToolbar }
+        } actions: { vaultToolbar }
         .focusedSceneValue(\.workspaceNewItem, showNewNoteSheet ? nil : newNote)
         .onChange(of: state.memoryStatusMessage) {
             if !showNewNoteSheet { state.statusBanner = state.memoryStatusMessage }
@@ -128,12 +127,13 @@ struct MemoryVaultView: View {
         }
     }
 
-    @ToolbarContentBuilder private var vaultToolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button(newNote.title, obIcon: newNote.symbol, action: newNote.perform)
+    private var vaultToolbar: some View {
+        HStack(spacing: 0) {
+            Button(newNote.title, systemImage: newNote.symbol, action: newNote.perform)
                 .help(state.noteDraft.hasChanges ? "Resume unsaved note (⌘N)" : "New note (⌘N)")
             vaultMenu
         }
+        .workspaceActions()
     }
 
     private var vaultMenu: some View {

@@ -117,39 +117,33 @@ struct CronInboxView: View {
         .animation(reduced ? nil : OBMotion.panel, value: navigation.tab)
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.workspaceNewItem, navigation.editor == nil ? newItem : nil)
-        .workspaceSearch(prompt, text: search, find: find) {
+        .workspaceSearch(prompt, text: search, find: find, title: "Schedule", subtitle: subtitle) {
             OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
                 OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
             }, selection: $navigation.tab)
-        }
-        .toolbar {
-            if navigation.tab != .companion && !find.expanded {
-                ToolbarItem(placement: .primaryAction) { ScheduleFilters() }
-                    .sharedBackgroundVisibility(.hidden)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                HStack(spacing: 0) {
-                    if let newItem {
-                        Button(action: newItem.perform) {
-                            Image(systemName: newItem.symbol).frame(width: 34, height: 30)
-                        }
-                        .accessibilityLabel(newItem.title)
-                        .help("\(newItem.title) (⌘N)")
+        } actions: {
+            HStack(spacing: 0) {
+                if let newItem {
+                    Button(action: newItem.perform) {
+                        Image(systemName: newItem.symbol).frame(width: 34, height: 30)
                     }
-                    Button { reloadID += 1 } label: {
-                        Image(systemName: "arrow.clockwise").frame(width: 34, height: 30)
-                    }
-                    .accessibilityLabel("Refresh Schedule")
-                    .keyboardShortcut("r")
-                    .help("Reload schedule, history and monitors (⌘R)")
+                    .accessibilityLabel(newItem.title)
+                    .help("\(newItem.title) (⌘N)")
                 }
-                .font(.system(size: 15, weight: .medium))
-                .buttonStyle(.plain)
-                .padding(2)
-                .glassEffect(.regular, in: .capsule)
-                .fixedSize()
+                Button { reloadID += 1 } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 34, height: 30)
+                }
+                .accessibilityLabel("Refresh Schedule")
+                .keyboardShortcut("r")
+                .help("Reload schedule, history and monitors (⌘R)")
             }
-            .sharedBackgroundVisibility(.hidden)
+            .font(.system(size: 15, weight: .medium))
+            .buttonStyle(.plain)
+            .padding(2)
+            .glassEffect(.regular, in: .capsule)
+            .fixedSize()
+        } filters: {
+            if navigation.tab != .companion { ScheduleFilters() }
         }
         .task(id: reloadID) {
             await state.refreshSchedule()

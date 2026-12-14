@@ -40,28 +40,6 @@ struct ContentView: View {
                         }
                         .help("Toggle sidebar")
                     }
-                    if settings {
-                        ToolbarItem(placement: .navigation) {
-                            Text(current.title)
-                                .obPageFade(for: current)
-                                .font(.headline)
-                                .lineLimit(1)
-                                .padding(.horizontal, 12)
-                                .frame(height: 36)
-                                .glassEffect()
-                        }
-                        .sharedBackgroundVisibility(.hidden)
-                        if current.offersSave || state.hasUnsavedSettings {
-                            ToolbarItem(placement: .primaryAction) {
-                                Button("Save", obIcon: "checkmark") { state.saveSettings() }
-                                    .labelStyle(.titleAndIcon)
-                                    .buttonStyle(.borderedProminent)
-                                    .disabled(!state.hasUnsavedSettings)
-                                    .help(state.hasUnsavedSettings ? "Save configuration (⌘S)" : "Configuration is saved")
-                                    .accessibilityLabel("Save configuration")
-                            }
-                        }
-                    }
                 }
         }
         .preferredColorScheme(theme.scheme)
@@ -95,9 +73,18 @@ struct ContentView: View {
     @ViewBuilder private var searchableDetail: some View {
         if settings {
             detail
-                .workspaceSearch("Search settings", text: $settingsQuery, find: settingsFind,
+                .workspaceSearch("Search settings", text: $settingsQuery, find: settingsFind, title: current.title,
                                  resultCount: SettingsDestination.results(for: settingsFind.query(settingsQuery)).count) {
                     if !current.panes.isEmpty { panePicker.obPageFade(for: current) }
+                } actions: {
+                    if current.offersSave || state.hasUnsavedSettings {
+                        Button("Save", obIcon: "checkmark") { state.saveSettings() }
+                            .labelStyle(.titleAndIcon)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!state.hasUnsavedSettings)
+                            .help(state.hasUnsavedSettings ? "Save configuration (⌘S)" : "Configuration is saved")
+                            .accessibilityLabel("Save configuration")
+                    }
                 }
                 .onChange(of: settingsFind.expanded) {
                     if settingsFind.expanded { columns = .all }

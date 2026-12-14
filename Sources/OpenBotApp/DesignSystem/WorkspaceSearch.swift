@@ -29,10 +29,13 @@ private struct ResultCount: PreferenceKey {
 }
 
 extension View {
-    func workspaceSearch<Tabs: View>(_ prompt: String, text: Binding<String>, find: WorkspaceFind,
+    func workspaceSearch<Tabs: View, Actions: View, Filters: View>(_ prompt: String, text: Binding<String>, find: WorkspaceFind,
+                                     title: String, subtitle: String? = nil,
                                      resultCount: Int? = nil,
-                                     @ViewBuilder tabs: () -> Tabs) -> some View {
-        modifier(WorkspaceSearch(prompt: prompt, text: text, find: find, resultCount: resultCount, tabs: tabs()))
+                                     @ViewBuilder tabs: () -> Tabs, @ViewBuilder actions: () -> Actions,
+                                     @ViewBuilder filters: () -> Filters = { EmptyView() }) -> some View {
+        modifier(WorkspaceSearch(prompt: prompt, text: text, find: find, title: title, subtitle: subtitle,
+                                 resultCount: resultCount, tabs: tabs(), actions: actions(), filters: filters()))
     }
 
     func searchResults<ID: Hashable>(_ ids: [ID], current: ID?, select: @escaping (ID) -> Void) -> some View {
@@ -60,12 +63,19 @@ private struct SearchResults<ID: Hashable>: ViewModifier {
     }
 }
 
-private struct WorkspaceSearch<Tabs: View>: ViewModifier {
+private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewModifier {
     let prompt: String
     @Binding var text: String
     let find: WorkspaceFind
+    let title: String
+    let subtitle: String?
     let resultCount: Int?
     let tabs: Tabs
+    let actions: Actions
+    let filters: Filters
+    @State private var filterWidth: CGFloat = 0
+    @State private var tabWidth: CGFloat = 0
+    @State private var actionWidth: CGFloat = 0
     @State private var width: CGFloat = 0
     @State private var focusRequest = 0
     @State private var count = 0
@@ -78,11 +88,21 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .focusedSceneValue(\.openWorkspaceSearch, Binding(get: { find.expanded }, set: { $0 ? open() : close() }))
             .focusedSceneValue(\.findInSidebar, resultCount == nil ? nil : Binding(get: { find.expanded }, set: { $0 ? open() : close() }))
+            .toolbar(removing: .title)
             .toolbar {
-                ToolbarItem(placement: .principal) { tabs }
+                ToolbarSpacer(.flexible, placement: .primaryAction)
+                ToolbarItem(placement: .primaryAction) { strip }
                     .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .primaryAction) { searchBar }
-                    .sharedBackgroundVisibility(.hidden)
+            }
+            .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
+                if filtersBelow && !find.expanded {
+                    filters.padding(.trailing, 12).padding(.bottom, 6)
+                } else if separateRow && find.expanded {
+                    field.frame(width: 268, height: 36)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.trailing, 12).padding(.bottom, 6)
+                        .transition(.scale(scale: 0.1, anchor: .topTrailing).combined(with: .opacity))
+                }
             }
             .onChange(of: prompt, initial: true) { find.expanded = !text.isEmpty }
             .onChange(of: text, initial: true) {
@@ -91,19 +111,86 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
             }
     }
 
+    // Keep a constant toolbar footprint. AppKit otherwise pushes the entire
+    // search item into overflow before SwiftUI can move the picker.
+    private var stripWidth: CGFloat { max(0, width - 76) }
+    private var available: CGFloat { stripWidth - actionWidth - 36 - 12 }
+    private var length: CGFloat { min(268, max(0, available - tabWidth - 7)) }
+    private var separateRow: Bool { length < 194 }
+    private var filtersOnLeft: Bool {
+        filterWidth > 0 && available - tabOrigin - tabWidth < filterWidth + 8
+    }
+    private var filtersBelow: Bool { filtersOnLeft && tabOrigin < filterWidth + 8 }
+    private var inline: Bool { find.expanded && !separateRow }
+    private var tabOrigin: CGFloat {
+        let centered = (stripWidth - tabWidth) / 2 - 30
+        let limit = available - tabWidth - (inline ? length + 7 : 0)
+        return max(0, min(centered, limit))
+    }
+
+    private var strip: some View {
+        ZStack(alignment: .leading) {
+            let leadingSpace = tabWidth > 0 ? tabOrigin : available - (inline ? length + 7 : 0)
+            let titleWidth = leadingSpace - 8 - (filtersOnLeft && !filtersBelow && !find.expanded ? filterWidth + 6 : 0)
+            if titleWidth > 0 {
+                ViewThatFits(in: .horizontal) {
+                    if let subtitle {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(title).font(.headline)
+                            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(title).font(.headline).padding(.horizontal, 12).frame(height: 36).glassEffect()
+                    }
+                    Color.clear.frame(width: 0, height: 0)
+                }
+                .lineLimit(1)
+                .frame(width: titleWidth, alignment: .leading)
+                .transition(.opacity)
+            }
+            HStack(spacing: 0) { filters }
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { filterWidth = $0 }
+                .offset(x: filtersOnLeft ? max(0, tabOrigin - filterWidth - 8) : available - filterWidth)
+                .opacity(find.expanded || filtersBelow ? 0 : 1)
+                .allowsHitTesting(!find.expanded && !filtersBelow)
+                .accessibilityHidden(find.expanded || filtersBelow)
+            HStack(spacing: 0) { tabs }
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabWidth = $0 }
+                .offset(x: tabOrigin)
+                .animation(reduced ? nil : .smooth(duration: 0.35), value: tabOrigin)
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                if subtitle == nil { actionGroup }
+                searchBar
+                if subtitle != nil { actionGroup }
+            }
+        }
+        .frame(width: stripWidth, height: 38)
+    }
+
+    private var actionGroup: some View {
+        HStack(spacing: 6) { actions }
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionWidth = $0 }
+    }
+
     private var searchBar: some View {
-        let length = min(268, max(202, width - 530))
-        return GlassEffectContainer(spacing: 5) {
+        GlassEffectContainer(spacing: 5) {
             HStack(spacing: 0) {
-                field
-                    .frame(width: length, height: 36)
-                    .frame(width: find.expanded ? length : 0, alignment: .leading)
-                    .clipped()
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(.trailing, find.expanded ? 7 : 0)
-                    .disabled(!find.expanded)
-                    .accessibilityHidden(!find.expanded)
-                    .animation(reduced ? nil : .timingCurve(0.25, 0, 0.3, 1, duration: 0.17), value: find.expanded)
+                if !separateRow {
+                    field
+                        .frame(width: length, height: 36)
+                        .frame(width: find.expanded ? length : 0, alignment: .leading)
+                        .clipped()
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.trailing, find.expanded ? 7 : 0)
+                        .allowsHitTesting(find.expanded)
+                        .disabled(!find.expanded)
+                        .accessibilityHidden(!find.expanded)
+                        .animation(reduced ? nil : .timingCurve(0.25, 0, 0.3, 1, duration: 0.17).delay(find.expanded ? 0.10 : 0), value: find.expanded)
+                }
                 Button {
                     find.expanded ? close() : open()
                 } label: {
@@ -120,17 +207,16 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
             }
         }
         .fixedSize()
-        .animation(reduced ? nil : .smooth(duration: 0.35), value: find.expanded)
     }
 
     private func open() {
         focusRequest &+= 1
-        find.expanded = true
+        withAnimation(reduced ? nil : .smooth(duration: 0.35)) { find.expanded = true }
     }
 
     private func close() {
         text = ""
-        find.expanded = false
+        withAnimation(reduced ? nil : .smooth(duration: 0.35)) { find.expanded = false }
     }
 
     private var field: some View {
@@ -226,5 +312,23 @@ private struct WorkspaceQueryField: NSViewRepresentable {
         field.isEnabled = request != nil
         if request == nil { field.lastRequest = nil }
         field.requestFocus()
+    }
+}
+
+extension View {
+    func workspaceActions() -> some View {
+        labelStyle(.iconOnly)
+            .buttonStyle(WorkspaceActionStyle())
+            .padding(.horizontal, 5)
+            .frame(height: 36)
+            .glassEffect(.regular, in: .capsule)
+    }
+}
+
+private struct WorkspaceActionStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.frame(width: 32, height: 30)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.55 : 1)
     }
 }

@@ -89,19 +89,19 @@ struct SkillsView: View {
         .task { await state.refreshSkillsForDisplay() }
         .onChange(of: state.config.skillsPlugin.enabled) { state.savePreference(\.skillsPlugin) }
         .onChange(of: state.config.skillsPlugin.allowAgentSelfCreateSkills) { state.savePreference(\.skillsPlugin) }
-        .workspaceSearch(searchPrompt, text: $search, find: find) {
+        .workspaceSearch(searchPrompt, text: $search, find: find, title: "Skills", subtitle: subtitle) {
             OBSegmentedControl(label: "Skills view", options: Mode.allCases.map {
                 OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
             }, selection: $mode)
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(newSkill.title, obIcon: newSkill.symbol, action: newSkill.perform)
+        } actions: {
+            HStack(spacing: 0) {
+                Button(newSkill.title, systemImage: newSkill.symbol, action: newSkill.perform)
                     .help("Create skill (⌘N)")
-                Button("Import Skill", obIcon: "square.and.arrow.down") { importing = true }
+                Button("Import Skill", systemImage: "square.and.arrow.down") { importing = true }
                     .help("Import from a URL, file or text")
                 actions
             }
+            .workspaceActions()
         }
         .sheet(item: $draft) { item in SkillEditor(initial: item, onSaved: showInstalled) }
         .sheet(isPresented: $importing) { SkillImport(onInstalled: showInstalled) }
