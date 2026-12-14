@@ -1092,11 +1092,11 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             persistLocked()
         } else if wasOnline {
             let offlineAt = lastSeen ?? now
-            recordPresenceActivityLocked(isActive: false, at: offlineAt, calendar: calendar)
+            recordPresenceActivityLocked(isActive: false, closingActiveSession: true, at: offlineAt, calendar: calendar)
             persistLocked()
         } else if let lastSeen {
             // Even when polling sees the owner already offline, lastSeen gives an accurate bedtime anchor.
-            recordPresenceActivityLocked(isActive: false, at: lastSeen, calendar: calendar)
+            recordPresenceActivityLocked(isActive: false, closingActiveSession: false, at: lastSeen, calendar: calendar)
             persistLocked()
         }
 
@@ -1150,6 +1150,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
     @discardableResult
     private func recordPresenceActivityLocked(
         isActive: Bool,
+        closingActiveSession: Bool = false,
         at date: Date,
         calendar: Calendar
     ) -> Bool {
@@ -1176,11 +1177,12 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
                 into: state.currentSleepDayIntervals
             )
         } else {
-            // Closing an active session (or recording a Telegram lastSeen): extend the trailing interval if recent,
-            // or record a 1-minute anchor if it falls within the same sleep-day.
+            // Closing an active Telegram session extends the trailing active interval to the offline timestamp;
+            // an isolated lastSeen ping extends if within 30m or anchors a point otherwise.
+            let maxSpan = closingActiveSession ? 360 : 30
             if let last = state.currentSleepDayIntervals.last,
                minute >= last.end,
-               minute - last.end <= 30 {
+               minute - last.end <= maxSpan {
                 state.currentSleepDayIntervals[state.currentSleepDayIntervals.count - 1] =
                     SleepActivityInterval(start: last.start, end: minute)
             } else {

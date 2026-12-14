@@ -195,10 +195,13 @@ public enum SleepRhythmAnalyzer {
                 let gapBefore = candidate.start - working[idx - 1].end
                 let gapAfter = working[idx + 1].start - candidate.end
                 let minAfter = candidate.start < 840 ? minGapAfterNightBlipMinutes : minGapAfterMorningBlipMinutes
-                // Keep bridging inside plausible night/morning sleep hours (before 10:00 = 1080 sleep-day min).
-                if candidate.start < 1080,
+                // Only bridge brief awakenings inside plausible mid-sleep hours (23:00..10:00 = 420..<1080)
+                // after at least 45m of prior offline time (90m before midnight so late-evening sessions aren't bridged).
+                let minBefore = candidate.start < 480 ? 90 : minGapBeforeBlipMinutes
+                if candidate.start >= 420,
+                   candidate.start < 1080,
                    candidate.durationMinutes <= maxInsomniaBlipMinutes,
-                   gapBefore >= minGapBeforeBlipMinutes,
+                   gapBefore >= minBefore,
                    gapAfter >= minAfter {
                     working.remove(at: idx)
                     bridgedCount += 1
