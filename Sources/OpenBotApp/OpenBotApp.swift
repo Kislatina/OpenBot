@@ -1,8 +1,26 @@
 import OpenBotCore
 import SwiftUI
 
+private final class RuntimeDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == kAEOpenApplication,
+              event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+                || event.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem)?.booleanValue == true else { return }
+        // Keep the SwiftUI scene alive so the companion retains its openWindow action.
+        DispatchQueue.main.async {
+            for window in NSApp.windows where window.canBecomeMain && !(window is NSPanel) {
+                window.orderOut(nil)
+            }
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
 @main
 struct OpenBotApp: App {
+    @NSApplicationDelegateAdaptor(RuntimeDelegate.self) private var runtimeDelegate
 #if OPENBOT_UI_REVIEW
     // LaunchServices may reopen the app without its build shell. Never fall back to the live profile.
     @State private var appState: AppState? = {
@@ -20,7 +38,13 @@ struct OpenBotApp: App {
         return try? UIReview.makeState()
     }()
 #else
-    @State private var appState: AppState? = AppState()
+    @State private var appState: AppState? = {
+        // When HOME is explicitly overridden to an isolated profile directory, keep secrets isolated
+        // in memory instead of reading the real macOS user's login Keychain.
+        let realHome: String? = getpwuid(getuid()).flatMap { $0.pointee.pw_dir }.map { String(cString: $0) }
+        let isIsolatedHome = realHome.map { NSHomeDirectory() != $0 } ?? false
+        return AppState(secretStore: isIsolatedHome ? InMemorySecretStore() : KeychainSecretStore())
+    }()
 #endif
 
     @AppStorage("chiefAvatar") private var chiefAvatar = ""
