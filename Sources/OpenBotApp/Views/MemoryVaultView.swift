@@ -17,20 +17,20 @@ final class NewNoteDraft {
 }
 
 private struct NoteSearch: Equatable, Sendable {
-    let query: String
+    let query: WorkspaceQuery
     let notes: [MemoryNote]
 
     @concurrent func results() async throws -> [MemoryNote] {
         try await Task.sleep(for: .milliseconds(100))
-        let tag = String(query.dropFirst())
+        let tag = WorkspaceQuery(String(query.text.dropFirst()), caseSensitive: query.caseSensitive)
         return try notes.filter { note in
             try Task.checkCancellation()
-            if query.first == "#" {
-                return note.tags.contains { tag.isEmpty || $0.localizedStandardContains(tag) }
+            if query.text.first == "#" {
+                return note.tags.contains { tag.matches($0) }
             }
-            return note.title.localizedStandardContains(query)
-                || note.tags.contains { $0.localizedStandardContains(query) }
-                || note.content.localizedStandardContains(query)
+            return query.matches(note.title)
+                || note.tags.contains { query.matches($0) }
+                || query.matches(note.content)
         }
     }
 }
@@ -41,7 +41,7 @@ struct MemoryVaultView: View {
     @Environment(\.colorScheme) private var scheme
 
     @State private var graphSearch = ""
-    @State private var graphSubmit = 0
+    @State private var find = WorkspaceFind()
     @State private var searchText: String = ""
     @State private var showNewNoteSheet: Bool = false
     @State private var confirmDiscard = false
@@ -66,13 +66,13 @@ struct MemoryVaultView: View {
                 KnowledgeGraphCanvasView(
                     graph: state.memoryGraph,
                     selectedNoteID: $bindable.selectedNoteID,
-                    onOpenNote: openNote, searchQuery: graphSearch, searchSubmit: graphSubmit
+                    onOpenNote: openNote, searchQuery: find.query(graphSearch)
                 )
             } else {
-                let request = NoteSearch(query: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
+                let request = NoteSearch(query: find.query(searchText),
                                          notes: state.memoryGraph.notes)
-                let searching = !request.query.isEmpty && completedSearch != request
-                let results = request.query.isEmpty || searching ? request.notes : matches
+                let searching = !request.query.text.isEmpty && completedSearch != request
+                let results = request.query.text.isEmpty || searching ? request.notes : matches
                 let visible = results.filter { folder == nil || $0.fileURL.deletingLastPathComponent() == folder }
                 let selected = visible.first { $0.id == state.selectedNoteID } ?? visible.first
                 HSplitView {
@@ -86,7 +86,7 @@ struct MemoryVaultView: View {
                     if searching { ProgressView().controlSize(.small).padding(10) }
                 }
                 .task(id: request) {
-                    guard !request.query.isEmpty else { matches = []; completedSearch = nil; return }
+                    guard !request.query.text.isEmpty else { matches = []; completedSearch = nil; return }
                     if let result = try? await request.results(), !Task.isCancelled {
                         matches = result
                         completedSearch = request
@@ -98,8 +98,7 @@ struct MemoryVaultView: View {
         .animation(reduced ? nil : OBMotion.panel, value: showGraphMode)
         .navigationSubtitle(subtitle)
         .workspaceSearch(showGraphMode ? "Find a note…" : "Search notes and #tags…",
-                         text: state.memoryGraph.notes.isEmpty ? nil : (showGraphMode ? $graphSearch : $searchText),
-                         inlineAt: 730, submit: { if showGraphMode { graphSubmit += 1 } }) {
+                         text: showGraphMode ? $graphSearch : $searchText, find: find) {
             OBSegmentedControl(label: "Memory view", options: [
                 OBSegmentedOption(value: false, title: "Notes", icon: .fileText),
                 OBSegmentedOption(value: true, title: "Graph", icon: .brainCircuit)
@@ -219,6 +218,7 @@ struct MemoryVaultView: View {
                 .tag(note.id)
             }
             .listStyle(.sidebar)
+            .searchResults(searching ? [] : notes.map(\.id), current: selection) { state.selectedNoteID = $0 }
             .scrollContentBackground(.hidden)
             .overlay {
                 if notes.isEmpty && !searching {

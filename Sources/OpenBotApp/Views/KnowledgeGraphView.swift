@@ -206,8 +206,7 @@ struct KnowledgeGraphCanvasView: View {
     @State private var offset: CGSize = .zero
     @State private var hoveredID: String?
     @State private var activeFolderFilter: String?
-    let searchQuery: String
-    let searchSubmit: Int
+    let searchQuery: WorkspaceQuery
     @State private var dragMode: DragMode?
     @State private var canvasSize: CGSize = .zero
     @State private var userAdjustedViewport = false
@@ -283,8 +282,7 @@ struct KnowledgeGraphCanvasView: View {
     private var isDark: Bool { colorScheme == .dark }
 
     private func matchingNodeIDs(in d: Derived) -> Set<String>? {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let hasQuery = !q.isEmpty
+        let hasQuery = !searchQuery.text.isEmpty
         let hasFolder = activeFolderFilter != nil
         guard hasQuery || hasFolder else { return nil }
 
@@ -294,10 +292,10 @@ struct KnowledgeGraphCanvasView: View {
                 continue
             }
             if hasQuery {
-                let matchesTitle = note.title.lowercased().contains(q)
-                let matchesTag = note.tags.contains(where: { $0.lowercased().contains(q) })
-                let matchesFolder = (d.groupOf[note.id] ?? "").lowercased().contains(q)
-                if !matchesTitle && !matchesTag && !matchesFolder {
+                let tagOnly = searchQuery.text.first == "#"
+                let tag = tagOnly ? WorkspaceQuery(String(searchQuery.text.dropFirst()), caseSensitive: searchQuery.caseSensitive) : searchQuery
+                let matchesTag = note.tags.contains(where: tag.matches)
+                if !matchesTag && (tagOnly || !(searchQuery.matches(note.title) || searchQuery.matches(d.groupOf[note.id] ?? ""))) {
                     continue
                 }
             }
@@ -405,10 +403,8 @@ struct KnowledgeGraphCanvasView: View {
             layoutRevision &+= 1
             if !userAdjustedViewport { fitToView(animated: false) }
         }
-        .onChange(of: searchSubmit) {
-            guard let matches else { return }
-            selectedNoteID = graph.notes.first { matches.contains($0.id) }?.id
-        }
+        .searchResults(graph.notes.compactMap { matches?.contains($0.id) == true ? $0.id : nil },
+                       current: selectedNoteID) { selectedNoteID = $0 }
         .onChange(of: searchQuery) { matches = matchingNodeIDs(in: derived) }
         .onChange(of: activeFolderFilter) { matches = matchingNodeIDs(in: derived) }
         .task(id: LayoutRequest(revision: layoutRevision, paused: reduceMotion || scenePhase != .active)) {

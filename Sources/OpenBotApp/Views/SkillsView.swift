@@ -36,6 +36,8 @@ struct SkillsView: View {
 
     @State private var mode = Mode.installed
     @State private var search = ""
+    @State private var find = WorkspaceFind()
+    @State private var highlighted: String?
     @State private var draft: SkillDraft?
     @State private var importing = false
     @State private var confirmation: Confirmation?
@@ -50,8 +52,8 @@ struct SkillsView: View {
     }
 
     private func matches(_ fields: [String]) -> Bool {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty || fields.contains { $0.localizedStandardContains(query) }
+        let query = find.query(search)
+        return query.text.isEmpty || fields.contains(where: query.matches)
     }
 
     private var searchPrompt: String {
@@ -63,16 +65,7 @@ struct SkillsView: View {
     }
 
     private var matchingSkills: [AgentSkill] {
-        state.skills.filter { matches([$0.name, "/" + $0.id, $0.description] + $0.tags + $0.triggers) }
-    }
-
-    private func selectMatch() {
-        guard mode == .installed else { return }
-        let skills = matchingSkills
-        if let match = skills.first(where: { $0.id == state.selectedSkillID }) ?? skills.first {
-            state.selectedSkillID = match.id
-            search = ""
-        }
+        state.skills.filter { matches([$0.name, "/" + $0.id, $0.description, $0.instructions] + $0.tags + $0.triggers) }
     }
 
     var body: some View {
@@ -92,10 +85,11 @@ struct SkillsView: View {
         .focusedSceneValue(\.workspaceNewItem, draft == nil && !importing ? newSkill : nil)
         .animation(reduced ? nil : OBMotion.panel, value: mode)
         .onChange(of: mode) { search = "" }
+        .onChange(of: find.query(search)) { highlighted = nil }
         .task { await state.refreshSkillsForDisplay() }
         .onChange(of: state.config.skillsPlugin.enabled) { state.savePreference(\.skillsPlugin) }
         .onChange(of: state.config.skillsPlugin.allowAgentSelfCreateSkills) { state.savePreference(\.skillsPlugin) }
-        .workspaceSearch(searchPrompt, text: $search, inlineAt: 870, submit: selectMatch) {
+        .workspaceSearch(searchPrompt, text: $search, find: find) {
             OBSegmentedControl(label: "Skills view", options: Mode.allCases.map {
                 OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
             }, selection: $mode)
@@ -204,6 +198,7 @@ struct SkillsView: View {
                 .tag(skill.id)
             }
             .listStyle(.sidebar)
+            .searchResults(skills.map(\.id), current: selection) { state.selectedSkillID = $0 }
             .scrollContentBackground(.hidden)
             .overlay { if skills.isEmpty { ContentUnavailableView.search(text: search) } }
         }
@@ -294,9 +289,12 @@ struct SkillsView: View {
                     .padding(16)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .obGroupSurface()
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(highlighted == preset.id ? Color.accentColor : .clear))
+                    .id(preset.id)
                 }
             }
         }
+        .searchResults(results.map(\.id), current: highlighted) { highlighted = $0 }
     }
 
     private func install(_ preset: SkillPreset) {
@@ -309,7 +307,9 @@ struct SkillsView: View {
     }
 
     private var commands: some View {
-        let results = state.chatCommands(matching: search)
+        let results = state.chatCommands(matching: "").filter {
+            matches([$0.id, $0.usage, $0.summary, $0.category] + $0.aliases)
+        }
         let grouped = Dictionary(grouping: results, by: \.category)
         let categories = results.map(\.category).reduce(into: [String]()) { ordered, name in
             if !ordered.contains(name) { ordered.append(name) }
@@ -334,10 +334,13 @@ struct SkillsView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16).padding(.vertical, 12)
+                        .background(highlighted == command.id ? Color.accentColor.opacity(0.16) : .clear)
+                        .id(command.id)
                     }
                 }
             }
         }
+        .searchResults(categories.flatMap { grouped[$0, default: []].map(\.id) }, current: highlighted) { highlighted = $0 }
     }
 }
 
