@@ -59,6 +59,60 @@ struct TelegramAgentDaemonTests {
         #expect(proc.terminationStatus == 0)
     }
 
+    @Test("Avatar cleanup preserves the current photo and stops if identity changes")
+    func profilePhotoCleanup() throws {
+        let script = TelegramAgentDaemon().generateDaemonScript()
+        let start = try #require(script.range(of: "async def prune_profile_photos("))
+        let end = try #require(script.range(of: "def emit(", range: start.upperBound..<script.endIndex))
+        let test = """
+        import asyncio
+        from types import SimpleNamespace as Record
+        \(script[start.lowerBound..<end.lowerBound])
+        def get_input_photo(photo):
+            return photo
+
+        DeletePhotosRequest = Record
+
+        class Client:
+            def __init__(self, currents):
+                self.currents = iter(currents)
+                self.deleted = []
+
+            async def get_profile_photos(self, entity, limit):
+                assert entity == "me" and limit is None
+                return [Record(id=i) for i in range(1, 103)]
+
+            async def get_me(self):
+                return Record(photo=Record(photo_id=next(self.currents)))
+
+            async def __call__(self, request):
+                ids = [p.id for p in request.id]
+                self.deleted.extend(ids)
+                return ids
+
+        async def test():
+            for uploaded in (None, 1):
+                client = Client([1, 1])
+                await prune_profile_photos(client, uploaded)
+                assert client.deleted == list(range(2, 103))
+            for uploaded, currents, count in [(2, [1], 0), (1, [1, 102], 100)]:
+                client = Client(currents)
+                try:
+                    await prune_profile_photos(client, uploaded)
+                    raise AssertionError("Expected a verification failure")
+                except RuntimeError:
+                    assert len(client.deleted) == count
+
+        asyncio.run(test())
+        """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-c", test]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+
     @Test("Daemon script enforces fail-closed owner matching, call privacy, call blocking, avatar and birthday APIs")
     func testDaemonScriptHardeningAndIdentity() {
         let daemon = TelegramAgentDaemon()
