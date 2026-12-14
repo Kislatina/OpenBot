@@ -721,6 +721,7 @@ public struct AgentLoopGuard: Sendable {
     private var consecutiveErrorTool: String?
     private var consecutiveErrorCount: Int = 0
     public private(set) var cumulativeTokens: Int = 0
+    public private(set) var cumulativeUncachedTokens: Int = 0
     public private(set) var cumulativeCostUSD: Double = 0.0
 
     public init(
@@ -743,6 +744,8 @@ public struct AgentLoopGuard: Sendable {
 
     public mutating func recordUsage(_ usage: TokenUsage) -> AgentLoopGuardVerdict {
         cumulativeTokens += usage.totalTokens
+        let uncachedPrompt = max(0, usage.promptTokens - usage.cachedPromptTokens)
+        cumulativeUncachedTokens += uncachedPrompt + usage.completionTokens
         cumulativeCostUSD += usage.costUSD
 
         if let maxCostUSD, maxCostUSD > 0, cumulativeCostUSD >= maxCostUSD {
@@ -754,11 +757,23 @@ public struct AgentLoopGuard: Sendable {
             )
         }
 
-        if let maxTokens, maxTokens > 0, cumulativeTokens >= maxTokens {
-            return .budgetExceeded(
-                reason: "Background scan token ceiling reached (\(cumulativeTokens) >= \(maxTokens)).",
-                injectionMessage: "[TOKEN_GUARD_TRIGGERED] Turn tokens (\(cumulativeTokens)) reached the safety ceiling (\(maxTokens)). Do NOT call any more tools. Wrap up immediately."
-            )
+        // Count uncached + completion tokens against maxTokens so prompt-cached multi-step
+        // background scans do not immediately trip the ceiling on step 2, while still
+        // capping total gross tokens at 5x maxTokens to prevent runaway cached loops.
+        if let maxTokens, maxTokens > 0 {
+            let grossCeiling = maxTokens * 5
+            if cumulativeUncachedTokens >= maxTokens {
+                return .budgetExceeded(
+                    reason: "Background scan uncached token ceiling reached (\(cumulativeUncachedTokens) >= \(maxTokens)).",
+                    injectionMessage: "[TOKEN_GUARD_TRIGGERED] Turn uncached tokens (\(cumulativeUncachedTokens)) reached the safety ceiling (\(maxTokens)). Do NOT call any more tools. Wrap up immediately."
+                )
+            }
+            if cumulativeTokens >= grossCeiling {
+                return .budgetExceeded(
+                    reason: "Background scan gross token ceiling reached (\(cumulativeTokens) >= \(grossCeiling)).",
+                    injectionMessage: "[TOKEN_GUARD_TRIGGERED] Turn total tokens (\(cumulativeTokens)) reached the safety ceiling (\(grossCeiling)). Do NOT call any more tools. Wrap up immediately."
+                )
+            }
         }
 
         return .proceed

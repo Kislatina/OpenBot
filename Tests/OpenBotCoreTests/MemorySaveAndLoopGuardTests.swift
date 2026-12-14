@@ -232,4 +232,42 @@ struct MemorySaveAndLoopGuardTests {
         }
         #expect(FileManager.default.fileExists(atPath: logger.backupFileURL.path))
     }
+
+    @Test("AgentLoopGuard excludes cached prompt tokens from the primary background token ceiling")
+    func loopGuardRespectsPromptCacheForTokenBudget() {
+        var guardState = AgentLoopGuard(maxTokens: 60_000)
+
+        // 4 steps with 32k prompt tokens where 28k are cached (~4.5k uncached/step = 18k total uncached)
+        for _ in 0..<4 {
+            let verdict = guardState.recordUsage(
+                TokenUsage(promptTokens: 32_000, completionTokens: 500, costUSD: 0.0, cachedPromptTokens: 28_000)
+            )
+            #expect(verdict == .proceed)
+        }
+        #expect(guardState.cumulativeTokens == 130_000)
+        #expect(guardState.cumulativeUncachedTokens == 18_000)
+
+        // Uncached spike above 60k still trips budgetExceeded
+        let uncachedTrip = guardState.recordUsage(
+            TokenUsage(promptTokens: 45_000, completionTokens: 1_000, costUSD: 0.0, cachedPromptTokens: 0)
+        )
+        guard case .budgetExceeded = uncachedTrip else {
+            Issue.record("Expected budgetExceeded after uncached tokens exceeded ceiling, got \(uncachedTrip)")
+            return
+        }
+
+        // Gross cached loop still trips at 5x ceiling (300k)
+        var cachedLoopGuard = AgentLoopGuard(maxTokens: 60_000)
+        var tripped = false
+        for _ in 0..<10 {
+            let v = cachedLoopGuard.recordUsage(
+                TokenUsage(promptTokens: 35_000, completionTokens: 100, costUSD: 0.0, cachedPromptTokens: 34_500)
+            )
+            if case .budgetExceeded = v {
+                tripped = true
+                break
+            }
+        }
+        #expect(tripped)
+    }
 }
