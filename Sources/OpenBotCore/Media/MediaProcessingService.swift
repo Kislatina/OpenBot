@@ -59,7 +59,7 @@ public enum MediaProcessingService {
         let lowerName = url.lastPathComponent.lowercased()
         let lowerExt = url.pathExtension.lowercased()
 
-        if blockedPathSubstrings.contains(where: { lowerPath.contains($0) })
+        if ProtectedHostShell.overlapsTelegram(url) || blockedPathSubstrings.contains(where: { lowerPath.contains($0) })
             || blockedFileNames.contains(lowerName)
             || blockedExtensions.contains(lowerExt) {
             return .failure(.blockedSensitivePath(url.path))

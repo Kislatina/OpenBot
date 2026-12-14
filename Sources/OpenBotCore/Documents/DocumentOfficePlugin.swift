@@ -157,6 +157,7 @@ public final class DocumentOfficePlugin: Sendable {
 
     public func inspectDocument(at rawPath: String) async throws -> DocumentMetadata {
         let path = expandPath(rawPath)
+        guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
         let fm = FileManager.default
         guard fm.fileExists(atPath: path) else {
             throw DocumentOfficePluginError.fileNotFound(path)
@@ -238,6 +239,7 @@ public final class DocumentOfficePlugin: Sendable {
         maxChars: Int = 40_000
     ) async throws -> DocumentReadResult {
         let path = expandPath(rawPath)
+        guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
         guard FileManager.default.fileExists(atPath: path) else {
             throw DocumentOfficePluginError.fileNotFound(path)
         }
@@ -390,6 +392,7 @@ public final class DocumentOfficePlugin: Sendable {
             throw DocumentOfficePluginError.invalidQuery("Search query cannot be empty.")
         }
         let path = expandPath(rawPath)
+        guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
         guard FileManager.default.fileExists(atPath: path) else {
             throw DocumentOfficePluginError.fileNotFound(path)
         }
@@ -480,6 +483,7 @@ public final class DocumentOfficePlugin: Sendable {
         var insertedPages = 0
         for raw in rawPaths {
             let path = expandPath(raw)
+            guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
             guard FileManager.default.fileExists(atPath: path) else {
                 throw DocumentOfficePluginError.fileNotFound(path)
             }
@@ -516,6 +520,7 @@ public final class DocumentOfficePlugin: Sendable {
         guard config.allowDocumentCreationAndEditing else { throw DocumentOfficePluginError.creationDisabled }
 
         let path = expandPath(rawPath)
+        guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
         guard FileManager.default.fileExists(atPath: path) else {
             throw DocumentOfficePluginError.fileNotFound(path)
         }
@@ -565,6 +570,7 @@ public final class DocumentOfficePlugin: Sendable {
         }
 
         let path = expandPath(rawPath)
+        guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
         guard FileManager.default.fileExists(atPath: path) else {
             throw DocumentOfficePluginError.fileNotFound(path)
         }
@@ -617,6 +623,7 @@ public final class DocumentOfficePlugin: Sendable {
         guard config.allowDocumentCreationAndEditing else { throw DocumentOfficePluginError.creationDisabled }
 
         let path = expandPath(rawPath)
+        guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
         guard FileManager.default.fileExists(atPath: path) else {
             throw DocumentOfficePluginError.fileNotFound(path)
         }
@@ -762,6 +769,7 @@ public final class DocumentOfficePlugin: Sendable {
         guard config.allowDocumentCreationAndEditing else { throw DocumentOfficePluginError.creationDisabled }
 
         let path = expandPath(rawPath)
+        guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
         guard FileManager.default.fileExists(atPath: path) else {
             throw DocumentOfficePluginError.fileNotFound(path)
         }
@@ -867,6 +875,7 @@ public final class DocumentOfficePlugin: Sendable {
         guard config.allowFormatConversion else { throw DocumentOfficePluginError.conversionDisabled }
 
         let path = expandPath(rawPath)
+        guard !ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) else { throw DocumentOfficePluginError.fileNotFound(path) }
         guard FileManager.default.fileExists(atPath: path) else {
             throw DocumentOfficePluginError.fileNotFound(path)
         }
@@ -1412,7 +1421,7 @@ public final class DocumentOfficePlugin: Sendable {
         let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
         let lower = standardized.lowercased()
         let blockedPrefixes = ["/system/", "/usr/", "/bin/", "/sbin/", "/private/etc/", "/etc/"]
-        if blockedPrefixes.contains(where: { lower.hasPrefix($0) }) || lower.contains("/.ssh/") {
+        if ProtectedHostShell.overlapsTelegram(URL(fileURLWithPath: path)) || blockedPrefixes.contains(where: { lower.hasPrefix($0) }) || lower.contains("/.ssh/") {
             throw DocumentOfficePluginError.unsafeOutputPath(standardized)
         }
     }

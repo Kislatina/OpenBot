@@ -122,7 +122,7 @@ public final class HostCommandExecutor: Sendable {
         )
     }
 
-    /// Executes an already evaluated (or user-approved) command on the Mac via `/bin/zsh -lc`.
+    /// Executes an already evaluated (or user-approved) command on the Mac via a restricted non-login shell.
     /// Commands with a `.block` verdict are never executed.
     public func executeApprovedCommand(
         _ command: String,
@@ -174,8 +174,7 @@ public final class HostCommandExecutor: Sendable {
         assessment: CommandRiskAssessment
     ) -> HostCommandExecutionResult {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", command]
+        ProtectedHostShell.configure(process, command: command)
         process.currentDirectoryURL = workingDirectory
 
         var env = ProcessInfo.processInfo.environment
@@ -279,5 +278,33 @@ public final class HostCommandExecutor: Sendable {
             stderr: stderrText,
             riskAssessment: assessment
         )
+    }
+}
+
+/// Keep the session database and the trusted Python runtime outside agent shell access.
+enum ProtectedHostShell {
+    static func overlapsTelegram(_ url: URL, includingParents: Bool = false) -> Bool {
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path.lowercased()
+        let root = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/OpenBot").resolvingSymlinksInPath().path.lowercased()
+        return ["/sessions", "/runtime/telegram"].contains { suffix in
+            let protected = root + suffix
+            return path == protected || path.hasPrefix(protected + "/")
+                || (includingParents && (path == "/" || protected.hasPrefix(path + "/")))
+        }
+    }
+
+
+    static func configure(_ process: Process, command: String) {
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        let root = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/OpenBot").resolvingSymlinksInPath().path
+        let policy = """
+        (version 1)
+        (allow default)
+        (deny file-read* file-write* (subpath (param "PRIVATE_ROOT")))
+        (deny process-info* mach-priv-task-port)
+        """
+        process.arguments = ["-D", "PRIVATE_ROOT=" + root, "-p", policy, "/bin/zsh", "-f", "-c", command]
     }
 }
