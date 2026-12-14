@@ -137,6 +137,7 @@ struct ChatComposer: View {
             Text(title).lineLimit(1).truncationMode(.middle)
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
         }
+        .padding(.horizontal, 10)
         .frame(minHeight: 26)
     }
 
