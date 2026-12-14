@@ -42,6 +42,7 @@ public final class PersonalConnectorsPlugin: Sendable {
     }
 
     public func fetchMail(
+        sent: Bool = false,
         query: String?,
         config: PersonalConnectorsPluginConfig,
         secretStore: SecretStore
@@ -55,7 +56,7 @@ public final class PersonalConnectorsPlugin: Sendable {
 
         if config.appleMailEnabled {
             do {
-                let appleMail = try await apple.fetchMail(query: query, limit: config.appleMailMaxMessages)
+                let appleMail = try await apple.fetchMail(query: query, limit: config.appleMailMaxMessages, sent: sent)
                 allMessages.append(contentsOf: appleMail)
             } catch {
                 warnings.append("Apple Mail: \(error.localizedDescription)")
@@ -65,7 +66,7 @@ public final class PersonalConnectorsPlugin: Sendable {
         if config.gmailEnabled {
             do {
                 let gmail = try await google.fetchGmailMessages(
-                    query: query,
+                    query: sent ? "in:sent from:me" : query,
                     limit: config.gmailMaxMessages,
                     config: config,
                     secretStore: secretStore

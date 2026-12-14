@@ -177,14 +177,14 @@ public final class AppleConnectorsService: @unchecked Sendable {
 
     // MARK: - Apple Mail (JXA)
 
-    public func fetchMail(query: String? = nil, limit: Int = 15) async throws -> [ConnectorMailMessage] {
+    public func fetchMail(query: String? = nil, limit: Int = 15, sent: Bool = false) async throws -> [ConnectorMailMessage] {
         let clampedLimit = max(1, min(50, limit))
-        let script = Self.buildFetchAppleMailScript(query: query, limit: clampedLimit)
+        let script = Self.buildFetchAppleMailScript(query: query, limit: clampedLimit, sent: sent)
         let raw = try await scriptExecutor.runJXA(script)
         return try Self.parseAppleMailJSON(raw)
     }
 
-    public static func buildFetchAppleMailScript(query: String?, limit: Int) -> String {
+    public static func buildFetchAppleMailScript(query: String?, limit: Int, sent: Bool = false) -> String {
         let queryLiteral = jsonStringLiteral(query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "")
         return """
         (() => {
@@ -192,7 +192,7 @@ public final class AppleConnectorsService: @unchecked Sendable {
           const query = \(queryLiteral);
           const limit = \(limit);
           const results = [];
-          const inbox = mail.inbox;
+          const inbox = mail.\(sent ? "sentMailbox" : "inbox");
           const messages = inbox.messages();
           const maxScan = Math.min(messages.length, Math.max(limit * 4, 40));
           for (let i = 0; i < maxScan && results.length < limit; i++) {
@@ -203,12 +203,12 @@ public final class AppleConnectorsService: @unchecked Sendable {
               const readStatus = Boolean(m.readStatus());
               let isoDate = null;
               try {
-                const d = m.dateReceived();
+                const d = m.\(sent ? "dateSent" : "dateReceived")();
                 if (d) isoDate = d.toISOString();
               } catch (_) {}
               let snippet = "";
               try {
-                const content = String(m.content() || "").replace(/\\s+/g, " ").trim();
+                const content = String(m.content() || "").split(/\\n(?:>|On .+ wrote:)/)[0].replace(/\\s+/g, " ").trim();
                 snippet = content.slice(0, 220);
               } catch (_) {}
               if (query.length > 0) {
@@ -224,7 +224,7 @@ public final class AppleConnectorsService: @unchecked Sendable {
                 dateISO: isoDate,
                 snippet: snippet,
                 isUnread: !readStatus,
-                mailbox: "Inbox"
+                mailbox: "\(sent ? "Sent" : "Inbox")"
               });
             } catch (_) {}
           }

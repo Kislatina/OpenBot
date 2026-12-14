@@ -306,7 +306,7 @@ public final class GoogleConnectorsService: Sendable {
             date: date,
             snippet: raw.snippet ?? "",
             isUnread: labels.contains("UNREAD"),
-            mailbox: labels.contains("INBOX") ? "Inbox" : (raw.labelIds?.first ?? "Mail")
+            mailbox: labels.contains("SENT") ? "Sent" : labels.contains("INBOX") ? "Inbox" : (raw.labelIds?.first ?? "Mail")
         )
     }
 
