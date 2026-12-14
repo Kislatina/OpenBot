@@ -115,6 +115,8 @@ struct DirectChatView: View {
             } label: {
                 if showsWelcome {
                     Label("Conversation options", systemImage: "bubble.left.and.bubble.right")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 36, height: 36)
                 } else {
                     AgentFace(agent: agent, size: 24, handsSince: greetingStarted)
                         .frame(width: 40, height: 28)
