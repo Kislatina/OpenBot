@@ -25,8 +25,23 @@ struct ContentView: View {
                     ConversationSidebar()
                 }
             }
+            .scrollContentBackground(.hidden)
             .frame(minWidth: 210, idealWidth: 240, maxWidth: 310)
-            .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 310)
+            .padding([.horizontal, .bottom], 8)
+            .background {
+                let panel = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                ZStack {
+                    theme.canvas(scheme)
+                    panel
+                        .fill(scheme == .dark
+                              ? Color(red: 0.067, green: 0.078, blue: 0.094)
+                              : theme.canvas(scheme).mix(with: .white, by: 0.55))
+                        .overlay(panel.strokeBorder(.primary.opacity(0.08), lineWidth: 1))
+                        .padding(8)
+                }
+                .ignoresSafeArea()
+            }
+            .navigationSplitViewColumnWidth(min: 226, ideal: 256, max: 326)
             .toolbar(removing: .sidebarToggle)
         } detail: {
             searchableDetail
