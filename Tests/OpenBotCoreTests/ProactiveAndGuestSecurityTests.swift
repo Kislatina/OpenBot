@@ -303,4 +303,27 @@ struct ProactiveAndGuestSecurityTests {
         #expect(ChatCommandRouter.parse("/users send 12345 Running 10 min late") == .users(.send(identifier: "12345", text: "Running 10 min late")))
         #expect(ChatCommandRouter.parse("/loops stopall") == .loops(.pauseAll))
     }
+
+    @Test("Proactive loop auto-approval honors explicit permanent 'always' rule even with call escalation")
+    func testLoopCreateAutoApprovalWithCallEscalation() {
+        let permURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-perms-loop-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: permURL) }
+
+        let store = ActionPermissionStore(storageURL: permURL)
+        store.updateState { $0.allowCronLoopCreation = true }
+
+        // Preset allows regular loops, but still requires confirmation for call escalation until owner saves permanent rule
+        #expect(store.isLoopCreateAutoApproved(name: "Morning reminder", allowCallEscalation: false) == true)
+        #expect(store.isLoopCreateAutoApproved(name: "Wakeup call", allowCallEscalation: true) == false)
+
+        // After owner replies "always", future loops including call escalation auto-approve
+        store.approveAlways(
+            pattern: "loop_create",
+            label: "Proactive Cron Loop Creation",
+            matchMode: .actionKind,
+            allowsRiskOverride: true
+        )
+        #expect(store.isLoopCreateAutoApproved(name: "Wakeup call", allowCallEscalation: true) == true)
+    }
 }

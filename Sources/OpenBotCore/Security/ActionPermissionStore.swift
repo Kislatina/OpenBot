@@ -430,6 +430,22 @@ public final class ActionPermissionStore: @unchecked Sendable {
         persistLocked()
     }
 
+    /// Checks whether creating a proactive loop is permanently approved.
+    /// Standard loops follow `allowCronLoopCreation` / `loop_create` rules;
+    /// loops with `allowCallEscalation` require an explicit permanent rule saved by the owner ("always").
+    public func isLoopCreateAutoApproved(name: String, allowCallEscalation: Bool) -> Bool {
+        if !allowCallEscalation {
+            return isPermanentlyApproved(actionKind: "loop_create", payload: name)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        return state.permanentRules.contains { rule in
+            rule.matchMode == .actionKind
+                && rule.allowsRiskOverride
+                && (rule.pattern == "loop_create" || rule.pattern == "loop_create_call")
+        }
+    }
+
     /// Checks whether a given action or host command is permanently approved by preset, enabled preset bundle, or an "Approve Always" rule.
     /// NEVER approves `.critical` risk commands, and NEVER auto-approves prefix rules when shell chaining or `.high` risk is detected.
     public func isPermanentlyApproved(

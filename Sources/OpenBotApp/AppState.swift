@@ -1832,10 +1832,12 @@ public final class AppState {
                         df.dateFormat = "yyyy-MM-dd HH:mm"
                         let nextText = created.nextRunAt.map { df.string(from: $0) } ?? "pending"
                         let alwaysNote = isAlways ? "\n🔓 Saved permanent rule: future proactive loops will activate automatically." : ""
+                        let activatedText = "✅ Proactive loop activated: **\(created.name)** (`\(created.id)`)\nSchedule: \(created.schedule.summary) · Next: \(nextText)\nPause anytime: `/loops pause \(created.id)` or `/loops stopall`\(alwaysNote)"
                         _ = try? await telegramDaemon.sendMessage(
                             chatID: msg.chatID,
-                            text: "✅ Proactive loop activated: **\(created.name)** (`\(created.id)`)\nSchedule: \(created.schedule.summary) · Next: \(nextText)\nPause anytime: `/loops pause \(created.id)` or `/loops stopall`\(alwaysNote)"
+                            text: activatedText
                         )
+                        appendChatHistory(chatID: msg.chatID, role: "assistant", content: activatedText)
                     } catch {
                         _ = try? await telegramDaemon.sendMessage(
                             chatID: msg.chatID,
@@ -2418,6 +2420,17 @@ public final class AppState {
                         }
 
                         if pausedForApproval {
+                            // If this pause came from LOOP_CREATE while sibling tools exist in the same turn
+                            // (e.g. a media_query for a user-sent link), do not swallow the sibling tools.
+                            if item.tag.uppercased() == "LOOP_CREATE" && items.count > 1 {
+                                let pendingMsg = "[LOOP_PENDING_APPROVAL] Confirmation prompt was sent to the owner for this loop. Do NOT recreate it; continue handling the remaining tools and the owner's latest message."
+                                if let callID = item.callID {
+                                    toolResultMessages.append(.toolResult(callID: callID, name: item.rawName, content: pendingMsg))
+                                } else {
+                                    aggregatedTextFeedback.append(pendingMsg)
+                                }
+                                continue
+                            }
                             agentRuntimeLogger.logTurnEnd(
                                 turnID: turnID,
                                 chatID: chatID,
@@ -2889,8 +2902,10 @@ public final class AppState {
                     case .success(let req):
                         // Require explicit owner confirmation for loops that invoke full agent tools or outgoing calls
                         // unless permanently approved via Action Permission Presets or "Approve Always".
-                        let loopAutoApproved = !req.allowCallEscalation
-                            && actionPermissionStore.isPermanentlyApproved(actionKind: "loop_create", payload: req.name)
+                        let loopAutoApproved = actionPermissionStore.isLoopCreateAutoApproved(
+                            name: req.name,
+                            allowCallEscalation: req.allowCallEscalation
+                        )
                         if !loopAutoApproved && (req.actionMode == .agentTurn || req.allowCallEscalation) {
                             let callWarning = req.allowCallEscalation ? "\n⚠️ Outgoing call escalation: ENABLED" : ""
                             let confirmText = """
@@ -6974,14 +6989,17 @@ public final class AppState {
         case "LOOP_CREATE":
             switch ProactiveLoopCreateRequest.parse(from: payload) {
             case .success(let req):
-                let autoApproved = !req.allowCallEscalation
-                    && actionPermissionStore.isPermanentlyApproved(actionKind: "loop_create", payload: req.name)
+                let autoApproved = actionPermissionStore.isLoopCreateAutoApproved(
+                    name: req.name,
+                    allowCallEscalation: req.allowCallEscalation
+                )
                 if !autoApproved && (req.actionMode == .agentTurn || req.allowCallEscalation) {
+                    let callWarning = req.allowCallEscalation ? "\n⚠️ Outgoing call escalation: ENABLED" : ""
                     let confirmText = """
                     🛡 Confirm Proactive Loop
                     Name: **\(req.name)**
                     Schedule: \(req.schedule.summary)
-                    Mode: \(req.actionMode.displayName)
+                    Mode: \(req.actionMode.displayName)\(callWarning)
                     Task: \(req.prompt)
 
                     Reply "yes" to activate once, "always" to auto-approve future loops, or "no" to cancel.
@@ -8658,8 +8676,10 @@ public final class AppState {
                                         case .failure(let err):
                                             return "[LOOP_CREATE_ERROR] \(err.localizedDescription)"
                                         case .success(let req):
-                                            let autoApproved = !req.allowCallEscalation
-                                                && permissionStore.isPermanentlyApproved(actionKind: "loop_create", payload: req.name)
+                                            let autoApproved = permissionStore.isLoopCreateAutoApproved(
+                                                name: req.name,
+                                                allowCallEscalation: req.allowCallEscalation
+                                            )
                                             if !autoApproved && (req.actionMode == .agentTurn || req.allowCallEscalation) {
                                                 return "[LOOP_CONFIRMATION_REQUIRED] Creating loop '\(req.name)' requires owner confirmation in main chat."
                                             }
