@@ -78,6 +78,7 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
     @State private var actionWidth: CGFloat = 0
     @State private var width: CGFloat = 0
     @State private var focusRequest = 0
+    @State private var focus = SearchFocus()
     @State private var count = 0
     @OBReducedMotion private var reduced
 
@@ -113,7 +114,7 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
 
     // Keep a constant toolbar footprint. AppKit otherwise pushes the entire
     // search item into overflow before SwiftUI can move the picker.
-    private var stripWidth: CGFloat { max(0, width - 76) }
+    private var stripWidth: CGFloat { max(1, width - 76) }
     private var available: CGFloat { stripWidth - actionWidth - 36 - 12 }
     private var length: CGFloat { min(268, max(0, available - tabWidth - 7)) }
     private var separateRow: Bool { length < 194 }
@@ -177,51 +178,63 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
     }
 
     private var searchBar: some View {
-        GlassEffectContainer(spacing: 5) {
-            HStack(spacing: 0) {
-                if !separateRow {
-                    field
-                        .frame(width: length, height: 36)
-                        .frame(width: find.expanded ? length : 0, alignment: .leading)
-                        .clipped()
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(.trailing, find.expanded ? 7 : 0)
-                        .allowsHitTesting(find.expanded)
-                        .disabled(!find.expanded)
-                        .accessibilityHidden(!find.expanded)
-                        .animation(reduced ? nil : .timingCurve(0.25, 0, 0.3, 1, duration: 0.17).delay(find.expanded ? 0.10 : 0), value: find.expanded)
-                }
-                Button {
-                    find.expanded ? close() : open()
-                } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 29, height: 29)
-                        .background(find.expanded ? Color.primary.opacity(0.14) : .clear, in: .circle)
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular, in: .circle)
-                .accessibilityLabel(find.expanded ? "Close search" : "Search")
-                .help("\(prompt) (⌘F)")
+        HStack(spacing: 7) {
+            if !separateRow {
+                // AppKit's field editor must never follow an animated zero-width
+                // frame. Reveal the surface while its editing bounds stay fixed.
+                field
+                    .frame(width: length, height: 36)
+                    .background {
+                        Color.clear
+                            .frame(width: find.expanded ? length : 0, height: 36)
+                            .glassEffect(.regular, in: .capsule)
+                            .frame(width: length, alignment: .trailing)
+                            .animation(reveal, value: find.expanded)
+                    }
+                    .mask(alignment: .trailing) {
+                        Rectangle().frame(width: find.expanded ? length : 0)
+                            .animation(reveal, value: find.expanded)
+                    }
+                    .opacity(find.expanded ? 1 : 0)
+                    .animation(reduced ? nil : .linear(duration: 0.12), value: find.expanded)
+                    .allowsHitTesting(find.expanded)
+                    .accessibilityHidden(!find.expanded)
             }
+            Button {
+                find.expanded ? close() : open()
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 29, height: 29)
+                    .background(find.expanded ? Color.primary.opacity(0.14) : .clear, in: .circle)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular, in: .circle)
+            .accessibilityLabel(find.expanded ? "Close search" : "Search")
+            .help("\(prompt) (⌘F)")
         }
         .fixedSize()
     }
 
+    private var reveal: Animation? {
+        reduced ? nil : .timingCurve(0.25, 0, 0.3, 1, duration: 0.17)
+    }
+
     private func open() {
         focusRequest &+= 1
-        withAnimation(reduced ? nil : .smooth(duration: 0.35)) { find.expanded = true }
+        find.expanded = true
     }
 
     private func close() {
+        focus.endEditing()
         text = ""
-        withAnimation(reduced ? nil : .smooth(duration: 0.35)) { find.expanded = false }
+        find.expanded = false
     }
 
     private var field: some View {
         HStack(spacing: 3) {
-            WorkspaceQueryField(prompt: prompt, text: $text, request: find.expanded ? focusRequest : nil,
+            WorkspaceQueryField(prompt: prompt, text: $text, focus: focus, request: find.expanded ? focusRequest : nil,
                                 submit: { if canMove { find.move(backwards: false) } }, close: close)
                 .frame(minWidth: 48, maxWidth: .infinity)
             Button {
@@ -253,10 +266,20 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
     private var canMove: Bool { !find.query(text).text.isEmpty && (resultCount ?? count) > 0 }
 }
 
+@MainActor private final class SearchFocus {
+    weak var field: NSTextField?
+
+    func endEditing() {
+        guard let field, field.currentEditor() != nil else { return }
+        field.window?.makeFirstResponder(nil)
+    }
+}
+
 /// Toolbar items live in a separate hosting view. Request focus from the field's own window.
 private struct WorkspaceQueryField: NSViewRepresentable {
     let prompt: String
     @Binding var text: String
+    let focus: SearchFocus
     let request: Int?
     let submit: () -> Void
     let close: () -> Void
@@ -264,6 +287,8 @@ private struct WorkspaceQueryField: NSViewRepresentable {
     final class Field: NSTextField, NSTextFieldDelegate {
         var owner: WorkspaceQueryField?
         var lastRequest: Int?
+        var pendingRequest: Int?
+        override var acceptsFirstResponder: Bool { owner?.request != nil && super.acceptsFirstResponder }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -271,10 +296,14 @@ private struct WorkspaceQueryField: NSViewRepresentable {
         }
 
         func requestFocus() {
-            guard let request = owner?.request, lastRequest != request else { return }
+            guard let request = owner?.request, lastRequest != request, pendingRequest != request else { return }
+            pendingRequest = request
             DispatchQueue.main.async { [weak self] in
-                guard let self, let window, owner?.request == request, lastRequest != request else { return }
-                if window.makeFirstResponder(self) { lastRequest = request }
+                guard let self, pendingRequest == request else { return }
+                pendingRequest = nil
+                guard let window, owner?.request == request, lastRequest != request else { return }
+                lastRequest = request
+                if currentEditor() == nil && !window.makeFirstResponder(self) { lastRequest = nil }
             }
         }
 
@@ -306,11 +335,11 @@ private struct WorkspaceQueryField: NSViewRepresentable {
 
     func updateNSView(_ field: Field, context: Context) {
         field.owner = self
-        field.placeholderString = "Search"
+        focus.field = field
+        if field.placeholderString == nil { field.placeholderString = "Search" }
         field.setAccessibilityLabel(prompt)
         if field.stringValue != text { field.stringValue = text }
-        field.isEnabled = request != nil
-        if request == nil { field.lastRequest = nil }
+        if request == nil { field.lastRequest = nil; field.pendingRequest = nil }
         field.requestFocus()
     }
 }
