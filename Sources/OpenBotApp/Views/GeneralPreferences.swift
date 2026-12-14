@@ -71,11 +71,13 @@ struct GeneralPreferences: View {
                                     .overlay {
                                         if option == theme {
                                             RoundedRectangle(cornerRadius: 13).stroke(.tint, lineWidth: 2).padding(-4)
+                                                .transition(.opacity)
                                         }
                                     }
                                 Label(option.rawValue, obIcon: option == theme ? "largecircle.fill.circle" : "circle")
                                     .foregroundStyle(option == theme ? OBColor.accent : Color.primary)
                             }
+                            .animation(reduced || systemMotion ? nil : OBMotion.control, value: option == theme)
                         }.buttonStyle(.plain)
                         .accessibilityAddTraits(option == theme ? .isSelected : [])
                     }

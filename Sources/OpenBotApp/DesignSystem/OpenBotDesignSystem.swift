@@ -119,6 +119,7 @@ struct OBOpaquePanels: DynamicProperty {
 enum OBMotion {
     static let press = Animation.easeOut(duration: 0.10)
     static let hover = Animation.easeOut(duration: 0.14)
+    static let control = Animation.smooth(duration: 0.32)
     static let panel = Animation.smooth(duration: 0.23)
     static let fluid = Animation.snappy(duration: 0.29, extraBounce: 0)
 

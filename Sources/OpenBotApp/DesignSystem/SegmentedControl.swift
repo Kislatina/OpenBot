@@ -68,7 +68,7 @@ struct OBSegmentedControl<Selection: Hashable>: View {
             let animate = !reduced && displayedSelection.map { previous in
                 options.contains { $0.value == previous }
             } == true
-            withAnimation(animate ? .smooth(duration: 0.3) : nil) {
+            withAnimation(animate ? OBMotion.control : nil) {
                 displayedSelection = value
             }
         }
@@ -93,6 +93,7 @@ struct OBSegmentedControl<Selection: Hashable>: View {
             .frame(height: miniature ? 16 : workspace ? 29 : 26)
             .background(.primary.opacity(over && !active ? 0.07 : 0), in: Capsule(style: .circular))
             .contentShape(Capsule(style: .circular))
+            .animation(reduced ? nil : OBMotion.hover, value: over)
         }
         .buttonStyle(.plain)
         .focused($focused, equals: option.value)
