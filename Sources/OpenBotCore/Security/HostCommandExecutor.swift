@@ -304,6 +304,7 @@ enum ProtectedHostShell {
         (allow default)
         (deny file-read* file-write* (subpath (param "PRIVATE_ROOT")))
         (deny process-info* mach-priv-task-port)
+        (allow process-info-pidinfo (target self))
         """
         process.arguments = ["-D", "PRIVATE_ROOT=" + root, "-p", policy, "/bin/zsh", "-f", "-c", command]
     }
