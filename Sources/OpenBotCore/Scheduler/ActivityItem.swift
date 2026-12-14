@@ -24,13 +24,13 @@ public struct ActivityItem: Identifiable, Equatable, Sendable {
         }
     }
 
-    public func matches(_ search: String) -> Bool {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.isEmpty { return true }
+    public func matches(_ search: String, caseSensitive: Bool = false) -> Bool {
+        let query = WorkspaceQuery(search, caseSensitive: caseSensitive)
+        if query.text.isEmpty { return true }
         let fields = [title, id, task?.details, task?.counterparty, task?.priority.displayName, task?.status.displayName]
-        return fields.contains { $0?.localizedStandardContains(query) == true } || schedules.contains {
-            $0.id.localizedStandardContains(query) || $0.name.localizedStandardContains(query)
-                || $0.prompt.localizedStandardContains(query)
+        return fields.contains { $0.map(query.matches) == true } || schedules.contains {
+            query.matches($0.id) || query.matches($0.name)
+                || query.matches($0.prompt)
         }
     }
 
@@ -97,10 +97,10 @@ public extension ProactiveRunRecord {
         return .completed
     }
 
-    func matches(_ search: String) -> Bool {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return true }
+    func matches(_ search: String, caseSensitive: Bool = false) -> Bool {
+        let query = WorkspaceQuery(search, caseSensitive: caseSensitive)
+        guard !query.text.isEmpty else { return true }
         return [loopName, loopID, triggerType, status, resultPreview, preCheckOutput, error]
-            .contains { $0?.localizedStandardContains(query) == true }
+            .contains { $0.map(query.matches) == true }
     }
 }
