@@ -66,53 +66,52 @@ struct ConversationSidebar: View {
 
     var body: some View {
         let workspace = SidebarSection.workspace
-        List(selection: selection) {
-            Section("Chats") {
-                AgentSidebarRow(agent: nil)
-                    .tag(WorkspaceDestination.chief)
-                ForEach(state.residents) { agent in
-                    AgentSidebarRow(agent: agent)
-                        .tag(WorkspaceDestination.specialist(agent.id))
-                        .contextMenu {
-                            Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
-                            Divider()
-                            Button("Delete Agent…", obIcon: "trash", role: .destructive) {
-                                state.pendingResidentDeletion = agent
+        VStack(spacing: 0) {
+            List(selection: selection) {
+                Section("Chats") {
+                    AgentSidebarRow(agent: nil)
+                        .tag(WorkspaceDestination.chief)
+                    ForEach(state.residents) { agent in
+                        AgentSidebarRow(agent: agent)
+                            .tag(WorkspaceDestination.specialist(agent.id))
+                            .contextMenu {
+                                Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
+                                Divider()
+                                Button("Delete Agent…", obIcon: "trash", role: .destructive) {
+                                    state.pendingResidentDeletion = agent
+                                }
+                                .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
                             }
-                            .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
-                        }
+                    }
+                }
+                if let error = state.rosterError {
+                    Label(error, obIcon: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if let error = state.rosterError {
-                Label(error, obIcon: "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-        }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                if !workspace.isEmpty {
-                    List(selection: selection) {
-                        Section("Workspace") {
-                            ForEach(workspace) { item in
-                                Label {
-                                    Text(item.title)
-                                } icon: {
-                                    OBImage(name: item.systemImage).foregroundStyle(OBColor.control)
-                                }
-                                    .badge(item == .cronInbox ? state.activeActivityCount : 0)
-                                    .padding(.vertical, 4)
-                                    .tag(WorkspaceDestination.page(item))
-                                    .help(item.subtitle)
+            .listStyle(.sidebar)
+
+            if !workspace.isEmpty {
+                List(selection: selection) {
+                    Section("Workspace") {
+                        ForEach(workspace) { item in
+                            Label {
+                                Text(item.title)
+                            } icon: {
+                                OBImage(name: item.systemImage).foregroundStyle(OBColor.control)
                             }
+                                .badge(item == .cronInbox ? state.activeActivityCount : 0)
+                                .padding(.vertical, 4)
+                                .tag(WorkspaceDestination.page(item))
+                                .help(item.subtitle)
                         }
                     }
-                    .listStyle(.sidebar)
-                    .frame(height: 44 + CGFloat(workspace.count) * 40)
                 }
-                Divider()
-                sidebarActions
+                .listStyle(.sidebar)
+                .frame(height: 44 + CGFloat(workspace.count) * 40)
             }
+            Divider()
+            sidebarActions
         }
         .navigationTitle("OpenBot")
     }
