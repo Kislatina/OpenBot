@@ -13,6 +13,7 @@ struct ChatComposer: View {
     let focus: FocusState<String?>.Binding
     let openModels: (SettingsPane) -> Void
     let preview: (DirectChatAttachment) -> Void
+    @State private var dictation = ChatDictation()
     @State private var highlighted = 0
     @State private var dismissedQuery: String?
 
@@ -41,7 +42,7 @@ struct ChatComposer: View {
     }
 
     var body: some View {
-        let suggestions = dismissedQuery == draftText ? [] : slashCommandSuggestions
+        let suggestions = dictation.active || dismissedQuery == draftText ? [] : slashCommandSuggestions
         VStack(spacing: 10) {
             if !suggestions.isEmpty {
                 suggestionList(suggestions)
@@ -51,41 +52,53 @@ struct ChatComposer: View {
                 if !pendingAttachments.isEmpty {
                     attachments
                 }
-                HStack(spacing: 9) {
-                    if let agent {
-                        Button("Edit Agent", obIcon: "pencil") { state.editingResident = agent }
-                            .labelStyle(.iconOnly)
-                            .help("Edit \(agent.name)")
-                    } else {
-                        attachmentMenu
-                    }
-                    messageField(suggestions: suggestions)
-                    if draftText.isEmpty {
-                        if agent == nil {
-                            ViewThatFits(in: .horizontal) {
-                                HStack(spacing: 12) {
-                                    modelMenu
-                                    reasoningMenu
-                                }.fixedSize()
-                                OBActionMenu("Model & Reasoning", obIcon: "cpu") {
-                                    modelActions
-                                    reasoningActions
-                                }
+                if dictation.active {
+                    recording
+                } else {
+                    HStack(spacing: 9) {
+                        if let agent {
+                            Button("Edit Agent", obIcon: "pencil") { state.editingResident = agent }
                                 .labelStyle(.iconOnly)
-                                .fixedSize()
-                                .help("Model and reasoning")
-                            }
+                                .help("Edit \(agent.name)")
                         } else {
-                            Text(shortModelName(model)).lineLimit(1).truncationMode(.middle)
-                                .frame(maxWidth: 150, alignment: .trailing).foregroundStyle(.secondary).help(model)
+                            attachmentMenu
                         }
+                        messageField(suggestions: suggestions)
+                        if draftText.isEmpty {
+                            if agent == nil {
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 12) {
+                                        modelMenu
+                                        reasoningMenu
+                                    }.fixedSize()
+                                    OBActionMenu("Model & Reasoning", obIcon: "cpu") {
+                                        modelActions
+                                        reasoningActions
+                                    }
+                                    .labelStyle(.iconOnly)
+                                    .fixedSize()
+                                    .help("Model and reasoning")
+                                }
+                            } else {
+                                Text(shortModelName(model)).lineLimit(1).truncationMode(.middle)
+                                    .frame(maxWidth: 150, alignment: .trailing).foregroundStyle(.secondary).help(model)
+                            }
+                        }
+                        sendControls
                     }
-                    sendControls
+                    .buttonStyle(.borderless)
+                    .tint(OBColor.control)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(minHeight: 32)
                 }
-                .buttonStyle(.borderless)
-                .tint(OBColor.control)
-                .font(.system(size: 12, weight: .medium))
-                .frame(minHeight: 32)
+                if let error = dictation.error {
+                    HStack {
+                        Text(error).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        Spacer()
+                        Button("Dismiss", systemImage: "xmark") { dictation.error = nil }
+                            .labelStyle(.iconOnly).buttonStyle(.plain)
+                    }.padding(.horizontal, 8).padding(.bottom, 5)
+                }
                 if agent == nil, let skill = state.directChatActiveSkillIDs.first {
                     Text("/\(skill)").font(.caption.monospaced()).lineLimit(1).foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
@@ -96,6 +109,7 @@ struct ChatComposer: View {
             .obFloatingSurface(radius: 24)
             .animation(reduced ? nil : OBMotion.panel, value: pendingAttachments.count)
         }
+        .onDisappear { dictation.cancel() }
         .onChange(of: draftText) {
             highlighted = 0
             dismissedQuery = nil
@@ -241,6 +255,51 @@ struct ChatComposer: View {
         .help(state.lastReasoningResolution?.reason ?? state.config.ai.reasoning.level.subtitle)
     }
 
+    private var dictationPrefix: String {
+        draftText.last?.isWhitespace == false ? draftText + " " : draftText
+    }
+
+    private var recording: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ScrollView(.vertical) {
+                Text("\(dictationPrefix)\(dictation.confirmed)\(Text(dictation.pending).foregroundStyle(.tint))")
+                    .font(.system(size: 14))
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 140)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 6)
+            HStack(spacing: 12) {
+                Button("Cancel dictation", systemImage: "xmark") {
+                    dictation.cancel()
+                    isComposerFocused = true
+                }.keyboardShortcut(.cancelAction).help("Discard dictation")
+                if dictation.phase == .listening {
+                    DictationWaveform(levels: dictation.levels)
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text(dictation.phase == .preparing ? "Starting microphone…" : "Finishing dictation…")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                Button("Stop dictation", systemImage: "stop.fill") { dictation.finish(send: false) }
+                    .disabled(dictation.phase != .listening)
+                    .help("Stop and keep text")
+                Button("Finish and send", systemImage: "arrow.up") { dictation.finish(send: true) }
+                    .disabled(dictation.phase != .listening)
+                    .buttonStyle(.borderedProminent)
+                    .help("Finish dictation and send")
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .labelStyle(.iconOnly)
+            .frame(height: 32)
+        }.padding(.top, 8)
+    }
+
     private var sendControls: some View {
         HStack(spacing: 8) {
             if working {
@@ -251,20 +310,21 @@ struct ChatComposer: View {
                 .buttonStyle(.bordered)
                 .help("Stop response")
             }
-            if !working && !ready {
-                Button("Dictate", obIcon: "mic") {
-                    isComposerFocused = true
-                    DispatchQueue.main.async {
-                        if !NSApp.sendAction(NSSelectorFromString("startDictation:"), to: nil, from: nil) {
-                            state.statusBanner = "Use your Mac’s Dictation shortcut or enable Dictation in Keyboard settings."
-                        }
+            if !working {
+                Button("Dictate", systemImage: "mic") {
+                    dictation.start(config: state.config.localVoiceSTTPlugin) { text, send in
+                        if !text.isEmpty { draftText = dictationPrefix + text }
+                        if send { submitDraft() }
+                        isComposerFocused = true
                     }
                 }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
                 .buttonStyle(.plain)
                 .font(.system(size: 15))
                 .frame(width: 26, height: 26)
-                .help("Start macOS Dictation")
-            } else if ready && (agent == nil || !working) {
+                .help("Dictate locally with TinyASR")
+            }
+            if ready && (agent == nil || !working) {
                 Button(working ? "Queue Follow-Up" : "Send Message", obIcon: working ? "text.append" : "arrow.up") {
                     submitDraft()
                 }
