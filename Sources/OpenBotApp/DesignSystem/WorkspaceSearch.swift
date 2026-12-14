@@ -1,117 +1,167 @@
+import OpenBotCore
 import SwiftUI
 
 extension FocusedValues {
     @Entry var openWorkspaceSearch: Binding<Bool>?
 }
 
+@MainActor @Observable
+final class WorkspaceFind {
+    var expanded = false
+    var caseSensitive = false
+    var backwards = false
+    var step = 0
+    var term = ""
+
+    func move(backwards: Bool) {
+        self.backwards = backwards
+        step &+= 1
+    }
+
+    func query(_ text: String) -> WorkspaceQuery {
+        WorkspaceQuery(text, caseSensitive: caseSensitive)
+    }
+}
+
+private struct ResultCount: PreferenceKey {
+    static let defaultValue = 0
+    static func reduce(value: inout Int, nextValue: () -> Int) { value += nextValue() }
+}
+
 extension View {
-    func workspaceSearch<Tabs: View>(_ prompt: String, text: Binding<String>?, inlineAt: CGFloat,
-                                     presentation: Binding<Bool>? = nil, trailing: Bool = false, submit: @escaping () -> Void = {},
+    func workspaceSearch<Tabs: View>(_ prompt: String, text: Binding<String>, find: WorkspaceFind,
                                      @ViewBuilder tabs: () -> Tabs) -> some View {
-        modifier(WorkspaceSearch(prompt: prompt, text: text, inlineAt: inlineAt, presentation: presentation, trailing: trailing, submit: submit, tabs: tabs()))
+        modifier(WorkspaceSearch(prompt: prompt, text: text, find: find, tabs: tabs()))
+    }
+
+    func searchResults<ID: Hashable>(_ ids: [ID], current: ID?, select: @escaping (ID) -> Void) -> some View {
+        modifier(SearchResults(ids: ids, current: current, select: select))
+    }
+}
+
+private struct SearchResults<ID: Hashable>: ViewModifier {
+    @Environment(WorkspaceFind.self) var find
+    let ids: [ID]
+    let current: ID?
+    let select: (ID) -> Void
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .preference(key: ResultCount.self, value: ids.count)
+                .onChange(of: find.step) {
+                    if let id = find.query(find.term).adjacent(in: ids, current: current, backwards: find.backwards) {
+                        select(id)
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+        }
     }
 }
 
 private struct WorkspaceSearch<Tabs: View>: ViewModifier {
     let prompt: String
-    let text: Binding<String>?
-    let inlineAt: CGFloat
-    let presentation: Binding<Bool>?
-    let trailing: Bool
-    let submit: () -> Void
+    @Binding var text: String
+    let find: WorkspaceFind
     let tabs: Tabs
     @State private var width: CGFloat = 0
-    @State private var localPresentation = false
-    private var expanded: Bool {
-        get { presentation?.wrappedValue ?? localPresentation }
-        nonmutating set {
-            if let presentation { presentation.wrappedValue = newValue }
-            else { localPresentation = newValue }
-        }
-    }
     @State private var focusRequest = 0
+    @State private var count = 0
     @OBReducedMotion private var reduced
-
-        private var animation: Animation? { reduced ? nil : .smooth(duration: 0.3) }
-    private var showing: Bool { expanded && text != nil }
 
     func body(content: Content) -> some View {
         content
+            .environment(find)
+            .onPreferenceChange(ResultCount.self) { count = $0 }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .focusedSceneValue(\.openWorkspaceSearch, text == nil ? nil : searchRequest)
-            .toolbar { workspaceToolbar }
-            .onChange(of: prompt, initial: true) { expanded = !(text?.wrappedValue.isEmpty ?? true) }
-            .onChange(of: text?.wrappedValue) {
-                if text?.wrappedValue.isEmpty == false { expanded = true }
+            .focusedSceneValue(\.openWorkspaceSearch, Binding(get: { find.expanded }, set: { $0 ? open() : close() }))
+            .toolbar {
+                ToolbarItem(placement: .principal) { tabs }
+                    .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .primaryAction) { searchBar }
+                    .sharedBackgroundVisibility(.hidden)
+            }
+            .onChange(of: prompt, initial: true) { find.expanded = !text.isEmpty }
+            .onChange(of: text, initial: true) {
+                find.term = text
+                if !text.isEmpty { find.expanded = true }
             }
     }
 
-    private var searchRequest: Binding<Bool> {
-        Binding(get: { showing }, set: { if $0 { open() } else { close() } })
-    }
-
-    @ToolbarContentBuilder private var workspaceToolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
+    private var searchBar: some View {
+        let length = min(268, max(202, width - 530))
+        return GlassEffectContainer(spacing: 5) {
             HStack(spacing: 0) {
-                tabs.layoutPriority(1)
-                if !trailing, let text {
-                    let fieldWidth = min(320, max(150, 180 + width - inlineAt))
-                    field(text)
-                        .frame(width: fieldWidth)
-                        .frame(width: showing ? fieldWidth : 0, alignment: .trailing)
-                        .clipped()
-                        .opacity(showing ? 1 : 0)
-                        .padding(.leading, showing ? 10 : 0)
-                        .disabled(!showing)
-                        .accessibilityHidden(!showing)
-                }
-            }
-            .animation(animation, value: showing)
-        }
-        .sharedBackgroundVisibility(.hidden)
-        if trailing, let text {
-            ToolbarItem(placement: .primaryAction) {
-                field(text)
-                    .frame(width: 300)
-                    .frame(width: showing ? 300 : 0, alignment: .trailing)
+                field
+                    .frame(width: length, height: 36)
+                    .frame(width: find.expanded ? length : 0, alignment: .leading)
                     .clipped()
-                    .opacity(showing ? 1 : 0)
-                    .disabled(!showing)
-                    .accessibilityHidden(!showing)
-                    .animation(animation, value: showing)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.trailing, find.expanded ? 7 : 0)
+                    .disabled(!find.expanded)
+                    .accessibilityHidden(!find.expanded)
+                    .animation(reduced ? nil : .timingCurve(0.25, 0, 0.3, 1, duration: 0.17), value: find.expanded)
+                Button {
+                    find.expanded ? close() : open()
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 29, height: 29)
+                        .background(find.expanded ? Color.primary.opacity(0.14) : .clear, in: .circle)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular, in: .circle)
+                .accessibilityLabel(find.expanded ? "Close search" : "Search")
+                .help("\(prompt) (⌘F)")
             }
-            .sharedBackgroundVisibility(.hidden)
         }
-        if presentation == nil && text != nil && !showing {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Search", systemImage: "magnifyingglass", action: open)
-                    .help("\(prompt) (⌘F)")
-            }
-        }
+        .fixedSize()
+        .animation(reduced ? nil : .smooth(duration: 0.35), value: find.expanded)
     }
 
     private func open() {
         focusRequest &+= 1
-        withAnimation(animation) { expanded = true }
+        find.expanded = true
     }
 
     private func close() {
-        text?.wrappedValue = ""
-        withAnimation(animation) { expanded = false }
+        text = ""
+        find.expanded = false
     }
 
-    private func field(_ query: Binding<String>) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            WorkspaceQueryField(prompt: prompt, text: query, request: showing ? focusRequest : nil,
-                                submit: submit, close: close)
-            Button("Close search", systemImage: "xmark", action: close)
-                .buttonStyle(.plain).labelStyle(.iconOnly).help("Close search (Esc)")
+    private var field: some View {
+        HStack(spacing: 3) {
+            WorkspaceQueryField(prompt: prompt, text: $text, request: find.expanded ? focusRequest : nil,
+                                submit: { if canMove { find.move(backwards: false) } }, close: close)
+                .frame(minWidth: 48, maxWidth: .infinity)
+            Button {
+                find.caseSensitive.toggle()
+                focusRequest &+= 1
+            } label: {
+                Text("Aa").font(.system(size: 12, weight: .semibold)).frame(width: 25, height: 26)
+                    .foregroundStyle(find.caseSensitive ? Color.accentColor : .secondary)
+            }
+            .help("Match case")
+            .accessibilityLabel("Match case")
+            .accessibilityValue(find.caseSensitive ? "On" : "Off")
+            ForEach([true, false], id: \.self) { backwards in
+                Button { find.move(backwards: backwards) } label: {
+                    Image(systemName: backwards ? "chevron.up" : "chevron.down").frame(width: 23, height: 26)
+                }
+                .disabled(!canMove)
+                .accessibilityLabel(backwards ? "Previous result" : "Next result")
+                .help(backwards ? "Previous result" : "Next result")
+            }
+            Button(action: close) { Image(systemName: "xmark").frame(width: 24, height: 26) }
+                .accessibilityLabel("Close search").help("Close search (Esc)")
         }
-        .padding(.horizontal, 11)
-        .frame(height: 32)
-        .glassEffect(.regular, in: .capsule)
+        .buttonStyle(.plain)
+        .padding(.leading, 14)
+        .padding(.trailing, 7)
     }
+
+    private var canMove: Bool { !find.query(text).text.isEmpty && count > 0 }
 }
 
 /// Toolbar items live in a separate hosting view. Request focus from the field's own window.
@@ -167,7 +217,7 @@ private struct WorkspaceQueryField: NSViewRepresentable {
 
     func updateNSView(_ field: Field, context: Context) {
         field.owner = self
-        field.placeholderString = prompt
+        field.placeholderString = "Search"
         field.setAccessibilityLabel(prompt)
         if field.stringValue != text { field.stringValue = text }
         field.isEnabled = request != nil
