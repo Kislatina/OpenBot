@@ -24,4 +24,15 @@ public enum BackgroundReadPolicy {
         default: return false
         }
     }
+
+    public static func denialReason(_ tag: String, payload: String, config: ProactiveCompanionConfig) -> String {
+        if config.enabled,
+           config.scanPrimaryTelegram,
+           tag.uppercased() == "PRIMARY_TG",
+           let query = PrimaryTelegramQuery.parse(payload),
+           query.action == .transcribeVoice || query.transcribeVoice {
+            return "[READ_ONLY] Voice transcription is disabled in background scans. Retry PRIMARY_TG with transcribe_voice=false to read text messages."
+        }
+        return "[READ_ONLY] Tool unavailable in background. Report only verified facts or stay silent."
+    }
 }

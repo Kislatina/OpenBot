@@ -6775,7 +6775,8 @@ public final class AppState {
         automaticScan: Bool
     ) async -> (output: String, succeeded: Bool, pausedForApproval: Bool) {
         if automaticScan && !BackgroundReadPolicy.permits(tag, payload: payload, config: config.proactiveCompanion) {
-            return ("[READ_ONLY] Tool unavailable in background. Report only verified facts or stay silent.", false, false)
+            let reason = BackgroundReadPolicy.denialReason(tag, payload: payload, config: config.proactiveCompanion)
+            return (reason, false, false)
         }
         switch tag.uppercased() {
         case "VOICE_RETRANSCRIBE":

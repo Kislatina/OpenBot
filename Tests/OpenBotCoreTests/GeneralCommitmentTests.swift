@@ -205,7 +205,11 @@ extension GeneralCommitmentTests {
         }
         #expect(!BackgroundReadPolicy.permits("CONNECTOR_QUERY", payload: "create_note | title | note", config: settings))
         #expect(BackgroundReadPolicy.permits("CONNECTOR_QUERY", payload: "mail", config: settings))
+        #expect(BackgroundReadPolicy.permits("CONNECTOR_QUERY", payload: #"{"source":"gmail","action":"search","query":"invoice"}"#, config: settings))
         #expect(!BackgroundReadPolicy.permits("PRIMARY_TG", payload: "send", config: settings))
+        let voicePayload = #"{"action":"read","chat":"216047666","limit":30,"transcribe_voice":true}"#
+        #expect(!BackgroundReadPolicy.permits("PRIMARY_TG", payload: voicePayload, config: settings))
+        #expect(BackgroundReadPolicy.denialReason("PRIMARY_TG", payload: voicePayload, config: settings).contains("transcribe_voice=false"))
         for raw in ["https://localhost/", "https://127.0.0.1/", "http://host.example", "https://host.example/token/x",
                     "https://host.example/?key=something", "https://name@host.example", "https://host.example:444/item"] {
             let url = try #require(URL(string: raw))
