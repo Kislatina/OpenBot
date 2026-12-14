@@ -63,7 +63,7 @@ public enum AgentVMState: Equatable, Sendable {
         case .downloadingImage(let progress): progress
         case .stopped: "Stopped"
         case .starting: "Starting Linux VM..."
-        case .running: "Running (Virtualization.framework · UEFI)"
+        case .running: "Running (Virtualization.framework)"
         case .paused: "Paused (0% CPU · auto-sleep)"
         case .stopping: "Stopping..."
         case .error(let msg): "Error: \(msg)"
@@ -83,6 +83,16 @@ public enum AgentVMGuestStatus: Equatable, Sendable {
     public var isDesktopReady: Bool {
         if case .desktopReady = self { return true }
         return false
+    }
+
+    /// True only when the guest agent inside Linux has responded over vsock.
+    public var isAgentReady: Bool {
+        switch self {
+        case .installingDesktop, .startingDesktop, .desktopReady, .cliOnly:
+            return true
+        case .offline, .bootingSystem, .error:
+            return false
+        }
     }
 
     public var isBootingOrPreparing: Bool {
@@ -141,13 +151,44 @@ public enum AgentVMGuestStatus: Equatable, Sendable {
     }
 }
 
+public enum AgentVMDiskHealth: Equatable, Sendable {
+    case missing
+    case validDirectKernel
+    case validUEFI
+    case missingKernelOrInitrd(String)
+    case corrupted(String)
+
+    public var isBootable: Bool {
+        switch self {
+        case .validDirectKernel, .validUEFI:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+public struct AgentVMGuestProbeResult: Equatable, Sendable {
+    public let status: AgentVMGuestStatus
+    public let agentResponded: Bool
+    public let vsockErrorCode: Int?
+
+    public init(status: AgentVMGuestStatus, agentResponded: Bool, vsockErrorCode: Int? = nil) {
+        self.status = status
+        self.agentResponded = agentResponded
+        self.vsockErrorCode = vsockErrorCode
+    }
+}
+
 public struct AgentVMHostReadiness: Equatable, Sendable {
     public let virtualizationSupported: Bool
+    public let architectureSupported: Bool
     public let entitlementPresent: Bool
     public let hostCPUCount: Int
     public let hostMemoryGB: Int
     public let rosettaAvailable: Bool
     public let qemuImgPath: String?
+    public let availableDiskSpaceMB: Int?
     public let storagePrepared: Bool
     public let kernelPresent: Bool
     public let initrdPresent: Bool
@@ -155,35 +196,104 @@ public struct AgentVMHostReadiness: Equatable, Sendable {
     public let bootableOSImagePresent: Bool
     public let cloudInitISOPresent: Bool
     public let workspacePresent: Bool
+    public let diskHealth: AgentVMDiskHealth
 
-    /// VM is ready to boot when Virtualization + entitlement + (bootable UEFI disk OR custom vmlinuz + rootfs.img) are present.
+    public static let minimumProvisionDiskSpaceMB: Int = 4096
+    public static let minimumBootDiskSpaceMB: Int = 256
+
+    /// VM is ready to boot when the Mac supports Virtualization + entitlement + a validated disk/kernel set.
     public var readyToBoot: Bool {
         virtualizationSupported
+            && architectureSupported
             && entitlementPresent
-            && (bootableOSImagePresent || (kernelPresent && rootDiskPresent))
+            && diskHealth.isBootable
+    }
+
+    /// True on a clean profile where no `rootfs.img` exists yet and host prerequisites are satisfied.
+    public var needsInitialProvisioning: Bool {
+        guard virtualizationSupported, architectureSupported, entitlementPresent else { return false }
+        if case .missing = diskHealth {
+            if let freeMB = availableDiskSpaceMB, freeMB < Self.minimumProvisionDiskSpaceMB {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    /// True when a valid existing ext4 disk is present and only direct-kernel boot files (`vmlinuz`/`initrd.img`) are missing.
+    public var canAutoRepairBootFiles: Bool {
+        guard virtualizationSupported, architectureSupported, entitlementPresent else { return false }
+        if case .missingKernelOrInitrd = diskHealth {
+            if let freeMB = availableDiskSpaceMB, freeMB < Self.minimumBootDiskSpaceMB {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    /// Concrete human-readable reason why the VM cannot start or auto-provision, or `nil` if start/provisioning can proceed.
+    public var blockingReason: String? {
+        if !architectureSupported {
+            return "This Mac is not Apple Silicon (arm64). OpenBot's Linux VM requires an Apple Silicon Mac."
+        }
+        if !virtualizationSupported {
+            return "Apple Virtualization.framework is unavailable on this Mac."
+        }
+        if !entitlementPresent {
+            return "Missing `com.apple.security.virtualization` entitlement. Launch the signed `OpenBot.app` bundle rather than running an unsigned binary."
+        }
+        if hostMemoryGB < 4 {
+            return "This Mac has only \(hostMemoryGB) GB of RAM; at least 4 GB of host memory is required to run the Linux VM."
+        }
+        switch diskHealth {
+        case .corrupted(let reason):
+            return reason
+        case .missing:
+            if let freeMB = availableDiskSpaceMB, freeMB < Self.minimumProvisionDiskSpaceMB {
+                return "Not enough free disk space to prepare the Ubuntu Linux VM image (\(freeMB) MB available, at least \(Self.minimumProvisionDiskSpaceMB) MB required)."
+            }
+            return nil
+        case .missingKernelOrInitrd:
+            if let freeMB = availableDiskSpaceMB, freeMB < Self.minimumBootDiskSpaceMB {
+                return "Not enough free disk space to download Linux VM boot files (\(freeMB) MB available, at least \(Self.minimumBootDiskSpaceMB) MB required)."
+            }
+            return nil
+        case .validDirectKernel, .validUEFI:
+            if let freeMB = availableDiskSpaceMB, freeMB < Self.minimumBootDiskSpaceMB {
+                return "Not enough free disk space to boot the Linux VM (\(freeMB) MB available, at least \(Self.minimumBootDiskSpaceMB) MB required)."
+            }
+            return nil
+        }
     }
 
     public init(
         virtualizationSupported: Bool,
+        architectureSupported: Bool = true,
         entitlementPresent: Bool = true,
         hostCPUCount: Int,
         hostMemoryGB: Int,
         rosettaAvailable: Bool,
         qemuImgPath: String? = nil,
+        availableDiskSpaceMB: Int? = nil,
         storagePrepared: Bool,
         kernelPresent: Bool,
         initrdPresent: Bool,
         rootDiskPresent: Bool,
         bootableOSImagePresent: Bool = false,
         cloudInitISOPresent: Bool = false,
-        workspacePresent: Bool
+        workspacePresent: Bool,
+        diskHealth: AgentVMDiskHealth? = nil
     ) {
         self.virtualizationSupported = virtualizationSupported
+        self.architectureSupported = architectureSupported
         self.entitlementPresent = entitlementPresent
         self.hostCPUCount = hostCPUCount
         self.hostMemoryGB = hostMemoryGB
         self.rosettaAvailable = rosettaAvailable
         self.qemuImgPath = qemuImgPath
+        self.availableDiskSpaceMB = availableDiskSpaceMB
         self.storagePrepared = storagePrepared
         self.kernelPresent = kernelPresent
         self.initrdPresent = initrdPresent
@@ -191,6 +301,17 @@ public struct AgentVMHostReadiness: Equatable, Sendable {
         self.bootableOSImagePresent = bootableOSImagePresent
         self.cloudInitISOPresent = cloudInitISOPresent
         self.workspacePresent = workspacePresent
+        if let diskHealth {
+            self.diskHealth = diskHealth
+        } else if kernelPresent && rootDiskPresent {
+            self.diskHealth = .validDirectKernel
+        } else if bootableOSImagePresent {
+            self.diskHealth = .validUEFI
+        } else if rootDiskPresent {
+            self.diskHealth = .corrupted("Existing VM disk image is not bootable.")
+        } else {
+            self.diskHealth = .missing
+        }
     }
 }
 
@@ -229,22 +350,54 @@ public struct AgentVMCommandResult: Equatable, Sendable {
     }
 }
 
-public enum AgentVMError: Error, LocalizedError, Sendable {
+public enum AgentVMError: Error, LocalizedError, Equatable, Sendable {
     case virtualizationUnavailable
+    case incompatibleHost(String)
     case missingEntitlement
+    case insufficientDiskSpace(requiredMB: Int, availableMB: Int, path: String)
+    case corruptedImage(String)
     case missingBootArtifacts(String)
     case configurationInvalid(String)
     case vmNotRunning
     case alreadyRunning
     case imageDownloadFailed(String)
+    case imageVerificationFailed(String)
+    case guestAgentUnresponsive(String)
     case runtimeFailure(String)
+
+    /// True when automatic retries cannot resolve the failure without user intervention.
+    public var isPermanentForAutoRetry: Bool {
+        switch self {
+        case .virtualizationUnavailable,
+             .incompatibleHost,
+             .missingEntitlement,
+             .insufficientDiskSpace,
+             .corruptedImage,
+             .imageVerificationFailed,
+             .configurationInvalid:
+            return true
+        case .missingBootArtifacts,
+             .vmNotRunning,
+             .alreadyRunning,
+             .imageDownloadFailed,
+             .guestAgentUnresponsive,
+             .runtimeFailure:
+            return false
+        }
+    }
 
     public var errorDescription: String? {
         switch self {
         case .virtualizationUnavailable:
-            return "Apple Virtualization.framework is unavailable on this system."
+            return "Apple Virtualization.framework is unavailable on this Mac."
+        case .incompatibleHost(let reason):
+            return reason
         case .missingEntitlement:
-            return "The process is missing the `com.apple.security.virtualization` entitlement. Launch the app via the built `OpenBot.app` (scripts/build-app.sh) rather than directly via `swift run`."
+            return "Missing `com.apple.security.virtualization` entitlement. Launch the app via the signed `OpenBot.app` (`scripts/build-app.sh`) rather than an unsigned binary."
+        case .insufficientDiskSpace(let requiredMB, let availableMB, let path):
+            return "Insufficient free disk space at \(path): \(availableMB) MB available, at least \(requiredMB) MB required."
+        case .corruptedImage(let reason):
+            return reason
         case .missingBootArtifacts(let details):
             return "Missing Linux image files required to boot the VM: \(details)"
         case .configurationInvalid(let reason):
@@ -254,7 +407,11 @@ public enum AgentVMError: Error, LocalizedError, Sendable {
         case .alreadyRunning:
             return "Linux VM is already running."
         case .imageDownloadFailed(let reason):
-            return "Failed to download or prepare the Linux image: \(reason)"
+            return "Failed to download or prepare the Linux VM image: \(reason)"
+        case .imageVerificationFailed(let reason):
+            return "Ubuntu image verification failed: \(reason)"
+        case .guestAgentUnresponsive(let reason):
+            return reason
         case .runtimeFailure(let msg):
             return "Virtual machine error: \(msg)"
         }
@@ -262,6 +419,16 @@ public enum AgentVMError: Error, LocalizedError, Sendable {
 }
 
 #if canImport(Virtualization)
+/// Confine connection timeout and late callbacks to the VM's main queue.
+private final class VsockConnectGate: @unchecked Sendable {
+    private var waiting = true
+    func claim() -> Bool {
+        dispatchPrecondition(condition: .onQueue(.main))
+        defer { waiting = false }
+        return waiting
+    }
+}
+
 private final class SendableVsockConnection: @unchecked Sendable {
     let connection: VZVirtioSocketConnection
     init(_ connection: VZVirtioSocketConnection) {
@@ -283,12 +450,17 @@ private final class VMDelegateBridge: NSObject, VZVirtualMachineDelegate {
 }
 #endif
 
-/// Isolated Linux VM plugin for the agent built on native Apple Virtualization.framework (UEFI + Cloud-Init).
-/// Downloads the official Ubuntu 24.04 LTS ARM64 image via `VZEFIBootLoader`, automatically applies
-/// cloud-init (`cidata.iso`), mounts VirtioFS `/workspace`, and launches `openbot-vm-agent.py` over `AF_VSOCK`.
+/// Isolated Linux VM plugin for the agent built on native Apple Virtualization.framework (Direct Kernel + UEFI fallback + Cloud-Init).
+/// Automatically downloads the official Ubuntu 24.04 LTS ARM64 root filesystem tarball, kernel, and initrd
+/// using only built-in macOS tools (no external `qemu-img` required), applies cloud-init (`cidata.iso`),
+/// mounts VirtioFS `/workspace`, and launches `openbot-vm-agent.py` over `AF_VSOCK`.
 public final class AgentVMPlugin: @unchecked Sendable {
     public static let vsockAgentPort: UInt32 = 5123
-    public static let defaultUbuntuARM64ImageURL = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img"
+    public static let defaultUbuntuARM64ImageURL = "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.tar.gz"
+    public static let defaultUbuntuARM64KernelURL = "https://cloud-images.ubuntu.com/noble/current/unpacked/noble-server-cloudimg-arm64-vmlinuz-generic"
+    public static let defaultUbuntuARM64InitrdURL = "https://cloud-images.ubuntu.com/noble/current/unpacked/noble-server-cloudimg-arm64-initrd-generic"
+    public static let minimumProvisionDiskSpaceBytes: UInt64 = UInt64(AgentVMHostReadiness.minimumProvisionDiskSpaceMB) * 1024 * 1024
+    public static let minimumBootDiskSpaceBytes: UInt64 = UInt64(AgentVMHostReadiness.minimumBootDiskSpaceMB) * 1024 * 1024
 
     #if canImport(Virtualization)
     private var virtualMachine: VZVirtualMachine?
@@ -299,6 +471,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
 
     private let logLock = NSLock()
     private var serialLogBuffer: String = ""
+    private var serialLogFileURL: URL?
     private var controlMode: AgentVMControlMode = .agentAutonomous
     private var lastActivityDate: Date = Date()
 
@@ -412,20 +585,182 @@ public final class AgentVMPlugin: @unchecked Sendable {
     }
 
     /// Checks whether `rootfs.img` contains a valid partition table (MBR `0x55AA` or GPT `EFI PART`)
-    /// rather than an empty zero-filled file.
+    /// with consistent non-truncated file size, rather than an empty or truncated file.
     public func isBootableDiskImage(at url: URL) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path),
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let fileSize = (attrs[.size] as? NSNumber)?.uint64Value,
+              fileSize >= 1024 * 1024,
               let handle = try? FileHandle(forReadingFrom: url) else {
             return false
         }
         defer { try? handle.close() }
-        guard let header = try? handle.read(upToCount: 1024), header.count >= 520 else {
+        guard let header = try? handle.read(upToCount: 1024), header.count >= 604 else {
             return false
         }
-        let hasMBRSignature = header[510] == 0x55 && header[511] == 0xAA
         let gptMagic = Data("EFI PART".utf8)
-        let hasGPTHeader = header[512..<520] == gptMagic
-        return hasMBRSignature || hasGPTHeader
+        if header[512..<520] == gptMagic {
+            let headerSize = readUInt32LE(header, offset: 524)
+            let myLBA = readUInt64LE(header, offset: 536)
+            let firstUsableLBA = readUInt64LE(header, offset: 552)
+            let lastUsableLBA = readUInt64LE(header, offset: 560)
+            let partEntriesLBA = readUInt64LE(header, offset: 584)
+            let numPartEntries = readUInt32LE(header, offset: 592)
+            let sizeOfPartEntry = readUInt32LE(header, offset: 596)
+            guard headerSize >= 92, headerSize <= 512,
+                  myLBA == 1,
+                  firstUsableLBA > 1,
+                  lastUsableLBA > firstUsableLBA,
+                  numPartEntries > 0,
+                  sizeOfPartEntry >= 128 else {
+                return false
+            }
+            let minBytes = (lastUsableLBA + 1).multipliedReportingOverflow(by: 512)
+            guard !minBytes.overflow, fileSize >= minBytes.partialValue else {
+                return false
+            }
+            let entriesOffset = partEntriesLBA.multipliedReportingOverflow(by: 512)
+            guard !entriesOffset.overflow,
+                  (try? handle.seek(toOffset: entriesOffset.partialValue)) != nil,
+                  let entriesData = try? handle.read(upToCount: Int(min(UInt32(16), numPartEntries) * sizeOfPartEntry)),
+                  entriesData.count >= Int(sizeOfPartEntry) else {
+                return false
+            }
+            let countToCheck = entriesData.count / Int(sizeOfPartEntry)
+            let hasAnyPartition = (0..<countToCheck).contains { idx in
+                let start = idx * Int(sizeOfPartEntry)
+                return entriesData[start..<(start + 16)].contains(where: { $0 != 0 })
+            }
+            return hasAnyPartition
+        }
+        let hasMBRSignature = header[510] == 0x55 && header[511] == 0xAA
+        if hasMBRSignature {
+            // Require at least one non-empty MBR partition entry (offsets 446, 462, 478, 494)
+            let hasPartition = (0..<4).contains { idx in
+                let base = 446 + idx * 16
+                let partType = header[base + 4]
+                let sectors = readUInt32LE(header, offset: base + 12)
+                return partType != 0 && sectors > 0
+            }
+            return hasPartition
+        }
+        return false
+    }
+
+    /// Checks whether `rootfs.img` starts with a valid, non-truncated ext4 superblock (`0xEF53` at offset 1080).
+    public func isValidExt4Image(at url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let fileSize = (attrs[.size] as? NSNumber)?.uint64Value,
+              fileSize >= 1024 * 1024,
+              let handle = try? FileHandle(forReadingFrom: url) else {
+            return false
+        }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 2048), header.count >= 1120 else {
+            return false
+        }
+        // ext4 superblock starts at offset 1024: s_blocks_count_lo at +4, s_log_block_size at +24, s_magic at +56
+        let magic = UInt16(header[1080]) | (UInt16(header[1081]) << 8)
+        guard magic == 0xEF53 else { return false }
+        let logBlockSize = readUInt32LE(header, offset: 1048)
+        guard logBlockSize <= 6 else { return false }
+        let blocksLo = readUInt32LE(header, offset: 1028)
+        guard blocksLo > 0 else { return false }
+        let blockSize = UInt64(1024) << UInt64(logBlockSize)
+        let minFSBytes = UInt64(blocksLo).multipliedReportingOverflow(by: blockSize)
+        guard !minFSBytes.overflow, fileSize >= minFSBytes.partialValue else {
+            return false
+        }
+        return true
+    }
+
+    /// Checks whether `vmlinuz` is a valid uncompressed ARM64 Linux kernel `Image` (magic `"ARMd"` at offset 56).
+    public func isValidARM64Kernel(at url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let fileSize = (attrs[.size] as? NSNumber)?.uint64Value,
+              fileSize >= 1024 * 1024,
+              let handle = try? FileHandle(forReadingFrom: url) else {
+            return false
+        }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 64), header.count >= 60 else {
+            return false
+        }
+        return header[56..<60] == Data("ARMd".utf8)
+    }
+
+    /// Returns available disk capacity (in bytes) on the volume containing `path` (or its nearest existing ancestor).
+    public func availableDiskSpaceBytes(at url: URL) -> UInt64? {
+        let fm = FileManager.default
+        var probe = url
+        while !fm.fileExists(atPath: probe.path) {
+            let parent = probe.deletingLastPathComponent()
+            if parent.path == probe.path { break }
+            probe = parent
+        }
+        if let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]) {
+            if let important = values.volumeAvailableCapacityForImportantUsage, important > 0 {
+                return UInt64(important)
+            }
+            if let standard = values.volumeAvailableCapacity, standard >= 0 {
+                return UInt64(standard)
+            }
+        }
+        return nil
+    }
+
+    public func ensureSufficientDiskSpace(at url: URL, requiredBytes: UInt64) throws {
+        guard let available = availableDiskSpaceBytes(at: url) else { return }
+        if available < requiredBytes {
+            let reqMB = Int((requiredBytes + (1024 * 1024 - 1)) / (1024 * 1024))
+            let availMB = Int(available / (1024 * 1024))
+            throw AgentVMError.insufficientDiskSpace(requiredMB: reqMB, availableMB: availMB, path: url.path)
+        }
+    }
+
+    /// Evaluates disk and boot artifact integrity without mutating or deleting any user files.
+    public func inspectDiskHealth(config: AgentVMPluginConfig) -> AgentVMDiskHealth {
+        let fm = FileManager.default
+        let diskURL = rootDiskURL(in: config)
+        let kernel = kernelURL(in: config)
+        let initrd = initrdURL(in: config)
+
+        guard fm.fileExists(atPath: diskURL.path) else {
+            return .missing
+        }
+
+        let attrs = try? fm.attributesOfItem(atPath: diskURL.path)
+        let fileSize = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+        if fileSize == 0 {
+            return .corrupted("Existing Linux VM disk image at \(diskURL.path) is empty (0 bytes). OpenBot preserved your file untouched; inspect or reinstall manually in Linux VM settings.")
+        }
+
+        let hasGPTOrMBR = isBootableDiskImage(at: diskURL)
+        let hasExt4 = isValidExt4Image(at: diskURL)
+
+        guard hasGPTOrMBR || hasExt4 else {
+            return .corrupted("Existing Linux VM disk image at \(diskURL.path) is corrupted or unbootable (no valid GPT/MBR partition table or ext4 filesystem). OpenBot preserved your disk untouched; inspect or reinstall manually in Linux VM settings.")
+        }
+
+        let kernelExists = fm.fileExists(atPath: kernel.path)
+        if kernelExists {
+            guard isValidARM64Kernel(at: kernel) else {
+                return .corrupted("Linux VM kernel at \(kernel.path) is corrupted or not an uncompressed ARM64 Linux Image. OpenBot preserved your disk untouched; inspect or reinstall manually in Linux VM settings.")
+            }
+            if fm.fileExists(atPath: initrd.path) {
+                let initrdSize = ((try? fm.attributesOfItem(atPath: initrd.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+                if initrdSize < 64 * 1024 {
+                    return .corrupted("Linux VM initrd at \(initrd.path) is corrupted or truncated (\(initrdSize) bytes). OpenBot preserved your disk untouched; inspect or reinstall manually in Linux VM settings.")
+                }
+            }
+            return .validDirectKernel
+        }
+
+        if hasGPTOrMBR {
+            return .validUEFI
+        }
+
+        // Valid raw ext4 image without vmlinuz: boot files can be restored without touching rootfs.img.
+        return .missingKernelOrInitrd("Linux kernel (vmlinuz) is missing for the raw ext4 disk at \(diskURL.path).")
     }
 
     public func inspectReadiness(config: AgentVMPluginConfig) -> AgentVMHostReadiness {
@@ -434,7 +769,11 @@ public final class AgentVMPlugin: @unchecked Sendable {
         let hostRAMGB = max(1, Int(ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)))
 
         var vzSupported = false
+        var archSupported = false
         var rosettaReady = false
+        #if arch(arm64)
+        archSupported = true
+        #endif
         #if canImport(Virtualization)
         vzSupported = true
         #if arch(arm64)
@@ -443,34 +782,54 @@ public final class AgentVMPlugin: @unchecked Sendable {
         #endif
         #endif
 
+        let storageDir = URL(fileURLWithPath: config.vmStoragePath, isDirectory: true)
         let diskURL = rootDiskURL(in: config)
         let rootExists = fm.fileExists(atPath: diskURL.path)
+        let health = inspectDiskHealth(config: config)
         let bootableOS = rootExists && isBootableDiskImage(at: diskURL)
+        let availMB = availableDiskSpaceBytes(at: storageDir).map { Int($0 / (1024 * 1024)) }
 
         return AgentVMHostReadiness(
             virtualizationSupported: vzSupported,
+            architectureSupported: archSupported,
             entitlementPresent: hasVirtualizationEntitlement(),
             hostCPUCount: hostCPUs,
             hostMemoryGB: hostRAMGB,
             rosettaAvailable: rosettaReady,
             qemuImgPath: findQemuImgPath(),
+            availableDiskSpaceMB: availMB,
             storagePrepared: fm.fileExists(atPath: bootstrapScriptURL(in: config).path),
-            kernelPresent: fm.fileExists(atPath: kernelURL(in: config).path),
+            kernelPresent: isValidARM64Kernel(at: kernelURL(in: config)),
             initrdPresent: fm.fileExists(atPath: initrdURL(in: config).path),
             rootDiskPresent: rootExists,
-            bootableOSImagePresent: bootableOS,
+            bootableOSImagePresent: bootableOS || health == .validDirectKernel,
             cloudInitISOPresent: fm.fileExists(atPath: cloudInitISOURL(in: config).path),
-            workspacePresent: fm.fileExists(atPath: config.sharedWorkspacePath)
+            workspacePresent: fm.fileExists(atPath: config.sharedWorkspacePath),
+            diskHealth: health
         )
+    }
+
+    private func readUInt32LE(_ data: Data, offset: Int) -> UInt32 {
+        UInt32(data[offset])
+            | (UInt32(data[offset + 1]) << 8)
+            | (UInt32(data[offset + 2]) << 16)
+            | (UInt32(data[offset + 3]) << 24)
+    }
+
+    private func readUInt64LE(_ data: Data, offset: Int) -> UInt64 {
+        UInt64(readUInt32LE(data, offset: offset))
+            | (UInt64(readUInt32LE(data, offset: offset + 4)) << 32)
     }
 
     // MARK: - Storage, Cloud-Init ISO & Official Ubuntu ARM64 Image Download
 
     /// Creates VM directories, shared workspace, provisioning scripts, and NoCloud ISO (`cidata.iso`) for cloud-init.
-    /// If `rootfs.img` does not exist yet, creates a sparse placeholder (replaced by the real image when downloading Ubuntu).
+    /// When `createPlaceholderDisk` is `true` and `rootfs.img` does not exist yet, creates a sparse placeholder
+    /// (never overwriting an existing disk). Runtime auto-boot passes `createPlaceholderDisk: false`.
     public func prepareStorageAndScripts(
         config: AgentVMPluginConfig,
-        obsidianVaultPath: String? = nil
+        obsidianVaultPath: String? = nil,
+        createPlaceholderDisk: Bool = true
     ) throws -> AgentVMPreparedArtifacts {
         let fm = FileManager.default
         let storageDir = URL(fileURLWithPath: config.vmStoragePath, isDirectory: true)
@@ -479,9 +838,9 @@ public final class AgentVMPlugin: @unchecked Sendable {
         try fm.createDirectory(at: storageDir, withIntermediateDirectories: true)
         try fm.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
 
-        // Create sparse raw disk image only if it does not exist yet
+        // Create sparse raw disk image only if requested and it does not exist yet
         let diskURL = rootDiskURL(in: config)
-        if !fm.fileExists(atPath: diskURL.path) {
+        if createPlaceholderDisk && !fm.fileExists(atPath: diskURL.path) {
             fm.createFile(atPath: diskURL.path, contents: nil)
             let handle = try FileHandle(forWritingTo: diskURL)
             defer { try? handle.close() }
@@ -507,7 +866,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         try cloudInitContent.write(to: cloudInit, atomically: true, encoding: .utf8)
 
         // Build NoCloud seed ISO (cidata.iso) using system hdiutil
-        let isoURL = try? buildCloudInitSeedISO(config: config, userData: cloudInitContent)
+        let isoURL = try buildCloudInitSeedISO(config: config, userData: cloudInitContent)
 
         // Create README in the shared workspace
         let workspaceReadme = workspaceDir.appendingPathComponent("README_OPENBOT_VM.md")
@@ -532,81 +891,549 @@ public final class AgentVMPlugin: @unchecked Sendable {
         )
     }
 
-    /// Downloads the official Ubuntu 24.04 LTS ARM64 Cloud Image, converts it to raw `rootfs.img`,
-    /// resizes it to `config.diskSizeGB`, and builds `cidata.iso` for automatic first-boot provisioning.
+    /// Downloads a small metadata file (`build-info.txt`, `SHA256SUMS`, `SHA256SUMS.gpg`) to a temporary path and returns its bytes.
+    private func downloadSmallMetadataFile(
+        from urlString: String,
+        in storageDir: URL,
+        tempName: String
+    ) async throws -> Data {
+        let fm = FileManager.default
+        let tmp = storageDir.appendingPathComponent(".\(tempName)-\(UUID().uuidString).tmp")
+        defer { try? fm.removeItem(at: tmp) }
+        let exitCode = try await runCommandStreaming(
+            executable: "/usr/bin/curl",
+            arguments: ["-fsSL", "--retry", "2", "--connect-timeout", "15", "--max-time", "60", "-o", tmp.path, urlString],
+            onOutput: nil
+        )
+        guard exitCode == 0 else {
+            throw AgentVMError.imageDownloadFailed("Could not download \(urlString) (curl exit code \(exitCode)).")
+        }
+        return try Data(contentsOf: tmp)
+    }
+
+    /// Resolves `/current/` Ubuntu cloud-image URLs to a concrete immutable `/<serial>/` release via `unpacked/build-info.txt`
+    /// so that rootfs, kernel, and initrd are guaranteed to come from the exact same release.
+    private func resolvePinnedUbuntuRelease(
+        imageURLString: String?,
+        kernelURLString: String,
+        initrdURLString: String,
+        storageDir: URL,
+        onProgress: (@Sendable (String) -> Void)?
+    ) async throws -> (imageURL: URL?, kernelURL: URL, initrdURL: URL, serial: String?) {
+        guard let rawKernelURL = URL(string: kernelURLString),
+              let rawInitrdURL = URL(string: initrdURLString) else {
+            throw AgentVMError.configurationInvalid("Invalid Linux kernel or initrd URL.")
+        }
+        let rawImageURL: URL?
+        if let imageURLString {
+            guard let parsed = URL(string: imageURLString) else {
+                throw AgentVMError.configurationInvalid("Invalid Ubuntu image URL: \(imageURLString)")
+            }
+            rawImageURL = parsed
+        } else {
+            rawImageURL = nil
+        }
+
+        let bootDir = rawKernelURL.deletingLastPathComponent()
+        let buildInfoURL = bootDir.appendingPathComponent("build-info.txt")
+        let needsPinning = (imageURLString?.contains("/current/") == true)
+            || kernelURLString.contains("/current/")
+            || initrdURLString.contains("/current/")
+
+        var resolvedSerial: String?
+        if let buildInfoData = try? await downloadSmallMetadataFile(
+            from: buildInfoURL.absoluteString,
+            in: storageDir,
+            tempName: "build-info"
+        ), let buildInfoText = String(data: buildInfoData, encoding: .utf8) {
+            resolvedSerial = UbuntuImageVerifier.parseBuildInfoSerial(buildInfoText)
+        }
+
+        if needsPinning {
+            guard let serial = resolvedSerial else {
+                throw AgentVMError.imageVerificationFailed(
+                    "Could not resolve a pinned Ubuntu release serial from \(buildInfoURL.absoluteString); refusing to download unpinned /current/ files that could mix releases. Existing VM disk and task queue were preserved."
+                )
+            }
+            onProgress?("Pinned Ubuntu 24.04 release \(serial)...")
+            appendSerialLog("[OpenBot VM] Pinned Ubuntu release serial=\(serial)\n")
+            let pinnedKernel = URL(string: UbuntuImageVerifier.pinCurrentReleaseURL(kernelURLString, serial: serial))!
+            let pinnedInitrd = URL(string: UbuntuImageVerifier.pinCurrentReleaseURL(initrdURLString, serial: serial))!
+            let pinnedImage = imageURLString.flatMap { URL(string: UbuntuImageVerifier.pinCurrentReleaseURL($0, serial: serial)) }
+
+            // Re-verify build-info.txt at the pinned serial URL matches the exact same serial.
+            let pinnedBuildInfoURL = pinnedKernel.deletingLastPathComponent().appendingPathComponent("build-info.txt")
+            let pinnedInfoData = try await downloadSmallMetadataFile(
+                from: pinnedBuildInfoURL.absoluteString,
+                in: storageDir,
+                tempName: "pinned-build-info"
+            )
+            let pinnedInfoSerial = String(data: pinnedInfoData, encoding: .utf8)
+                .flatMap(UbuntuImageVerifier.parseBuildInfoSerial)
+            guard pinnedInfoSerial == serial else {
+                throw AgentVMError.imageVerificationFailed(
+                    "Pinned Ubuntu release verification failed: expected serial \(serial), got \(pinnedInfoSerial ?? "none"). Existing VM disk and task queue were preserved."
+                )
+            }
+            return (pinnedImage, pinnedKernel, pinnedInitrd, serial)
+        }
+
+        return (rawImageURL, rawKernelURL, rawInitrdURL, resolvedSerial)
+    }
+
+    /// Downloads `SHA256SUMS` and `SHA256SUMS.gpg` from `directoryURL`, verifies the OpenPGP signature
+    /// against the pinned official Ubuntu signing key, and returns the parsed `[filename: sha256]` manifest.
+    private func fetchAndVerifySignedManifest(
+        in directoryURL: URL,
+        storageDir: URL,
+        verifier: UbuntuImageVerifier,
+        label: String
+    ) async throws -> [String: String] {
+        let sumsURL = directoryURL.appendingPathComponent("SHA256SUMS")
+        let sigURL = directoryURL.appendingPathComponent("SHA256SUMS.gpg")
+
+        let sumsData: Data
+        do {
+            sumsData = try await downloadSmallMetadataFile(from: sumsURL.absoluteString, in: storageDir, tempName: "SHA256SUMS")
+        } catch {
+            throw AgentVMError.imageVerificationFailed(
+                "Could not download official \(label) SHA256SUMS from \(sumsURL.absoluteString). Refusing to install unverified Ubuntu files. Existing VM disk and task queue were preserved."
+            )
+        }
+
+        let sigData: Data
+        do {
+            sigData = try await downloadSmallMetadataFile(from: sigURL.absoluteString, in: storageDir, tempName: "SHA256SUMS.gpg")
+        } catch {
+            throw AgentVMError.imageVerificationFailed(
+                "Could not download official \(label) PGP signature from \(sigURL.absoluteString). Refusing to install unverified Ubuntu files. Existing VM disk and task queue were preserved."
+            )
+        }
+
+        let verifiedSig = try verifier.verifyDetachedSignature(
+            data: sumsData,
+            signature: sigData,
+            contextLabel: label
+        )
+        appendSerialLog("[OpenBot VM] Verified PGP signature for \(label) SHA256SUMS (key=\(verifiedSig.issuerFingerprintHex ?? verifiedSig.issuerKeyIDHex ?? "trusted"), hash=\(verifiedSig.hashAlgorithmName)).\n")
+
+        guard let sumsText = String(data: sumsData, encoding: .utf8) else {
+            throw AgentVMError.imageVerificationFailed("Signed \(label) SHA256SUMS is not valid UTF-8.")
+        }
+        return try UbuntuImageVerifier.parseSHA256SUMS(sumsText)
+    }
+
+    /// Downloads and verifies kernel (`vmlinuz`) and `initrd.img` into staged temporary files (`vmlinuz.new`, `initrd.img.new`).
+    /// Does not modify existing `vmlinuz` or `initrd.img` on disk; caller commits atomically after all artifacts succeed.
+    private func stageVerifiedKernelAndInitrd(
+        kernelURL: URL,
+        initrdURL: URL,
+        bootManifest: [String: String],
+        storageDir: URL,
+        needKernel: Bool,
+        needInitrd: Bool,
+        stagedKernelURL: URL,
+        stagedInitrdURL: URL,
+        onProgress: (@Sendable (String) -> Void)?
+    ) async throws {
+        let fm = FileManager.default
+        let kernelName = kernelURL.lastPathComponent
+        let initrdName = initrdURL.lastPathComponent
+
+        // Fail fast if either required file is missing from the signed SHA256SUMS manifest.
+        if needKernel && bootManifest[kernelName] == nil {
+            throw AgentVMError.imageVerificationFailed(
+                "Signed official SHA256SUMS does not list Linux kernel (\(kernelName)); refusing to install an unverified kernel. Existing VM disk and task queue were preserved."
+            )
+        }
+        if needInitrd && bootManifest[initrdName] == nil {
+            throw AgentVMError.imageVerificationFailed(
+                "Signed official SHA256SUMS does not list Linux initrd (\(initrdName)); refusing to install an unverified initrd. Existing VM disk and task queue were preserved."
+            )
+        }
+
+        if needKernel {
+            let gzPart = storageDir.appendingPathComponent("vmlinuz.gz.part")
+            defer { try? fm.removeItem(at: gzPart) }
+            onProgress?("Downloading Ubuntu 24.04 ARM64 Linux kernel (~18 MB)...")
+            appendSerialLog("[OpenBot VM] Downloading kernel \(kernelURL.absoluteString)...\n")
+            let exitCode = try await runCommandStreaming(
+                executable: "/usr/bin/curl",
+                arguments: ["-fL", "--retry", "2", "--connect-timeout", "15", "--max-time", "180", "-o", gzPart.path, kernelURL.absoluteString]
+            ) { chunk in
+                if let pct = Self.extractLastPercentage(from: chunk) {
+                    onProgress?("Downloading Linux kernel: \(pct)")
+                }
+            }
+            guard exitCode == 0 else {
+                throw AgentVMError.imageDownloadFailed("Could not download Linux kernel from \(kernelURL.absoluteString) (curl exit code \(exitCode)). Check network connectivity.")
+            }
+
+            onProgress?("Verifying Linux kernel SHA-256 signature...")
+            try UbuntuImageVerifier.verifyFile(
+                at: gzPart,
+                expectedFilename: kernelName,
+                signedManifest: bootManifest,
+                artifactLabel: "Linux kernel"
+            )
+
+            // Decompress gzipped Ubuntu ARM64 vmlinuz to raw ARM64 Image if needed
+            let head = (try? FileHandle(forReadingFrom: gzPart).read(upToCount: 2)) ?? Data()
+            try? fm.removeItem(at: stagedKernelURL)
+            if head.count >= 2 && head[0] == 0x1F && head[1] == 0x8B {
+                onProgress?("Decompressing Linux kernel...")
+                let gunzipExit = try await runDecompressToFile(sourceURL: gzPart, destinationURL: stagedKernelURL)
+                guard gunzipExit == 0 else {
+                    throw AgentVMError.imageDownloadFailed("Failed to decompress Linux kernel (gunzip exit code \(gunzipExit)).")
+                }
+            } else {
+                try fm.moveItem(at: gzPart, to: stagedKernelURL)
+            }
+
+            guard isValidARM64Kernel(at: stagedKernelURL) else {
+                throw AgentVMError.imageDownloadFailed("Downloaded Linux kernel is corrupted or not a valid ARM64 Linux Image.")
+            }
+        }
+
+        if needInitrd {
+            let initrdPart = storageDir.appendingPathComponent("initrd.img.part")
+            defer { try? fm.removeItem(at: initrdPart) }
+            onProgress?("Downloading Ubuntu 24.04 ARM64 initrd (~28 MB)...")
+            appendSerialLog("[OpenBot VM] Downloading initrd \(initrdURL.absoluteString)...\n")
+            let exitCode = try await runCommandStreaming(
+                executable: "/usr/bin/curl",
+                arguments: ["-fL", "--retry", "2", "--connect-timeout", "15", "--max-time", "180", "-o", initrdPart.path, initrdURL.absoluteString]
+            ) { chunk in
+                if let pct = Self.extractLastPercentage(from: chunk) {
+                    onProgress?("Downloading Linux initrd: \(pct)")
+                }
+            }
+            guard exitCode == 0 else {
+                throw AgentVMError.imageDownloadFailed("Could not download Linux initrd from \(initrdURL.absoluteString) (curl exit code \(exitCode)). Check network connectivity.")
+            }
+
+            onProgress?("Verifying Linux initrd SHA-256 signature...")
+            try UbuntuImageVerifier.verifyFile(
+                at: initrdPart,
+                expectedFilename: initrdName,
+                signedManifest: bootManifest,
+                artifactLabel: "Linux initrd"
+            )
+
+            let partSize = ((try? fm.attributesOfItem(atPath: initrdPart.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+            guard partSize >= 64 * 1024 else {
+                throw AgentVMError.imageDownloadFailed("Downloaded Linux initrd is empty or truncated (\(partSize) bytes).")
+            }
+            try? fm.removeItem(at: stagedInitrdURL)
+            try fm.moveItem(at: initrdPart, to: stagedInitrdURL)
+        }
+    }
+
+    /// Downloads missing ARM64 kernel (`vmlinuz`) and `initrd.img` without ever modifying `rootfs.img`,
+    /// verifying both against official PGP-signed `SHA256SUMS` from the same pinned release before installing.
+    public func downloadMissingKernelAndInitrd(
+        config: AgentVMPluginConfig,
+        kernelURLString: String = AgentVMPlugin.defaultUbuntuARM64KernelURL,
+        initrdURLString: String = AgentVMPlugin.defaultUbuntuARM64InitrdURL,
+        verifier: UbuntuImageVerifier = UbuntuImageVerifier(),
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) async throws {
+        #if !arch(arm64)
+        throw AgentVMError.incompatibleHost("This Mac is not Apple Silicon (arm64). OpenBot's Linux VM requires an Apple Silicon Mac.")
+        #endif
+        #if !canImport(Virtualization)
+        throw AgentVMError.virtualizationUnavailable
+        #endif
+
+        let fm = FileManager.default
+        let storageDir = URL(fileURLWithPath: config.vmStoragePath, isDirectory: true)
+        try fm.createDirectory(at: storageDir, withIntermediateDirectories: true)
+        try ensureSufficientDiskSpace(at: storageDir, requiredBytes: Self.minimumBootDiskSpaceBytes)
+
+        let kernelDst = kernelURL(in: config)
+        let initrdDst = initrdURL(in: config)
+        let needKernel = !isValidARM64Kernel(at: kernelDst)
+        let initrdSize = ((try? fm.attributesOfItem(atPath: initrdDst.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+        let needInitrd = initrdSize < 64 * 1024
+        guard needKernel || needInitrd else { return }
+
+        let pinned = try await resolvePinnedUbuntuRelease(
+            imageURLString: nil,
+            kernelURLString: kernelURLString,
+            initrdURLString: initrdURLString,
+            storageDir: storageDir,
+            onProgress: onProgress
+        )
+        let bootDir = pinned.kernelURL.deletingLastPathComponent().standardized
+        guard bootDir == pinned.initrdURL.deletingLastPathComponent().standardized else {
+            throw AgentVMError.imageVerificationFailed(
+                "Ubuntu kernel and initrd URLs do not belong to the same release directory. Existing VM disk and task queue were preserved."
+            )
+        }
+
+        onProgress?("Verifying signed Ubuntu boot checksums...")
+        let bootManifest = try await fetchAndVerifySignedManifest(
+            in: bootDir,
+            storageDir: storageDir,
+            verifier: verifier,
+            label: "Ubuntu boot artifacts"
+        )
+
+        let stagedKernel = storageDir.appendingPathComponent("vmlinuz.new")
+        let stagedInitrd = storageDir.appendingPathComponent("initrd.img.new")
+        defer {
+            try? fm.removeItem(at: stagedKernel)
+            try? fm.removeItem(at: stagedInitrd)
+        }
+
+        try await stageVerifiedKernelAndInitrd(
+            kernelURL: pinned.kernelURL,
+            initrdURL: pinned.initrdURL,
+            bootManifest: bootManifest,
+            storageDir: storageDir,
+            needKernel: needKernel,
+            needInitrd: needInitrd,
+            stagedKernelURL: stagedKernel,
+            stagedInitrdURL: stagedInitrd,
+            onProgress: onProgress
+        )
+
+        if needKernel {
+            try? fm.removeItem(at: kernelDst)
+            try fm.moveItem(at: stagedKernel, to: kernelDst)
+        }
+        if needInitrd {
+            try? fm.removeItem(at: initrdDst)
+            try fm.moveItem(at: stagedInitrd, to: initrdDst)
+        }
+    }
+
+    /// Downloads the official Ubuntu 24.04 LTS ARM64 raw ext4 tarball, kernel, and initrd from the exact same pinned release,
+    /// verifies PGP-signed `SHA256SUMS` for all three artifacts before decompressing/extracting/installing,
+    /// resizes `rootfs.img` to `config.diskSizeGB`, and builds `cidata.iso`.
+    /// Never overwrites or deletes an existing `rootfs.img` unless `allowOverwriteExistingDisk` is explicitly `true`,
+    /// and even then preserves the existing disk untouched if any download or signature/checksum verification fails.
     public func downloadAndProvisionLinuxImage(
         config: AgentVMPluginConfig,
         obsidianVaultPath: String? = nil,
         imageURL: String = AgentVMPlugin.defaultUbuntuARM64ImageURL,
+        kernelURLString: String = AgentVMPlugin.defaultUbuntuARM64KernelURL,
+        initrdURLString: String = AgentVMPlugin.defaultUbuntuARM64InitrdURL,
+        allowOverwriteExistingDisk: Bool = false,
+        verifier: UbuntuImageVerifier = UbuntuImageVerifier(),
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async throws -> AgentVMPreparedArtifacts {
-        guard let qemuImg = findQemuImgPath() else {
-            throw AgentVMError.imageDownloadFailed("`qemu-img` was not found to convert the Ubuntu cloud image to a raw disk. Install it with: `brew install qemu`.")
-        }
+        #if !arch(arm64)
+        throw AgentVMError.incompatibleHost("This Mac is not Apple Silicon (arm64). OpenBot's Linux VM requires an Apple Silicon Mac.")
+        #endif
+        #if !canImport(Virtualization)
+        throw AgentVMError.virtualizationUnavailable
+        #endif
 
         let fm = FileManager.default
         let storageDir = URL(fileURLWithPath: config.vmStoragePath, isDirectory: true)
         try fm.createDirectory(at: storageDir, withIntermediateDirectories: true)
 
-        let qcowURL = storageDir.appendingPathComponent("ubuntu-24.04-arm64.qcow2")
-        let partURL = storageDir.appendingPathComponent("ubuntu-24.04-arm64.qcow2.part")
         let rawDiskURL = rootDiskURL(in: config)
-        let tempRawURL = storageDir.appendingPathComponent("rootfs.img.new")
+        if !allowOverwriteExistingDisk && fm.fileExists(atPath: rawDiskURL.path) {
+            throw AgentVMError.corruptedImage("Refusing to replace existing VM disk image at \(rawDiskURL.path). OpenBot preserved your disk untouched; inspect or reinstall manually in Linux VM settings.")
+        }
 
-        // 1. Download official Ubuntu ARM64 cloud image (with resume support -C -)
-        onProgress?("Downloading Ubuntu 24.04 LTS ARM64 (~600 MB)...")
-        appendSerialLog("[OpenBot VM] Downloading \(imageURL)...\n")
+        try ensureSufficientDiskSpace(at: storageDir, requiredBytes: Self.minimumProvisionDiskSpaceBytes)
+
+        // 1. Pin release serial and verify rootfs, kernel, and initrd all come from the exact same Ubuntu release
+        onProgress?("Resolving official Ubuntu 24.04 LTS release...")
+        let pinned = try await resolvePinnedUbuntuRelease(
+            imageURLString: imageURL,
+            kernelURLString: kernelURLString,
+            initrdURLString: initrdURLString,
+            storageDir: storageDir,
+            onProgress: onProgress
+        )
+        guard let pinnedImageURL = pinned.imageURL else {
+            throw AgentVMError.configurationInvalid("Invalid Ubuntu image URL: \(imageURL)")
+        }
+        try UbuntuImageVerifier.validateSameRelease(
+            imageURL: pinnedImageURL,
+            kernelURL: pinned.kernelURL,
+            initrdURL: pinned.initrdURL,
+            bootBuildInfoSerial: pinned.serial
+        )
+
+        // 2. Download and cryptographically verify official PGP-signed SHA256SUMS for rootfs AND kernel/initrd
+        let rootfsDir = pinnedImageURL.deletingLastPathComponent().standardized
+        let bootDir = pinned.kernelURL.deletingLastPathComponent().standardized
+
+        onProgress?("Verifying official Ubuntu PGP signatures...")
+        let rootfsManifest = try await fetchAndVerifySignedManifest(
+            in: rootfsDir,
+            storageDir: storageDir,
+            verifier: verifier,
+            label: "Ubuntu rootfs"
+        )
+        let bootManifest: [String: String]
+        if bootDir == rootfsDir {
+            bootManifest = rootfsManifest
+        } else {
+            bootManifest = try await fetchAndVerifySignedManifest(
+                in: bootDir,
+                storageDir: storageDir,
+                verifier: verifier,
+                label: "Ubuntu kernel/initrd"
+            )
+        }
+
+        // Cross-check release serial between rootfs manifest and boot build-info.txt
+        try UbuntuImageVerifier.validateSameRelease(
+            imageURL: pinnedImageURL,
+            kernelURL: pinned.kernelURL,
+            initrdURL: pinned.initrdURL,
+            rootfsManifest: rootfsManifest,
+            bootBuildInfoSerial: pinned.serial
+        )
+
+        // Fail fast before downloading large files if any of the 3 artifacts is missing from signed SHA256SUMS
+        let imageFilename = pinnedImageURL.lastPathComponent
+        let kernelFilename = pinned.kernelURL.lastPathComponent
+        let initrdFilename = pinned.initrdURL.lastPathComponent
+        guard let expectedRootfsHash = rootfsManifest[imageFilename] else {
+            throw AgentVMError.imageVerificationFailed(
+                "Signed official SHA256SUMS does not list Ubuntu rootfs (\(imageFilename)); refusing to install an unverified image. Existing VM disk and task queue were preserved."
+            )
+        }
+        guard bootManifest[kernelFilename] != nil else {
+            throw AgentVMError.imageVerificationFailed(
+                "Signed official SHA256SUMS does not list Linux kernel (\(kernelFilename)); refusing to install an unverified kernel. Existing VM disk and task queue were preserved."
+            )
+        }
+        guard bootManifest[initrdFilename] != nil else {
+            throw AgentVMError.imageVerificationFailed(
+                "Signed official SHA256SUMS does not list Linux initrd (\(initrdFilename)); refusing to install an unverified initrd. Existing VM disk and task queue were preserved."
+            )
+        }
+
+        // 3. Stage verified kernel + initrd first (small, fails fast if offline or corrupted) without overwriting existing files
+        let stagedKernel = storageDir.appendingPathComponent("vmlinuz.new")
+        let stagedInitrd = storageDir.appendingPathComponent("initrd.img.new")
+        let tarPartURL = storageDir.appendingPathComponent("ubuntu-24.04-arm64-\(expectedRootfsHash.prefix(12)).tar.gz.part")
+        let extractDir = storageDir.appendingPathComponent(".ubuntu-extract", isDirectory: true)
+        let tempRawURL = storageDir.appendingPathComponent("rootfs.img.new")
+        defer {
+            try? fm.removeItem(at: stagedKernel)
+            try? fm.removeItem(at: stagedInitrd)
+            try? fm.removeItem(at: extractDir)
+            try? fm.removeItem(at: tempRawURL)
+        }
+
+        try await stageVerifiedKernelAndInitrd(
+            kernelURL: pinned.kernelURL,
+            initrdURL: pinned.initrdURL,
+            bootManifest: bootManifest,
+            storageDir: storageDir,
+            needKernel: true,
+            needInitrd: true,
+            stagedKernelURL: stagedKernel,
+            stagedInitrdURL: stagedInitrd,
+            onProgress: onProgress
+        )
+
+        // 4. Download official Ubuntu 24.04 LTS ARM64 rootfs tarball (~500 MB, with release-scoped resume support -C -)
+        onProgress?("Downloading Ubuntu 24.04 LTS ARM64 (~500 MB)...")
+        appendSerialLog("[OpenBot VM] Downloading \(pinnedImageURL.absoluteString)...\n")
 
         let downloadExit = try await runCommandStreaming(
             executable: "/usr/bin/curl",
-            arguments: ["-fL", "--retry", "3", "-C", "-", "--connect-timeout", "20", "-o", partURL.path, imageURL]
+            arguments: ["-fL", "--retry", "2", "-C", "-", "--connect-timeout", "15", "--max-time", "600", "-o", tarPartURL.path, pinnedImageURL.absoluteString]
         ) { chunk in
             if let pct = Self.extractLastPercentage(from: chunk) {
                 onProgress?("Downloading Ubuntu 24.04 ARM64: \(pct)")
             }
         }
         guard downloadExit == 0 else {
-            throw AgentVMError.imageDownloadFailed("curl failed (exit code \(downloadExit)). Check your internet connection.")
+            throw AgentVMError.imageDownloadFailed("Could not download Ubuntu image from \(pinnedImageURL.absoluteString) (curl exit code \(downloadExit)). Check your internet connection.")
         }
 
-        try? fm.removeItem(at: qcowURL)
-        try fm.moveItem(at: partURL, to: qcowURL)
+        // 5. Verify rootfs tarball SHA-256 against signed SHA256SUMS BEFORE extracting
+        onProgress?("Verifying Ubuntu 24.04 ARM64 SHA-256 checksum...")
+        do {
+            try UbuntuImageVerifier.verifyFile(
+                at: tarPartURL,
+                expectedFilename: imageFilename,
+                signedManifest: rootfsManifest,
+                artifactLabel: "Ubuntu rootfs archive"
+            )
+        } catch {
+            try? fm.removeItem(at: tarPartURL)
+            throw error
+        }
+        appendSerialLog("[OpenBot VM] Verified SHA-256 for Ubuntu rootfs, kernel, and initrd\(pinned.serial.map { " (release \($0))" } ?? "").\n")
 
-        // 2. Convert qcow2 -> raw
-        onProgress?("Converting image to raw disk (qemu-img)...")
-        appendSerialLog("[OpenBot VM] Converting qcow2 -> raw...\n")
+        // 6. Extract raw ext4 disk image using macOS built-in /usr/bin/tar (no qemu-img required)
+        onProgress?("Extracting Ubuntu 24.04 ARM64 root disk...")
+        appendSerialLog("[OpenBot VM] Extracting Ubuntu root filesystem...\n")
+        try? fm.removeItem(at: extractDir)
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+
+        let tarExit = try await runCommandStreaming(
+            executable: "/usr/bin/tar",
+            arguments: ["-xzf", tarPartURL.path, "-C", extractDir.path],
+            onOutput: nil
+        )
+        guard tarExit == 0 else {
+            try? fm.removeItem(at: tarPartURL)
+            throw AgentVMError.imageDownloadFailed("Failed to extract Ubuntu image archive (tar exit code \(tarExit)). The downloaded archive may be corrupted.")
+        }
+
+        let extractedEntries = (try? fm.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: nil)) ?? []
+        guard let extractedImg = extractedEntries.first(where: { $0.pathExtension == "img" }) else {
+            throw AgentVMError.imageDownloadFailed("Ubuntu archive did not contain a root disk `.img` file.")
+        }
+
         try? fm.removeItem(at: tempRawURL)
-        let convertExit = try await runCommandStreaming(
-            executable: qemuImg,
-            arguments: ["convert", "-f", "qcow2", "-O", "raw", qcowURL.path, tempRawURL.path],
-            onOutput: nil
-        )
-        guard convertExit == 0 else {
-            throw AgentVMError.imageDownloadFailed("qemu-img conversion failed (exit code \(convertExit)).")
+        try fm.moveItem(at: extractedImg, to: tempRawURL)
+
+        guard isValidExt4Image(at: tempRawURL) || isBootableDiskImage(at: tempRawURL) else {
+            throw AgentVMError.imageDownloadFailed("Extracted Ubuntu disk image failed filesystem validation (neither valid ext4 nor GPT/MBR).")
         }
 
-        // 3. Resize disk to target size (cloud-init automatically expands ext4 on first boot)
+        // 7. Expand raw disk sparsely to target size (cloud-init resizefs expands ext4 on first boot)
         let targetGB = max(8, config.diskSizeGB)
-        onProgress?("Resizing disk to \(targetGB) GB...")
-        let resizeExit = try await runCommandStreaming(
-            executable: qemuImg,
-            arguments: ["resize", "-f", "raw", tempRawURL.path, "\(targetGB)G"],
-            onOutput: nil
-        )
-        guard resizeExit == 0 else {
-            throw AgentVMError.imageDownloadFailed("Disk resize failed (exit code \(resizeExit)).")
+        let targetBytes = UInt64(targetGB) * 1024 * 1024 * 1024
+        let currentSize = ((try? fm.attributesOfItem(atPath: tempRawURL.path))?[.size] as? NSNumber)?.uint64Value ?? 0
+        if targetBytes > currentSize {
+            onProgress?("Resizing disk to \(targetGB) GB...")
+            let handle = try FileHandle(forWritingTo: tempRawURL)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: targetBytes)
         }
 
-        // Replace old (empty) rootfs.img and reset EFI vars for a clean boot
-        try? fm.removeItem(at: rawDiskURL)
+        // 8. Re-check overwrite guard right before committing verified artifacts
+        if !allowOverwriteExistingDisk && fm.fileExists(atPath: rawDiskURL.path) {
+            throw AgentVMError.corruptedImage("Refusing to replace existing VM disk image at \(rawDiskURL.path).")
+        }
+        let kernelDst = kernelURL(in: config)
+        let initrdDst = initrdURL(in: config)
+        try? fm.removeItem(at: kernelDst)
+        try fm.moveItem(at: stagedKernel, to: kernelDst)
+        try? fm.removeItem(at: initrdDst)
+        try fm.moveItem(at: stagedInitrd, to: initrdDst)
+        if allowOverwriteExistingDisk {
+            try? fm.removeItem(at: rawDiskURL)
+            try? fm.removeItem(at: machineIdentifierURL(in: config))
+            try? fm.removeItem(at: networkMACAddressURL(in: config))
+        }
         try fm.moveItem(at: tempRawURL, to: rawDiskURL)
-        try? fm.removeItem(at: qcowURL)
+        try? fm.removeItem(at: tarPartURL)
         try? fm.removeItem(at: efiVariableStoreURL(in: config))
 
-        // 4. Generate scripts and cloud-init NoCloud ISO (cidata.iso)
+        // 9. Generate scripts and cloud-init NoCloud ISO (cidata.iso)
         onProgress?("Generating cloud-init (cidata.iso) and agent scripts...")
-        let artifacts = try prepareStorageAndScripts(config: config, obsidianVaultPath: obsidianVaultPath)
-        appendSerialLog("[OpenBot VM] Ubuntu 24.04 LTS ARM64 image is ready to boot (\(targetGB) GB).\n")
+        let artifacts = try prepareStorageAndScripts(
+            config: config,
+            obsidianVaultPath: obsidianVaultPath,
+            createPlaceholderDisk: false
+        )
+        appendSerialLog("[OpenBot VM] Ubuntu 24.04 LTS ARM64 image is ready to boot (\(targetGB) GB, Direct Kernel).\n")
         return artifacts
     }
 
@@ -629,9 +1456,34 @@ public final class AgentVMPlugin: @unchecked Sendable {
         let metaData = """
         instance-id: \(instanceID)
         local-hostname: \(hostname)
-        """
+        """ + "\n"
+        // Applied by cloud-init-local BEFORE systemd-networkd starts.
+        // Note: on Ubuntu 24.04 (systemd v255), marking the sole NIC `optional: true` causes
+        // systemd-networkd-wait-online.service to wait indefinitely for any required link.
+        // Using IPv4-only DHCP with MAC identifier and no IPv6 link-local lets wait-online settle in <1s under Apple VZ NAT.
+        let networkConfig: String
+        if config.networkMode == .nat {
+            networkConfig = """
+            version: 2
+            ethernets:
+              openbot-any:
+                match:
+                  name: "e*"
+                dhcp4: true
+                dhcp6: false
+                dhcp-identifier: mac
+                link-local: []
+            """ + "\n"
+        } else {
+            networkConfig = """
+            version: 2
+            ethernets: {}
+            """ + "\n"
+        }
+        let normalizedUserData = userData.hasSuffix("\n") ? userData : (userData + "\n")
         try metaData.write(to: seedDir.appendingPathComponent("meta-data"), atomically: true, encoding: .utf8)
-        try userData.write(to: seedDir.appendingPathComponent("user-data"), atomically: true, encoding: .utf8)
+        try normalizedUserData.write(to: seedDir.appendingPathComponent("user-data"), atomically: true, encoding: .utf8)
+        try networkConfig.write(to: seedDir.appendingPathComponent("network-config"), atomically: true, encoding: .utf8)
 
         try? fm.removeItem(at: isoURL)
         let proc = Process()
@@ -665,7 +1517,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         #!/usr/bin/env bash
         set -euo pipefail
         export DEBIAN_FRONTEND=noninteractive
-        APT_OPTS="-o Acquire::ForceIPv4=true -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+        APT_OPTS="-o Acquire::ForceIPv4=true -o Acquire::http::Dl-Limit=1500 -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 
         CURRENT_STEP="init"
         set_status() {
@@ -997,7 +1849,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             "",
             "# OpenBot Agent VM Bootstrap (auto-generated from AgentVMPluginConfig)",
             "export DEBIAN_FRONTEND=noninteractive",
-            "APT_OPTS=\"-o Acquire::ForceIPv4=true -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold\"",
+            "APT_OPTS=\"-o Acquire::ForceIPv4=true -o Acquire::http::Dl-Limit=1500 -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold\"",
             "",
             "mkdir -p /workspace /vault /opt/openbot /var/lib",
             "mount -t virtiofs workspace /workspace 2>/dev/null || true"
@@ -1070,7 +1922,8 @@ public final class AgentVMPlugin: @unchecked Sendable {
     }
 
     public func generateGuestAgentPythonScript() -> String {
-        """
+        let reader = Data(PublicRead.reader.utf8).base64EncodedString()
+        return """
         #!/usr/bin/env python3
         \"\"\"OpenBot VM Guest Exec Agent (AF_VSOCK port \(Self.vsockAgentPort)) with GUI DISPLAY=:0 & live readiness status.\"\"\"
         import json
@@ -1079,9 +1932,20 @@ public final class AgentVMPlugin: @unchecked Sendable {
         import socket
         import subprocess
         import sys
+        import time
 
         VSOCK_PORT = \(Self.vsockAgentPort)
         VMADDR_CID_ANY = 0xFFFFFFFF
+
+        def sync_host_clock(host_time) -> None:
+            try:
+                if host_time is None:
+                    return
+                target = float(host_time)
+                if target > 1_700_000_000 and abs(time.time() - target) > 10.0:
+                    time.clock_settime(time.CLOCK_REALTIME, target)
+            except Exception:
+                pass
 
         def is_process_running(name: str) -> bool:
             try:
@@ -1184,12 +2048,37 @@ public final class AgentVMPlugin: @unchecked Sendable {
                     "stderr": str(exc),
                 }).encode("utf-8") + b"\\n"
 
+        def wait_for_default_route(timeout: float = 5.0) -> None:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                try:
+                    with open("/proc/net/route", "r", encoding="utf-8") as f:
+                        for line in f.readlines()[1:]:
+                            cols = line.split()
+                            if len(cols) >= 4 and cols[1] == "00000000" and (int(cols[3], 16) & 2):
+                                return
+                except Exception:
+                    return
+                time.sleep(0.25)
+
         def handle_request(raw: bytes) -> bytes:
             try:
                 req = json.loads(raw.decode("utf-8"))
                 action = req.get("action")
                 if action == "status":
+                    sync_host_clock(req.get("host_time"))
                     return handle_status()
+                if action == "public_read":
+                    wait_for_default_route(5.0)
+                    import base64
+                    code = base64.b64decode("\(reader)").decode()
+                    result = subprocess.run(
+                        ["/usr/bin/python3", "-I", "-B", "-S", "-c", code],
+                        input=raw, cwd="/", env={}, capture_output=True, timeout=20,
+                        user="nobody", group="nogroup", extra_groups=[])
+                    if result.returncode != 0 and not getattr(result, "stdout", None):
+                        return b'{"error":"public read unavailable"}\\n'
+                    return result.stdout
                 if action == "open_browser":
                     return handle_open_browser(str(req.get("url") or "").strip())
                 cmd = req.get("command", "")
@@ -1251,7 +2140,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         let serviceUnit = """
         [Unit]
         Description=OpenBot VM Guest Exec Agent (AF_VSOCK)
-        After=network.target
+        After=local-fs.target
 
         [Service]
         Type=simple
@@ -1273,6 +2162,9 @@ public final class AgentVMPlugin: @unchecked Sendable {
         [Service]
         Type=oneshot
         RemainAfterExit=yes
+        Nice=15
+        IOSchedulingClass=idle
+        ExecStartPre=/bin/sleep 15
         ExecStart=/bin/bash /opt/openbot/openbot-vm-bootstrap.sh
         StandardOutput=journal+console
         StandardError=journal+console
@@ -1292,8 +2184,10 @@ public final class AgentVMPlugin: @unchecked Sendable {
               match:
                 name: "e*"
               dhcp4: true
-              optional: true
-        """
+              dhcp6: false
+              dhcp-identifier: mac
+              link-local: []
+        """ + "\n"
         let netplanB64 = Data(netplanConfig.utf8).base64EncodedString()
 
         let mountVaultLine = (hasVault && config.capabilities.mountObsidianVaultReadOnly)
@@ -1338,6 +2232,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             encoding: b64
             content: \(bootstrapServiceB64)
         runcmd:
+          - systemctl mask systemd-networkd-wait-online.service || true
           - netplan apply || true
           - mkdir -p /workspace\(hasVault ? " /vault" : "") /opt/openbot /var/lib
           - grep -q 'workspace /workspace' /etc/fstab || echo 'workspace /workspace virtiofs rw,nofail 0 0' >> /etc/fstab
@@ -1354,22 +2249,38 @@ public final class AgentVMPlugin: @unchecked Sendable {
 
     #if canImport(Virtualization)
     /// Builds and validates a native `VZVirtualMachineConfiguration`.
-    /// Prefers modern `VZEFIBootLoader` (Ubuntu 24.04 ARM64). If a custom `vmlinuz` is present on disk, uses `VZLinuxBootLoader`.
+    /// Uses `VZLinuxBootLoader` when a validated `vmlinuz` is present (standard Direct Kernel path),
+    /// or `VZEFIBootLoader` when booting an existing valid UEFI GPT/MBR disk image.
     public func buildVZConfiguration(
         config: AgentVMPluginConfig,
-        obsidianVaultPath: String? = nil
+        obsidianVaultPath: String? = nil,
+        publicReadOnly: Bool = false
     ) throws -> VZVirtualMachineConfiguration {
+        #if !arch(arm64)
+        throw AgentVMError.incompatibleHost("This Mac is not Apple Silicon (arm64). OpenBot's Linux VM requires an Apple Silicon Mac.")
+        #endif
+
+        let storageDir = URL(fileURLWithPath: config.vmStoragePath, isDirectory: true)
+        try ensureSufficientDiskSpace(at: storageDir, requiredBytes: Self.minimumBootDiskSpaceBytes)
+
         let kernel = kernelURL(in: config)
         let initrd = initrdURL(in: config)
         let rootDisk = rootDiskURL(in: config)
-        let useDirectKernel = FileManager.default.fileExists(atPath: kernel.path)
-        let hasBootableDisk = isBootableDiskImage(at: rootDisk)
+        let health = inspectDiskHealth(config: config)
+        let hasPartitionTable = isBootableDiskImage(at: rootDisk)
 
-        guard FileManager.default.fileExists(atPath: rootDisk.path) else {
-            throw AgentVMError.missingBootArtifacts("Disk image rootfs.img not found at \(rootDisk.path). Click \"Install Ubuntu ARM64\".")
-        }
-        guard hasBootableDisk || useDirectKernel else {
-            throw AgentVMError.missingBootArtifacts("Disk rootfs.img is empty (no OS). Click \"Install Ubuntu ARM64\" to download and prepare a bootable Linux image.")
+        let useDirectKernel: Bool
+        switch health {
+        case .validDirectKernel:
+            useDirectKernel = true
+        case .validUEFI:
+            useDirectKernel = false
+        case .missing:
+            throw AgentVMError.missingBootArtifacts("Disk image rootfs.img not found at \(rootDisk.path).")
+        case .missingKernelOrInitrd(let detail):
+            throw AgentVMError.missingBootArtifacts(detail)
+        case .corrupted(let reason):
+            throw AgentVMError.corruptedImage(reason)
         }
 
         let vzConfig = VZVirtualMachineConfiguration()
@@ -1384,18 +2295,21 @@ public final class AgentVMPlugin: @unchecked Sendable {
         let maxRAM = VZVirtualMachineConfiguration.maximumAllowedMemorySize
         vzConfig.memorySize = min(max(requestedRAM, minRAM), maxRAM)
 
-        // Boot Loader: modern UEFI (VZEFIBootLoader) or custom kernel (VZLinuxBootLoader)
+        // Boot Loader: Direct Kernel (VZLinuxBootLoader) or UEFI (VZEFIBootLoader)
         if useDirectKernel {
             let bootLoader = VZLinuxBootLoader(kernelURL: kernel)
             if FileManager.default.fileExists(atPath: initrd.path) {
                 bootLoader.initialRamdiskURL = initrd
             }
-            bootLoader.commandLine = "console=hvc0 root=/dev/vda rw"
+            // Partitioned GPT/MBR Ubuntu images use partition 1; raw ext4 images use the whole disk.
+            let root = hasPartitionTable ? "/dev/vda1" : "/dev/vda"
+            bootLoader.commandLine = "console=hvc0 root=\(root) rw"
             vzConfig.bootLoader = bootLoader
         } else {
             let efiURL = efiVariableStoreURL(in: config)
+            let efiSize = ((try? FileManager.default.attributesOfItem(atPath: efiURL.path))?[.size] as? NSNumber)?.uint64Value ?? 0
             let variableStore: VZEFIVariableStore
-            if FileManager.default.fileExists(atPath: efiURL.path) {
+            if FileManager.default.fileExists(atPath: efiURL.path), efiSize > 0 {
                 variableStore = VZEFIVariableStore(url: efiURL)
             } else {
                 variableStore = try VZEFIVariableStore(creatingVariableStoreAt: efiURL, options: [.allowOverwrite])
@@ -1450,6 +2364,9 @@ public final class AgentVMPlugin: @unchecked Sendable {
         // VirtioFS shared folders (/workspace + optional read-only Obsidian Vault + Rosetta)
         var directoryDevices: [VZDirectorySharingDeviceConfiguration] = []
         let workspaceURL = URL(fileURLWithPath: config.sharedWorkspacePath, isDirectory: true)
+        guard !ProtectedHostShell.overlapsTelegram(workspaceURL, includingParents: true) else {
+            throw AgentVMError.configurationInvalid("Choose a workspace outside Telegram storage.")
+        }
         if FileManager.default.fileExists(atPath: workspaceURL.path) {
             let wsShare = VZSingleDirectoryShare(directory: VZSharedDirectory(url: workspaceURL, readOnly: false))
             let wsDevice = VZVirtioFileSystemDeviceConfiguration(tag: "workspace")
@@ -1461,6 +2378,9 @@ public final class AgentVMPlugin: @unchecked Sendable {
            let vaultPath = obsidianVaultPath,
            FileManager.default.fileExists(atPath: vaultPath) {
             let vaultURL = URL(fileURLWithPath: vaultPath, isDirectory: true)
+            guard !ProtectedHostShell.overlapsTelegram(vaultURL, includingParents: true) else {
+                throw AgentVMError.configurationInvalid("Choose a vault outside Telegram storage.")
+            }
             let vaultShare = VZSingleDirectoryShare(directory: VZSharedDirectory(url: vaultURL, readOnly: true))
             let vaultDevice = VZVirtioFileSystemDeviceConfiguration(tag: "vault")
             vaultDevice.share = vaultShare
@@ -1476,7 +2396,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             directoryDevices.append(rosettaDevice)
         }
         #endif
-        vzConfig.directorySharingDevices = directoryDevices
+        vzConfig.directorySharingDevices = publicReadOnly ? [] : directoryDevices
 
         // Serial Console (live Linux boot and cloud-init output)
         let readPipe = Pipe()
@@ -1510,7 +2430,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             let spicePort = VZVirtioConsolePortConfiguration()
             spicePort.name = VZSpiceAgentPortAttachment.spiceAgentPortName
             let spiceAttachment = VZSpiceAgentPortAttachment()
-            spiceAttachment.sharesClipboard = true
+            spiceAttachment.sharesClipboard = !publicReadOnly
             spicePort.attachment = spiceAttachment
             spiceConsole.ports[0] = spicePort
             vzConfig.consoleDevices = [spiceConsole]
@@ -1530,7 +2450,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
 
     /// Starts the native Linux VM via Apple Virtualization.framework (strictly on the main queue for `VZVirtualMachineView`).
     @MainActor
-    public func startVM(config: AgentVMPluginConfig, obsidianVaultPath: String? = nil) async throws {
+    public func startVM(config: AgentVMPluginConfig, obsidianVaultPath: String? = nil, publicReadOnly: Bool = false) async throws {
         guard hasVirtualizationEntitlement() else {
             throw AgentVMError.missingEntitlement
         }
@@ -1538,7 +2458,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
             throw AgentVMError.alreadyRunning
         }
 
-        let vzConfig = try buildVZConfiguration(config: config, obsidianVaultPath: obsidianVaultPath)
+        let vzConfig = try buildVZConfiguration(config: config, obsidianVaultPath: obsidianVaultPath, publicReadOnly: publicReadOnly)
         // Initialization on DispatchQueue.main is required for VZVirtualMachineView
         let vm = VZVirtualMachine(configuration: vzConfig)
         let delegate = VMDelegateBridge()
@@ -1557,6 +2477,7 @@ public final class AgentVMPlugin: @unchecked Sendable {
         self.virtualMachine = vm
 
         let bootModeLabel = FileManager.default.fileExists(atPath: kernelURL(in: config).path) ? "Direct Kernel" : "UEFI"
+        setSerialLogFile(at: URL(fileURLWithPath: config.vmStoragePath, isDirectory: true).appendingPathComponent("serial.log"))
         appendSerialLog("[OpenBot VM] Starting \(config.vmName) (\(bootModeLabel), \(vzConfig.cpuCount) vCPU, \(config.memoryGB) GB RAM, network: \(config.networkMode.rawValue))...\n")
 
         do {
@@ -1619,37 +2540,39 @@ public final class AgentVMPlugin: @unchecked Sendable {
         onVMResumed?()
     }
 
-    /// Stops a running or paused Linux VM.
+    /// Sends a synchronous ACPI shutdown request when the host app is terminating so ext4 can flush cleanly.
+    @MainActor
+    public func requestShutdownSyncIfRunning() {
+        guard let vm = virtualMachine, vm.state == .running, vm.canRequestStop else { return }
+        try? vm.requestStop()
+    }
+
+    /// Stops a running or paused Linux VM cleanly (up to 8s ACPI grace period, returning immediately on guest stop).
     @MainActor
     public func stopVM() async throws {
         guard let vm = virtualMachine else { return }
         if vm.state == .paused {
             try? await resumeVM()
         }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            if vm.canRequestStop {
-                do {
-                    try vm.requestStop()
-                    // If the guest does not shut down within 3 seconds, force-stop it
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                        if vm.state == .running || vm.state == .stopping {
-                            vm.stop { _ in
-                                continuation.resume()
-                            }
-                        } else {
-                            continuation.resume()
-                        }
+        if vm.canRequestStop {
+            if (try? vm.requestStop()) != nil {
+                let deadline = Date().addingTimeInterval(8.0)
+                while Date() < deadline {
+                    if vm.state != .running && vm.state != .stopping {
+                        break
                     }
-                    return
-                } catch {
-                    // Fall back to force-stop
+                    try? await Task.sleep(for: .milliseconds(250))
                 }
             }
-            vm.stop { error in
-                if let error {
-                    continuation.resume(throwing: AgentVMError.runtimeFailure(error.localizedDescription))
-                } else {
-                    continuation.resume()
+        }
+        if vm.state == .running || vm.state == .stopping {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                vm.stop { error in
+                    if let error {
+                        continuation.resume(throwing: AgentVMError.runtimeFailure(error.localizedDescription))
+                    } else {
+                        continuation.resume()
+                    }
                 }
             }
         }
@@ -1722,46 +2645,74 @@ public final class AgentVMPlugin: @unchecked Sendable {
 
     /// Syncs the latest idempotent desktop setup script & guest agent into an existing running VM
     /// so older provisioned disks stop re-running apt/lightdm on every boot.
-    public func syncGuestScriptsInRunningVM() async {
+    /// Returns `true` only when the guest agent is verified responsive after any update.
+    @discardableResult
+    public func syncGuestScriptsInRunningVM() async -> Bool {
         let isRunning = await MainActor.run { self.virtualMachine?.state == .running }
-        guard isRunning else { return }
+        guard isRunning, !currentControlMode().isHumanInControl else { return false }
         let desktopB64 = Data(generateDesktopSetupScript().utf8).base64EncodedString()
         let agentB64 = Data(generateGuestAgentPythonScript().utf8).base64EncodedString()
         let cmd = """
         sudo mkdir -p /opt/openbot && \
         echo '\(desktopB64)' | base64 -d | sudo tee /opt/openbot/openbot-gui-setup.sh >/dev/null && \
         sudo chmod +x /opt/openbot/openbot-gui-setup.sh && \
-        echo '\(agentB64)' | base64 -d | sudo tee /opt/openbot/openbot-vm-agent.py >/dev/null && \
-        sudo chmod +x /opt/openbot/openbot-vm-agent.py && \
+        agent=/opt/openbot/openbot-vm-agent.py
+        if ! echo '\(agentB64)' | base64 -d | cmp -s - "$agent"; then
+          echo '\(agentB64)' | base64 -d | sudo tee "$agent.new" >/dev/null &&
+          sudo chmod +x "$agent.new" && sudo mv "$agent.new" "$agent" &&
+          sudo systemctl restart --no-block openbot-vm-agent.service &&
+          echo OPENBOT_AGENT_RESTARTED
+        else
+          echo OPENBOT_AGENT_UNCHANGED
+        fi
         if pgrep -x Xorg >/dev/null 2>&1 && (pgrep -x xfce4-session >/dev/null 2>&1 || pgrep -x xfwm4 >/dev/null 2>&1) && (command -v firefox >/dev/null 2>&1 || command -v falkon >/dev/null 2>&1); then
           sudo touch /var/lib/openbot-gui.done
           printf 'desktop_ready|Ubuntu Desktop (XFCE4) is ready!\\n' | sudo tee /var/lib/openbot-boot-status >/dev/null
         fi
         """
-        _ = try? await sendVsockCommand(cmd, cwd: "/", timeout: 15)
+        guard let result = try? await sendVsockCommand(cmd, cwd: "/", timeout: 15),
+              result.executed, result.exitCode == 0 else {
+            return false
+        }
+        if result.stdout.contains("OPENBOT_AGENT_RESTARTED") {
+            // Wait up to 12 seconds for the restarted guest agent to bind vsock and respond again.
+            for _ in 0..<12 {
+                try? await Task.sleep(for: .seconds(1))
+                let probe = await probeGuestAgent(expectGUI: false)
+                if probe.agentResponded {
+                    return true
+                }
+            }
+            return false
+        }
+        return true
     }
 
-    /// Probes real guest OS and graphical desktop readiness (XFCE4 + Xorg + browser) over vsock.
+    /// Probes the guest agent over vsock, syncing host wall-clock time if skewed, and returns both
+    /// the guest status and an explicit boolean indicating whether the guest agent actually answered.
     /// Does not reset the idle timer (so it does not interfere with smart auto-sleep).
-    public func probeGuestReadiness(expectGUI: Bool = true) async -> AgentVMGuestStatus {
+    public func probeGuestAgent(expectGUI: Bool = true) async -> AgentVMGuestProbeResult {
         let vmState = await MainActor.run { self.virtualMachine?.state }
         switch vmState {
         case .none, .stopped, .stopping, .error:
-            return .offline
+            return AgentVMGuestProbeResult(status: .offline, agentResponded: false)
         case .starting:
-            return .bootingSystem(detail: "Starting Apple Virtualization hypervisor and UEFI...")
+            return AgentVMGuestProbeResult(status: .bootingSystem(detail: "Starting Apple Virtualization hypervisor..."), agentResponded: false)
         case .paused, .pausing, .saving, .restoring, .resuming:
-            return .startingDesktop(detail: "Waking virtual machine from pause...")
+            return AgentVMGuestProbeResult(status: .bootingSystem(detail: "Waking virtual machine from pause..."), agentResponded: false)
         case .running:
             break
         @unknown default:
-            return .bootingSystem(detail: "Initializing virtual machine...")
+            return AgentVMGuestProbeResult(status: .bootingSystem(detail: "Initializing virtual machine..."), agentResponded: false)
         }
 
         do {
-            let responseData = try await sendVsockRawPayload(["action": "status"])
+            let responseData = try await sendVsockRawPayload([
+                "action": "status",
+                "host_time": Int(Date().timeIntervalSince1970)
+            ])
             guard let json = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
-                return .bootingSystem(detail: "Waiting for guest vsock agent response...")
+                return AgentVMGuestProbeResult(status: .bootingSystem(detail: "Waiting for guest vsock agent response..."), agentResponded: false)
             }
 
             // New status protocol (openbot-vm-agent.py v2)
@@ -1776,28 +2727,46 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 let browser = (json["browser_name"] as? String) ?? ""
 
                 if xorgRunning && desktopRunning {
-                    return .desktopReady(
-                        browserName: browser.isEmpty ? nil : browser,
-                        toolsInstalling: !bootstrapDone && bootstrapActive
-                    )
-                }
-                if stage == "error" {
-                    return .error(detail.isEmpty ? "Failed to start Xorg/XFCE4." : detail)
-                }
-                if (bootstrapActive && !guiInstalled) || (bootstrapActive && stage == "installing_desktop") {
-                    return .installingDesktop(
-                        detail: detail.isEmpty ? "Installing XFCE4 desktop and Firefox browser..." : detail
-                    )
-                }
-                if guiInstalled || stage == "starting_desktop" {
-                    return .startingDesktop(
-                        detail: detail.isEmpty ? "Starting LightDM and XFCE4 desktop..." : detail
+                    return AgentVMGuestProbeResult(
+                        status: .desktopReady(
+                            browserName: browser.isEmpty ? nil : browser,
+                            toolsInstalling: !bootstrapDone && bootstrapActive
+                        ),
+                        agentResponded: true
                     )
                 }
                 if !expectGUI {
-                    return .cliOnly(detail: "Interactive desktop is disabled in VM settings.")
+                    let cliDetail = bootstrapActive
+                        ? "Guest agent ready (finishing background setup)."
+                        : "Guest agent ready (console mode)."
+                    return AgentVMGuestProbeResult(status: .cliOnly(detail: cliDetail), agentResponded: true)
                 }
-                return .cliOnly(detail: "Graphical desktop is not installed in this VM image yet.")
+                if stage == "error" {
+                    return AgentVMGuestProbeResult(
+                        status: .error(detail.isEmpty ? "Failed to start Xorg/XFCE4." : detail),
+                        agentResponded: true
+                    )
+                }
+                if (bootstrapActive && !guiInstalled) || (bootstrapActive && stage == "installing_desktop") {
+                    return AgentVMGuestProbeResult(
+                        status: .installingDesktop(
+                            detail: detail.isEmpty ? "Installing XFCE4 desktop and Firefox browser..." : detail
+                        ),
+                        agentResponded: true
+                    )
+                }
+                if guiInstalled || stage == "starting_desktop" {
+                    return AgentVMGuestProbeResult(
+                        status: .startingDesktop(
+                            detail: detail.isEmpty ? "Starting LightDM and XFCE4 desktop..." : detail
+                        ),
+                        agentResponded: true
+                    )
+                }
+                return AgentVMGuestProbeResult(
+                    status: .cliOnly(detail: "Graphical desktop is not installed in this VM image yet."),
+                    agentResponded: true
+                )
             }
 
             // Fallback for older openbot-vm-agent.py (without action=status)
@@ -1806,20 +2775,46 @@ public final class AgentVMPlugin: @unchecked Sendable {
             if let pJson = try JSONSerialization.jsonObject(with: probe) as? [String: Any],
                let out = (pJson["stdout"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) {
                 if out.contains("READY") {
-                    return .desktopReady(browserName: nil, toolsInstalling: false)
+                    return AgentVMGuestProbeResult(status: .desktopReady(browserName: nil, toolsInstalling: false), agentResponded: true)
+                }
+                if !expectGUI {
+                    return AgentVMGuestProbeResult(status: .cliOnly(detail: "Guest agent ready (console mode)."), agentResponded: true)
                 }
                 if out.contains("BOOTSTRAPPING") {
-                    return .installingDesktop(detail: "Setting up XFCE4 desktop and browser...")
+                    return AgentVMGuestProbeResult(status: .installingDesktop(detail: "Setting up XFCE4 desktop and browser..."), agentResponded: true)
                 }
-                return .cliOnly(detail: "VM is running in console mode. Install GUI or reprovision the VM.")
+                return AgentVMGuestProbeResult(status: .cliOnly(detail: "VM is running in console mode. Install GUI or reprovision the VM."), agentResponded: true)
             }
-            return .bootingSystem(detail: "Starting Linux services...")
+            return AgentVMGuestProbeResult(status: .bootingSystem(detail: "Starting Linux services..."), agentResponded: false)
         } catch {
-            return .bootingSystem(detail: "Booting Linux kernel, network, and vsock agent...")
+            let code = (error as NSError).code
+            return AgentVMGuestProbeResult(
+                status: .bootingSystem(detail: "Waiting for Linux guest agent (\(code))."),
+                agentResponded: false,
+                vsockErrorCode: code
+            )
         }
     }
 
+    /// Probes real guest OS and graphical desktop readiness (XFCE4 + Xorg + browser) over vsock.
+    /// Does not reset the idle timer (so it does not interfere with smart auto-sleep).
+    public func probeGuestReadiness(expectGUI: Bool = true) async -> AgentVMGuestStatus {
+        await probeGuestAgent(expectGUI: expectGUI).status
+    }
+
     private func sendVsockRawPayload(_ payload: [String: Any]) async throws -> Data {
+        let action = payload["action"] as? String
+        let publicRead = (action == "public_read")
+        let readTimeoutSeconds: Double
+        if publicRead {
+            readTimeoutSeconds = 25.0
+        } else if action == "status" {
+            readTimeoutSeconds = 5.0
+        } else if let cmdTimeout = payload["timeout"] as? Int {
+            readTimeoutSeconds = Double(max(10, min(cmdTimeout + 10, 600)))
+        } else {
+            readTimeoutSeconds = 30.0
+        }
         let requestData = try JSONSerialization.data(withJSONObject: payload) + Data("\n".utf8)
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.main.async {
@@ -1829,7 +2824,15 @@ public final class AgentVMPlugin: @unchecked Sendable {
                     continuation.resume(throwing: AgentVMError.vmNotRunning)
                     return
                 }
+                let gate = VsockConnectGate()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                    if gate.claim() { continuation.resume(throwing: AgentVMError.runtimeFailure("Guest connection timed out.")) }
+                }
                 socketDevice.connect(toPort: Self.vsockAgentPort) { result in
+                    guard gate.claim() else {
+                        if case .success(let connection) = result { connection.close() }
+                        return
+                    }
                     switch result {
                     case .failure(let error):
                         continuation.resume(throwing: error)
@@ -1838,14 +2841,51 @@ public final class AgentVMPlugin: @unchecked Sendable {
                         DispatchQueue.global(qos: .userInitiated).async {
                             defer { boxed.connection.close() }
                             let handle = FileHandle(fileDescriptor: boxed.connection.fileDescriptor, closeOnDealloc: false)
-                            handle.write(requestData)
-                            let reply = handle.readDataToEndOfFile()
-                            continuation.resume(returning: reply)
+                            do {
+                                try handle.write(contentsOf: requestData)
+                                // The guest sends one newline-delimited JSON frame. A virtio
+                                // disconnect after the frame is not an end-of-file guarantee.
+                                let deadline = Date().addingTimeInterval(readTimeoutSeconds)
+                                var reply = Data()
+                                while reply.last != 10 {
+                                    let remainingMs = Int32(max(1, min(Int(deadline.timeIntervalSinceNow * 1000), 600_000)))
+                                    if deadline.timeIntervalSinceNow <= 0 {
+                                        throw publicRead
+                                            ? CommitmentPreparation.Failure.unavailable
+                                            : AgentVMError.guestAgentUnresponsive("Guest agent did not finish responding within \(Int(readTimeoutSeconds))s.")
+                                    }
+                                    var descriptor = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                                    let ready = poll(&descriptor, 1, remainingMs)
+                                    guard ready > 0 else {
+                                        throw publicRead
+                                            ? CommitmentPreparation.Failure.unavailable
+                                            : AgentVMError.guestAgentUnresponsive("Guest agent timed out after \(Int(readTimeoutSeconds))s.")
+                                    }
+                                    guard let chunk = try handle.read(upToCount: 65536), !chunk.isEmpty else {
+                                        throw AgentVMError.runtimeFailure("Incomplete guest response.")
+                                    }
+                                    reply.append(chunk)
+                                    if publicRead && reply.count > 400_000 { throw CommitmentPreparation.Failure.invalidEvidence }
+                                }
+                                continuation.resume(returning: reply)
+                            } catch { continuation.resume(throwing: error) }
                         }
                     }
                 }
             }
         }
+    }
+
+    /// Never fall back to a general command or a host network request on an old/unavailable guest.
+    public func readPublic(_ request: PublicRead, config: AgentVMPluginConfig) async throws -> String {
+        guard config.enabled, config.networkMode == .nat, !currentControlMode().isHumanInControl,
+              let payload = request.payload else { throw CommitmentPreparation.Failure.unavailable }
+        recordActivity()
+        let data = try await sendVsockRawPayload(payload)
+        guard data.count <= 400_000, let text = String(data: data, encoding: .utf8) else {
+            throw CommitmentPreparation.Failure.invalidEvidence
+        }
+        return text
     }
 
     private func sendVsockCommand(_ command: String, cwd: String = "/workspace", timeout: Int = 60) async throws -> AgentVMCommandResult {
@@ -1994,15 +3034,32 @@ public final class AgentVMPlugin: @unchecked Sendable {
         serialLogBuffer = ""
     }
 
+    private func setSerialLogFile(at url: URL) {
+        logLock.lock()
+        serialLogFileURL = url
+        logLock.unlock()
+        try? Data().write(to: url, options: .atomic)
+    }
+
     private func appendSerialLog(_ text: String) {
         let snapshot: String
+        let fileURL: URL?
         logLock.lock()
         serialLogBuffer += text
         if serialLogBuffer.count > 32_000 {
             serialLogBuffer = String(serialLogBuffer.suffix(24_000))
         }
         snapshot = serialLogBuffer
+        fileURL = serialLogFileURL
         logLock.unlock()
+        if let fileURL, let data = text.data(using: .utf8) {
+            if let handle = try? FileHandle(forWritingTo: fileURL) {
+                defer { try? handle.close() }
+                if let size = try? handle.seekToEnd(), size < 262_144 {
+                    try? handle.write(contentsOf: data)
+                }
+            }
+        }
         onSerialLogUpdate?(snapshot)
     }
 
@@ -2019,6 +3076,57 @@ public final class AgentVMPlugin: @unchecked Sendable {
         return nil
     }
 
+    /// Extracts a concise boot failure hint from serial console output when the guest agent fails to appear.
+    public func diagnoseBootFailureFromSerialLogs() -> String? {
+        let logs = readSerialLogs()
+        let lines = logs
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("[OpenBot VM]") }
+
+        let patterns = [
+            "Kernel panic",
+            "Unable to mount root fs",
+            "EXT4-fs error",
+            "fsck failed",
+            "emergency mode",
+            "initramfs",
+            "Failed to mount",
+            "systemd-networkd-wait-online",
+            "cloud-init.*FAILED"
+        ]
+        for pattern in patterns {
+            if let match = lines.last(where: { $0.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }) {
+                return String(match.prefix(180))
+            }
+        }
+        return nil
+    }
+
+    private func runDecompressToFile(sourceURL: URL, destinationURL: URL) async throws -> Int32 {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let fm = FileManager.default
+                try? fm.removeItem(at: destinationURL)
+                fm.createFile(atPath: destinationURL.path, contents: nil)
+                do {
+                    let outHandle = try FileHandle(forWritingTo: destinationURL)
+                    defer { try? outHandle.close() }
+                    let proc = Process()
+                    proc.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip")
+                    proc.arguments = ["-c", sourceURL.path]
+                    proc.standardOutput = outHandle
+                    proc.standardError = FileHandle.nullDevice
+                    try proc.run()
+                    proc.waitUntilExit()
+                    continuation.resume(returning: proc.terminationStatus)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     private func runCommandStreaming(
         executable: String,
         arguments: [String],
@@ -2029,26 +3137,29 @@ public final class AgentVMPlugin: @unchecked Sendable {
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: executable)
                 proc.arguments = arguments
+                proc.standardOutput = FileHandle.nullDevice
 
-                let errPipe = Pipe()
-                proc.standardError = errPipe
-                proc.standardOutput = Pipe()
-
+                var errPipe: Pipe?
                 if let onOutput {
-                    errPipe.fileHandleForReading.readabilityHandler = { handle in
+                    let pipe = Pipe()
+                    errPipe = pipe
+                    proc.standardError = pipe
+                    pipe.fileHandleForReading.readabilityHandler = { handle in
                         let data = handle.availableData
                         guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
                         onOutput(text)
                     }
+                } else {
+                    proc.standardError = FileHandle.nullDevice
                 }
 
                 do {
                     try proc.run()
                     proc.waitUntilExit()
-                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe?.fileHandleForReading.readabilityHandler = nil
                     continuation.resume(returning: proc.terminationStatus)
                 } catch {
-                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe?.fileHandleForReading.readabilityHandler = nil
                     continuation.resume(throwing: error)
                 }
             }
