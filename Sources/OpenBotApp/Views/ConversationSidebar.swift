@@ -114,27 +114,27 @@ struct ConversationSidebar: View {
             sidebarActions
         }
         .navigationTitle("OpenBot")
-    }
-
-    private var sidebarActions: some View {
-        Group {
-            HStack {
-                Button("Settings…", obIcon: "gearshape") { openWindow(id: "preferences") }
-                    .help("Settings (⌘,)")
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.primary)
-                Spacer()
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
                 Button("New Agent…", obIcon: "plus") { state.editingResident = ResidentAgent() }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
                     .disabled(state.rosterError != nil)
                     .help("New agent (⇧⌘N)")
             }
-            .tint(OBColor.control)
-            .padding(.horizontal, 14).padding(.vertical, 8)
         }
+    }
+
+    private var sidebarActions: some View {
+        HStack {
+            Button("Settings…", obIcon: "gearshape") { openWindow(id: "preferences") }
+                .help("Settings (⌘,)")
+                .buttonStyle(.borderless)
+                .foregroundStyle(.primary)
+            Spacer()
+        }
+        .frame(minHeight: 28)
+        .tint(OBColor.control)
+        .padding(.horizontal, 14).padding(.vertical, 8)
     }
 }
 
