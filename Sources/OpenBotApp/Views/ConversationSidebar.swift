@@ -70,22 +70,37 @@ struct ConversationSidebar: View {
     var body: some View {
         let workspace = SidebarSection.workspace
         VStack(spacing: 0) {
+            HStack {
+                Text("Chats")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("New Agent…", obIcon: "plus") { state.editingResident = ResidentAgent() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
+                    .disabled(state.rosterError != nil)
+                    .help("New agent (⇧⌘N)")
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 10)
+            .padding(.top, 6)
+
             List(selection: selection) {
-                Section("Chats") {
-                    AgentSidebarRow(agent: nil)
-                        .tag(WorkspaceDestination.chief)
-                    ForEach(state.residents) { agent in
-                        AgentSidebarRow(agent: agent)
-                            .tag(WorkspaceDestination.specialist(agent.id))
-                            .contextMenu {
-                                Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
-                                Divider()
-                                Button("Delete Agent…", obIcon: "trash", role: .destructive) {
-                                    state.pendingResidentDeletion = agent
-                                }
-                                .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
+                AgentSidebarRow(agent: nil)
+                    .tag(WorkspaceDestination.chief)
+                ForEach(state.residents) { agent in
+                    AgentSidebarRow(agent: agent)
+                        .tag(WorkspaceDestination.specialist(agent.id))
+                        .contextMenu {
+                            Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
+                            Divider()
+                            Button("Delete Agent…", obIcon: "trash", role: .destructive) {
+                                state.pendingResidentDeletion = agent
                             }
-                    }
+                            .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
+                        }
                 }
                 if let error = state.rosterError {
                     Label(error, obIcon: "exclamationmark.triangle")
@@ -126,15 +141,6 @@ struct ConversationSidebar: View {
             sidebarActions
         }
         .navigationTitle("OpenBot")
-        .toolbar {
-            ToolbarSpacer(.flexible, placement: .primaryAction)
-            ToolbarItem(placement: .primaryAction) {
-                Button("New Agent…", obIcon: "plus") { state.editingResident = ResidentAgent() }
-                    .labelStyle(.iconOnly)
-                    .disabled(state.rosterError != nil)
-                    .help("New agent (⇧⌘N)")
-            }
-        }
     }
 
     private func workspaceRow(_ item: SidebarSection, last: Bool) -> some View {
