@@ -112,6 +112,23 @@ struct ToolBlockParserTests {
 
         let deepSeekV3Tokens = "Summary ready.\n<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>search<｜tool▁call▁end｜><｜tool▁calls▁end｜>"
         #expect(ToolBlockParser.stripLeakedToolMarkup(from: deepSeekV3Tokens) == "Summary ready.")
+
+        let atemLeaked = """
+        Got it — saving reels to memory.
+
+        <atem:function_calls>
+        <atem:invoke name="user_profile_update">
+        <atem:parameter name="fact">Save all reels and tiktoks to memory.</atem:parameter>
+        <atem:parameter name="section">proactive_preferences</atem:parameter>
+        <atem:parameter name="confidence">1.0</atem:parameter>
+        </atem:invoke>
+        </atem:function_calls>
+        """
+        #expect(ToolBlockParser.containsLeakedToolMarkup(atemLeaked))
+        #expect(ToolBlockParser.stripLeakedToolMarkup(from: atemLeaked) == "Got it — saving reels to memory.")
+        let extractedAtem = ToolBlockParser.extract(named: "USER_PROFILE_UPDATE", from: atemLeaked)
+        #expect(extractedAtem != nil)
+        #expect(extractedAtem?.contains("Save all reels and tiktoks to memory.") == true)
     }
 
     @Test("SubagentRunner recovers from leaked DSML without returning raw markup")

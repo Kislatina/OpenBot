@@ -70,9 +70,9 @@ public enum ToolBlockParser {
             }
             if matchedBracket { continue }
 
-            // 2. All DSML / XML <invoke name="TAG"> occurrences
+            // 2. All DSML / XML <invoke name="TAG"> occurrences (including namespaced e.g. <atem:invoke>)
             let escapedTag = NSRegularExpression.escapedPattern(for: tag)
-            let invokePattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?invoke\b[^>]*\bname\s*=\s*["']"# + escapedTag + #"["'][^>]*>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?invoke\s*>"#
+            let invokePattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*|[a-z0-9_-]+:)?invoke\b[^>]*\bname\s*=\s*["']"# + escapedTag + #"["'][^>]*>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*|[a-z0-9_-]+:)?invoke\s*>"#
             if let invokeRegex = try? NSRegularExpression(pattern: invokePattern, options: [.caseInsensitive]) {
                 let matches = invokeRegex.matches(in: text, options: [], range: NSRange(location: 0, length: fullLength))
                 var matchedInvoke = false
@@ -147,11 +147,11 @@ public enum ToolBlockParser {
     }
 
     /// Parses DeepSeek DSML (`< | DSML | invoke name="TAG">` / `<｜DSML｜invoke name="TAG">`)
-    /// and standard XML `<invoke name="TAG">` blocks.
+    /// and standard or namespaced XML `<invoke name="TAG">` / `<atem:invoke name="TAG">` blocks.
     private static func extractInvokeBlock(named tag: String, from text: String) -> String? {
         let escapedTag = NSRegularExpression.escapedPattern(for: tag)
-        // Matches optional DSML prefix like `< | DSML | invoke ...>` or `<｜DSML｜invoke ...>` or `<invoke ...>`
-        let invokePattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?invoke\b[^>]*\bname\s*=\s*["']"# + escapedTag + #"["'][^>]*>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?invoke\s*>"#
+        // Matches optional DSML or XML namespace prefix like `< | DSML | invoke ...>`, `<atem:invoke ...>`, or `<invoke ...>`
+        let invokePattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*|[a-z0-9_-]+:)?invoke\b[^>]*\bname\s*=\s*["']"# + escapedTag + #"["'][^>]*>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*|[a-z0-9_-]+:)?invoke\s*>"#
         guard let invokeRegex = try? NSRegularExpression(pattern: invokePattern, options: [.caseInsensitive]) else {
             return nil
         }
@@ -167,7 +167,7 @@ public enum ToolBlockParser {
     }
 
     private static func parseInvokeParameters(innerBody: String, toolTag: String) -> String? {
-        let paramPattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?parameter\b([^>]*)>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*)?parameter\s*>"#
+        let paramPattern = #"<(?:\s*[|｜]\s*DSML\s*[|｜]\s*|[a-z0-9_-]+:)?parameter\b([^>]*)>([\s\S]*?)</(?:\s*[|｜]\s*DSML\s*[|｜]\s*|[a-z0-9_-]+:)?parameter\s*>"#
         guard let paramRegex = try? NSRegularExpression(pattern: paramPattern, options: [.caseInsensitive]) else {
             let trimmed = innerBody.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
@@ -438,9 +438,11 @@ public enum ToolBlockParser {
         // 5. DeepSeek V3 token-style tool call blocks
         #"<｜tool▁calls▁begin｜>[\s\S]*?(?:<｜tool▁calls▁end｜>|$)"#,
         #"<｜tool▁call▁begin｜>[\s\S]*?(?:<｜tool▁call▁end｜>|$)"#,
-        // 6. Anthropic/XML function_calls block (closed or truncated)
-        #"<function_calls\b[^>]*>[\s\S]*?(?:</function_calls\s*>|$)"#,
-        // 7. Qwen/Hermes <tool_call> block (closed or truncated)
-        #"<tool_call\b[^>]*>[\s\S]*?(?:</tool_call\s*>|$)"#
+        // 6. Anthropic/XML or namespaced function_calls block (closed or truncated), e.g. <atem:function_calls>
+        #"<(?:[a-z0-9_-]+:)?function_calls\b[^>]*>[\s\S]*?(?:</(?:[a-z0-9_-]+:)?function_calls\s*>|$)"#,
+        // 7. Standalone XML or namespaced invoke block (closed or truncated), e.g. <atem:invoke>
+        #"<(?:[a-z0-9_-]+:)?invoke\b[^>]*>[\s\S]*?(?:</(?:[a-z0-9_-]+:)?invoke\s*>|$)"#,
+        // 8. Qwen/Hermes or namespaced <tool_call> block (closed or truncated)
+        #"<(?:[a-z0-9_-]+:)?tool_call\b[^>]*>[\s\S]*?(?:</(?:[a-z0-9_-]+:)?tool_call\s*>|$)"#
     ]
 }
