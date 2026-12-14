@@ -25,12 +25,13 @@ enum AgendaFilter: String, CaseIterable {
 
 struct ScheduleAgenda: View {
     @Environment(AppState.self) private var state
+    @Environment(WorkspaceFind.self) private var find
 
     var body: some View {
         @Bindable var navigation = state.schedule
         TimelineView(.everyMinute) { clock in
             let matching = state.activityItems.filter {
-                navigation.agendaFilter.includes($0, now: clock.date) && $0.matches(navigation.agendaSearch)
+                navigation.agendaFilter.includes($0, now: clock.date) && $0.matches(navigation.agendaSearch, caseSensitive: find.caseSensitive)
             }
             let filtered = navigation.day.map { day in matching.filter { $0.occurs(on: day) } } ?? matching
             VStack(spacing: 0) {

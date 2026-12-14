@@ -44,6 +44,7 @@ final class ScheduleNavigation {
     var historySelection: HistorySelection?
     var followUps: [Int64: String] = [:]
     var sending: Set<Int64> = []
+    var companionSearch = ""
     var monitorSearch = ""
     var monitorFilter = MonitorFilter.all
 
@@ -66,7 +67,7 @@ struct CronInboxView: View {
     @Environment(\.appearanceCanvas) private var canvas
     @OBReducedMotion private var reduced
     @State private var reloadID = 0
-    @State private var searching = false
+    @State private var find = WorkspaceFind()
 
     private var newItem: WorkspaceNewItem? {
         switch state.schedule.tab {
@@ -91,17 +92,17 @@ struct CronInboxView: View {
 
     var body: some View {
         @Bindable var navigation = state.schedule
-        let search: Binding<String>? = switch navigation.tab {
+        let search: Binding<String> = switch navigation.tab {
         case .agenda: $navigation.agendaSearch
         case .websites: $navigation.monitorSearch
         case .history: $navigation.runSearch
-        case .companion: nil
+        case .companion: $navigation.companionSearch
         }
         let prompt = switch navigation.tab {
         case .agenda: "Search tasks and schedules"
         case .websites: "Search monitors and URLs"
         case .history: "Search history"
-        case .companion: ""
+        case .companion: "Search companion"
         }
         ZStack {
             switch navigation.tab {
@@ -116,33 +117,15 @@ struct CronInboxView: View {
         .animation(reduced ? nil : OBMotion.panel, value: navigation.tab)
         .navigationSubtitle(subtitle)
         .focusedSceneValue(\.workspaceNewItem, navigation.editor == nil ? newItem : nil)
-        .workspaceSearch(prompt, text: search, inlineAt: 920, presentation: $searching, trailing: true) {
+        .workspaceSearch(prompt, text: search, find: find) {
             OBSegmentedControl(label: "Schedule view", options: ScheduleNavigation.Tab.allCases.map {
                 OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
             }, selection: $navigation.tab)
         }
         .toolbar {
-            if navigation.tab != .companion && !(searching && search != nil) {
+            if navigation.tab != .companion && !find.expanded {
                 ToolbarItem(placement: .primaryAction) { ScheduleFilters() }
                     .sharedBackgroundVisibility(.hidden)
-            }
-            if search != nil {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        withAnimation(reduced ? nil : .smooth(duration: 0.3)) { searching.toggle() }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15, weight: .medium))
-                            .frame(width: 36, height: 32)
-                            .background(searching ? Color.primary.opacity(0.14) : .clear, in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(2)
-                    .glassEffect(.regular, in: .capsule)
-                    .accessibilityLabel("Search")
-                    .help("\(prompt) (⌘F)")
-                }
-                .sharedBackgroundVisibility(.hidden)
             }
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 0) {
@@ -185,6 +168,8 @@ struct CronInboxView: View {
 /// Table rows combine their controls into one accessibility element on macOS.
 /// These rows have independent buttons and menus, but no row-level selection.
 struct ScheduleActionList<Item: Identifiable, Row: View>: View {
+    @Environment(WorkspaceFind.self) private var find
+    @State private var highlight: Item.ID?
     let title: String
     let items: [Item]
     @ViewBuilder let row: (Item) -> Row
@@ -199,6 +184,7 @@ struct ScheduleActionList<Item: Identifiable, Row: View>: View {
                             .padding(.vertical, 4)
                         if item.id != items.last?.id { Divider() }
                     }
+                    .background(highlight == item.id ? Color.accentColor.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 9))
                     .accessibilityElement(children: .contain)
                 }
             }
@@ -206,6 +192,8 @@ struct ScheduleActionList<Item: Identifiable, Row: View>: View {
             .padding(.vertical, 4)
         }
         .accessibilityLabel(title)
+        .onChange(of: find.query(find.term)) { highlight = nil }
+        .searchResults(items.map(\.id), current: highlight) { highlight = $0 }
     }
 }
 

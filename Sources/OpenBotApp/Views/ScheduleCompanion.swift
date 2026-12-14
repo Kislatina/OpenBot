@@ -4,51 +4,80 @@ import UniformTypeIdentifiers
 
 struct ScheduleCompanion: View {
     @Environment(AppState.self) private var state
+    @Environment(WorkspaceFind.self) private var find
+    @State private var highlighted: String?
     @State private var confirmRepair = false
     @State private var confirmArchive = false
     @State private var choosingBackupFolder = false
 
     var body: some View {
-        @Bindable var model = state
+        let query = find.query(state.schedule.companionSearch)
+        let rules = state.proactiveCompanionState.directives.flatMap {
+            [$0.title, $0.instructions, $0.scope.displayName] + $0.sources + $0.targetChats
+        }
+        let history = state.recentAuditLogs.prefix(6).flatMap { [$0.summary, $0.trigger, $0.modelUsed] }
+        let sections: [(String, [String])] = [
+            ("Companion", ["Proactive check-ins Last scan Alerts today Activity Mac Telegram Typical wake time Completed scans Scan Now", state.proactiveCompanionState.lastScanSummary ?? ""]),
+            ("Daily analysis", ["Morning Evening review chats commitments facts"]),
+            ("Timing", ["Check for updates when I return Learn wake time from Telegram presence Morning briefing when I first come online Earliest briefing Check every Consider me away after Alerts per day Time between alerts"]),
+            ("Sources and actions", ["Prepare drafts and research for commitments Read personal Telegram chats Watch new direct messages completed tasks Include groups Include broadcast channels Check connected calendars mail and notes"]),
+            ("Watch rules", rules + ["Latest dry run", state.lastDryRunVerdict ?? ""]),
+            ("Scan history", history + ["Scans Recorded cost Silent Alert"]),
+            ("Maintenance", ["System health Run Doctor Repair All Archive Expired Memories Export Backup folder"])
+        ]
+        let ids = sections.filter { name, fields in
+            (name != "Scan history" || !state.recentAuditLogs.isEmpty)
+                && (query.matches(name) || fields.contains(where: query.matches))
+        }.map(\.0)
         Form {
-            Section {
-                Toggle("Proactive check-ins", isOn: $model.config.proactiveCompanion.enabled)
-                LabeledContent("Last scan") {
-                    if let date = state.proactiveCompanionState.lastPassiveScanAt {
-                        Text(date, style: .relative)
-                    } else { Text("Never") }
-                }
-                LabeledContent("Alerts today", value: "\(state.proactiveCompanionState.nudgesToday) of \(state.config.proactiveCompanion.maxProactiveNudgesPerDay)")
-                DisclosureGroup("Activity") {
-                    LabeledContent("Mac", value: state.ownerPresenceState.displayName)
-                    LabeledContent("Telegram", value: state.proactiveCompanionState.telegramOnline ? "Online" : "Offline")
-                    LabeledContent("Typical wake time", value: state.proactiveCompanionState.typicalWakeUpTimeFormatted ?? "Learning")
-                    LabeledContent("Completed scans", value: state.proactiveCompanionState.totalScansCompleted.formatted())
-                    if let summary = state.proactiveCompanionState.lastScanSummary, !summary.isEmpty {
-                        Text(summary).textSelection(.enabled)
-                    }
-                }
-            } header: {
-                HStack {
-                    Text("Companion")
-                    Spacer()
-                    Button(state.isRunningCompanionScan ? "Scanning…" : "Scan Now", obIcon: "arrow.clockwise") {
-                        state.runProactiveCompanionScanNow()
-                    }
-                    .disabled(state.isRunningCompanionScan || !state.telegramAgentState.isRunning || !state.hasDeliveryOwner)
-                }
-            } footer: {
-                Text("Checks for commitments and useful updates. Manual scans require a running Telegram agent and a numeric owner ID.")
+            if ids.isEmpty { ContentUnavailableView.search(text: query.text) }
+            if ids.contains("Companion") {
+                overview
+                    .id("Companion")
             }
-
-            dailyAnalysis
-            CompanionPreferences()
-            watchRules
-            if !state.recentAuditLogs.isEmpty { audit }
-            maintenance
+            if ids.contains("Daily analysis") { dailyAnalysis.id("Daily analysis") }
+            CompanionPreferences(ids: ids)
+            if ids.contains("Watch rules") { watchRules.id("Watch rules") }
+            if ids.contains("Scan history") { audit.id("Scan history") }
+            if ids.contains("Maintenance") { maintenance.id("Maintenance") }
         }
         .formStyle(.grouped)
+        .onChange(of: query) { highlighted = nil }
+        .searchResults(ids, current: highlighted) { highlighted = $0 }
         .onChange(of: state.config.proactiveCompanion) { state.savePreference(\.proactiveCompanion) }
+    }
+
+    private var overview: some View {
+        @Bindable var model = state
+        return Section {
+            Toggle("Proactive check-ins", isOn: $model.config.proactiveCompanion.enabled)
+            LabeledContent("Last scan") {
+                if let date = state.proactiveCompanionState.lastPassiveScanAt {
+                    Text(date, style: .relative)
+                } else { Text("Never") }
+            }
+            LabeledContent("Alerts today", value: "\(state.proactiveCompanionState.nudgesToday) of \(state.config.proactiveCompanion.maxProactiveNudgesPerDay)")
+            DisclosureGroup("Activity") {
+                LabeledContent("Mac", value: state.ownerPresenceState.displayName)
+                LabeledContent("Telegram", value: state.proactiveCompanionState.telegramOnline ? "Online" : "Offline")
+                LabeledContent("Typical wake time", value: state.proactiveCompanionState.typicalWakeUpTimeFormatted ?? "Learning")
+                LabeledContent("Completed scans", value: state.proactiveCompanionState.totalScansCompleted.formatted())
+                if let summary = state.proactiveCompanionState.lastScanSummary, !summary.isEmpty {
+                    Text(summary).textSelection(.enabled)
+                }
+            }
+        } header: {
+            HStack {
+                Text("Companion")
+                Spacer()
+                Button(state.isRunningCompanionScan ? "Scanning…" : "Scan Now", obIcon: "arrow.clockwise") {
+                    state.runProactiveCompanionScanNow()
+                }
+                .disabled(state.isRunningCompanionScan || !state.telegramAgentState.isRunning || !state.hasDeliveryOwner)
+            }
+        } footer: {
+            Text("Checks for commitments and useful updates. Manual scans require a running Telegram agent and a numeric owner ID.")
+        }
     }
 
     private var dailyAnalysis: some View {
@@ -178,12 +207,31 @@ struct ScheduleCompanion: View {
 }
 
 private struct CompanionPreferences: View {
+    let ids: [String]
     @Environment(AppState.self) private var state
 
     var body: some View {
         @Bindable var model = state
         let settings = $model.config.proactiveCompanion
-        Section("Timing") {
+        if ids.contains("Timing") { timing.id("Timing") }
+        if ids.contains("Sources and actions") {
+            Section("Sources and actions") {
+                Toggle("Prepare drafts and research for commitments", isOn: settings.autoPrepareCommitments)
+                Toggle("Read personal Telegram chats", isOn: settings.scanPrimaryTelegram)
+                if settings.scanPrimaryTelegram.wrappedValue {
+                    Toggle("Watch new direct messages for commitments and completed tasks", isOn: settings.realtimePrimaryTelegramWatcher)
+                    Toggle("Include groups", isOn: settings.includeGroupsInPassiveScan)
+                    Toggle("Include broadcast channels", isOn: settings.includeChannelsInPassiveScan)
+                }
+                Toggle("Check connected calendars, mail and notes", isOn: settings.scanPersonalConnectors)
+            }.id("Sources and actions")
+        }
+    }
+
+    private var timing: some View {
+        @Bindable var model = state
+        let settings = $model.config.proactiveCompanion
+        return Section("Timing") {
             Toggle("Check for updates when I return", isOn: settings.presenceDetectionEnabled)
             Toggle("Learn wake time from Telegram presence", isOn: settings.trackTelegramPresence)
             Toggle("Morning briefing when I first come online", isOn: settings.morningWakeUpBriefingEnabled)
@@ -200,16 +248,6 @@ private struct CompanionPreferences: View {
             Stepper("Alerts per day: \(settings.maxProactiveNudgesPerDay.wrappedValue)", value: settings.maxProactiveNudgesPerDay, in: 1...24)
             Stepper("Time between alerts: \(settings.minMinutesBetweenNudges.wrappedValue) min",
                     value: settings.minMinutesBetweenNudges, in: 15...360, step: 15)
-        }
-        Section("Sources and actions") {
-            Toggle("Prepare drafts and research for commitments", isOn: settings.autoPrepareCommitments)
-            Toggle("Read personal Telegram chats", isOn: settings.scanPrimaryTelegram)
-            if settings.scanPrimaryTelegram.wrappedValue {
-                Toggle("Watch new direct messages for commitments and completed tasks", isOn: settings.realtimePrimaryTelegramWatcher)
-                Toggle("Include groups", isOn: settings.includeGroupsInPassiveScan)
-                Toggle("Include broadcast channels", isOn: settings.includeChannelsInPassiveScan)
-            }
-            Toggle("Check connected calendars, mail and notes", isOn: settings.scanPersonalConnectors)
         }
     }
 

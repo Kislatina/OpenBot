@@ -19,6 +19,7 @@ enum MonitorFilter: String, CaseIterable {
 
 struct WebsiteMonitors: View {
     @Environment(AppState.self) private var state
+    @Environment(WorkspaceFind.self) private var find
 
     var body: some View {
         @Bindable var navigation = state.schedule
@@ -26,7 +27,7 @@ struct WebsiteMonitors: View {
         let monitors = state.webMonitors.filter { monitor in
             navigation.monitorFilter.includes(monitor) && (query.isEmpty ||
                 [monitor.name, monitor.url, monitor.id, monitor.condition.displayName, monitor.conditionSummary,
-                 monitor.lastStatusMessage, monitor.lastError].contains { $0?.localizedStandardContains(query) == true })
+                 monitor.lastStatusMessage, monitor.lastError].contains { $0.map(find.query(query).matches) == true })
         }
         // Keep the row under the pointer when the user pauses, resumes or checks it.
         .sorted { $0.createdAt == $1.createdAt ? $0.id < $1.id : $0.createdAt > $1.createdAt }

@@ -8,12 +8,13 @@ enum HistorySelection: Hashable {
 
 struct ScheduleHistory: View {
     @Environment(AppState.self) private var state
+    @Environment(WorkspaceFind.self) private var find
 
     var body: some View {
         @Bindable var navigation = state.schedule
         let query = navigation.runSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         let runs = state.proactiveRunHistory.filter {
-            (navigation.outcome == nil || $0.outcome == navigation.outcome) && $0.matches(query)
+            (navigation.outcome == nil || $0.outcome == navigation.outcome) && $0.matches(query, caseSensitive: find.caseSensitive)
         }
         let agents = state.subagentRuns.filter { agent in
             let outcome: ProactiveRunRecord.Outcome? = switch agent.status {
@@ -23,7 +24,7 @@ struct ScheduleHistory: View {
             }
             return (navigation.outcome == nil || navigation.outcome == outcome)
                 && (query.isEmpty || [agent.role, agent.id, agent.task, agent.result, agent.error]
-                    .contains { $0?.localizedStandardContains(query) == true })
+                    .contains { $0.map(find.query(query).matches) == true })
         }
         let ids = runs.map { HistorySelection.run($0.id) } + agents.map { HistorySelection.agent($0.id) }
         let selected = navigation.historySelection.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
@@ -35,7 +36,7 @@ struct ScheduleHistory: View {
                             ForEach(runs) { run in
                                 HistoryRow(title: run.loopName, status: run.status, date: run.startedAt,
                                            symbol: run.outcome.symbol, color: run.outcome.color)
-                                    .tag(HistorySelection.run(run.id))
+                                    .tag(HistorySelection.run(run.id)).id(HistorySelection.run(run.id))
                             }
                         }
                     }
@@ -44,13 +45,14 @@ struct ScheduleHistory: View {
                             ForEach(agents) { agent in
                                 HistoryRow(title: agent.role, status: agent.status.rawValue.capitalized, date: agent.startedAt,
                                            symbol: "person.crop.circle", color: agent.status == .failed ? OBColor.critical : .secondary)
-                                    .tag(HistorySelection.agent(agent.id))
+                                    .tag(HistorySelection.agent(agent.id)).id(HistorySelection.agent(agent.id))
                             }
                         }
                     }
                 }
                 .listStyle(.sidebar).scrollContentBackground(.hidden)
                 .accessibilityLabel("Run history")
+                .searchResults(ids, current: selected) { navigation.historySelection = $0 }
             }
             .frame(minWidth: 240, idealWidth: 290, maxWidth: 350)
             Group {
