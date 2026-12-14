@@ -722,7 +722,38 @@ public final class AppState {
     }
 
     func saveQuietHours() {
+        syncAdaptiveQuietHoursIfNeeded(persist: false)
         savePreference(\.realtimeVoice.quietHours)
+    }
+
+    /// Returns the learned sleep/wake rhythm summary for the current quiet hours lookback window.
+    func currentSleepRhythmSummary(now: Date = Date()) -> SleepRhythmSummary {
+        proactiveCompanionEngine.sleepRhythmSummary(
+            windowDays: config.realtimeVoice.quietHours.adaptationWindowDays,
+            now: now
+        )
+    }
+
+    /// Recomputes and applies adapted quiet hours when `autoAdapt` is enabled and enough samples exist.
+    @discardableResult
+    func syncAdaptiveQuietHoursIfNeeded(now: Date = Date(), persist: Bool = true) -> Bool {
+        let current = config.realtimeVoice.quietHours
+        guard current.autoAdapt else { return false }
+        let adapted = proactiveCompanionEngine.adaptedQuietHours(from: current, now: now)
+        guard adapted != current else { return false }
+        config.realtimeVoice.quietHours = adapted
+        if persist {
+            savePreference(\.realtimeVoice.quietHours)
+        }
+        return true
+    }
+
+    /// Returns a learned morning earliest-hour guard (`4...10`) for wake-up plans so nocturnal insomnia checks don't misfire them.
+    func smartDefaultWakeAfterHour() -> Int? {
+        if let learnedWake = proactiveCompanionState.typicalWakeUpHour {
+            return min(max(learnedWake - 2, 4), 10)
+        }
+        return nil
     }
 
     /// Do not let a partial numeric ID become a delivery address while the user is typing.
@@ -2898,7 +2929,7 @@ public final class AppState {
                 // 7. Native Proactive Loops & Scheduled Background Tasks (Owner-only)
                 if let rawLoopCreate = extractBlock(named: "LOOP_CREATE", from: interactiveReply), step < effectiveMaxToolSteps {
                     let loopFeedback: String
-                    switch ProactiveLoopCreateRequest.parse(from: rawLoopCreate) {
+                    switch ProactiveLoopCreateRequest.parse(from: rawLoopCreate, defaultWakeAfterHour: smartDefaultWakeAfterHour()) {
                     case .success(let req):
                         // Require explicit owner confirmation for loops that invoke full agent tools or outgoing calls
                         // unless permanently approved via Action Permission Presets or "Approve Always".
@@ -3470,7 +3501,8 @@ public final class AppState {
         2) "interval": {"name": "...", "prompt": "...", "schedule_type": "interval", "interval_minutes": 60, "max_runs": 10} (min 60 seconds; "max_runs" optional)
         3) "daily": {"name": "...", "prompt": "...", "schedule_type": "daily", "hour": 9, "minute": 0, "weekdays": [2, 3, 4, 5, 6]} (weekdays optional: 1=Sun ... 7=Sat)
         4) "webhook": {"name": "...", "prompt": "...", "schedule_type": "webhook", "webhook_slug": "github-ci", "webhook_secret": "optional-token"} — event-driven trigger fired immediately by local HTTP POST `http://127.0.0.1:\(webhookReceiverPort ?? WebhookReceiver.defaultPort)/webhooks/<slug>`.
-        5) "on_first_online": {"name": "Morning Briefing", "prompt": "...", "schedule_type": "on_first_online", "after_hour": 7} — fires once per local day when the owner first comes online (Telegram or Mac) at or after `after_hour`.
+        5) "on_wake_up": {"name": "Send morning follow-up", "prompt": "...", "schedule_type": "on_wake_up", "action_mode": "agent_turn"} — ONE-SHOT plan that wakes you up once when the owner next wakes up and comes online (Telegram or Mac). Automatically waits until the next morning (never misfires in the same evening or during brief nocturnal insomnia checks; optional "after_hour": 4..23 overrides the earliest morning hour). Use this whenever the owner says "when I wake up...", "tomorrow morning when I'm online...", or when you want to schedule a one-off task for their next wake-up.
+        6) "on_first_online": {"name": "Morning Briefing", "prompt": "...", "schedule_type": "on_first_online", "after_hour": 7} — recurring daily trigger that fires once per local day when the owner first comes online (Telegram or Mac) at or after `after_hour`.
         Optional zero-token No-Agent Pre-Check: include `"pre_check_command": "<safe read-only shell command>"` on any loop; the LLM only wakes up if the command exits 0 with non-empty stdout.
         - To list active/all loops:
         [[LOOP_LIST]]
@@ -6292,6 +6324,27 @@ public final class AppState {
             now: now
         )
         ownerPresenceState = sample.state
+        proactiveCompanionEngine.recordMacPresence(state: sample.state, now: now)
+        proactiveCompanionState = proactiveCompanionEngine.currentState()
+        syncAdaptiveQuietHoursIfNeeded(now: now)
+
+        // Fire any user/agent-scheduled `on_wake_up` / `on_first_online` loops as soon as the owner is online
+        if config.secondaryTelegram.allowProactiveMessages,
+           telegramAgentState.isRunning,
+           let verifiedOwnerID = OwnerIdentityVerifier.parseNumericOwnerID(config.secondaryTelegram.ownerUsernameOrID),
+           (sample.state == .active || proactiveCompanionState.telegramOnline || telegramJustCameOnline) {
+            let firstOnlineLoops = proactiveLoopScheduler.claimFirstOnlineLoops(
+                now: now,
+                quietHours: config.realtimeVoice.quietHours,
+                verifiedOwnerID: verifiedOwnerID
+            )
+            if !firstOnlineLoops.isEmpty {
+                proactiveLoops = proactiveLoopScheduler.allLoops()
+                for loop in firstOnlineLoops {
+                    await executeProactiveLoop(loop, triggerType: "on_first_online")
+                }
+            }
+        }
 
         guard config.proactiveCompanion.enabled,
               config.secondaryTelegram.allowProactiveMessages,
@@ -6311,21 +6364,6 @@ public final class AppState {
         let hasConnectors = config.proactiveCompanion.scanPersonalConnectors
             && !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
         let hasContextSources = hasPrimaryTG || hasConnectors || proactiveCompanionEngine.hasAnyEnabledDirectives()
-
-        // Fire any user-composed `on_first_online` proactive loops when the owner is online
-        if sample.state == .active || proactiveCompanionState.telegramOnline || telegramJustCameOnline {
-            let firstOnlineLoops = proactiveLoopScheduler.claimFirstOnlineLoops(
-                now: now,
-                quietHours: config.realtimeVoice.quietHours,
-                verifiedOwnerID: verifiedOwnerID
-            )
-            if !firstOnlineLoops.isEmpty {
-                proactiveLoops = proactiveLoopScheduler.allLoops()
-                for loop in firstOnlineLoops {
-                    await executeProactiveLoop(loop, triggerType: "on_first_online")
-                }
-            }
-        }
 
         // Lightweight zero-token Primary Telegram DM change watcher (every 3 minutes)
         if hasPrimaryTG && config.proactiveCompanion.realtimePrimaryTelegramWatcher {
@@ -6514,6 +6552,7 @@ public final class AppState {
             lastSeen: event.lastSeen
         )
         proactiveCompanionState = proactiveCompanionEngine.currentState()
+        syncAdaptiveQuietHoursIfNeeded()
         if justCameOnline {
             await evaluateProactiveCompanionTick(telegramJustCameOnline: true)
         }
@@ -6988,7 +7027,7 @@ public final class AppState {
             }
 
         case "LOOP_CREATE":
-            switch ProactiveLoopCreateRequest.parse(from: payload) {
+            switch ProactiveLoopCreateRequest.parse(from: payload, defaultWakeAfterHour: smartDefaultWakeAfterHour()) {
             case .success(let req):
                 let autoApproved = actionPermissionStore.isLoopCreateAutoApproved(
                     name: req.name,
@@ -8673,7 +8712,7 @@ public final class AppState {
                                 case "LOOP_CREATE":
                                     return await MainActor.run { [weak self] in
                                         guard let self else { return "[LOOP_ERROR] App state unavailable." }
-                                        switch ProactiveLoopCreateRequest.parse(from: payload) {
+                                        switch ProactiveLoopCreateRequest.parse(from: payload, defaultWakeAfterHour: self.smartDefaultWakeAfterHour()) {
                                         case .failure(let err):
                                             return "[LOOP_CREATE_ERROR] \(err.localizedDescription)"
                                         case .success(let req):
