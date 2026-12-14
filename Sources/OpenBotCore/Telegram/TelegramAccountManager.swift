@@ -217,6 +217,13 @@ public final class TelegramAccountManager: Sendable {
 
     /// Restores connection state on app restart.
     /// When `requireRealSessionFile` == true (default for production), verifies that `telethon.session` exists on disk.
+    public func primaryUserID() -> Int64? {
+        guard let data = try? Data(contentsOf: metadataURL(for: "telegram_primary_context")),
+              let meta = try? JSONDecoder().decode(TelegramSessionMetadata.self, from: data),
+              meta.isAuthorized, meta.role == .primaryContextPlugin else { return nil }
+        return meta.userID
+    }
+
     public func secondaryUserID(sessionName: String) -> Int64? {
         guard let data = try? Data(contentsOf: metadataURL(for: sessionName)),
               let meta = try? JSONDecoder().decode(TelegramSessionMetadata.self, from: data),

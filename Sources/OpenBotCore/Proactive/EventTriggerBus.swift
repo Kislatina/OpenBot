@@ -228,7 +228,64 @@ public actor EventTriggerBus {
     private var dispatchHandler: DispatchHandler?
     private var unreadRevalidator: UnreadRevalidator?
 
-    public init() {}
+    private struct Buffered: Codable {
+        let event: NormalizedTriggerEvent
+        let ruleID: String
+        let due: Date
+    }
+
+    private struct Journal: Codable {
+        var seen: [String: Date]
+        var pending: [String: Buffered]
+    }
+
+    private let storageURL: URL?
+    private var pending = [String: Buffered]()
+    private var scheduled = Set<String>()
+
+    public init(storageURL: URL? = nil) {
+        self.storageURL = storageURL
+        if let storageURL, let data = try? Data(contentsOf: storageURL),
+           let saved = try? JSONDecoder().decode(Journal.self, from: data) {
+            seenEventKeys = saved.seen
+            pending = saved.pending
+        }
+    }
+
+    private func persist() -> Bool {
+        guard let storageURL else { return true }
+        do {
+            try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(Journal(seen: seenEventKeys, pending: pending)).write(to: storageURL, options: .atomic)
+            return true
+        } catch { return false }
+    }
+
+    private func resumePending() {
+        guard dispatchHandler != nil, !rules.isEmpty else { return }
+        for (key, item) in pending where scheduled.insert(key).inserted {
+            Task {
+                let wait = max(0, item.due.timeIntervalSinceNow)
+                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+                defer {
+                    scheduled.remove(key)
+                    pending[key] = nil
+                    _ = persist()
+                }
+                guard let rule = rules.first(where: { $0.id == item.ruleID && $0.enabled }),
+                      let reason = rule.matches(event: item.event).reason, let handler = dispatchHandler else { return }
+                if rule.onlyIfUnread, let revalidate = unreadRevalidator, !(await revalidate(item.event)) {
+                    recordPostBufferSkip(ruleName: rule.name, event: item.event)
+                    return
+                }
+                guard rules.contains(rule) else { return }
+                // A general agent turn may have side effects. Never replay an ambiguous dispatch.
+                pending[key] = nil
+                guard persist() else { return }
+                await handler(.init(rule: rule, event: item.event, matchReason: reason))
+            }
+        }
+    }
 
     public func setHandlers(
         onMatch: @escaping DispatchHandler,
@@ -236,10 +293,12 @@ public actor EventTriggerBus {
     ) {
         self.dispatchHandler = onMatch
         self.unreadRevalidator = unreadRevalidator
+        resumePending()
     }
 
     public func updateRules(_ newRules: [EventTriggerRule]) {
         self.rules = newRules
+        resumePending()
     }
 
     public func activeRules() -> [EventTriggerRule] {
@@ -275,22 +334,15 @@ public actor EventTriggerBus {
             matchedDispatches.append(dispatch)
             appendLog(source: event.source.identifier, channelTitle: event.channelTitle, outcome: "Matched rule '\(rule.name)' (\(reason))")
 
-            if let handler = dispatchHandler {
-                let revalidator = unreadRevalidator
+            if dispatchHandler != nil {
                 let delay = skipBufferDelayForTesting ? 0 : rule.bufferDelaySeconds
-                Task {
-                    if delay > 0 {
-                        try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
-                        if rule.onlyIfUnread, let revalidator {
-                            let stillUnread = await revalidator(event)
-                            guard stillUnread else {
-                                self.recordPostBufferSkip(ruleName: rule.name, event: event)
-                                return
-                            }
-                        }
-                    }
-                    await handler(dispatch)
-                }
+                pending[dedupeKey] = Buffered(event: event, ruleID: rule.id, due: Date().addingTimeInterval(Double(delay)))
+            }
+            if persist() { resumePending() }
+            else {
+                pending[dedupeKey] = nil
+                seenEventKeys[dedupeKey] = nil
+                matchedDispatches.removeLast()
             }
         }
 

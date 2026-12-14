@@ -74,8 +74,7 @@ public final class ProactivePreCheckEvaluator: Sendable {
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-                process.arguments = ["-c", trimmed]
+                ProtectedHostShell.configure(process, command: trimmed)
 
                 let outPipe = Pipe()
                 let errPipe = Pipe()

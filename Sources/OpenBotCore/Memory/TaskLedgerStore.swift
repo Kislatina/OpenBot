@@ -368,6 +368,28 @@ public final class TaskLedgerStore: @unchecked Sendable {
             counterparty TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS commitment_runs (
+            task_id TEXT PRIMARY KEY, phase TEXT NOT NULL DEFAULT 'waiting',
+            result TEXT, retry REAL NOT NULL DEFAULT 0
+        );
+        CREATE TRIGGER IF NOT EXISTS capture_commitment AFTER INSERT ON task_ledger
+        WHEN NEW.id LIKE 'promise-%' BEGIN
+            INSERT INTO commitment_runs(task_id) VALUES(NEW.id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS close_commitment AFTER UPDATE OF status ON task_ledger
+        WHEN NEW.status IN ('done','cancelled') BEGIN
+            UPDATE commitment_runs SET phase=NEW.status, result=NULL WHERE task_id=NEW.id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS revise_commitment AFTER UPDATE OF title,details,due_at ON task_ledger
+        WHEN NEW.status IN ('open','in_progress','waiting') AND
+            (NEW.title != OLD.title OR NEW.details != OLD.details OR NEW.due_at IS NOT OLD.due_at) BEGIN
+            UPDATE commitment_runs SET phase='waiting', result=NULL, retry=0
+            WHERE task_id=NEW.id AND phase IN ('ready','researching','failed','clarification');
+        END;
+        CREATE TRIGGER IF NOT EXISTS forget_commitment AFTER DELETE ON task_ledger BEGIN
+            UPDATE commitment_runs SET phase='cancelled', result=NULL WHERE task_id=OLD.id;
+        END;
+
         CREATE INDEX IF NOT EXISTS idx_task_ledger_status_due
             ON task_ledger(status, due_at, updated_at DESC);
         """
@@ -381,6 +403,7 @@ public final class TaskLedgerStore: @unchecked Sendable {
 
     @discardableResult
     public func createTask(
+        eventID: String? = nil,
         title: String,
         details: String = "",
         priority: TaskLedgerPriority = .normal,
@@ -401,6 +424,7 @@ public final class TaskLedgerStore: @unchecked Sendable {
         let effectiveStatus: TaskLedgerStatus = (direction == .waitingOnOther && status == .open) ? .waiting : status
         let cleanedCounterparty = counterparty?.trimmingCharacters(in: .whitespacesAndNewlines)
         let item = TaskLedgerItem(
+            id: eventID ?? "task-\(UUID().uuidString.prefix(8).lowercased())",
             title: trimmedTitle,
             details: details.trimmingCharacters(in: .whitespacesAndNewlines),
             status: effectiveStatus,
@@ -784,5 +808,70 @@ public final class TaskLedgerStore: @unchecked Sendable {
             if let errPtr { sqlite3_free(errPtr) }
             throw TaskLedgerStoreError.executeFailed(msg)
         }
+    }
+}
+
+public struct CommitmentRun: Sendable {
+    public let task: TaskLedgerItem
+    public let phase: String
+    public let result: String?
+}
+
+extension TaskLedgerStore {
+    /// A lease can only replay public reads. Delivery uses the task ID as a local message ID.
+    public func pendingCommitments(now: Date, prepareAhead: TimeInterval = 0) throws -> [CommitmentRun] {
+        lock.lock()
+        defer { lock.unlock() }
+        let sql = """
+        SELECT task_id, phase, result FROM commitment_runs JOIN task_ledger ON id=task_id
+        WHERE status IN ('open','in_progress','waiting') AND due_at <= ? AND retry <= ?
+        AND phase IN ('waiting','researching','ready','failed') ORDER BY due_at, task_id
+        """
+        var stmt: OpaquePointer?
+        guard let db, sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw TaskLedgerStoreError.executeFailed("Cannot load commitments.")
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_double(stmt, 1, now.timeIntervalSince1970 + max(0, prepareAhead))
+        sqlite3_bind_double(stmt, 2, now.timeIntervalSince1970)
+        var runs = [CommitmentRun]()
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let id = columnText(stmt, 0), let task = fetchTaskLocked(id: id) {
+                runs.append(.init(task: task, phase: columnText(stmt, 1) ?? "", result: columnText(stmt, 2)))
+            }
+        }
+        return runs
+    }
+
+    public func checkpoint(_ task: TaskLedgerItem, phase: String, result: String? = nil,
+                           retry: Date = .distantPast) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db, task.status.isActive, fetchTaskLocked(id: task.id) == task else { throw CancellationError() }
+        let sql = """
+        UPDATE commitment_runs SET phase=?, result=?, retry=? WHERE task_id=?
+        AND phase IN ('waiting','researching','ready','failed')
+        """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw TaskLedgerStoreError.executeFailed("Cannot save commitment.")
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, phase, -1, sqliteTransient)
+        bindOptionalText(stmt, index: 2, value: result)
+        sqlite3_bind_double(stmt, 3, retry.timeIntervalSince1970)
+        sqlite3_bind_text(stmt, 4, task.id, -1, sqliteTransient)
+        guard sqlite3_step(stmt) == SQLITE_DONE, sqlite3_changes(db) == 1 else { throw CancellationError() }
+    }
+
+    public func sawCommitment(_ id: String) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var stmt: OpaquePointer?
+        guard let db, sqlite3_prepare_v2(db, "SELECT 1 FROM commitment_runs WHERE task_id=?", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else { throw TaskLedgerStoreError.executeFailed("Cannot check event.") }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, id, -1, sqliteTransient)
+        return sqlite3_step(stmt) == SQLITE_ROW
     }
 }

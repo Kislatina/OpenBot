@@ -320,16 +320,27 @@ public final class DirectChatSessionStore: Sendable {
     }
 
     public func save(_ messages: [DirectChatMessage]) {
+        try? saveChecked(messages)
+    }
+
+    public func appendPrivate(_ body: String, id: String, to messages: inout [DirectChatMessage]) throws {
+        guard !messages.contains(where: { $0.id == id }) else { return }
+        let next = messages + [DirectChatMessage(id: id, role: .assistant, content: body)]
+        try saveChecked(next)
+        messages = next
+    }
+
+    public func saveChecked(_ messages: [DirectChatMessage]) throws {
         let trimmed = messages.count > maxPersistedMessages
             ? Array(messages.suffix(maxPersistedMessages))
             : messages
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(trimmed) else { return }
+        let data = try encoder.encode(trimmed)
         let dir = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? data.write(to: fileURL, options: .atomic)
+        try data.write(to: fileURL, options: .atomic)
     }
 
     public func clear() {

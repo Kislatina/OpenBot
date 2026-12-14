@@ -40,6 +40,14 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
                 .appendingPathComponent("proactive_loops.json")
         }
         self.loops = loadFromDisk()
+        for i in loops.indices where loops[i].attemptID != nil && loops[i].enabled {
+            let local = loops[i].ownerChatID == "app-direct-chat"
+            if loops[i].deliveryStarted == true && !local ||
+                loops[i].pendingBody == nil && loops[i].actionMode == .agentTurn {
+                loops[i].enabled = false
+                loops[i].lastStatus = "Interrupted · review before resuming"
+            }
+        }
     }
 
     // MARK: - CRUD
@@ -163,6 +171,12 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         if let actionMode {
             updated.actionMode = actionMode
         }
+        if updated.prompt != loops[idx].prompt || updated.schedule != loops[idx].schedule
+            || updated.actionMode != loops[idx].actionMode {
+            updated.attemptID = nil
+            updated.pendingBody = nil
+            updated.deliveryStarted = nil
+        }
         if let enabled {
             if enabled && !updated.enabled {
                 let activeCount = loops.filter(\.enabled).count
@@ -285,6 +299,7 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
     /// 2) Global concurrency cap (`maxConcurrentRuns`) and global daily run cap (`maxDailyRuns`).
     /// 3) Quiet hours deferral.
     public func claimDueLoops(
+        localOnly: Bool = false,
         now: Date = Date(),
         quietHours: QuietHoursConfig = QuietHoursConfig(),
         verifiedOwnerID: Int64? = nil,
@@ -310,13 +325,15 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
             guard loops[idx].enabled else { continue }
             guard !inFlightIDs.contains(loops[idx].id) else { continue }
 
+            let local = loops[idx].ownerChatID == "app-direct-chat"
+            if localOnly && !local { continue }
             // Webhook-driven loops only fire on incoming events, never on timer ticks
             if case .webhook = loops[idx].schedule {
                 continue
             }
 
             // Re-verify loop target belongs strictly to the numeric owner ID
-            if let verifiedOwnerID, loops[idx].ownerChatID != String(verifiedOwnerID) {
+            if !local, let verifiedOwnerID, loops[idx].ownerChatID != String(verifiedOwnerID) {
                 loops[idx].enabled = false
                 loops[idx].lastStatus = "Disabled (ownerChatID mismatch)"
                 mutated = true
@@ -347,6 +364,10 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
                 continue
             }
 
+            var claimed = loops[idx]
+            claimed.attemptID = claimed.attemptID ?? UUID().uuidString
+            claimed.lastStatus = claimed.pendingBody == nil ? "Running" : "Waiting for delivery"
+            do { _ = try replaceLocked(at: idx, with: claimed) } catch { continue }
             inFlightIDs.insert(loops[idx].id)
             due.append(loops[idx])
         }
@@ -490,6 +511,21 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         return loop
     }
 
+    public func beginDelivery(id: String, body: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let i = loops.firstIndex(where: { $0.id == id }), inFlightIDs.contains(id) else {
+            throw CancellationError()
+        }
+        var next = loops[i]
+        guard next.enabled || next.attemptID == nil else { throw CancellationError() }
+        next.pendingBody = body
+        next.attemptID = next.attemptID ?? UUID().uuidString
+        next.deliveryStarted = true
+        next.lastStatus = "Delivering"
+        _ = try replaceLocked(at: i, with: next)
+    }
+
     /// Marks an in-flight loop execution finished, updates run counters, and schedules the next run.
     public func completeRun(
         id: String,
@@ -511,6 +547,19 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
         dailyRunCount += 1
         guard let idx = loops.firstIndex(where: { $0.id == id }) else { return }
 
+        loops[idx].deliveryStarted = nil
+        if !succeeded, case .oneShot = loops[idx].schedule {
+            loops[idx].lastStatus = status
+            loops[idx].lastError = error
+            loops[idx].nextRunAt = finishedAt.addingTimeInterval(300)
+            if loops[idx].actionMode == .agentTurn && loops[idx].pendingBody == nil {
+                loops[idx].enabled = false
+            }
+            persistLocked()
+            return
+        }
+        loops[idx].attemptID = nil
+        loops[idx].pendingBody = nil
         loops[idx].runCount += 1
         loops[idx].lastRunAt = finishedAt
         loops[idx].lastStatus = status
@@ -588,7 +637,9 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
     private func writeLocked(_ loops: [ProactiveLoop]) throws {
         let dir = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        if dir.lastPathComponent == "OpenBot" {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        }
         if let attrs = try? FileManager.default.attributesOfItem(atPath: storageURL.path),
            (attrs[.type] as? FileAttributeType) == .typeSymbolicLink {
             throw CocoaError(.fileWriteNoPermission)

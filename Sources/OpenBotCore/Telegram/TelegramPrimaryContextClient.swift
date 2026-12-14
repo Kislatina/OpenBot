@@ -242,6 +242,7 @@ public struct PrimaryTelegramQuery: Equatable, Sendable {
             case "search", "search_messages", "find":
                 return PrimaryTelegramQuery(action: .search, chat: chatVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, sinceDays: sinceDaysVal)
             default:
+                guard rawAction.isEmpty else { return nil }
                 if let chatsVal, !chatsVal.isEmpty {
                     return PrimaryTelegramQuery(action: .readBatch, chat: chatVal, chats: chatsVal, query: nonEmptyQuery, limit: limitVal, unreadOnly: unreadOnly, chatTypes: chatTypesVal, transcribeVoice: transcribeVoiceVal, sinceDays: sinceDaysVal)
                 }
@@ -902,8 +903,9 @@ public actor TelegramPrimaryContextClient {
         apiHash: String,
         config: PrimaryTelegramPluginConfig
     ) throws -> Bool {
+        guard config.sessionDirectoryName == "telegram_primary_context" else { return false }
         let sessionPath = telethonSessionBasePath(for: config.sessionDirectoryName)
-        let desiredKey = "\(apiID)|\(sessionPath)|\(config.excludedChatFilters)"
+        let desiredKey = "\(apiID)|\(sessionPath)|\(config.allowedChatFilters)|\(config.effectiveExclusions)"
         if let proc = workerProcess, proc.isRunning, workerSessionKey == desiredKey {
             return true
         }
@@ -921,7 +923,7 @@ public actor TelegramPrimaryContextClient {
 
         let proc = Process()
         proc.executableURL = venvPythonURL
-        proc.arguments = [readerScriptURL.path, "--worker"]
+        proc.arguments = ["-I", readerScriptURL.path, "--worker"]
 
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
@@ -930,7 +932,7 @@ public actor TelegramPrimaryContextClient {
         env["OPENBOT_PRIMARY_API_HASH"] = apiHash
         env["OPENBOT_PRIMARY_SESSION_PATH"] = sessionPath
         env["OPENBOT_PRIMARY_ALLOWED_FILTERS"] = (try? String(data: JSONSerialization.data(withJSONObject: config.allowedChatFilters), encoding: .utf8)) ?? "[]"
-        env["OPENBOT_PRIMARY_EXCLUDED_FILTERS"] = (try? String(data: JSONSerialization.data(withJSONObject: config.excludedChatFilters), encoding: .utf8)) ?? "[]"
+        env["OPENBOT_PRIMARY_EXCLUDED_FILTERS"] = (try? String(data: JSONSerialization.data(withJSONObject: config.effectiveExclusions), encoding: .utf8)) ?? "[]"
         let extraPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         env["PATH"] = extraPath + ":" + (env["PATH"] ?? "")
         proc.environment = env
@@ -1086,7 +1088,7 @@ public actor TelegramPrimaryContextClient {
         sttConfig: LocalVoiceSTTPluginConfig? = nil,
         sttPlugin: LocalVoiceSTTPlugin? = nil
     ) async -> PrimaryTelegramQueryResult {
-        guard config.enabled else {
+        guard config.enabled, config.sessionDirectoryName == "telegram_primary_context" else {
             return PrimaryTelegramQueryResult(
                 ok: false,
                 action: query.action,
@@ -1180,7 +1182,7 @@ public actor TelegramPrimaryContextClient {
             "unlimited_messages": scope.unlimitedMessages,
             "unread_only": query.unreadOnly,
             "allowed_filters": config.allowedChatFilters,
-            "excluded_filters": config.excludedChatFilters,
+            "excluded_filters": config.effectiveExclusions,
             "read_only_enforced": true
         ]
         if let cutoff = scope.cutoffUnixTimestamp {
@@ -1224,7 +1226,7 @@ public actor TelegramPrimaryContextClient {
             let jsonData = try JSONSerialization.data(withJSONObject: payload)
             let result = try await runProcess(
                 executable: venvPythonURL.path,
-                arguments: [readerScriptURL.path],
+                arguments: ["-I", readerScriptURL.path],
                 stdinData: jsonData
             )
 
@@ -1413,6 +1415,23 @@ public actor TelegramPrimaryContextClient {
         import time
         from datetime import datetime, timezone
         from telethon import TelegramClient, utils
+
+        class PassiveClient(TelegramClient):
+            allowed = frozenset({
+                "GetConfigRequest", "GetStateRequest", "GetDifferenceRequest", "GetChannelDifferenceRequest",
+                "GetUsersRequest", "GetDialogsRequest", "GetDialogFiltersRequest", "GetPeerDialogsRequest",
+                "GetChannelsRequest", "GetChatsRequest", "GetHistoryRequest", "GetMessagesRequest",
+                "SearchRequest", "SearchGlobalRequest", "GetFileRequest", "GetFullUserRequest",
+                "GetFullChannelRequest", "GetFullChatRequest", "ResolveUsernameRequest",
+                "GetContactsRequest", "GetCdnFileRequest"
+            })
+
+            async def _call(self, sender, request, *args, **kwargs):
+                requests = request if isinstance(request, (list, tuple)) else [request]
+                if any(type(r).__name__ not in self.allowed for r in requests):
+                    raise PermissionError("Primary Telegram is read-only")
+                return await super()._call(sender, request, *args, **kwargs)
+
         try:
             from telethon import events
         except ImportError:
@@ -1771,7 +1790,7 @@ public actor TelegramPrimaryContextClient {
                 "chat_id": chat_id,
                 "chat_title": chat_title,
                 "sender": sender_display_name(msg, fallback_title=chat_title),
-                "is_outgoing": bool(getattr(msg, "out", False)),
+                "is_outgoing": bool(getattr(msg, "out", False)) and not getattr(msg, "fwd_from", None) and not getattr(msg, "post", False),
                 "is_unread": msg_unread,
                 "date": format_date(getattr(msg, "date", None)),
                 "text": message_text_or_media(msg),
@@ -1815,7 +1834,7 @@ public actor TelegramPrimaryContextClient {
                 res = await client(GetDialogFiltersRequest())
                 raw_filters = getattr(res, "filters", res)
                 if not isinstance(raw_filters, (list, tuple)):
-                    return folders
+                    raise ValueError("Cannot verify folder permissions")
                 for f in raw_filters:
                     if not isinstance(f, (DialogFilter, DialogFilterChatlist)):
                         continue
@@ -1848,8 +1867,8 @@ public actor TelegramPrimaryContextClient {
                         "exclude_read": bool(getattr(f, "exclude_read", False)),
                         "exclude_archived": bool(getattr(f, "exclude_archived", False)),
                     })
-            except Exception:
-                pass
+            except Exception as exc:
+                raise PermissionError("Cannot verify folder permissions") from exc
             return folders
 
 
@@ -1909,7 +1928,7 @@ public actor TelegramPrimaryContextClient {
             norm = (entry or "").strip().casefold()
             if not norm:
                 return False
-            if norm.startswith("peer-id:") and norm[8:].isdigit():
+            if norm.startswith("peer-id:") and norm[8:].lstrip("-").isdigit():
                 return norm[8:] == chat_id_str
             if is_self and norm in SAVED_ALIASES:
                 return True
@@ -1942,6 +1961,8 @@ public actor TelegramPrimaryContextClient {
             username = (getattr(entity, "username", None) or "").strip()
             is_self = bool(getattr(entity, "is_self", False)) or (me_id is not None and dialog.id == me_id)
 
+            if "type:" + entity_type_name(entity) in excluded_filters:
+                return False
             for excl in excluded_filters:
                 if matches_filter_entry(excl, chat_id_str, title, username, folders, is_self):
                     return False
@@ -2449,7 +2470,7 @@ public actor TelegramPrimaryContextClient {
             api_id = int(req["api_id"])
             api_hash = str(req["api_hash"])
             session_path = str(req["session_path"])
-            client = TelegramClient(
+            client = PassiveClient(
                 session_path,
                 api_id,
                 api_hash,
@@ -2482,7 +2503,7 @@ public actor TelegramPrimaryContextClient {
             except Exception:
                 excluded_filters = []
 
-            client = TelegramClient(
+            client = PassiveClient(
                 session_path,
                 api_id,
                 api_hash,
@@ -2511,9 +2532,13 @@ public actor TelegramPrimaryContextClient {
                         title = (getattr(chat, "title", None) or getattr(chat, "first_name", None) or chat_id).strip()
                         username = (getattr(chat, "username", None) or "").strip()
                         is_self = bool(getattr(chat, "is_self", False))
-                        for excl in excluded_filters:
-                            if matches_filter_entry(str(excl), chat_id, title, username, [], is_self):
-                                return
+                        dialogs = await client.get_dialogs(limit=200)
+                        dialog = next((d for d in dialogs if str(d.id) == chat_id), None)
+                        if dialog is None:
+                            return
+                        folders = dialog_folders(dialog, await load_folders(client))
+                        if not is_dialog_allowed(dialog, None, folders, allowed_filters, excluded_filters):
+                            return
                         emit_event({
                             "chat_id": chat_id,
                             "chat_title": title,

@@ -89,6 +89,15 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public var lastRunAt: Date?
     public var nextRunAt: Date?
+    public var pendingBody: String?
+    public var attemptID: String?
+    public var deliveryStarted: Bool?
+
+    public func deliveryText(_ text: String, now: Date) -> String {
+        guard case .oneShot(let due) = schedule, now.timeIntervalSince(due) >= 60 else { return text }
+        return "Overdue · \(name) · originally due \(due.formatted(date: .abbreviated, time: .shortened))\n\n" + text
+    }
+
     public var lastStatus: String?
     public var lastError: String?
     /// Optional lightweight shell command run before waking the LLM (No-Agent Pre-Check).

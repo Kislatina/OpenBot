@@ -501,6 +501,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         apiID: String,
         apiHash: String,
         sessionName: String,
+        primaryUserID: Int64? = nil,
         ownerUsernameOrID: String,
         keepOnlineIntervalSeconds: Int = 45,
         callConfig: TelegramDaemonCallConfig = TelegramDaemonCallConfig(),
@@ -517,7 +518,12 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
         }
 
         let fm = FileManager.default
-        guard fm.fileExists(atPath: telethonSessionFileURL(for: sessionName).path) else {
+        let session = telethonSessionFileURL(for: sessionName)
+        guard sessionName == "telegram_secondary",
+              session.resolvingSymlinksInPath().standardizedFileURL == session.standardizedFileURL else {
+            throw TelegramAgentDaemonError.runtimeMissing("Only the dedicated secondary session can send messages.")
+        }
+        guard fm.fileExists(atPath: session.path) else {
             throw TelegramAgentDaemonError.runtimeMissing("Session file telethon.session not found. Connect the secondary Telegram account first.")
         }
         guard fm.isExecutableFile(atPath: venvPythonURL.path) else {
@@ -615,6 +621,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             "api_id": numericAPIID,
             "api_hash": trimmedHash,
             "session_path": telethonSessionBasePath(for: sessionName),
+            "primary_user_id": primaryUserID ?? 0,
             "owner_filter": ownerUsernameOrID.trimmingCharacters(in: .whitespacesAndNewlines),
             "keep_online_interval_seconds": max(15, keepOnlineIntervalSeconds),
             "call_config": callConfig.toDictionary(),
@@ -3104,6 +3111,11 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             me = await client.get_me()
             my_id = getattr(me, "id", None)
 
+            if not my_id or my_id in (cfg.get("primary_user_id"), parse_numeric_owner_id(owner_filter)):
+                emit({"event": "error", "message": "A dedicated secondary account is required."})
+                await client.disconnect()
+                return
+
             # Initialize PyTgCalls VoIP engine (incoming and outgoing P2P calls)
             calls_client = None
             active_calls: dict[int, ActiveVoiceCall] = {}
@@ -3567,9 +3579,8 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     if not text.strip() and not is_voice and media_kind is None:
                         return
 
-                    # Mark message as read and show typing indicator for owner
+                    # Secondary account only. Never acknowledge message reads.
                     try:
-                        await client.send_read_acknowledge(chat_id, msg)
                         await client(UpdateStatusRequest(offline=False))
                         await client(SetTypingRequest(peer=chat_id, action=SendMessageTypingAction()))
                     except Exception:

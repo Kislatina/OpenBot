@@ -1058,8 +1058,13 @@ public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var apiID: String
     public var phoneNumber: String
-    /// Strictly read-only by default — the agent only reads context
-    public var readOnlyEnforced: Bool
+    /// The primary transport always enforces read-only access.
+    public private(set) var readOnlyEnforced: Bool
+    public var excludeGroups = false
+    public var excludeChannels = false
+    public var effectiveExclusions: [String] {
+        excludedChatFilters + (excludeGroups ? ["type:group"] : []) + (excludeChannels ? ["type:channel"] : [])
+    }
     public var allowedChatFilters: [String]
     public var excludedChatFilters: [String]
     /// Maximum messages per chat when `unlimitedContextMessages` is false (1...5000).
@@ -1088,7 +1093,7 @@ public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
         self.enabled = enabled
         self.apiID = apiID
         self.phoneNumber = phoneNumber
-        self.readOnlyEnforced = readOnlyEnforced
+        self.readOnlyEnforced = true
         self.allowedChatFilters = allowedChatFilters
         self.excludedChatFilters = excludedChatFilters
         self.maxContextMessagesPerChat = min(max(maxContextMessagesPerChat, Self.minContextMessagesPerChat), Self.maxConfigurableMessagesPerChat)
@@ -1103,7 +1108,9 @@ public struct PrimaryTelegramPluginConfig: Codable, Equatable, Sendable {
         self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
         self.apiID = try c.decodeIfPresent(String.self, forKey: .apiID) ?? ""
         self.phoneNumber = try c.decodeIfPresent(String.self, forKey: .phoneNumber) ?? ""
-        self.readOnlyEnforced = try c.decodeIfPresent(Bool.self, forKey: .readOnlyEnforced) ?? true
+        self.readOnlyEnforced = true
+        excludeGroups = try c.decodeIfPresent(Bool.self, forKey: .excludeGroups) ?? false
+        excludeChannels = try c.decodeIfPresent(Bool.self, forKey: .excludeChannels) ?? false
         self.allowedChatFilters = try c.decodeIfPresent([String].self, forKey: .allowedChatFilters) ?? []
         self.excludedChatFilters = try c.decodeIfPresent([String].self, forKey: .excludedChatFilters) ?? ["Saved Messages", "Banks"]
         let decodedMax = try c.decodeIfPresent(Int.self, forKey: .maxContextMessagesPerChat) ?? 50

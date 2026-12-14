@@ -962,6 +962,16 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
 
     /// Checks whether the companion is allowed to proactively message the owner right now
     /// (respecting quiet hours, daily nudge cap, and minimum cooldown between nudges).
+    public func recordPrivateDelivery(now: Date = Date()) {
+        lock.lock()
+        defer { lock.unlock() }
+        let day = GuestDailyUsage.currentUTCDayKey(for: now)
+        state.nudgesToday = state.nudgeDayKey == day ? state.nudgesToday + 1 : 1
+        state.nudgeDayKey = day
+        state.lastNudgeAt = now
+        persistLocked()
+    }
+
     public func canSendProactiveNudge(
         now: Date = Date(),
         config: ProactiveCompanionConfig,
@@ -1186,7 +1196,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
               !text.localizedCaseInsensitiveContains("[[NO_REPLY]]"),
               !ToolBlockParser.containsLeakedToolMarkup(text) else { return nil }
         let body = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty, !body.contains("OWNER_ALERT"), !body.contains("[[") else { return nil }
+        guard !SourceEvidence.outage(body), !body.isEmpty, !body.contains("OWNER_ALERT"), !body.contains("[[") else { return nil }
         return body
     }
 
