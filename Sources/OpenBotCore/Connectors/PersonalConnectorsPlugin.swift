@@ -204,6 +204,14 @@ public final class PersonalConnectorsPlugin: Sendable {
             throw PersonalConnectorError.invalidQuery("Empty connector query.")
         }
 
+        // Native function-calling JSON payload support:
+        // e.g. {"source":"gmail","action":"search","query":"invoice","limit":10}
+        if trimmed.hasPrefix("{"),
+           let data = trimmed.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return try parseJSONAgentQuery(json)
+        }
+
         // Pipe-delimited create commands:
         // create_note | Title | Body [| Folder]
         // create_event | Title | 2026-12-08T10:00:00Z | 2026-12-08T11:00:00Z [| Location] [| google]
@@ -251,6 +259,97 @@ public final class PersonalConnectorsPlugin: Sendable {
             return .notes(query: arg?.isEmpty == false ? arg : nil)
         default:
             throw PersonalConnectorError.invalidQuery("Unsupported connector action '\(verb)'. Use mail, calendar, notes, create_note, or create_event.")
+        }
+    }
+
+    private static func parseJSONAgentQuery(_ json: [String: Any]) throws -> ConnectorQueryAction {
+        let action = (json["action"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let source = (json["source"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let rawQuery = (json["query"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let query: String? = (rawQuery?.isEmpty == false) ? rawQuery : nil
+
+        let daysValue: Int? = {
+            if let d = json["days"] as? Int { return d }
+            if let s = json["days"] as? String, let d = Int(s) { return d }
+            return nil
+        }()
+
+        if action == "create_note" {
+            let title = (json["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = (json["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let folderRaw = (json["folder"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else {
+                throw PersonalConnectorError.invalidQuery("create_note requires a non-empty 'title'.")
+            }
+            return .createNote(title: title, body: body, folder: folderRaw?.isEmpty == false ? folderRaw : nil)
+        }
+
+        if action == "create_event" {
+            let title = (json["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let startStr = (json["start"] as? String ?? json["start_date"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let endStr = (json["end"] as? String ?? json["end_date"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let iso = ISO8601DateFormatter()
+            guard !title.isEmpty, let start = iso.date(from: startStr), let end = iso.date(from: endStr) else {
+                throw PersonalConnectorError.invalidQuery("create_event requires 'title' and ISO-8601 'start'/'end' timestamps.")
+            }
+            let locationRaw = (json["location"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetGoogle = source.contains("google")
+            return .createEvent(
+                title: title,
+                start: start,
+                end: end,
+                location: locationRaw?.isEmpty == false ? locationRaw : nil,
+                targetGoogle: targetGoogle
+            )
+        }
+
+        let cleanMailQuery: String? = {
+            guard let q = query else { return nil }
+            return ["mail", "email", "inbox", "messages", "all"].contains(q.lowercased()) ? nil : q
+        }()
+
+        let cleanNotesQuery: String? = {
+            guard let q = query else { return nil }
+            return ["notes", "note", "all"].contains(q.lowercased()) ? nil : q
+        }()
+
+        switch source {
+        case "apple_mail", "gmail", "mail", "email", "inbox":
+            return .mail(query: cleanMailQuery)
+        case "apple_calendar", "google_calendar", "calendar", "events", "schedule":
+            return .calendar(days: max(1, min(90, daysValue ?? 7)))
+        case "apple_notes", "notes", "note":
+            return .notes(query: cleanNotesQuery)
+        default:
+            break
+        }
+
+        switch action {
+        case "mail", "email", "inbox":
+            return .mail(query: cleanMailQuery)
+        case "calendar", "events", "schedule", "upcoming":
+            return .calendar(days: max(1, min(90, daysValue ?? 7)))
+        case "notes", "note":
+            return .notes(query: cleanNotesQuery)
+        case "list", "search", "read", "":
+            if let lowerQ = query?.lowercased() {
+                if ["calendar", "events", "schedule", "upcoming"].contains(lowerQ) {
+                    return .calendar(days: max(1, min(90, daysValue ?? 7)))
+                }
+                if ["notes", "note"].contains(lowerQ) {
+                    return .notes(query: nil)
+                }
+            }
+            return .mail(query: cleanMailQuery)
+        default:
+            throw PersonalConnectorError.invalidQuery("Unsupported connector action '\(action)'. Use mail, calendar, notes, list, search, upcoming, create_note, or create_event.")
         }
     }
 

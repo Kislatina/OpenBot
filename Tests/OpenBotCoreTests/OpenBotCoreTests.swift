@@ -1475,5 +1475,27 @@ struct OpenBotCoreTests {
             try PersonalConnectorsPlugin.parseAgentQuery("create_note | Groceries | Milk and coffee | Personal")
                 == .createNote(title: "Groceries", body: "Milk and coffee", folder: "Personal")
         )
+
+        // Native JSON [[CONNECTOR_QUERY]] payloads
+        #expect(
+            try PersonalConnectorsPlugin.parseAgentQuery(#"{"source":"gmail","action":"search","query":"invoice","limit":10}"#)
+                == .mail(query: "invoice")
+        )
+        #expect(
+            try PersonalConnectorsPlugin.parseAgentQuery(#"{"source":"all","action":"search","query":"mail","limit":10}"#)
+                == .mail(query: nil)
+        )
+        #expect(
+            try PersonalConnectorsPlugin.parseAgentQuery(#"{"source":"all","action":"upcoming","limit":20}"#)
+                == .calendar(days: 7)
+        )
+        #expect(
+            try PersonalConnectorsPlugin.parseAgentQuery(#"{"source":"google_calendar","action":"upcoming","days":14}"#)
+                == .calendar(days: 14)
+        )
+        #expect(
+            try PersonalConnectorsPlugin.parseAgentQuery(#"{"source":"apple_notes","action":"search","query":"roadmap"}"#)
+                == .notes(query: "roadmap")
+        )
     }
 }

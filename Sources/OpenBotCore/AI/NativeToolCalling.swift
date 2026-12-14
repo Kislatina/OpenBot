@@ -220,8 +220,9 @@ public enum OpenBotToolRegistry {
                 parameters: .objectSchema(
                     properties: [
                         "source": .prop("string", description: "Connector source.", enumValues: ["all", "apple_mail", "apple_calendar", "apple_notes", "gmail", "google_calendar"]),
-                        "action": .prop("string", description: "Action to perform.", enumValues: ["list", "search", "upcoming", "read"]),
+                        "action": .prop("string", description: "Action to perform.", enumValues: ["list", "search", "upcoming", "read", "mail", "calendar", "notes"]),
                         "query": .prop("string", description: "Optional search keyword."),
+                        "days": .prop("integer", description: "Days ahead for calendar queries (default 7, max 90)."),
                         "limit": .prop("integer", description: "Max items to return.")
                     ],
                     required: ["source", "action"]
