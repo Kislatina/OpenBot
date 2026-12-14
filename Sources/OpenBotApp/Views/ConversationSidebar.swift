@@ -48,6 +48,9 @@ struct ConversationSidebar: View {
     @Environment(AppState.self) private var state
     @Environment(\.openWindow) private var openWindow
 
+    @State private var workspaceExpanded = true
+    @State private var hoveredPage: SidebarSection?
+
     private var selection: Binding<WorkspaceDestination?> {
         Binding {
             guard state.selectedSection == .chat else { return .page(state.selectedSection) }
@@ -92,29 +95,39 @@ struct ConversationSidebar: View {
             .listStyle(.sidebar)
 
             if !workspace.isEmpty {
-                List(selection: selection) {
-                    Section("Workspace") {
+                VStack(spacing: 0) {
+                    Button {
+                        workspaceExpanded.toggle()
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: workspaceExpanded ? "chevron.down" : "chevron.right")
+                                .font(.caption.bold())
+                                .frame(width: 14)
+                            Text("Workspace").font(.callout.weight(.semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 5)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityValue(workspaceExpanded ? "Expanded" : "Collapsed")
+
+                    if workspaceExpanded {
                         ForEach(workspace) { item in
-                            Label {
-                                Text(item.title)
-                            } icon: {
-                                OBImage(name: item.systemImage).foregroundStyle(OBColor.control)
-                            }
-                                .badge(item == .cronInbox ? state.activeActivityCount : 0)
-                                .padding(.vertical, 4)
-                                .tag(WorkspaceDestination.page(item))
-                                .help(item.subtitle)
+                            workspaceRow(item, last: item == workspace.last)
                         }
                     }
                 }
-                .listStyle(.sidebar)
-                .frame(height: 44 + CGFloat(workspace.count) * 40)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
             }
             Divider()
             sidebarActions
         }
         .navigationTitle("OpenBot")
         .toolbar {
+            ToolbarSpacer(.flexible, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) {
                 Button("New Agent…", obIcon: "plus") { state.editingResident = ResidentAgent() }
                     .labelStyle(.iconOnly)
@@ -124,10 +137,48 @@ struct ConversationSidebar: View {
         }
     }
 
+    private func workspaceRow(_ item: SidebarSection, last: Bool) -> some View {
+        let selected = state.selectedSection == item
+        let count = item == .cronInbox ? state.activeActivityCount : 0
+        return Button {
+            state.selectedSection = item
+        } label: {
+            HStack(spacing: 9) {
+                WorkspaceBranch(last: last)
+                    .stroke(.primary.opacity(0.28), lineWidth: 1)
+                    .frame(width: 10)
+                    .accessibilityHidden(true)
+                OBImage(name: item.systemImage)
+                    .frame(width: 17)
+                    .accessibilityHidden(true)
+                Text(item.title).lineLimit(1)
+                Spacer(minLength: 0)
+                if count > 0 {
+                    Text(count, format: .number)
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(.primary.opacity(0.12), in: Capsule())
+                }
+            }
+            .frame(height: 33)
+            .padding(.horizontal, 12)
+            .contentShape(Rectangle())
+            .background(.primary.opacity(selected ? 0.12 : hoveredPage == item ? 0.06 : 0),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hoveredPage = item }
+            else if hoveredPage == item { hoveredPage = nil }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(item.subtitle)
+    }
+
     private var sidebarActions: some View {
         HStack {
             Button("Settings…", obIcon: "gearshape") { openWindow(id: "preferences") }
-            ToolbarSpacer(.flexible, placement: .primaryAction)
                 .help("Settings (⌘,)")
                 .buttonStyle(.borderless)
                 .foregroundStyle(.primary)
@@ -136,6 +187,19 @@ struct ConversationSidebar: View {
         .frame(minHeight: 28)
         .tint(OBColor.control)
         .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+}
+
+private struct WorkspaceBranch: Shape {
+    let last: Bool
+
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: .zero)
+            path.addLine(to: CGPoint(x: 0, y: last ? rect.midY : rect.maxY))
+            path.move(to: CGPoint(x: 0, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        }
     }
 }
 
