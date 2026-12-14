@@ -361,4 +361,117 @@ struct TelegramAgentDaemonTests {
         #expect(await deleter.scheduleDeletion(chatID: "42", messageIDs: [nil, "", "   "]) == nil)
         #expect(await deleter.pendingCount() == 0)
     }
+
+    @Test("Daemon script persists per-chat processed cursors and prevents unread backlog replays")
+    func testDaemonScriptProcessedCursorAndCatchupDeduplication() throws {
+        let daemon = TelegramAgentDaemon()
+        let script = daemon.generateDaemonScript()
+
+        #expect(script.contains("class ProcessedCursorStore:"))
+        #expect(script.contains("def select_catchup_messages("))
+        #expect(script.contains(".processed_cursor.json"))
+        #expect(script.contains("startup_chat_cursors = cursor_store.snapshot()"))
+
+        guard let startRange = script.range(of: "class ProcessedCursorStore:"),
+              let endRange = script.range(of: "VOICE_TOOLS_SPEC = [") else {
+            Issue.record("Failed to locate ProcessedCursorStore/select_catchup_messages section in daemon script.")
+            return
+        }
+        let cursorSection = String(script[startRange.lowerBound..<endRange.lowerBound])
+
+        let testDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot-cursor-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: testDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: testDir) }
+
+        let testPy = """
+        import json, os, tempfile
+        from types import SimpleNamespace
+
+        \(cursorSection)
+
+        with tempfile.TemporaryDirectory() as td:
+            cursor_file = os.path.join(td, "telethon.processed_cursor.json")
+            store = ProcessedCursorStore(cursor_file)
+            assert store.get(526866392) == 0
+            assert not store.has_chat(526866392)
+
+            # Monotonic advance + persistence across reloads
+            assert store.advance(526866392, 1892) is True
+            assert store.advance(526866392, 1887) is False
+            assert store.advance(526866392, 1892) is False
+            assert store.get(526866392) == 1892
+
+            reloaded = ProcessedCursorStore(cursor_file)
+            assert reloaded.has_chat(526866392)
+            assert reloaded.get(526866392) == 1892
+            snap = reloaded.snapshot()
+            reloaded.advance(526866392, 1900)
+            assert snap[526866392] == 1892
+
+            def mk(mid, out=False, action=None):
+                return SimpleNamespace(id=mid, out=out, action=action)
+
+            # 1. Cold start (no persisted cursor): stale read_inbox_max_id=1884 with prior outgoing replies
+            cold_msgs = [
+                mk(1898, out=True),
+                mk(1893, out=True),
+                mk(1892, out=False),
+                mk(1889, out=True),
+                mk(1888, out=False),
+                mk(1887, out=False),
+                mk(1886, out=True),
+                mk(1885, out=False),
+            ]
+            selected, baseline = select_catchup_messages(
+                cold_msgs, read_inbox_max_id=1884, persisted_cursor=0, has_persisted_cursor=False
+            )
+            assert selected == [], f"Expected no cold-start replays, got {[m.id for m in selected]}"
+            assert baseline == 1898
+
+            # 2. Cold start with a genuinely new message arriving after the last outgoing reply
+            cold_with_new = [mk(1899, out=False)] + cold_msgs
+            selected, baseline = select_catchup_messages(
+                cold_with_new, read_inbox_max_id=1884, persisted_cursor=0, has_persisted_cursor=False
+            )
+            assert [m.id for m in selected] == [1899]
+            assert baseline == 1898
+
+            # 3. Warm restart with persisted cursor=1898 and stale read_inbox_max_id=1884
+            warm_msgs = [mk(1900, out=True), mk(1898, out=True), mk(1892, out=False)]
+            selected, baseline = select_catchup_messages(
+                warm_msgs, read_inbox_max_id=1884, persisted_cursor=1898, has_persisted_cursor=True
+            )
+            assert selected == []
+            assert baseline == 1898
+
+            # 4. Warm restart with new offline incoming message (even if an outgoing message also exists)
+            warm_offline = [mk(1903, out=False, action="pin"), mk(1902, out=True), mk(1901, out=False)]
+            selected, baseline = select_catchup_messages(
+                warm_offline, read_inbox_max_id=1884, persisted_cursor=1898, has_persisted_cursor=True
+            )
+            assert [m.id for m in selected] == [1901]
+            assert baseline == 1898
+
+        print("CURSOR_TESTS_OK")
+        """
+
+        let testPyURL = testDir.appendingPathComponent("test_cursor.py")
+        try testPy.write(to: testPyURL, atomically: true, encoding: .utf8)
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3", testPyURL.path]
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        try proc.run()
+        proc.waitUntilExit()
+
+        let outText = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        #expect(proc.terminationStatus == 0, "Cursor Python test failed: \(errText)\n\(outText)")
+        #expect(outText.contains("CURSOR_TESTS_OK"))
+    }
 }
