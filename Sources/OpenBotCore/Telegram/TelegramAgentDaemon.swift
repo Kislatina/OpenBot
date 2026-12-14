@@ -1744,6 +1744,118 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
             return urlunparse(parsed._replace(query=urlencode(q)))
 
 
+        class ProcessedCursorStore:
+            \"\"\"Persists per-chat highest processed incoming message ID next to the Telethon session.
+
+            Because the secondary daemon never sends Telegram read acknowledgements, Telegram's
+            read_inbox_max_id and unread_count stay stale across restarts. This cursor ensures
+            startup unread catch-up and reconnect updates never replay already-handled messages.
+            \"\"\"
+
+            def __init__(self, path: str) -> None:
+                self.path = path
+                self.chats: dict[int, int] = {}
+                self._load()
+
+            def _load(self) -> None:
+                if not self.path or not os.path.exists(self.path):
+                    return
+                try:
+                    with open(self.path, "r", encoding="utf-8") as fh:
+                        raw = json.load(fh)
+                    entries = raw.get("chats", {}) if isinstance(raw, dict) else {}
+                    if isinstance(entries, dict):
+                        for key, val in entries.items():
+                            try:
+                                cid = int(key)
+                                mid = int(val)
+                                if mid > 0:
+                                    self.chats[cid] = mid
+                            except (TypeError, ValueError):
+                                continue
+                except Exception:
+                    self.chats = {}
+
+            def get(self, chat_id: int) -> int:
+                return self.chats.get(int(chat_id), 0)
+
+            def has_chat(self, chat_id: int) -> bool:
+                return int(chat_id) in self.chats
+
+            def snapshot(self) -> dict[int, int]:
+                return dict(self.chats)
+
+            def advance(self, chat_id: int, msg_id: int) -> bool:
+                cid = int(chat_id)
+                mid = int(msg_id or 0)
+                if mid <= 0:
+                    return False
+                prev = self.chats.get(cid, 0)
+                if mid <= prev:
+                    return False
+                self.chats[cid] = mid
+                self._save()
+                return True
+
+            def _save(self) -> None:
+                if not self.path:
+                    return
+                tmp_path = f"{self.path}.tmp.{os.getpid()}"
+                try:
+                    parent = os.path.dirname(self.path)
+                    if parent:
+                        os.makedirs(parent, exist_ok=True)
+                    payload = {
+                        "version": 1,
+                        "chats": {str(cid): mid for cid, mid in sorted(self.chats.items())},
+                    }
+                    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                        json.dump(payload, fh, ensure_ascii=False, indent=2)
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                    os.replace(tmp_path, self.path)
+                except Exception:
+                    try:
+                        if os.path.exists(tmp_path):
+                            os.unlink(tmp_path)
+                    except Exception:
+                        pass
+
+
+        def select_catchup_messages(messages, read_inbox_max_id: int, persisted_cursor: int, has_persisted_cursor: bool):
+            \"\"\"Filter fetched dialog messages into (selected_incoming, baseline_cursor_id).
+
+            Always skips outgoing (msg.out) and service (msg.action) messages and ignores
+            messages at or below max(read_inbox_max_id, persisted_cursor). On cold start
+            (no persisted cursor yet for this chat), also treats the highest outgoing message
+            ID as a baseline so messages already replied to before cursor persistence existed
+            are never replayed.
+            \"\"\"
+            effective_min_id = max(int(read_inbox_max_id or 0), int(persisted_cursor or 0))
+            max_outgoing_id = 0
+            incoming = []
+            for msg in messages:
+                msg_id = int(getattr(msg, "id", 0) or 0)
+                if msg_id <= effective_min_id:
+                    continue
+                if getattr(msg, "out", False):
+                    if msg_id > max_outgoing_id:
+                        max_outgoing_id = msg_id
+                    continue
+                if getattr(msg, "action", None) is not None:
+                    continue
+                incoming.append(msg)
+
+            baseline_id = effective_min_id
+            if not has_persisted_cursor and max_outgoing_id > baseline_id:
+                baseline_id = max_outgoing_id
+                incoming = [m for m in incoming if int(getattr(m, "id", 0) or 0) > baseline_id]
+
+            incoming.sort(key=lambda m: int(getattr(m, "id", 0) or 0))
+            return incoming, baseline_id
+
+
         VOICE_TOOLS_SPEC = [
             {
                 "type": "function",
@@ -3384,7 +3496,9 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                 except Exception as raw_call_exc:
                     emit({"event": "log", "message": f"Raw phone call handler error: {raw_call_exc}"})
 
-            processed_message_keys: set[tuple[int, int]] = set()
+            cursor_store = ProcessedCursorStore(f"{session_path}.processed_cursor.json")
+            startup_chat_cursors = cursor_store.snapshot()
+            processed_message_keys: dict[tuple[int, int], bool] = {}
 
             async def forward_context(msg):
                 header = getattr(msg, "fwd_from", None)
@@ -3441,11 +3555,13 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                     msg_id = int(getattr(msg, "id", 0) or 0)
                     dedup_key = (int(chat_id), msg_id)
                     if msg_id > 0:
+                        if msg_id <= startup_chat_cursors.get(int(chat_id), 0):
+                            return
                         if dedup_key in processed_message_keys:
                             return
-                        if len(processed_message_keys) > 2000:
-                            processed_message_keys.clear()
-                        processed_message_keys.add(dedup_key)
+                        if len(processed_message_keys) >= 2000:
+                            processed_message_keys.pop(next(iter(processed_message_keys)), None)
+                        processed_message_keys[dedup_key] = True
 
                     sender_id = int(getattr(msg, "sender_id", None) or getattr(sender, "id", 0) or 0)
                     if sender_id == 777000 or (my_id is not None and sender_id == my_id):
@@ -3480,6 +3596,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
 
                     if not is_owner:
                         if not text.strip() and not is_voice:
+                            cursor_store.advance(int(chat_id), msg_id)
                             return
                         # Zero-trust: do NOT send read ack, typing indicator, or download media for non-owners
                         emit({
@@ -3495,6 +3612,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             "media_kind": None,
                             "is_owner": False,
                         })
+                        cursor_store.advance(int(chat_id), msg_id)
                         return
 
                     if last_owner_chat_id != int(chat_id):
@@ -3577,6 +3695,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                                 emit({"event": "log", "message": media_download_skipped_reason})
 
                     if not text.strip() and not is_voice and media_kind is None:
+                        cursor_store.advance(int(chat_id), msg_id)
                         return
 
                     # Secondary account only. Never acknowledge message reads.
@@ -3609,6 +3728,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         "reply_context": await owner_reply_context(msg, chat_id),
                         "forward_context": json.dumps(await forward_context(msg), ensure_ascii=False) if getattr(msg, "fwd_from", None) else None,
                     })
+                    cursor_store.advance(int(chat_id), msg_id)
                 except Exception as exc:
                     prefix = "Error handling unread backlog message" if is_catchup else "Error handling incoming message"
                     emit({"event": "log", "message": f"{prefix}: {exc}"})
@@ -3732,21 +3852,29 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                             continue
 
                         is_owner_dialog = sender_matches_owner(entity, sender_id, owner_filter)
+                        dialog_chat_id = int(dialog.id)
                         read_inbox_max_id = int(getattr(getattr(dialog, "dialog", None), "read_inbox_max_id", 0) or 0)
-                        fetch_limit = min(max(unread_count, 1) + 5, 50) if read_inbox_max_id > 0 else min(max(unread_count, 1), 25)
+                        has_persisted_cursor = dialog_chat_id in startup_chat_cursors
+                        persisted_cursor = startup_chat_cursors.get(dialog_chat_id, 0)
+                        effective_min_id = max(read_inbox_max_id, persisted_cursor)
+                        fetch_limit = 50 if effective_min_id > 0 else min(max(unread_count, 1), 25)
 
-                        unread_msgs = []
-                        async for msg in client.iter_messages(entity, min_id=read_inbox_max_id, limit=fetch_limit):
-                            if getattr(msg, "out", False):
-                                continue
-                            if getattr(msg, "action", None) is not None:
-                                continue
-                            unread_msgs.append(msg)
+                        fetched_msgs = []
+                        async for msg in client.iter_messages(entity, min_id=effective_min_id, limit=fetch_limit):
+                            fetched_msgs.append(msg)
+
+                        unread_msgs, baseline_id = select_catchup_messages(
+                            fetched_msgs,
+                            read_inbox_max_id=read_inbox_max_id,
+                            persisted_cursor=persisted_cursor,
+                            has_persisted_cursor=has_persisted_cursor,
+                        )
+                        if baseline_id > 0:
+                            cursor_store.advance(dialog_chat_id, baseline_id)
 
                         if not unread_msgs:
                             continue
 
-                        unread_msgs.sort(key=lambda m: m.id)
                         if is_owner_dialog:
                             selected = unread_msgs[-20:]
                             owner_backlog_count += len(selected)
@@ -3757,7 +3885,7 @@ public final class TelegramAgentDaemon: TelegramMessagingTransport, @unchecked S
                         for msg in selected:
                             if stop_event.is_set():
                                 return
-                            await process_incoming_message(msg, int(dialog.id), entity, is_catchup=True)
+                            await process_incoming_message(msg, dialog_chat_id, entity, is_catchup=True)
 
                     if owner_backlog_count > 0 or guest_backlog_count > 0:
                         emit({
