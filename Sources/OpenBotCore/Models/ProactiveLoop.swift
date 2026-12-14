@@ -89,6 +89,9 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public var lastRunAt: Date?
     public var nextRunAt: Date?
+    /// Earliest timestamp when an event-driven loop (such as `on_first_online` / `on_wake_up`) is allowed to fire.
+    /// Prevents a wake-up plan created in the evening from firing immediately during the same session.
+    public var notBefore: Date?
     public var pendingBody: String?
     public var attemptID: String?
     public var deliveryStarted: Bool?
@@ -121,6 +124,7 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
         createdAt: Date = Date(),
         lastRunAt: Date? = nil,
         nextRunAt: Date? = nil,
+        notBefore: Date? = nil,
         lastStatus: String? = nil,
         lastError: String? = nil,
         preCheckCommand: String? = nil,
@@ -140,6 +144,7 @@ public struct ProactiveLoop: Codable, Equatable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.lastRunAt = lastRunAt
         self.nextRunAt = nextRunAt
+        self.notBefore = notBefore
         self.lastStatus = lastStatus
         self.lastError = lastError
         self.preCheckCommand = preCheckCommand
@@ -203,6 +208,7 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
     public let respectQuietHours: Bool
     public let allowCallEscalation: Bool
     public let maxRuns: Int?
+    public let notBefore: Date?
     public let preCheckCommand: String?
     public let webhookSecret: String?
 
@@ -214,6 +220,7 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
         respectQuietHours: Bool = true,
         allowCallEscalation: Bool = false,
         maxRuns: Int? = nil,
+        notBefore: Date? = nil,
         preCheckCommand: String? = nil,
         webhookSecret: String? = nil
     ) {
@@ -224,6 +231,7 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
         self.respectQuietHours = respectQuietHours
         self.allowCallEscalation = allowCallEscalation
         self.maxRuns = maxRuns
+        self.notBefore = notBefore
         self.preCheckCommand = preCheckCommand
         self.webhookSecret = webhookSecret
     }
@@ -242,7 +250,12 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
         return String(collapsed.prefix(64))
     }
 
-    public static func parse(from rawBlock: String, now: Date = Date()) -> Result<ProactiveLoopCreateRequest, ProactiveLoopParseError> {
+    public static func parse(
+        from rawBlock: String,
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        defaultWakeAfterHour: Int? = nil
+    ) -> Result<ProactiveLoopCreateRequest, ProactiveLoopParseError> {
         let cleaned = stripMarkdownCodeFences(rawBlock)
         guard let data = cleaned.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -260,6 +273,7 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
             .lowercased()
 
         let schedule: ProactiveLoopSchedule
+        var isOneShotWakePlan = false
         switch scheduleType {
         case "one_shot", "oneshot", "once", "timer", "reminder":
             if let delaySeconds = intValue(json["delay_seconds"] ?? json["in_seconds"]), delaySeconds > 0 {
@@ -313,22 +327,43 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
             }
             schedule = .webhook(slug: slug)
 
-        case "on_first_online", "first_online", "wake_up", "wakeup":
-            let afterHour = intValue(json["after_hour"] ?? json["hour"]) ?? 7
+        case "on_wake_up", "on_next_wake_up", "when_awake", "wake_up", "wakeup":
+            isOneShotWakePlan = true
+            let fallbackAfter = defaultWakeAfterHour ?? 5
+            let afterHour = intValue(json["after_hour"] ?? json["hour"]) ?? fallbackAfter
+            guard (0...23).contains(afterHour) else {
+                return .failure(.invalidSchedule("on_wake_up requires 'after_hour' between 0 and 23."))
+            }
+            schedule = .onFirstOnline(afterHour: afterHour)
+
+        case "on_first_online", "first_online":
+            let fallbackAfter = defaultWakeAfterHour ?? 7
+            let afterHour = intValue(json["after_hour"] ?? json["hour"]) ?? fallbackAfter
             guard (0...23).contains(afterHour) else {
                 return .failure(.invalidSchedule("on_first_online requires 'after_hour' between 0 and 23."))
             }
             schedule = .onFirstOnline(afterHour: afterHour)
 
         default:
-            return .failure(.invalidSchedule("Unsupported schedule_type '\(scheduleType)'. Use 'one_shot', 'interval', 'daily', 'webhook', or 'on_first_online'."))
+            return .failure(.invalidSchedule("Unsupported schedule_type '\(scheduleType)'. Use 'one_shot', 'interval', 'daily', 'webhook', 'on_wake_up', or 'on_first_online'."))
         }
 
         let rawMode = (json["action_mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "agent_turn"
         let actionMode = ProactiveLoopActionMode(rawValue: rawMode) ?? .agentTurn
-        let respectQuietHours = (json["respect_quiet_hours"] as? Bool) ?? true
+        let explicitQuiet = json["respect_quiet_hours"] as? Bool
+        let respectQuietHours = explicitQuiet ?? (isOneShotWakePlan ? false : true)
         let allowCallEscalation = (json["allow_call_escalation"] as? Bool) ?? false
-        let maxRuns = intValue(json["max_runs"]).flatMap { $0 > 0 ? $0 : nil }
+        let explicitMaxRuns = intValue(json["max_runs"]).flatMap { $0 > 0 ? $0 : nil }
+        let maxRuns = explicitMaxRuns ?? (isOneShotWakePlan ? 1 : nil)
+        let explicitNotBefore = (json["not_before"] as? String).flatMap(parseISO8601)
+        let notBefore: Date? = {
+            if let explicitNotBefore { return explicitNotBefore }
+            guard case .onFirstOnline(let afterHour) = schedule else { return nil }
+            if isOneShotWakePlan || maxRuns == 1 {
+                return nextWakeNotBefore(afterHour: afterHour, now: now, calendar: calendar)
+            }
+            return nil
+        }()
         let rawPreCheck = ((json["pre_check_command"] as? String) ?? (json["precheck_command"] as? String) ?? (json["no_agent_command"] as? String))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let preCheckCommand = rawPreCheck?.isEmpty == false ? String(rawPreCheck!.prefix(500)) : nil
@@ -343,9 +378,21 @@ public struct ProactiveLoopCreateRequest: Equatable, Sendable {
             respectQuietHours: respectQuietHours,
             allowCallEscalation: allowCallEscalation,
             maxRuns: maxRuns,
+            notBefore: notBefore,
             preCheckCommand: preCheckCommand,
             webhookSecret: webhookSecret
         ))
+    }
+
+    /// Computes the earliest date a wake-up plan created at `now` may fire:
+    /// if `now` is already at or past `afterHour`, defers to tomorrow at `afterHour:00` so it never misfires in the same session;
+    /// if `now` is before `afterHour` (e.g. 01:30 AM before bed), defers to today at `afterHour:00` so nocturnal checks don't trigger it.
+    public static func nextWakeNotBefore(afterHour: Int, now: Date, calendar: Calendar = .current) -> Date {
+        let clamped = min(max(afterHour, 0), 23)
+        let currentHour = calendar.component(.hour, from: now)
+        let dayOffset = currentHour >= clamped ? 1 : 0
+        let baseDay = calendar.date(byAdding: .day, value: dayOffset, to: calendar.startOfDay(for: now)) ?? now
+        return calendar.date(bySettingHour: clamped, minute: 0, second: 0, of: baseDay) ?? now
     }
 
     private static func intValue(_ raw: Any?) -> Int? {

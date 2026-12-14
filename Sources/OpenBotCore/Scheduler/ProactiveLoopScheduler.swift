@@ -100,6 +100,7 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
             allowCallEscalation: request.allowCallEscalation,
             maxRuns: request.maxRuns,
             createdAt: now,
+            notBefore: request.notBefore,
             preCheckCommand: request.preCheckCommand,
             webhookSecret: request.webhookSecret
         )
@@ -409,6 +410,14 @@ public final class ProactiveLoopScheduler: @unchecked Sendable {
             guard !inFlightIDs.contains(loops[idx].id) else { continue }
 
             guard case .onFirstOnline(let afterHour) = loops[idx].schedule else { continue }
+            if let maxRuns = loops[idx].maxRuns, loops[idx].runCount >= maxRuns {
+                loops[idx].enabled = false
+                mutated = true
+                continue
+            }
+            if let notBefore = loops[idx].notBefore, now < notBefore {
+                continue
+            }
             guard currentHour >= afterHour else { continue }
 
             if let lastRun = loops[idx].lastRunAt, calendar.isDate(lastRun, inSameDayAs: now) {
