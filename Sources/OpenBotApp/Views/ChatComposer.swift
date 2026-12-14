@@ -60,23 +60,25 @@ struct ChatComposer: View {
                         attachmentMenu
                     }
                     messageField(suggestions: suggestions)
-                    if agent == nil {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 12) {
-                                modelMenu
-                                reasoningMenu
-                            }.fixedSize()
-                            OBActionMenu("Model & Reasoning", obIcon: "cpu") {
-                                modelActions
-                                reasoningActions
+                    if draftText.isEmpty {
+                        if agent == nil {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 12) {
+                                    modelMenu
+                                    reasoningMenu
+                                }.fixedSize()
+                                OBActionMenu("Model & Reasoning", obIcon: "cpu") {
+                                    modelActions
+                                    reasoningActions
+                                }
+                                .labelStyle(.iconOnly)
+                                .fixedSize()
+                                .help("Model and reasoning")
                             }
-                            .labelStyle(.iconOnly)
-                            .fixedSize()
-                            .help("Model and reasoning")
+                        } else {
+                            Text(shortModelName(model)).lineLimit(1).truncationMode(.middle)
+                                .frame(maxWidth: 150, alignment: .trailing).foregroundStyle(.secondary).help(model)
                         }
-                    } else {
-                        Text(shortModelName(model)).lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: 150, alignment: .trailing).foregroundStyle(.secondary).help(model)
                     }
                     sendControls
                 }
