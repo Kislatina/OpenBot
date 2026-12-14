@@ -78,7 +78,7 @@ public final class LiveTranscription {
                 return unsafeBitCast(address, to: T.self)
             }
             let version = try symbol("tinyasr_version", (@convention(c) () -> UInt32).self)
-            guard version() == 8 else { throw DictationError("Live dictation requires TinyASR API version 8.") }
+            guard (8...9).contains(version()) else { throw DictationError("Live dictation requires TinyASR API version 8 or 9.") }
             let load = try symbol("tinyasr_load", Load.self)
             let create = try symbol("tinyasr_session_new", Create.self)
             freeModel = try symbol("tinyasr_free", Release.self)
