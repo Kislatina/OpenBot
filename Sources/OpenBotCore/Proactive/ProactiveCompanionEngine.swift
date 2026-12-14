@@ -531,6 +531,12 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
     public var lastWakeUpRecordedDayKey: String?
     public var wakeUpMinutesHistory: [Int]
     public var onlineHourHistogram: [Int: Int]
+    /// Current sleep-day key (`yyyy-MM-dd` of 16:00 anchor) for active interval tracking.
+    public var currentSleepDayKey: String?
+    /// Merged active presence intervals (Telegram or Mac) observed during `currentSleepDayKey`.
+    public var currentSleepDayIntervals: [SleepActivityInterval]
+    /// Rolling per-day learned bedtime & wake-up records (retained up to 90 days for configurable lookback windows).
+    public var sleepHistory: [DailySleepRecord]
     public var directives: [CompanionDirective]
     /// Maps sent Telegram alert message IDs to the directive ID that produced them (for reaction learning & reply binding).
     public var sentAlertDirectiveByMessageID: [String: String]
@@ -550,6 +556,9 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         lastWakeUpRecordedDayKey: String? = nil,
         wakeUpMinutesHistory: [Int] = [],
         onlineHourHistogram: [Int: Int] = [:],
+        currentSleepDayKey: String? = nil,
+        currentSleepDayIntervals: [SleepActivityInterval] = [],
+        sleepHistory: [DailySleepRecord] = [],
         directives: [CompanionDirective] = [],
         sentAlertDirectiveByMessageID: [String: String] = [:]
     ) {
@@ -567,6 +576,9 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         self.lastWakeUpRecordedDayKey = lastWakeUpRecordedDayKey
         self.wakeUpMinutesHistory = wakeUpMinutesHistory
         self.onlineHourHistogram = onlineHourHistogram
+        self.currentSleepDayKey = currentSleepDayKey
+        self.currentSleepDayIntervals = currentSleepDayIntervals
+        self.sleepHistory = sleepHistory
         self.directives = directives
         self.sentAlertDirectiveByMessageID = sentAlertDirectiveByMessageID
     }
@@ -587,15 +599,50 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         self.lastWakeUpRecordedDayKey = try c.decodeIfPresent(String.self, forKey: .lastWakeUpRecordedDayKey)
         self.wakeUpMinutesHistory = try c.decodeIfPresent([Int].self, forKey: .wakeUpMinutesHistory) ?? []
         self.onlineHourHistogram = try c.decodeIfPresent([Int: Int].self, forKey: .onlineHourHistogram) ?? [:]
+        self.currentSleepDayKey = try c.decodeIfPresent(String.self, forKey: .currentSleepDayKey)
+        self.currentSleepDayIntervals = try c.decodeIfPresent([SleepActivityInterval].self, forKey: .currentSleepDayIntervals) ?? []
+        self.sleepHistory = try c.decodeIfPresent([DailySleepRecord].self, forKey: .sleepHistory) ?? []
         self.directives = try c.decodeIfPresent([CompanionDirective].self, forKey: .directives) ?? []
         self.sentAlertDirectiveByMessageID = try c.decodeIfPresent([String: String].self, forKey: .sentAlertDirectiveByMessageID) ?? [:]
     }
 
-    /// Learned typical wake-up time (average of first-online-of-day samples), formatted as HH:mm.
+    /// Computes a rolling sleep/wake rhythm summary over the given number of days.
+    public func sleepRhythmSummary(
+        windowDays: Int = QuietHoursConfig.defaultAdaptationWindowDays,
+        referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> SleepRhythmSummary {
+        SleepRhythmAnalyzer.summarize(
+            records: sleepHistory,
+            windowDays: windowDays,
+            referenceDate: referenceDate,
+            calendar: calendar
+        )
+    }
+
+    /// Learned typical wake-up time (prefers insomnia-resilient sleep history median; falls back to legacy wake samples).
     public var typicalWakeUpTimeFormatted: String? {
+        if let formatted = sleepRhythmSummary().formattedWakeTime {
+            return formatted
+        }
         guard !wakeUpMinutesHistory.isEmpty else { return nil }
         let avg = wakeUpMinutesHistory.reduce(0, +) / wakeUpMinutesHistory.count
         return String(format: "%02d:%02d", avg / 60, avg % 60)
+    }
+
+    /// Learned typical bedtime (median across recent sleep-days, bridging nocturnal micro-awakenings).
+    public var typicalSleepTimeFormatted: String? {
+        sleepRhythmSummary().formattedSleepTime
+    }
+
+    /// Learned typical wake-up hour (0...23), useful for smart wake-up plan defaults.
+    public var typicalWakeUpHour: Int? {
+        if let wakeMin = sleepRhythmSummary().medianWakeMinuteOfDay {
+            return (wakeMin / 60) % 24
+        }
+        guard !wakeUpMinutesHistory.isEmpty else { return nil }
+        let avg = wakeUpMinutesHistory.reduce(0, +) / wakeUpMinutesHistory.count
+        return (avg / 60) % 24
     }
 
     /// Top 3 most active hours of the day learned from Telegram/Mac online presence.
@@ -1007,7 +1054,7 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         return true
     }
 
-    /// Records a Telegram online/offline presence update for the owner and learns wake-up & active-hour rhythms.
+    /// Records a Telegram online/offline presence update for the owner and learns wake-up, bedtime, and active-hour rhythms.
     /// Returns `true` when the owner transitions from offline to online.
     @discardableResult
     public func recordTelegramPresence(
@@ -1041,15 +1088,133 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
                     state.wakeUpMinutesHistory.removeFirst(state.wakeUpMinutesHistory.count - 14)
                 }
             }
+            recordPresenceActivityLocked(isActive: true, at: now, calendar: calendar)
             persistLocked()
         } else if wasOnline {
+            let offlineAt = lastSeen ?? now
+            recordPresenceActivityLocked(isActive: false, at: offlineAt, calendar: calendar)
+            persistLocked()
+        } else if let lastSeen {
+            // Even when polling sees the owner already offline, lastSeen gives an accurate bedtime anchor.
+            recordPresenceActivityLocked(isActive: false, at: lastSeen, calendar: calendar)
             persistLocked()
         }
 
         return !wasOnline && isOnline
     }
 
-    /// Formats the learned owner presence & wake-up rhythm for injection into the agent's system prompt.
+    /// Records a Mac HID presence reading into the sleep/wake rhythm tracker (active samples extend the current active interval).
+    public func recordMacPresence(
+        state macState: OwnerPresenceState,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard macState == .active else { return }
+        let changed = recordPresenceActivityLocked(isActive: true, at: now, calendar: calendar)
+        if changed {
+            persistLocked()
+        }
+    }
+
+    /// Returns the learned sleep/wake summary for the given lookback window (3...90 days).
+    public func sleepRhythmSummary(
+        windowDays: Int = QuietHoursConfig.defaultAdaptationWindowDays,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> SleepRhythmSummary {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.sleepRhythmSummary(windowDays: windowDays, referenceDate: now, calendar: calendar)
+    }
+
+    /// Computes an adapted `QuietHoursConfig` if `current.autoAdapt` is enabled and enough rhythm data has been collected.
+    public func adaptedQuietHours(
+        from current: QuietHoursConfig,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> QuietHoursConfig {
+        guard current.autoAdapt else { return current }
+        let summary = sleepRhythmSummary(windowDays: current.adaptationWindowDays, now: now, calendar: calendar)
+        guard let startHour = summary.recommendedStartHour,
+              let endHour = summary.recommendedEndHour else {
+            return current
+        }
+        var updated = current
+        updated.startHour = startHour
+        updated.endHour = endHour
+        return updated
+    }
+
+    @discardableResult
+    private func recordPresenceActivityLocked(
+        isActive: Bool,
+        at date: Date,
+        calendar: Calendar
+    ) -> Bool {
+        let dayKey = SleepRhythmAnalyzer.sleepDayKey(for: date, calendar: calendar)
+        let minute = SleepRhythmAnalyzer.sleepDayMinute(for: date, calendar: calendar)
+
+        if state.currentSleepDayKey != dayKey {
+            if let previousKey = state.currentSleepDayKey, !state.currentSleepDayIntervals.isEmpty {
+                upsertSleepRecordLocked(
+                    SleepRhythmAnalyzer.extractSleepRecord(
+                        sleepDayKey: previousKey,
+                        intervals: state.currentSleepDayIntervals
+                    )
+                )
+            }
+            state.currentSleepDayKey = dayKey
+            state.currentSleepDayIntervals = []
+        }
+
+        let before = state.currentSleepDayIntervals
+        if isActive {
+            state.currentSleepDayIntervals = SleepRhythmAnalyzer.mergeInterval(
+                SleepActivityInterval(start: minute, end: minute),
+                into: state.currentSleepDayIntervals
+            )
+        } else {
+            // Closing an active session (or recording a Telegram lastSeen): extend the trailing interval if recent,
+            // or record a 1-minute anchor if it falls within the same sleep-day.
+            if let last = state.currentSleepDayIntervals.last,
+               minute >= last.end,
+               minute - last.end <= 30 {
+                state.currentSleepDayIntervals[state.currentSleepDayIntervals.count - 1] =
+                    SleepActivityInterval(start: last.start, end: minute)
+            } else {
+                state.currentSleepDayIntervals = SleepRhythmAnalyzer.mergeInterval(
+                    SleepActivityInterval(start: minute, end: minute),
+                    into: state.currentSleepDayIntervals
+                )
+            }
+        }
+
+        let changed = state.currentSleepDayIntervals != before
+        if changed, let extracted = SleepRhythmAnalyzer.extractSleepRecord(
+            sleepDayKey: dayKey,
+            intervals: state.currentSleepDayIntervals
+        ) {
+            upsertSleepRecordLocked(extracted)
+        }
+        return changed
+    }
+
+    private func upsertSleepRecordLocked(_ record: DailySleepRecord?) {
+        guard let record else { return }
+        if let idx = state.sleepHistory.firstIndex(where: { $0.sleepDayKey == record.sleepDayKey }) {
+            state.sleepHistory[idx] = record
+        } else {
+            state.sleepHistory.append(record)
+        }
+        state.sleepHistory.sort { $0.sleepDayKey < $1.sleepDayKey }
+        if state.sleepHistory.count > SleepRhythmAnalyzer.maxRetainedDays {
+            state.sleepHistory.removeFirst(state.sleepHistory.count - SleepRhythmAnalyzer.maxRetainedDays)
+        }
+    }
+
+    /// Formats the learned owner presence & sleep/wake rhythm for injection into the agent's system prompt.
     public func formatPresenceRhythmForPrompt(macPresence: OwnerPresenceState) -> String {
         lock.lock()
         defer { lock.unlock() }
@@ -1057,6 +1222,9 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             "Mac presence: \(macPresence.displayName)",
             "Telegram presence: \(state.telegramOnline ? "Online" : "Offline")"
         ]
+        if let sleep = state.typicalSleepTimeFormatted {
+            pieces.append("Learned typical bedtime: ~\(sleep)")
+        }
         if let wake = state.typicalWakeUpTimeFormatted {
             pieces.append("Learned typical wake-up / first-online time: ~\(wake)")
         }

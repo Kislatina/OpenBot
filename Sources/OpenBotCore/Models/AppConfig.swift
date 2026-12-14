@@ -621,12 +621,42 @@ public struct QuietHoursConfig: Codable, Equatable, Sendable {
     /// End hour (0...23)
     public var endHour: Int
     public var allowCriticalCalls: Bool
+    /// Automatically adjust `startHour` and `endHour` from learned sleep/wake presence rhythm.
+    public var autoAdapt: Bool
+    /// Lookback window in days (3...90) used to compute median bedtime and wake-up time when `autoAdapt` is enabled.
+    public var adaptationWindowDays: Int
 
-    public init(enabled: Bool = true, startHour: Int = 23, endHour: Int = 8, allowCriticalCalls: Bool = false) {
+    public static let minAdaptationWindowDays = 3
+    public static let maxAdaptationWindowDays = 90
+    public static let defaultAdaptationWindowDays = 14
+
+    public init(
+        enabled: Bool = true,
+        startHour: Int = 23,
+        endHour: Int = 8,
+        allowCriticalCalls: Bool = false,
+        autoAdapt: Bool = false,
+        adaptationWindowDays: Int = QuietHoursConfig.defaultAdaptationWindowDays
+    ) {
         self.enabled = enabled
-        self.startHour = startHour
-        self.endHour = endHour
+        self.startHour = ((startHour % 24) + 24) % 24
+        self.endHour = ((endHour % 24) + 24) % 24
         self.allowCriticalCalls = allowCriticalCalls
+        self.autoAdapt = autoAdapt
+        self.adaptationWindowDays = min(max(adaptationWindowDays, Self.minAdaptationWindowDays), Self.maxAdaptationWindowDays)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        let rawStart = try c.decodeIfPresent(Int.self, forKey: .startHour) ?? 23
+        let rawEnd = try c.decodeIfPresent(Int.self, forKey: .endHour) ?? 8
+        self.startHour = ((rawStart % 24) + 24) % 24
+        self.endHour = ((rawEnd % 24) + 24) % 24
+        self.allowCriticalCalls = try c.decodeIfPresent(Bool.self, forKey: .allowCriticalCalls) ?? false
+        self.autoAdapt = try c.decodeIfPresent(Bool.self, forKey: .autoAdapt) ?? false
+        let rawWindow = try c.decodeIfPresent(Int.self, forKey: .adaptationWindowDays) ?? Self.defaultAdaptationWindowDays
+        self.adaptationWindowDays = min(max(rawWindow, Self.minAdaptationWindowDays), Self.maxAdaptationWindowDays)
     }
 
     public func isQuiet(atHour hour: Int) -> Bool {
