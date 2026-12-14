@@ -277,6 +277,7 @@ private struct NotchView: View {
                 Button { stop() } label: { tab("stop.circle.fill") }.help("Stop current task")
             }
             Button { openChat() } label: { tab("arrow.up.right.square") }.help("Open chat")
+            Button { NSApp.terminate(nil) } label: { tab("power") }.help("Quit OpenBot")
             Button { controller.collapse() } label: { tab("chevron.up") }.help("Collapse")
         }
         .padding(.horizontal, 3)

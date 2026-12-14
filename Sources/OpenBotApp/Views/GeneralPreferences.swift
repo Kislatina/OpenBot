@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 
 enum Appearance: String, CaseIterable {
@@ -57,6 +58,8 @@ struct GeneralPreferences: View {
     @AppStorage("opaquePanels") private var opaque = false
     @Environment(\.accessibilityReduceMotion) private var systemMotion
     @Environment(\.accessibilityReduceTransparency) private var systemTransparency
+    @State private var loginError = ""
+    @State private var loginEnabled = SMAppService.mainApp.status == .enabled
     @AppStorage("showCompanion") private var companion = true
 
     var body: some View {
@@ -110,6 +113,19 @@ struct GeneralPreferences: View {
                 }
             }
             PreferenceCard {
+                OBRow(title: "Open at login", subtitle: loginError.isEmpty ? "Closing the window keeps OpenBot running." : loginError) {
+                    Toggle("Open at login", isOn: Binding(get: { loginEnabled }, set: { enabled in
+                        do {
+                            if enabled { try SMAppService.mainApp.register() }
+                            else { try SMAppService.mainApp.unregister() }
+                            loginError = SMAppService.mainApp.status == .requiresApproval ? "Approve OpenBot in System Settings → Login Items." : ""
+                        } catch { loginError = error.localizedDescription }
+                        loginEnabled = SMAppService.mainApp.status == .enabled
+                    })).labelsHidden()
+                }
+                OBRow(title: "Stop background work", subtitle: "Quit OpenBot until its next launch.") {
+                    Button("Quit OpenBot") { NSApp.terminate(nil) }
+                }
                 OBRow(title: "Notch companion", subtitle: "Show agent activity at the top of your screen.") {
                     Toggle("Notch companion", isOn: $companion).labelsHidden()
                 }

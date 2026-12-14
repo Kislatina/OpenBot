@@ -29,9 +29,14 @@ struct AgentVMView: View {
                 )
             }
 
-            if !state.vmReadiness.entitlementPresent {
+            if let blocking = state.vmReadiness.blockingReason {
                 OBInlineNotice(
-                    message: "Missing com.apple.security.virtualization entitlement. Launch via the signed OpenBot.app (./scripts/build-app.sh) instead of `swift run`.",
+                    message: blocking,
+                    tone: .critical
+                )
+            } else if case .error(let msg) = state.vmState, !msg.isEmpty {
+                OBInlineNotice(
+                    message: msg,
                     tone: .critical
                 )
             }
@@ -102,7 +107,7 @@ struct AgentVMView: View {
                         downloadingPlaceholder(progress: progress)
                     } else if state.vmState == .starting {
                         startingPlaceholder
-                    } else if !state.vmReadiness.bootableOSImagePresent && !state.vmReadiness.kernelPresent {
+                    } else if !state.vmReadiness.readyToBoot && !state.vmReadiness.rootDiskPresent {
                         notProvisionedPlaceholder
                     } else {
                         stoppedPlaceholder
@@ -162,7 +167,7 @@ struct AgentVMView: View {
 
     @ViewBuilder
     private var toolbarButtons: some View {
-        if !state.vmReadiness.bootableOSImagePresent && !state.vmReadiness.kernelPresent {
+        if !state.vmReadiness.readyToBoot && !state.vmReadiness.rootDiskPresent {
             Button {
                 Task { await state.createAndStartUbuntuVM() }
             } label: {
@@ -176,7 +181,7 @@ struct AgentVMView: View {
                 }
             }
             .buttonStyle(.borderedProminent)
-            .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil || !state.vmReadiness.entitlementPresent)
+            .disabled(state.vmState.isBusy || state.vmReadiness.blockingReason != nil)
         } else if state.vmState.isRunning {
             Button {
                 Task { await state.openBrowserInVM() }
@@ -335,16 +340,18 @@ struct AgentVMView: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white)
 
-            Text("Downloads official Ubuntu 24.04 LTS ARM64 (~600 MB), boots natively via Apple Virtualization, and installs XFCE4 Desktop + Firefox Browser automatically.")
+            Text("Downloads official Ubuntu 24.04 LTS ARM64 (~550 MB), boots natively via Apple Virtualization, and installs XFCE4 Desktop + Firefox Browser automatically.")
                 .font(.system(size: 13))
                 .foregroundStyle(.white.opacity(0.72))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
 
-            if state.vmReadiness.qemuImgPath == nil {
-                Text("Missing `qemu-img`. Run `brew install qemu` in Terminal first.")
-                    .font(.system(size: 12, design: .monospaced))
+            if let blocking = state.vmReadiness.blockingReason {
+                Text(blocking)
+                    .font(.system(size: 12))
                     .foregroundStyle(OBColor.warning)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
                     .padding(.top, 2)
             }
 
@@ -354,7 +361,7 @@ struct AgentVMView: View {
                 Label("Create & Start Ubuntu VM", obIcon: "arrow.down.circle.fill")
             }
             .buttonStyle(.borderedProminent)
-            .disabled(state.vmState.isBusy || state.vmReadiness.qemuImgPath == nil || !state.vmReadiness.entitlementPresent)
+            .disabled(state.vmState.isBusy || state.vmReadiness.blockingReason != nil)
             .padding(.top, 4)
         }
         .padding(32)
@@ -682,10 +689,11 @@ struct AgentVMView: View {
                 .padding(14)
             } label: {
                 HStack(spacing: 8) {
-                    OBCheckChip(title: "Virtualization", isReady: state.vmReadiness.virtualizationSupported)
+                    OBCheckChip(title: "Virtualization", isReady: state.vmReadiness.virtualizationSupported && state.vmReadiness.architectureSupported)
                     OBCheckChip(title: "Entitlement", isReady: state.vmReadiness.entitlementPresent)
-                    OBCheckChip(title: "Ubuntu Disk", isReady: state.vmReadiness.bootableOSImagePresent || state.vmReadiness.kernelPresent)
+                    OBCheckChip(title: "Ubuntu Disk", isReady: state.vmReadiness.diskHealth.isBootable)
                     if state.vmState.isActive {
+                        OBCheckChip(title: "Guest Agent", isReady: state.vmGuestAgentReady)
                         OBCheckChip(title: "GUI Ready", isReady: state.vmGuestStatus.isDesktopReady)
                     }
                     Spacer()
@@ -700,14 +708,17 @@ struct AgentVMView: View {
 
     private var headerStatusText: String {
         if state.vmState.isRunning {
-            return state.vmGuestStatus.isDesktopReady ? "Ubuntu Desktop Ready" : state.vmGuestStatus.headline
+            if !state.vmGuestAgentReady {
+                return "Booting Linux VM..."
+            }
+            return state.vmGuestStatus.isDesktopReady ? "Ubuntu Desktop Ready" : "Guest Agent Ready"
         }
         return state.vmState.label
     }
 
     private var toolbarSubtitle: String {
         if state.vmState.isRunning {
-            return state.vmGuestStatus.headline
+            return state.vmGuestAgentReady ? state.vmGuestStatus.headline : "Waiting for Linux guest agent..."
         }
         if let msg = state.vmStatusMessage, !msg.isEmpty {
             return msg
@@ -718,7 +729,7 @@ struct AgentVMView: View {
     private var statusColor: Color {
         switch state.vmState {
         case .running:
-            state.vmGuestStatus.isDesktopReady ? OBColor.positive : OBColor.accent
+            state.vmGuestAgentReady ? (state.vmGuestStatus.isDesktopReady ? OBColor.positive : OBColor.info) : OBColor.accent
         case .paused: OBColor.info
         case .downloadingImage, .starting, .stopping: OBColor.accent
         case .error: OBColor.critical

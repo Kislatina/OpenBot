@@ -500,13 +500,16 @@ struct TelegramView: View {
                 OBDivider()
 
                 OBRow(title: "Strict Read-Only Mode", subtitle: "Blocks all outgoing actions on the primary session") {
-                    Toggle("Strict Read-Only Mode", isOn: $bindable.config.primaryTelegramPlugin.readOnlyEnforced)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .onChange(of: state.config.primaryTelegramPlugin.readOnlyEnforced) { _, _ in
-                            state.savePreference(\.primaryTelegramPlugin.readOnlyEnforced)
-                        }
+                    Text("Always on")
                 }
+                Toggle("Exclude all groups", isOn: $bindable.config.primaryTelegramPlugin.excludeGroups)
+                    .onChange(of: state.config.primaryTelegramPlugin.excludeGroups) {
+                        state.savePreference(\.primaryTelegramPlugin.excludeGroups)
+                    }
+                Toggle("Exclude all channels", isOn: $bindable.config.primaryTelegramPlugin.excludeChannels)
+                    .onChange(of: state.config.primaryTelegramPlugin.excludeChannels) {
+                        state.savePreference(\.primaryTelegramPlugin.excludeChannels)
+                    }
 
                 OBDivider()
 

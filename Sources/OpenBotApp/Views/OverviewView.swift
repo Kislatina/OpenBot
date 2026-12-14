@@ -291,7 +291,9 @@ struct OverviewView: View {
 
     private var sandboxCard: some View {
         let isRunning = state.vmState.isRunning
-        let dotColor: Color = isRunning ? OBColor.positive : (state.vmState.isPaused ? OBColor.info : .secondary)
+        let isAgentReady = isRunning && state.vmGuestAgentReady
+        let dotColor: Color = isAgentReady ? OBColor.positive : (isRunning ? OBColor.accent : (state.vmState.isPaused ? OBColor.info : .secondary))
+        let statusLabel = isRunning ? (isAgentReady ? "Ready" : "Booting...") : state.vmState.label
 
         return Button {
             if isRunning {
@@ -316,7 +318,7 @@ struct OverviewView: View {
 
                         HStack(spacing: 5) {
                             OBStatusDot(color: dotColor, isLive: isRunning, size: 5.5)
-                            Text(state.vmState.label)
+                            Text(statusLabel)
                                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(OBColor.consoleMuted)
                         }
