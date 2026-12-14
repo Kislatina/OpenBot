@@ -3,6 +3,8 @@ import SwiftUI
 
 struct ContentView: View {
     var settings = false
+    @State private var settingsQuery = ""
+    @State private var settingsFind = WorkspaceFind()
     @State private var columns: NavigationSplitViewVisibility = .all
     private var current: SidebarSection { settings ? state.settingsSection : state.selectedSection }
     @Environment(AppState.self) private var state
@@ -18,7 +20,7 @@ struct ContentView: View {
         NavigationSplitView(columnVisibility: $columns) {
             Group {
                 if settings {
-                    SettingsSidebar()
+                    SettingsSidebar(query: $settingsQuery, find: settingsFind)
                 } else {
                     ConversationSidebar()
                 }
@@ -27,7 +29,7 @@ struct ContentView: View {
             .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 310)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            detail
+            searchableDetail
                 .navigationTitle(settings || current != .chat ? current.title : state.selectedResident?.name ?? "Chief")
                 .toolbar {
                     ToolbarItem(placement: .navigation) {
@@ -49,9 +51,6 @@ struct ContentView: View {
                                 .glassEffect()
                         }
                         .sharedBackgroundVisibility(.hidden)
-                        if !current.panes.isEmpty {
-                            ToolbarItem(placement: .principal) { panePicker.obPageFade(for: current) }.sharedBackgroundVisibility(.hidden)
-                        }
                         if current.offersSave || state.hasUnsavedSettings {
                             ToolbarItem(placement: .primaryAction) {
                                 Button("Save", obIcon: "checkmark") { state.saveSettings() }
@@ -90,6 +89,21 @@ struct ContentView: View {
             } else {
                 NotchController.shared.hide()
             }
+        }
+    }
+
+    @ViewBuilder private var searchableDetail: some View {
+        if settings {
+            detail
+                .workspaceSearch("Search settings", text: $settingsQuery, find: settingsFind,
+                                 resultCount: SettingsDestination.results(for: settingsFind.query(settingsQuery)).count) {
+                    if !current.panes.isEmpty { panePicker.obPageFade(for: current) }
+                }
+                .onChange(of: settingsFind.expanded) {
+                    if settingsFind.expanded { columns = .all }
+                }
+        } else {
+            detail
         }
     }
 

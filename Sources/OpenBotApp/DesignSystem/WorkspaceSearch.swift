@@ -30,8 +30,9 @@ private struct ResultCount: PreferenceKey {
 
 extension View {
     func workspaceSearch<Tabs: View>(_ prompt: String, text: Binding<String>, find: WorkspaceFind,
+                                     resultCount: Int? = nil,
                                      @ViewBuilder tabs: () -> Tabs) -> some View {
-        modifier(WorkspaceSearch(prompt: prompt, text: text, find: find, tabs: tabs()))
+        modifier(WorkspaceSearch(prompt: prompt, text: text, find: find, resultCount: resultCount, tabs: tabs()))
     }
 
     func searchResults<ID: Hashable>(_ ids: [ID], current: ID?, select: @escaping (ID) -> Void) -> some View {
@@ -63,6 +64,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
     let prompt: String
     @Binding var text: String
     let find: WorkspaceFind
+    let resultCount: Int?
     let tabs: Tabs
     @State private var width: CGFloat = 0
     @State private var focusRequest = 0
@@ -75,6 +77,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
             .onPreferenceChange(ResultCount.self) { count = $0 }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .focusedSceneValue(\.openWorkspaceSearch, Binding(get: { find.expanded }, set: { $0 ? open() : close() }))
+            .focusedSceneValue(\.findInSidebar, resultCount == nil ? nil : Binding(get: { find.expanded }, set: { $0 ? open() : close() }))
             .toolbar {
                 ToolbarItem(placement: .principal) { tabs }
                     .sharedBackgroundVisibility(.hidden)
@@ -161,7 +164,7 @@ private struct WorkspaceSearch<Tabs: View>: ViewModifier {
         .padding(.trailing, 7)
     }
 
-    private var canMove: Bool { !find.query(text).text.isEmpty && count > 0 }
+    private var canMove: Bool { !find.query(text).text.isEmpty && (resultCount ?? count) > 0 }
 }
 
 /// Toolbar items live in a separate hosting view. Request focus from the field's own window.

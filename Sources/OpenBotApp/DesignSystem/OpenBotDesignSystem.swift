@@ -509,7 +509,7 @@ struct OBWorkspaceHeader<Trailing: View>: View {
 // MARK: - Inline search
 
 extension FocusedValues {
-    @Entry var findInSidebar: FocusState<Bool>.Binding?
+    @Entry var findInSidebar: Binding<Bool>?
 }
 
 private extension EnvironmentValues {

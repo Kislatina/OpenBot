@@ -88,11 +88,11 @@ struct SettingsDestination: Hashable, Identifiable {
     var pane: SettingsPane? = nil
     var id: Self { self }
 
-    static func results(for query: String) -> [Self] {
-        let terms = query.split(whereSeparator: \.isWhitespace)
+    static func results(for query: WorkspaceQuery) -> [Self] {
+        let terms = query.text.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return [] }
         func matches(_ text: String) -> Bool {
-            terms.allSatisfy { text.localizedStandardContains(String($0)) }
+            terms.allSatisfy { WorkspaceQuery(String($0), caseSensitive: query.caseSensitive).matches(text) }
         }
         return SidebarSection.preferences.flatMap(\.sections).flatMap { section -> [Self] in
             let title = section.title
@@ -129,12 +129,11 @@ extension AppState {
 
 struct SettingsSidebar: View {
     @Environment(AppState.self) private var state
-    @State private var query = ""
-
-    @FocusState private var searchFocused: Bool
+    @Binding var query: String
+    let find: WorkspaceFind
 
     var body: some View {
-        let results = SettingsDestination.results(for: query)
+        let results = SettingsDestination.results(for: find.query(query))
         let current = SettingsDestination(section: state.settingsSection, pane: state.settingsPane)
         let section = SettingsDestination(section: current.section)
         let selection = Binding<SettingsDestination?>(
@@ -162,17 +161,13 @@ struct SettingsSidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .searchable(text: $query, placement: .sidebar, prompt: "Search settings")
-        .searchFocused($searchFocused)
-        .focusedSceneValue(\.findInSidebar, $searchFocused)
+        .searchResults(results, current: selection.wrappedValue) { state.navigate(to: $0) }
+        .environment(find)
         .onChange(of: current) {
             // A menu shortcut or a link from another window can point outside the results.
             if !query.isEmpty && !results.contains(current) && !results.contains(section) { query = "" }
         }
-        .onSubmit(of: [.search, .text]) {
-            if let result = results.first { state.navigate(to: result) }
-        }
-        .task(id: query) {
+        .task(id: find.query(query)) {
             // Reveal unambiguous matches without navigating through every prefix as the user types.
             guard results.count == 1, let result = results.first else { return }
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
@@ -196,7 +191,7 @@ struct SettingsSidebar: View {
         }
         .padding(.vertical, 4)
         .help(item.section.subtitle)
-        .tag(item)
+        .tag(item).id(item)
     }
 }
 
