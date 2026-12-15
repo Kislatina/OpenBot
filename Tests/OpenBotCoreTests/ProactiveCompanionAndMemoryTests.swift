@@ -379,24 +379,13 @@ struct ProactiveCompanionAndMemoryTests {
 
     // MARK: - Raised Tool Limits, Telegram Read-State, Companion Directives, Loop Update & Manager Skills
 
-    @Test("AIRoutingConfig raises default tool step limits, clamps bounds, and decodes legacy JSON")
+    @Test("Legacy routing limits cannot override the fixed agent run budget")
     func aiRoutingToolStepLimits() throws {
-        let defaults = AIRoutingConfig()
-        #expect(defaults.maxToolStepsPerTurn == 50)
-        #expect(defaults.maxSubagentToolSteps == 50)
-
-        let clampedLow = AIRoutingConfig(maxToolStepsPerTurn: 2, maxSubagentToolSteps: 1)
-        #expect(clampedLow.maxToolStepsPerTurn == 10)
-        #expect(clampedLow.maxSubagentToolSteps == 10)
-
-        let clampedHigh = AIRoutingConfig(maxToolStepsPerTurn: 500, maxSubagentToolSteps: 999)
-        #expect(clampedHigh.maxToolStepsPerTurn == 150)
-        #expect(clampedHigh.maxSubagentToolSteps == 150)
-
-        let legacyJSON = Data("{\"primaryModel\": \"openai/gpt-4o\"}".utf8)
-        let decoded = try JSONDecoder().decode(AIRoutingConfig.self, from: legacyJSON)
-        #expect(decoded.maxToolStepsPerTurn == 50)
-        #expect(decoded.maxSubagentToolSteps == 50)
+        let legacy = Data(#"{"maxToolStepsPerTurn":10,"maxSubagentToolSteps":12,"backgroundScanMaxCostUSD":0.15,"backgroundScanMaxTokens":60000}"#.utf8)
+        let decoded = try JSONDecoder().decode(AIRoutingConfig.self, from: legacy)
+        #expect(decoded == AIRoutingConfig())
+        #expect(AgentRunLimits.requests == 200)
+        #expect(AgentRunLimits.seconds == 1_800)
     }
 
     @Test("PrimaryTelegramQuery supports unread_only on read/search and formats [READ]/[UNREAD] badges")

@@ -37,7 +37,7 @@ struct SubagentRunnerTests {
         #expect(req.skills == ["research-analyst", "code-reviewer"])
         #expect(req.context == "Target platform is macOS Swift 6")
         #expect(req.model == "google/gemini-2.5-flash")
-        #expect(req.timeoutSeconds == 120)
+        #expect(req.timeoutSeconds == 1_800)
 
         let plain = try SubagentTaskRequest.parse(from: "Summarize the last 5 commits").get()
         #expect(plain.role == "Background Worker")
@@ -208,7 +208,7 @@ struct SubagentRunnerTests {
         #expect(finished.usage?.totalTokens == 360)
     }
 
-    @Test("SubagentRunner.runToolLoop enforces maxSteps budget and strips stray tool blocks")
+    @Test("SubagentRunner.runToolLoop reserves request 200 for synthesis and strips stray tool blocks")
     func testToolLoopBudgetAndStripping() async throws {
         let stepBox = StepCounterBox()
         let sawBudgetNotice = FlagBox()
@@ -216,13 +216,12 @@ struct SubagentRunnerTests {
         let result = try await SubagentRunner.runToolLoop(
             systemPrompt: "sys",
             userPrompt: "usr",
-            maxSteps: 3,
             complete: { messages in
                 let step = stepBox.next()
                 if let last = messages.last?.content, last.contains("[TOOL_BUDGET_FINAL]") {
                     sawBudgetNotice.setTrue()
                 }
-                if step < 3 {
+                if step < 200 {
                     return ChatCompletionResult(
                         text: "[[PRIMARY_TG]]{\"action\":\"status\"}[[/PRIMARY_TG]]",
                         usage: TokenUsage(promptTokens: 10, completionTokens: 5, costUSD: 0)
@@ -240,7 +239,7 @@ struct SubagentRunnerTests {
 
         #expect(sawBudgetNotice.value == true)
         #expect(result.text == "Final report  ready.")
-        #expect(result.usage.totalTokens == 45)
+        #expect(result.usage.totalTokens == 200 * 15)
     }
 
     @Test("SubagentRunner.runToolLoop executes parallel native toolCalls via handleTool")
