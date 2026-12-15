@@ -256,17 +256,20 @@ private struct NotchView: View {
 
     private var controls: some View {
         HStack(spacing: 5) {
-            OBSegmentedControl(label: "Companion view", options: [
-                OBSegmentedOption(value: false, title: "Live"),
-                OBSegmentedOption(value: true, title: "Chat")
-            ], selection: Binding(get: { controller.composing }, set: { writing in
+            Picker("Companion view", selection: Binding(get: { controller.composing }, set: { writing in
                 if writing {
                     compose()
                 } else {
                     typing = false
                     controller.composing = false
                 }
-            }), miniature: true)
+            })) {
+                Text("Live").tag(false)
+                Text("Chat").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .labelsHidden()
             .fixedSize()
             Button {
                 state.editingResident = ResidentAgent()
