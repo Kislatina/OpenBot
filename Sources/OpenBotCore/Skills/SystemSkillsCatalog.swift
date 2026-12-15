@@ -187,11 +187,11 @@ public enum SystemSkillsCatalog {
 
             ## 2. Background Subagents (`delegate_task`)
             - Use `delegate_task(role=..., task=...)` when a request requires heavy multi-chat auditing, deep web research, or long multi-step synthesis so the main Telegram chat stays responsive.
-            - Subagents run in an isolated context with full read/research/memory/directive/VM tool parity and report back when finished.
+            - Subagents run in an isolated context with only owner-authorized specialist tools and no personal account access and report back when finished.
 
             ## 3. Progressive Skills (`skill_read` & `skill_create`)
             - Read any built-in `system-*` skill or user skill on demand via `skill_read(slug=...)` instead of guessing how a feature works.
-            - When the owner teaches you a repeatable multi-step workflow or asks you to remember a procedure, package it cleanly as a reusable `SKILL.md` via `skill_create`.
+            - When the owner teaches you a repeatable multi-step workflow or asks you to remember a procedure, use local learning or propose a public candidate for review.
             """,
             triggers: ["parallel", "subagent", "delegate", "background", "skill", "create skill", "multi-tool"],
             tags: ["system-skill", "subagents", "skills", "parallel"],
@@ -505,22 +505,10 @@ public enum SystemSkillsCatalog {
         AgentSkill(
             id: "system-skill-authoring",
             name: "System: Skill Authoring & Self-Evolution",
-            description: "How skill_create, skill_read, SKILL.md frontmatter, in-place skill refinement, and guard-free skill installation work.",
+            description: "Find a public declaration for review.",
             instructions: """
-            # System Mechanics: Skill Authoring & Self-Evolution
-
-            OpenBot stores user and agent-created skills as `<skillsDir>/<slug>/SKILL.md` with YAML frontmatter + Markdown instructions.
-
-            ## 1. Native Tools (Zero Security Guard Friction)
-            - **`skill_read(slug=...)`**: Loads full instructions for any enabled user skill or built-in `system-*` skill. Always read an existing skill before updating it so you preserve working guidance.
-            - **`skill_create(spec=...)`**: Creates a new skill OR updates an existing skill in place when the same `slug` is provided in YAML frontmatter. Automatically validates, saves, and reloads the skill catalog without triggering Security Guard.
-            - NEVER write or edit files inside `OpenBotSkills` via `host_exec`.
-
-            ## 2. Authoring Craft (Principles Over Rigid Scripts)
-            - Explain **how to do things well** — mental models, tool choices, trade-offs, edge cases, and anti-patterns — rather than locking future turns into brittle step-by-step scripts.
-            - Pick a clean `kebab-case` `slug`, a one-sentence `description`, distinctive `triggers`, and focused `tags`.
-            - Never embed secrets, API keys, tokens, or credentials in `SKILL.md`. Keep general-purpose skills portable and free of hardcoded personal data unless explicitly requested by the owner.
-            - When refining a skill after an error or owner feedback, bump `version` (e.g. `1.0.0` → `1.0.1` or `1.1.0`) and fold in the concrete lesson cleanly.
+            Use skill_create with actions, groceries, sort, unique or reverse for offline discovery. No installation occurs.
+            Never write files into the skills directory. Only the owner can review and enable public candidates.
             """,
             triggers: ["skill_create", "skill_read", "create skill", "update skill", "author skill", "self-evolution", "skill.md"],
             tags: ["system-skill", "skills", "authoring", "meta"],

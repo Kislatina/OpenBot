@@ -1615,7 +1615,7 @@ public struct SkillsPluginConfig: Codable, Equatable, Sendable {
     public var alwaysActiveSkillIDs: [String]
     /// Whether the agent may create new skills on its own when requested by the user in chat
     public var allowAgentSelfCreateSkills: Bool
-    /// Automatically reflect on complex multi-step tasks to create or refine SKILL.md procedures
+    /// Learn constrained local methods from repeated exact matches.
     public var autoReflectSkillsEnabled: Bool
 
     public init(
