@@ -150,6 +150,8 @@ private struct WorkspaceSearch<Tabs: View, Actions: View, Filters: View>: ViewMo
                 }
                 .lineLimit(1)
                 .frame(width: titleWidth, alignment: .leading)
+                // Leave 8 pt of the 24 pt gap after the sidebar toggle.
+                .offset(x: -16)
                 .transition(.opacity)
             }
             HStack(spacing: 0) { filters }
