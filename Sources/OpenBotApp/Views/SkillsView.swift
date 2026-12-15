@@ -12,12 +12,14 @@ struct SkillsView: View {
         case installed = "Installed"
         case catalog = "Catalog"
         case commands = "Commands"
+        case learning = "Learning"
 
         var icon: OBIcon {
             switch self {
             case .installed: .checked
             case .catalog: .dashboard
             case .commands: .terminal
+            case .learning: .checked
             }
         }
     }
@@ -61,6 +63,7 @@ struct SkillsView: View {
         case .installed: "Search skills"
         case .catalog: "Search the catalog"
         case .commands: "Find a command or alias"
+        case .learning: "Search methods and sources"
         }
     }
 
@@ -78,6 +81,7 @@ struct SkillsView: View {
             case .installed: installed
             case .catalog: catalog
             case .commands: commands
+            case .learning: LearningView(search: search)
             }
         }
         .background(canvas)
@@ -89,6 +93,7 @@ struct SkillsView: View {
         .task { await state.refreshSkillsForDisplay() }
         .onChange(of: state.config.skillsPlugin.enabled) { state.savePreference(\.skillsPlugin) }
         .onChange(of: state.config.skillsPlugin.allowAgentSelfCreateSkills) { state.savePreference(\.skillsPlugin) }
+        .onChange(of: state.config.skillsPlugin.autoReflectSkillsEnabled) { state.savePreference(\.skillsPlugin) }
         .workspaceSearch(searchPrompt, text: $search, find: find, title: "Skills", subtitle: subtitle) {
             OBSegmentedControl(label: "Skills view", options: Mode.allCases.map {
                 OBSegmentedOption(value: $0, title: $0.rawValue, icon: $0.icon)
@@ -104,7 +109,7 @@ struct SkillsView: View {
             .workspaceActions()
         }
         .sheet(item: $draft) { item in SkillEditor(initial: item, onSaved: showInstalled) }
-        .sheet(isPresented: $importing) { SkillImport(onInstalled: showInstalled) }
+        .sheet(isPresented: $importing) { SkillImport { mode = .learning } }
         .confirmationDialog(confirmation?.title ?? "", isPresented: Binding(
             get: { confirmation != nil },
             set: { if !$0 { confirmation = nil } }
@@ -128,7 +133,7 @@ struct SkillsView: View {
         @Bindable var bindable = state
         return OBActionMenu("Skill Actions", systemImage: "ellipsis.circle") {
             Toggle("Enable Skills", isOn: $bindable.config.skillsPlugin.enabled)
-            Toggle("Allow Agent to Create Skills", isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills)
+            Toggle("Allow Learning and Discovery", isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills)
             Divider()
             Button("Reload Skills", systemImage: "arrow.clockwise") { state.reloadSkills() }
             Button("Show Skills Folder", systemImage: "folder") {
@@ -147,7 +152,7 @@ struct SkillsView: View {
             ContentUnavailableView {
                 Label("No Skills Installed", obIcon: "wand.and.stars")
             } description: {
-                Text("Choose a starter skill, write your own or import a SKILL.md file. Enabled skills are available as Telegram commands.")
+                Text("Choose a starter skill, write your own or import a declaration. Enabled skills are available as Telegram commands.")
             } actions: {
                 HStack {
                     Button("Open Catalog") { mode = .catalog }.buttonStyle(.borderedProminent)
@@ -463,15 +468,14 @@ private struct SkillImport: View {
     @State private var source = Source.file
     @State private var url = ""
     @State private var markdown = ""
-    @State private var slug = ""
     @State private var selection: URL?
     @State private var choosingFile = false
     @State private var error: String?
     let onInstalled: () -> Void
 
     private enum Source: String, CaseIterable {
-        case file = "File or Folder"
-        case url = "URL or Git"
+        case file = "File"
+        case url = "Pinned URL"
         case text = "Paste Text"
     }
 
@@ -484,7 +488,7 @@ private struct SkillImport: View {
     }
 
     private var hasChanges: Bool {
-        !url.isEmpty || !markdown.isEmpty || !slug.isEmpty
+        !url.isEmpty || !markdown.isEmpty
     }
 
     var body: some View {
@@ -497,42 +501,41 @@ private struct SkillImport: View {
                 switch source {
                 case .file:
                     ContentUnavailableView {
-                        Label(selection?.lastPathComponent ?? "File or Folder", obIcon: "folder")
+                        Label(selection?.lastPathComponent ?? "Declaration file", obIcon: "folder")
                     } description: {
-                        Text(selection?.path ?? "Choose a SKILL.md file or a folder containing skills.")
+                        Text(selection?.path ?? "Choose a plain text .recipe file containing one operation.")
                             .textSelection(.enabled)
                     } actions: {
                         Button("Choose…") { choosingFile = true }
                     }
-                    .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.folder, .text, .data]) { result in
+                    .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.text, .data]) { result in
                         do { selection = try result.get() } catch { self.error = error.localizedDescription }
                     }
                 case .url:
                     VStack(alignment: .leading, spacing: 10) {
-                        Label("SKILL.md, GitHub file or Git repository", obIcon: "link").font(.headline)
-                        TextField("Skill URL", text: $url, prompt: Text("https://github.com/user/repo"))
+                        Label("Public GitHub declaration at a fixed commit", obIcon: "link").font(.headline)
+                        TextField("Skill URL", text: $url, prompt: Text("https://raw.githubusercontent.com/user/repo/sha/list.recipe"))
                             .textFieldStyle(.roundedBorder)
                     }
                 case .text:
                     VStack(alignment: .leading, spacing: 10) {
-                        TextField("Command ID (optional)", text: $slug).textFieldStyle(.roundedBorder)
-                        Text("SKILL.md").font(.headline)
+                        Text("Declaration").font(.headline)
                         TextEditor(text: $markdown).font(.body.monospaced())
-                            .accessibilityLabel("SKILL.md contents")
+                            .accessibilityLabel("Declaration")
                     }
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 198)
             .animation(reduced ? nil : OBMotion.panel, value: source)
             .onChange(of: source) { error = nil }
-            Text("Import only skills you trust. A matching command ID replaces the existing skill.")
+            Text("Use sort, unique, reverse, checklist, numbered or deduplicate. Combine steps like unique|checklist. Review candidates in Learning. Scripts and instructions are blocked.")
                 .font(.callout).foregroundStyle(.secondary)
             if let error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 if state.isInstallingSkill { ProgressView("Installing…").controlSize(.small) }
                 Spacer()
                 OBDraftCancelButton()
-                Button("Install", action: install).disabled(!canImport).keyboardShortcut(.defaultAction)
+                Button("Add Candidate", action: install).disabled(!canImport).keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)
@@ -552,7 +555,7 @@ private struct SkillImport: View {
             defer { if scoped { selection.stopAccessingSecurityScopedResource() } }
             finish(state.installSkillFromLocalPath(selection.path))
         case .text:
-            finish(state.installSkillFromRawMarkdown(markdown, preferredSlug: slug.isEmpty ? nil : slug))
+            finish(state.installSkillFromRawMarkdown(markdown))
         }
     }
 

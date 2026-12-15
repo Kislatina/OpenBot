@@ -113,7 +113,19 @@ struct DirectChatView: View {
                     openWindow(id: "preferences")
                 }
             } label: {
-                if showsWelcome {
+                if let agent, let pending = state.recoverable[agent.id] {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("Interrupted assignment").bold()
+                        Text(pending.task).lineLimit(2)
+                        Text("Retry starts over and may repeat earlier actions.").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Dismiss") { state.resolveAssignment(agent, retry: false) }
+                    Button("Retry") { state.resolveAssignment(agent, retry: true) }
+                }.padding()
+            }
+            if showsWelcome {
                     Label("Conversation options", systemImage: "bubble.left.and.bubble.right")
                         .labelStyle(.iconOnly)
                         .frame(width: 36, height: 36)

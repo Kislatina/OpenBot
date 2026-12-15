@@ -48,7 +48,7 @@ struct ResidentEditor: View {
                     catch { self.error = error.localizedDescription }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(generating || draft == initial || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(generating || (existing && draft == initial) || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(.horizontal, 22).padding(.vertical, 16)
         }
         .frame(minWidth: 740, idealWidth: 800, minHeight: 470, idealHeight: 590)
@@ -65,6 +65,18 @@ struct ResidentEditor: View {
     private var configuration: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text(existing ? "Edit Agent" : "New Agent").font(.title2.weight(.semibold))
+            if !existing {
+                Menu("Start from a role") {
+                    ForEach(ResidentAgent.templates) { template in
+                        Button(template.name) {
+                            draft.name = template.name
+                            draft.instructions = template.instructions
+                            draft.scope = template.scope
+                            draft.tint = template.tint
+                        }
+                    }
+                }
+            }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Name").fontWeight(.medium)
                 TextField("Name", text: $draft.name, prompt: Text("Agent name"))
@@ -93,6 +105,13 @@ struct ResidentEditor: View {
                 Text("Leave blank to use the primary provider’s default model.")
                     .font(.callout).foregroundStyle(OBColor.supportingText)
             }
+            Divider()
+            Toggle("Use the last 16 chat messages", isOn: Binding(
+                get: { draft.rememberHistory ?? true }, set: { draft.rememberHistory = $0 }))
+            Text("Direct replies can send recent messages to the configured model. Delegated tasks exclude chat history.")
+                .font(.callout).foregroundStyle(.secondary)
+            Toggle("Accept tool-free questions from local agents", isOn: Binding(
+                get: { draft.acceptsConsultations ?? false }, set: { draft.acceptsConsultations = $0 }))
             if state.config.skillsPlugin.enabled && state.skills.contains(where: \.isEnabled) {
                 DisclosureGroup("Skills (\(draft.skillIDs.count))") {
                     ForEach(state.skills.filter(\.isEnabled)) { skill in

@@ -124,8 +124,7 @@ struct ChatComposer: View {
             .lineLimit(1...7)
             .focused(focus, equals: chatKey)
             .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
-            .accessibilityHint(agent == nil ? "Return to send. Shift-Return for a new line. Type a slash for commands."
-                                            : "Return to send. Shift-Return for a new line.")
+            .accessibilityHint("Return to send. Shift-Return for a new line. Type a slash for commands.")
             .onKeyPress(.return, phases: [.down, .repeat]) { press in
                 guard press.modifiers.contains(.shift) else { return .ignored }
                 insertLineBreak()
@@ -305,7 +304,7 @@ struct ChatComposer: View {
             if working {
                 Button("Stop", obIcon: "stop.fill") {
                     if let run { state.cancelSubagent(id: run.id) }
-                    else { state.stopDirectChatResponse() }
+                    else if agent == nil { state.stopDirectChatResponse() }
                 }
                 .buttonStyle(.bordered)
                 .help("Stop response")
@@ -324,12 +323,13 @@ struct ChatComposer: View {
                 .frame(width: 26, height: 26)
                 .help("Dictate locally with TinyASR")
             }
-            if ready && (agent == nil || !working) {
-                Button(working ? "Queue Follow-Up" : "Send Message", obIcon: working ? "text.append" : "arrow.up") {
+            let command = draftText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/")
+            if ready && (agent == nil || !working || command) {
+                Button(working && !command ? "Queue Follow-Up" : "Send Message", obIcon: working ? "text.append" : "arrow.up") {
                     submitDraft()
                 }
                 .buttonStyle(.borderedProminent)
-                .help(working ? "Queue follow-up" : "Send message (Return)")
+                .help(working && !command ? "Queue follow-up" : "Send message (Return)")
             }
         }
         .buttonBorderShape(.circle)
@@ -422,8 +422,8 @@ struct ChatComposer: View {
     }
 
     private var slashCommandSuggestions: [ChatCommandDescriptor] {
-        guard agent == nil, draftText.hasPrefix("/"), !draftText.contains(where: \.isWhitespace) else { return [] }
-        return state.chatCommands(matching: draftText)
+        guard draftText.hasPrefix("/"), !draftText.contains(where: \.isWhitespace) else { return [] }
+        return state.chatCommands(matching: draftText, for: agent)
     }
 
     private func insertLineBreak() {
