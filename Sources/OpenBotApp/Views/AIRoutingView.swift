@@ -607,22 +607,6 @@ struct AIRoutingView: View {
             }
 
             OBRow(
-                title: "Background Scan Safety Ceiling",
-                subtitle: "Soft spend limit ($\(String(format: "%.2f", state.config.ai.backgroundScanMaxCostUSD))) and token limit (\(state.config.ai.backgroundScanMaxTokens)) per autonomous scan"
-            ) {
-                HStack(spacing: 8) {
-                    Stepper(
-                        "$\(String(format: "%.2f", state.config.ai.backgroundScanMaxCostUSD))",
-                        value: $bindable.config.ai.backgroundScanMaxCostUSD,
-                        in: 0.05...2.00,
-                        step: 0.05
-                    )
-                    .frame(width: 120)
-                    .onChange(of: state.config.ai.backgroundScanMaxCostUSD) { _, _ in state.savePreference(\.ai.backgroundScanMaxCostUSD) }
-                }
-            }
-
-            OBRow(
                 title: "Allow Agent Config Proposals",
                 subtitle: "Let the agent propose AI routing or Companion tuning changes (always subject to your Permission Preset / approval)"
             ) {

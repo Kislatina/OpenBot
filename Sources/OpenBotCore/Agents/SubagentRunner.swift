@@ -47,22 +47,20 @@ public struct SubagentTaskRequest: Equatable, Sendable {
     public let skills: [String]
     public let context: String?
     public let model: String?
-    public let timeoutSeconds: Int
+    public var timeoutSeconds: Int { AgentRunLimits.seconds }
 
     public init(
         role: String = "Background Worker",
         task: String,
         skills: [String] = [],
         context: String? = nil,
-        model: String? = nil,
-        timeoutSeconds: Int = 180
+        model: String? = nil
     ) {
         self.role = role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Background Worker" : String(role.prefix(64))
         self.task = String(task.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4000))
         self.skills = skills.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }
         self.context = context?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? String(context!.prefix(4000)) : nil
         self.model = model?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? model : nil
-        self.timeoutSeconds = min(max(timeoutSeconds, 10), 600)
     }
 
     public static func parse(from rawBlock: String) -> Result<SubagentTaskRequest, SubagentError> {
@@ -99,15 +97,13 @@ public struct SubagentTaskRequest: Equatable, Sendable {
             }
             let context = (json["context"] as? String)
             let model = (json["model"] as? String)
-            let timeout = (json["timeout_seconds"] as? Int) ?? (json["timeout"] as? Int) ?? 180
 
             return .success(SubagentTaskRequest(
                 role: role,
                 task: task,
                 skills: skills,
                 context: context,
-                model: model,
-                timeoutSeconds: timeout
+                model: model
             ))
         }
 
@@ -303,14 +299,14 @@ public final class SubagentRunner: @unchecked Sendable {
         systemPrompt: String,
         userPrompt: String,
         history: [ChatMessage] = [],
-        maxSteps: Int = 50,
+        maxSteps: Int = AgentRunLimits.requests,
         stripTags: [String] = defaultToolTags,
         onEvent: (@Sendable (SubagentActivityEvent, TokenUsage?) async -> Void)? = nil,
         complete: @Sendable ([ChatMessage]) async throws -> ChatCompletionResult,
         handleTool: (@Sendable (_ tag: String, _ payload: String) async -> String?)? = nil,
         handleToolCall: (@Sendable (_ reply: String) async -> String?)? = nil
     ) async throws -> ChatCompletionResult {
-        let totalSteps = max(1, maxSteps)
+        let totalSteps = min(AgentRunLimits.requests, max(1, maxSteps))
         var workingMessages: [ChatMessage] = [
             ChatMessage(role: "system", content: systemPrompt)
         ] + history + [

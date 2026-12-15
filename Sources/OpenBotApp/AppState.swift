@@ -2105,17 +2105,58 @@ public final class AppState {
         initialReporter: TelegramLiveProgressReporter?,
         emptyFallbackReply: String,
         errorPrefix: String,
-        maxToolSteps: Int? = nil,
         silentWhenNoAction: Bool = false,
         automaticAlertAllowed: Bool = false,
         modelOverride: String? = nil,
-        maxCostUSD: Double? = nil,
-        maxTokensBudget: Int? = nil,
         isDryRun: Bool = false,
         outcome: BackgroundOutcome? = nil,
         captureOnly: Bool = false
     ) async -> String? {
-        let effectiveMaxToolSteps = max(10, maxToolSteps ?? config.ai.maxToolStepsPerTurn)
+        let run = Task {
+            await executeAgentLoop(
+                chatID: chatID, workingMessages: initialMessages, allowOutgoingCall: allowOutgoingCall,
+                vmAvailable: vmAvailable, initialReporter: initialReporter, emptyFallbackReply: emptyFallbackReply,
+                errorPrefix: errorPrefix, silentWhenNoAction: silentWhenNoAction,
+                automaticAlertAllowed: automaticAlertAllowed, modelOverride: modelOverride,
+                isDryRun: isDryRun, outcome: outcome, captureOnly: captureOnly
+            )
+        }
+        let timer = Task {
+            try await Task.sleep(for: .seconds(AgentRunLimits.seconds))
+            run.cancel()
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            let result = await run.value
+            if run.isCancelled && !Task.isCancelled {
+                outcome?.status = "Timed out"
+                if !captureOnly && chatID == Self.directChatID {
+                    finalizeActiveDirectChatMessage(content: "Time limit reached.", errorMessage: nil)
+                }
+            }
+            return result
+        } onCancel: {
+            run.cancel()
+        }
+    }
+
+    private func executeAgentLoop(
+        chatID: String,
+        workingMessages initialMessages: [ChatMessage],
+        allowOutgoingCall: Bool,
+        vmAvailable: Bool,
+        initialReporter: TelegramLiveProgressReporter?,
+        emptyFallbackReply: String,
+        errorPrefix: String,
+        silentWhenNoAction: Bool,
+        automaticAlertAllowed: Bool,
+        modelOverride: String?,
+        isDryRun: Bool,
+        outcome: BackgroundOutcome?,
+        captureOnly: Bool
+    ) async -> String? {
+        // The last request is reserved for the answer.
+        let effectiveMaxToolSteps = AgentRunLimits.requests - 1
         let aiKey = try? secretStore.loadSecret(for: .aiProviderAPIKey)
         let decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
         let effectiveDecisionKey: String? = {
@@ -2157,7 +2198,7 @@ public final class AppState {
             chatID: chatID,
             source: turnSource,
             model: resolvedModelName,
-            maxSteps: effectiveMaxToolSteps,
+            maxSteps: AgentRunLimits.requests,
             userChars: userGoal.count
         )
         var reactedEmojisThisTurn: [String] = []
@@ -2177,15 +2218,7 @@ public final class AppState {
             }
         }
         var usedSkillIDs = Set(activeChatSkills[chatID] ?? [])
-        var loopGuard = AgentLoopGuard(
-            repeatCallThreshold: 3,
-            consecutiveErrorThreshold: 3,
-            hardStopRepeatThreshold: 5,
-            hardStopErrorThreshold: 6,
-            maxCostUSD: maxCostUSD,
-            maxTokens: maxTokensBudget
-        )
-        var forceFinalWrapUp = false
+        var loopGuard = AgentLoopGuard()
         let restricted = captureOnly || silentWhenNoAction || isDryRun
         let nativeTools: [NativeToolDefinition]? = config.ai.nativeToolCallingEnabled
             ? OpenBotToolRegistry.buildTools(
@@ -2257,10 +2290,7 @@ public final class AppState {
                     messages: prepared.messages,
                     maxTokens: nil,
                     enablePromptCache: config.ai.promptCacheEnabled,
-                    // Keep tools attached on normal steps so the tools+system+history prefix hits the
-                    // provider prompt cache; detach tools only when the hard circuit breaker trips
-                    // so a stuck model cannot emit empty-content tool calls on its final reply.
-                    tools: forceFinalWrapUp ? nil : nativeTools,
+                    tools: step < effectiveMaxToolSteps ? nativeTools : nil,
                     promptCacheKey: "openbot-chat-\(chatID)",
                     reasoningEffort: turnReasoning.effectiveEffort
                 )
@@ -2274,7 +2304,7 @@ public final class AppState {
                 agentRuntimeLogger.logLLMStep(
                     turnID: turnID,
                     step: step + 1,
-                    maxSteps: effectiveMaxToolSteps,
+                    maxSteps: AgentRunLimits.requests,
                     model: actualModelUsed,
                     durationSeconds: stepElapsed,
                     usage: completion.usage,
@@ -2296,30 +2326,10 @@ public final class AppState {
                     }
                 }
 
-                // Cost / Token ceiling guard for autonomous background scans
-                if case .budgetExceeded(let budgetReason, let budgetMsg) = loopGuard.recordUsage(completion.usage), step < effectiveMaxToolSteps, !forceFinalWrapUp {
-                    agentRuntimeLogger.logLoopGuard(
-                        turnID: turnID,
-                        step: step + 1,
-                        verdict: "budgetExceeded",
-                        toolName: nil,
-                        reason: budgetReason,
-                        isHardStop: true
-                    )
-                    forceFinalWrapUp = true
-                    workingMessages.append(ChatMessage(role: "assistant", content: reply, toolCalls: completion.toolCalls.isEmpty ? nil : completion.toolCalls))
-                    if !completion.toolCalls.isEmpty {
-                        for tc in completion.toolCalls {
-                            workingMessages.append(.toolResult(callID: tc.id, name: tc.name, content: budgetMsg))
-                        }
-                    } else {
-                        workingMessages.append(ChatMessage(role: "user", content: budgetMsg))
-                    }
-                    continue
-                }
+                _ = loopGuard.recordUsage(completion.usage)
 
                 // MARK: Unified Multi-Tool Execution (Native JSON Schema tool_calls OR Multiple [[TOOL]] Blocks)
-                let toolsAllowedThisStep = (step < effectiveMaxToolSteps) && !forceFinalWrapUp
+                let toolsAllowedThisStep = step < effectiveMaxToolSteps
                 let hasNativeCalls = !completion.toolCalls.isEmpty && toolsAllowedThisStep
                 let extractedTextCalls = (!hasNativeCalls && toolsAllowedThisStep)
                     ? ToolBlockParser.extractAll(from: reply, knownTags: allKnownTextToolTags)
@@ -2522,16 +2532,15 @@ public final class AppState {
                                 reason: reason,
                                 isHardStop: false
                             )
-                        case .hardStop(let reason, let injection):
-                            loopBreakerInjection = injection
-                            forceFinalWrapUp = true
+                        case .hardStop(let reason, _):
+                            loopBreakerInjection = "[LOOP_BREAKER] Change strategy or try another source before continuing."
                             agentRuntimeLogger.logLoopGuard(
                                 turnID: turnID,
                                 step: step + 1,
-                                verdict: "hardStop",
+                                verdict: "changeStrategy",
                                 toolName: item.tag,
                                 reason: reason,
-                                isHardStop: true
+                                isHardStop: false
                             )
                         case .proceed, .budgetExceeded:
                             break
@@ -3322,7 +3331,7 @@ public final class AppState {
                 }
 
                 // If the model still emitted an empty/stripped response after running tools, force one clean plain-text summary
-                if finalText.isEmpty && !trajectorySteps.isEmpty && !silentWhenNoAction {
+                if step < effectiveMaxToolSteps && finalText.isEmpty && !trajectorySteps.isEmpty && !silentWhenNoAction {
                     var summaryMessages = workingMessages
                     summaryMessages.append(ChatMessage(role: "assistant", content: reply))
                     summaryMessages.append(ChatMessage(
@@ -3345,6 +3354,7 @@ public final class AppState {
                     }
                 }
 
+                try Task.checkCancellation()
                 let safeReply = finalText.isEmpty ? emptyFallbackReply : finalText
                 if captureOnly {
                     outcome?.status = safeReply.isEmpty ? "Silent" : "Ready"
@@ -3376,7 +3386,7 @@ public final class AppState {
                 agentRuntimeLogger.logTurnEnd(
                     turnID: turnID,
                     chatID: chatID,
-                    status: forceFinalWrapUp ? "circuit_breaker" : "ok",
+                    status: "ok",
                     steps: lastStepExecuted,
                     toolsOK: trajectorySteps.filter(\.succeeded).count,
                     toolsFail: trajectorySteps.filter { !$0.succeeded }.count,
@@ -6742,12 +6752,9 @@ public final class AppState {
             initialReporter: nil,
             emptyFallbackReply: "",
             errorPrefix: "Proactive Companion error",
-            maxToolSteps: config.ai.maxToolStepsPerTurn,
             silentWhenNoAction: automaticScan,
             automaticAlertAllowed: canNudgeOwner || activeDirectives.contains(where: \.bypassQuietHoursAndCooldown),
             modelOverride: chosenModel,
-            maxCostUSD: config.ai.backgroundScanMaxCostUSD > 0 ? config.ai.backgroundScanMaxCostUSD : nil,
-            maxTokensBudget: config.ai.backgroundScanMaxTokens > 0 ? config.ai.backgroundScanMaxTokens : nil,
             isDryRun: isDryRun, outcome: outcome
         )
 
@@ -8503,7 +8510,7 @@ public final class AppState {
                             systemPrompt: systemPrompt + (agent.map { "\n" + $0.prompt(vmAvailable: vmAvailable) + "\n" + coordination } ?? ""),
                             userPrompt: userPrompt,
                             history: history,
-                            maxSteps: aiConfig.maxSubagentToolSteps,
+                            maxSteps: AgentRunLimits.requests,
                             onEvent: { event, runningUsage in
                                 _ = runner.appendEventToMatchingActive(
                                     parentChatID: chatID,
@@ -9842,7 +9849,8 @@ public final class AppState {
         max_proactive_nudges_per_day=\(c.maxProactiveNudgesPerDay)
         min_minutes_between_nudges=\(c.minMinutesBetweenNudges)
         active_directives=\(activeDirectivesCount)
-        max_tool_steps_per_turn=\(config.ai.maxToolStepsPerTurn)
+        max_model_requests_per_turn=\(AgentRunLimits.requests)
+        max_run_seconds=\(AgentRunLimits.seconds)
         """
     }
 

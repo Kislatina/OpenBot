@@ -97,7 +97,7 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func request(task: String, context: String? = nil) -> SubagentTaskRequest {
-        SubagentTaskRequest(role: name, task: task, skills: skillIDs, context: context, model: model, timeoutSeconds: 600)
+        SubagentTaskRequest(role: name, task: task, skills: skillIDs, context: context, model: model)
     }
 
     public static func context(from messages: [DirectChatMessage]) -> [ChatMessage] {
