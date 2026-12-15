@@ -417,9 +417,30 @@ public enum ChatCommandRouter {
     })
 
     /// Keep completion and the command browser in sync with the parser's built-in precedence.
-    public static func commands(matching query: String, skills: [AgentSkill]) -> [ChatCommandDescriptor] {
+    public static func commands(matching query: String, skills: [AgentSkill], specialist: Bool = false, desktop: Bool = false, discovery: Bool = false) -> [ChatCommandDescriptor] {
         var catalog = builtInCommands
-        var names = reservedNames
+        if desktop || specialist {
+            catalog.removeAll { $0.id == "cancel" }
+            catalog.append(.init(id: "cancel", usage: "/cancel", aliases: ["/stop"],
+                summary: specialist ? "Stop this specialist’s work" : "Stop Chief or cancel a pending Mac approval", category: "Conversation"))
+            if discovery {
+                catalog.append(.init(id: "find-skill", usage: "/find-skill <method>", summary: "Find a method for review", category: "Skills"))
+            }
+        }
+        if specialist {
+            catalog = catalog.filter { ["clear", "cancel", "help", "find-skill"].contains($0.id) }
+            catalog.append(.init(id: "status", usage: "/status", summary: "Show scope, task and history settings", category: "System"))
+            catalog.append(.init(id: "usage", usage: "/usage", aliases: ["/cache"], summary: "Show measured tokens in this chat", category: "System"))
+            catalog.append(.init(id: "compact", usage: "/compact", summary: "Shorten direct context and keep visible messages", category: "Conversation"))
+            catalog.append(.init(id: "new", usage: "/new", summary: "Archive this chat and start again with the same profile", category: "Conversation"))
+            catalog.append(.init(id: "model", usage: "/model", summary: "Show this specialist’s model", category: "System"))
+            catalog.append(.init(id: "skills", usage: "/skills", summary: "List enabled skills bound to this specialist", category: "Skills"))
+        }
+        if desktop && !specialist {
+            catalog.append(.init(id: "source", usage: "/source <task-id> <url>", summary: "Attach a public page to a commitment", category: "Memory"))
+        }
+        var names = reservedNames.union(catalog.map(\.id))
+        if desktop || specialist { names.formUnion(["stop", "find-skill"]) }
         for skill in skills where skill.isEnabled && names.insert(skill.id.lowercased()).inserted {
             catalog.append(ChatCommandDescriptor(
                 id: skill.id, usage: "/\(skill.id) [prompt]",
@@ -451,6 +472,12 @@ public enum ChatCommandRouter {
         // A slash followed by a matching name is a completion, not a full-text search.
         if slash && (!exact.isEmpty || !prefixes.isEmpty) { return exact + prefixes }
         return exact + prefixes + related
+    }
+
+    public static func parseDesktop(_ raw: String, skills: [AgentSkill]) -> ChatCommand? {
+        let token = raw.split(whereSeparator: \.isWhitespace).first?.lowercased()
+        if token == "/stop" { return .cancel }
+        return parse(raw, availableSkills: skills)
     }
 
     /// Parses an incoming message. Returns `nil` if the message is not a slash command.

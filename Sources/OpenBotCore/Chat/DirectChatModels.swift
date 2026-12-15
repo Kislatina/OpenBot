@@ -153,6 +153,8 @@ public struct DirectChatMessage: Identifiable, Codable, Equatable, Sendable {
     public var content: String
     public var thinkingBlocks: [DirectChatThinkingBlock]
     public var toolSteps: [DirectChatToolStep]
+    public var assignmentID: String?
+    public var compactedContext: [ChatMessage]?
     public var subagentIDs: [String]
     public var attachments: [DirectChatAttachment]
     public var usage: TokenUsage?

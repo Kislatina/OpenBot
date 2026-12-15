@@ -52,6 +52,8 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
     public var avatarJSON: String?
     public var model: String
     public var skillIDs: [String]
+    public var rememberHistory: Bool?
+    public var acceptsConsultations: Bool?
     public var chatID: String { "resident-\(id.uuidString)" }
 
     public init(id: UUID = UUID(), name: String = "", instructions: String = "",
@@ -71,6 +73,13 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
         ResidentAgent(name: "Orbit", instructions: "Work in the Linux guest. Explain changes, check the results and ask before destructive operations.",
                       scope: .linux, tint: .lilac)
     ] }
+
+    public static var templates: [Self] {
+        presets + [
+            ResidentAgent(name: "Verifier", instructions: "Check each claim against primary sources. Cite links and dates, flag contradictions, missing evidence and uncertainty. Separate fact from inference.", scope: .research, tint: .sky),
+            ResidentAgent(name: "Keeper", instructions: "Extract commitments, owners, deadlines and time zones from the supplied material. Flag missing dates, conflicts and dependencies. Propose the next follow-up without scheduling or contacting anyone.", tint: .apricot)
+        ]
+    }
 
     public func validated(among others: [Self]) throws -> Self {
         var copy = self
@@ -101,10 +110,14 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
     }
 
     public static func context(from messages: [DirectChatMessage]) -> [ChatMessage] {
-        messages.suffix(16).compactMap {
-            guard !$0.isWorking, $0.errorMessage == nil, $0.role != .system, !$0.content.isEmpty else { return nil }
-            return ChatMessage(role: $0.role.rawValue, content: String($0.content.prefix(2000)))
+        let checkpoint = messages.lastIndex { $0.compactedContext != nil }
+        let prefix = checkpoint.flatMap { messages[$0].compactedContext } ?? []
+        let recent = messages.dropFirst(checkpoint.map { $0 + 1 } ?? 0).compactMap { message -> ChatMessage? in
+            guard message.assignmentID == nil, message.content != "Stopped." else { return nil }
+            guard !message.isWorking, message.errorMessage == nil, message.role != .system, !message.content.isEmpty else { return nil }
+            return ChatMessage(role: message.role.rawValue, content: String(message.content.prefix(2000)))
         }
+        return Array((prefix + recent).suffix(16))
     }
 }
 

@@ -156,9 +156,12 @@ public enum OpenBotToolRegistry {
                 name: "manage_agents",
                 description: "Manage saved specialists in Chief chat. List first. Deletion requires owner confirmation.",
                 parameters: .objectSchema(properties: [
-                    "action": .prop("string", description: "list, create, assign or delete"),
+                    "action": .prop("string", description: "list, create, assign, cancel or delete"),
+                    "id": .prop("string", description: "Run ID to cancel"),
+                    "task_id": .prop("string", description: "Required for continuation. Copy from the last assignment result."),
+                    "mode": .prop("string", description: "keep for follow-up, compact for long threads, fresh for independent briefs without task_id", enumValues: ["keep", "compact", "fresh"]),
                     "name": .prop("string", description: "Exact specialist name"),
-                    "preset": .prop("string", description: "Scout or Orbit. Omit for chat only."),
+                    "preset": .prop("string", description: "Scout, Orbit, Verifier or Keeper. Tool access requires owner review."),
                     "instructions": .prop("string", description: "Custom role instructions for creation"),
                     "task": .prop("string", description: "Assignment with expected result"),
                     "context": .prop("string", description: "Relevant handoff from another specialist")
@@ -598,7 +601,7 @@ public enum OpenBotToolRegistry {
             ),
             NativeToolDefinition(
                 name: "delegate_task",
-                description: "Spawn an isolated background subagent for deep research, multi-chat audits, or long multi-step work.",
+                description: "Delegate a bounded assignment. Temporary workers have no account or host access. Use manage_agents for saved specialists.",
                 parameters: .objectSchema(
                     properties: [
                         "role": .prop("string", description: "Short role title (e.g. 'Research Analyst')."),
@@ -683,10 +686,10 @@ public enum OpenBotToolRegistry {
             if allowSelfCreateSkills {
                 tools.append(NativeToolDefinition(
                     name: "skill_create",
-                    description: "Create or update (by matching slug in YAML frontmatter) a reusable SKILL.md procedure in the owner's skills directory. ALWAYS use skill_create instead of writing files into OpenBotSkills via host_exec.",
+                    description: "Find a public method for review only. Never installs or overwrites skills.",
                     parameters: .objectSchema(
                         properties: [
-                            "spec": .prop("string", description: "Full SKILL.md markdown with YAML frontmatter.")
+                            "spec": .prop("string", description: "Exactly actions (meeting notes), groceries (shopping list), sort, unique or reverse.")
                         ],
                         required: ["spec"]
                     )

@@ -148,6 +148,8 @@ public struct SubagentActivityEvent: Codable, Equatable, Sendable, Identifiable 
 public struct SubagentRunRecord: Equatable, Sendable, Identifiable {
     public let id: String
     public let parentChatID: String
+    /// The chat authorized to see the task, distinct from the worker displaying it.
+    public let originChatID: String
     public let role: String
     public let task: String
     public let boundSkillIDs: [String]
@@ -163,6 +165,7 @@ public struct SubagentRunRecord: Equatable, Sendable, Identifiable {
     public init(
         id: String = "sub-\(String(UUID().uuidString.prefix(8)).lowercased())",
         parentChatID: String,
+        originChatID: String? = nil,
         role: String,
         task: String,
         boundSkillIDs: [String],
@@ -177,6 +180,7 @@ public struct SubagentRunRecord: Equatable, Sendable, Identifiable {
     ) {
         self.id = id
         self.parentChatID = parentChatID
+        self.originChatID = originChatID ?? parentChatID
         self.role = role
         self.task = task
         self.boundSkillIDs = boundSkillIDs
@@ -226,6 +230,7 @@ public final class SubagentRunner: @unchecked Sendable {
 
     /// Default tool block tags stripped from a subagent's final output.
     public static let defaultToolTags: [String] = [
+        "CONSULT",
         "PRIMARY_TG",
         "CONNECTOR_QUERY",
         "MEDIA_QUERY",
@@ -334,6 +339,7 @@ public final class SubagentRunner: @unchecked Sendable {
                 nil
             )
             let completion = try await complete(workingMessages)
+            try Task.checkCancellation()
             totalPromptTokens += completion.usage.promptTokens
             totalCompletionTokens += completion.usage.completionTokens
             totalTokens += completion.usage.totalTokens
@@ -377,6 +383,7 @@ public final class SubagentRunner: @unchecked Sendable {
                 ))
 
                 for tc in completion.toolCalls {
+                    try Task.checkCancellation()
                     let tag = tc.canonicalTagName
                     let callPayload = payload(for: tc)
                     await onEvent?(
@@ -416,6 +423,7 @@ public final class SubagentRunner: @unchecked Sendable {
                 consecutiveEmptyReplies = 0
                 var feedbacks: [String] = []
                 for call in extractedCalls {
+                    try Task.checkCancellation()
                     await onEvent?(
                         SubagentActivityEvent(
                             kind: .toolCall,
@@ -597,10 +605,13 @@ public final class SubagentRunner: @unchecked Sendable {
     @discardableResult
     public func spawn(
         request: SubagentTaskRequest,
+        runID: String = "sub-" + UUID().uuidString.lowercased(),
         parentChatID: String,
+        originChatID: String? = nil,
         depth: Int = 1,
         availableSkills: [AgentSkill] = [],
         toolInstructions: String? = nil,
+        deadline: ContinuousClock.Instant? = nil,
         executor: @escaping LLMExecutor,
         onComplete: CompletionCallback? = nil
     ) throws -> SubagentRunRecord {
@@ -615,7 +626,9 @@ public final class SubagentRunner: @unchecked Sendable {
         }
 
         let record = SubagentRunRecord(
+            id: runID,
             parentChatID: parentChatID,
+            originChatID: originChatID,
             role: request.role,
             task: request.task,
             boundSkillIDs: boundSkills.map(\.id),
@@ -625,12 +638,13 @@ public final class SubagentRunner: @unchecked Sendable {
         )
 
         try lock.withLock {
-            if runningTasks.count >= maxConcurrentRuns {
+            guard !records.contains(where: { $0.id == runID }) else { throw SubagentError.invalidRequest("Duplicate run ID.") }
+            if records.filter({ $0.status == .running }).count >= maxConcurrentRuns {
                 throw SubagentError.maxConcurrentExceeded(maxConcurrent: maxConcurrentRuns)
             }
             records.insert(record, at: 0)
-            if records.count > maxRetainedRecords {
-                records.removeLast(records.count - maxRetainedRecords)
+            if records.count > maxRetainedRecords, let i = records.lastIndex(where: { $0.status != .running }) {
+                records.remove(at: i)
             }
         }
 
@@ -655,8 +669,9 @@ public final class SubagentRunner: @unchecked Sendable {
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             do {
-                let completion = try await Self.runWithTimeout(seconds: timeoutSec) {
-                    try await executor(systemPrompt, userPrompt, modelOverride)
+                let completion = try await Self.runWithTimeout(seconds: timeoutSec, deadline: deadline) {
+                    try Task.checkCancellation()
+                    return try await executor(systemPrompt, userPrompt, modelOverride)
                 }
 
                 if Task.isCancelled {
@@ -712,7 +727,7 @@ public final class SubagentRunner: @unchecked Sendable {
             // Only store task if it has not already finished synchronously
             if records.first(where: { $0.id == recordID })?.status == .running {
                 runningTasks[recordID] = task
-            }
+            } else { task.cancel() }
         }
 
         return record
@@ -819,8 +834,8 @@ public final class SubagentRunner: @unchecked Sendable {
         return toCancel.count
     }
 
-    public func formatStatusReport(limit: Int = 10) -> String {
-        let items = Array(allRecords().prefix(limit))
+    public func formatStatusReport(limit: Int = 10, origin: String? = nil) -> String {
+        let items = allRecords().filter { origin == nil || $0.originChatID == origin }.prefix(limit)
         guard !items.isEmpty else {
             return "No background subagents have been launched yet."
         }
@@ -848,8 +863,8 @@ public final class SubagentRunner: @unchecked Sendable {
             runningTasks.removeValue(forKey: id)
             guard let idx = records.firstIndex(where: { $0.id == id }) else { return nil }
             // Preserve explicit cancellation if already cancelled
-            if records[idx].status == .cancelled && status != .cancelled {
-                return nil
+            if records[idx].status == .cancelled {
+                return records[idx]
             }
             records[idx].status = status
             records[idx].finishedAt = Date()
@@ -861,7 +876,7 @@ public final class SubagentRunner: @unchecked Sendable {
     }
 
     private static func runWithTimeout<T: Sendable>(
-        seconds: Int,
+        seconds: Int, deadline: ContinuousClock.Instant?,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
@@ -869,7 +884,7 @@ public final class SubagentRunner: @unchecked Sendable {
                 try await operation()
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(seconds))
+                try await Task.sleep(until: deadline ?? .now.advanced(by: .seconds(seconds)), clock: .continuous)
                 throw SubagentError.timedOut(seconds: seconds)
             }
             guard let first = try await group.next() else {
