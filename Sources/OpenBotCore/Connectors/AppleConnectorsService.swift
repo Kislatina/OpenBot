@@ -8,10 +8,15 @@ public protocol AppleScriptExecuting: Sendable {
 }
 
 public struct ProcessAppleScriptExecutor: AppleScriptExecuting, Sendable {
-    public init() {}
+    public let timeoutSeconds: TimeInterval
+
+    public init(timeoutSeconds: TimeInterval = 25) {
+        self.timeoutSeconds = max(1, timeoutSeconds)
+    }
 
     public func runJXA(_ script: String) async throws -> String {
-        try await withCheckedThrowingContinuation { continuation in
+        let timeout = timeoutSeconds
+        return try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             process.arguments = ["-l", "JavaScript", "-"]
@@ -24,7 +29,49 @@ public struct ProcessAppleScriptExecutor: AppleScriptExecuting, Sendable {
             process.standardOutput = stdoutPipe
             process.standardError = stderrPipe
 
+            final class ResumeGuard: @unchecked Sendable {
+                private let lock = NSLock()
+                private var resumed = false
+                private var timeoutTask: Task<Void, Never>?
+
+                func setTimeoutTask(_ task: Task<Void, Never>) {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    if resumed {
+                        task.cancel()
+                    } else {
+                        timeoutTask = task
+                    }
+                }
+
+                func claim() -> Bool {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    guard !resumed else { return false }
+                    resumed = true
+                    timeoutTask?.cancel()
+                    timeoutTask = nil
+                    return true
+                }
+            }
+            let guardState = ResumeGuard()
+
+            let timeoutTask = Task {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                guard !Task.isCancelled else { return }
+                if guardState.claim() {
+                    if process.isRunning {
+                        process.terminate()
+                    }
+                    continuation.resume(throwing: PersonalConnectorError.appleScriptFailed(
+                        "osascript timed out after \(Int(timeout))s"
+                    ))
+                }
+            }
+            guardState.setTimeoutTask(timeoutTask)
+
             process.terminationHandler = { proc in
+                guard guardState.claim() else { return }
                 let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
                 let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
                 let stdout = String(data: outData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -45,7 +92,9 @@ public struct ProcessAppleScriptExecutor: AppleScriptExecuting, Sendable {
                 }
                 try? stdinPipe.fileHandleForWriting.close()
             } catch {
-                continuation.resume(throwing: PersonalConnectorError.appleScriptFailed(error.localizedDescription))
+                if guardState.claim() {
+                    continuation.resume(throwing: PersonalConnectorError.appleScriptFailed(error.localizedDescription))
+                }
             }
         }
     }
@@ -188,33 +237,76 @@ public final class AppleConnectorsService: @unchecked Sendable {
         let queryLiteral = jsonStringLiteral(query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "")
         return """
         (() => {
+          const startedAt = Date.now();
           const mail = Application("Mail");
           const query = \(queryLiteral);
           const limit = \(limit);
           const results = [];
           const inbox = mail.\(sent ? "sentMailbox" : "inbox");
-          const messages = inbox.messages();
-          const maxScan = Math.min(messages.length, Math.max(limit * 4, 40));
+          let msgList = null;
+          let total = 0;
+          try {
+            const directLen = Number(inbox.messages.length) || 0;
+            if (directLen > 0 && typeof inbox.messages[0] !== "undefined") {
+              total = directLen;
+            } else {
+              msgList = inbox.messages();
+              total = (msgList && msgList.length) || 0;
+            }
+          } catch (_) {
+            msgList = inbox.messages();
+            total = (msgList && msgList.length) || 0;
+          }
+          const getMessage = (idx) => msgList ? msgList[idx] : inbox.messages[idx];
+          const maxScan = Math.min(total, query.length > 0 ? Math.max(limit * 6, 60) : Math.max(limit * 2, 25));
+          const clauses = query.length > 0
+            ? query.split(/\\s+or\\s+/i).map(s => s.trim()).filter(s => s.length > 0)
+            : [];
+          const matchesQuery = (hay) => {
+            if (clauses.length === 0) return true;
+            for (let c = 0; c < clauses.length; c++) {
+              const clause = clauses[c];
+              if (hay.indexOf(clause) !== -1) return true;
+              const terms = clause.split(/\\s+/).filter(t => t.length > 1);
+              if (terms.length > 1 && terms.every(t => hay.indexOf(t) !== -1)) return true;
+            }
+            return false;
+          };
+          const maxBodyProbe = 10;
+          let bodyProbes = 0;
           for (let i = 0; i < maxScan && results.length < limit; i++) {
+            if (Date.now() - startedAt > 12000) break;
             try {
-              const m = messages[i];
+              const m = getMessage(i);
               const subject = String(m.subject() || "(No Subject)");
               const sender = String(m.sender() || "Unknown");
+              const headerHay = (subject + " " + sender).toLowerCase();
+              let matched = clauses.length === 0 || matchesQuery(headerHay);
+              let snippet = "";
+              if (matched) {
+                if (Date.now() - startedAt < 10000) {
+                  try {
+                    const content = String(m.content() || "").split(/\\n(?:>|On .+ wrote:)/)[0].replace(/\\s+/g, " ").trim();
+                    snippet = content.slice(0, 220);
+                  } catch (_) {}
+                }
+              } else if (bodyProbes < maxBodyProbe && Date.now() - startedAt < 8000) {
+                bodyProbes++;
+                try {
+                  const content = String(m.content() || "").split(/\\n(?:>|On .+ wrote:)/)[0].replace(/\\s+/g, " ").trim();
+                  snippet = content.slice(0, 220);
+                  if (matchesQuery(headerHay + " " + snippet.toLowerCase())) {
+                    matched = true;
+                  }
+                } catch (_) {}
+              }
+              if (!matched) continue;
               const readStatus = Boolean(m.readStatus());
               let isoDate = null;
               try {
                 const d = m.\(sent ? "dateSent" : "dateReceived")();
                 if (d) isoDate = d.toISOString();
               } catch (_) {}
-              let snippet = "";
-              try {
-                const content = String(m.content() || "").split(/\\n(?:>|On .+ wrote:)/)[0].replace(/\\s+/g, " ").trim();
-                snippet = content.slice(0, 220);
-              } catch (_) {}
-              if (query.length > 0) {
-                const hay = (subject + " " + sender + " " + snippet).toLowerCase();
-                if (hay.indexOf(query) === -1) continue;
-              }
               let msgId = String(i);
               try { msgId = String(m.id()); } catch (_) {}
               results.push({
