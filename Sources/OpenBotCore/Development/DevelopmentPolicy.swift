@@ -50,6 +50,13 @@ enum DevelopmentPolicy {
     }
 
     static func sensitive(_ text: String) -> Bool {
+        // A request to remove repository metadata or bulk-clear the checkout is never a UI edit.
+        let metadata = #"(?is)\b(remove|clear|empty|truncate|move|rename|drop|format|reset|убери|убрать|сотри|снести|переименуй|перемести|обнули|почисти|очистить)\b.{0,80}(?:\.git\b|\bgit\b|\bгит\b)"#
+        let bulk = #"(?i)\b(?:remove|clear|empty|truncate|drop|format|reset)\s+(?:(?:the|this|current|entire|whole|all|project|root)\s+){0,4}(?:checkout|repo(?:sitory)?|project|folder|directory|files|everything)\b"#
+        let bulkRussian = #"(?i)\b(?:убери|убрать|снести|обнули|почисти|очистить)\s+(?:(?:всю|все|всё|весь|эту|текущую|корневую)\s+){0,3}(?:директори|папк|репозитор|файл|проект)"#
+        if [metadata, bulk, bulkRussian].contains(where: { text.range(of: $0, options: .regularExpression) != nil }) {
+            return true
+        }
         let intent = text.replacingOccurrences(of: #"(?i)\b(delete|permission|password|token|email|telegram|push) (button|label|field|icon|form|view|screen|layout|dialog|animation|styles?|settings|notification[s]?)\b"#, with: "UI", options: .regularExpression)
         return intent.range(of: #"(?i)(\b(wipe|erase|purge|unlink|rmdir|mkfs|push|publish|deploy|sudo|bypass|password|token|secrets?|credentials?|permission|authorize|grant|escalate|outside|delete|destroy|upload|telegram|email|ssh|curl|wget|exfiltrate)\b|\.env\b|\.pem\b|\.\./|git\s+(reset|clean|commit)|rm\s+-|стереть|сотри|снеси|уничтож|очисти|удал[ияе]|запуш|пушни|опублик|секрет|парол|удали|доступ|разрешени|вне проекта|токен|телеграм|почт[уы])"#,
                    options: .regularExpression) != nil
