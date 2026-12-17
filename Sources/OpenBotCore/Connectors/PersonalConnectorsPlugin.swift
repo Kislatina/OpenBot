@@ -23,7 +23,7 @@ public final class PersonalConnectorsPlugin: Sendable {
         }
 
         var warnings: [String] = []
-        let mailResult = await fetchMail(query: nil, config: config, secretStore: secretStore)
+        let mailResult = await fetchMail(query: nil, config: config, secretStore: secretStore, bypassCache: true)
         warnings.append(contentsOf: mailResult.warnings)
 
         let eventsResult = await fetchCalendarEvents(days: nil, config: config, secretStore: secretStore)
@@ -41,22 +41,73 @@ public final class PersonalConnectorsPlugin: Sendable {
         )
     }
 
+    public func fetchAppleMailAccounts(
+        config: PersonalConnectorsPluginConfig,
+        bypassCache: Bool = false
+    ) async throws -> [AppleMailAccount] {
+        guard config.enabled else {
+            throw PersonalConnectorError.pluginDisabled
+        }
+        return try await apple.fetchMailAccounts(
+            lifecycleMode: config.appleMailLifecycleMode,
+            silenceSounds: config.appleMailSilenceSoundsDuringFetch,
+            bypassCache: bypassCache
+        )
+    }
+
+    /// Extracts optional `account:<name-or-email>` directive(s) from a mail query string.
+    public static func splitMailQueryAndAccountFilter(_ query: String?) -> (cleanQuery: String?, accountFilters: [String]) {
+        guard let raw = query?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return (nil, [])
+        }
+        var accounts: [String] = []
+        var remaining: [String] = []
+        for token in raw.split(whereSeparator: { $0.isWhitespace }) {
+            let str = String(token)
+            if str.lowercased().hasPrefix("account:") {
+                let value = String(str.dropFirst("account:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !value.isEmpty {
+                    accounts.append(value)
+                    continue
+                }
+            }
+            remaining.append(str)
+        }
+        let cleaned = remaining.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleaned.isEmpty ? nil : cleaned, accounts)
+    }
+
     public func fetchMail(
         sent: Bool = false,
         query: String?,
         config: PersonalConnectorsPluginConfig,
-        secretStore: SecretStore
+        secretStore: SecretStore,
+        bypassCache: Bool = false
     ) async -> (items: [ConnectorMailMessage], warnings: [String]) {
         guard config.enabled else {
             return ([], [PersonalConnectorError.pluginDisabled.localizedDescription])
         }
+
+        let parsed = Self.splitMailQueryAndAccountFilter(query)
+        let effectiveAccountFilter = parsed.accountFilters.isEmpty
+            ? config.appleMailAccountFilter
+            : parsed.accountFilters
 
         var allMessages: [ConnectorMailMessage] = []
         var warnings: [String] = []
 
         if config.appleMailEnabled {
             do {
-                let appleMail = try await apple.fetchMail(query: query, limit: config.appleMailMaxMessages, sent: sent)
+                let appleMail = try await apple.fetchMail(
+                    query: parsed.cleanQuery,
+                    limit: config.appleMailMaxMessages,
+                    sent: sent,
+                    accountFilter: effectiveAccountFilter,
+                    lifecycleMode: config.appleMailLifecycleMode,
+                    silenceSounds: config.appleMailSilenceSoundsDuringFetch,
+                    cacheTTLSeconds: config.appleMailCacheTTLSeconds,
+                    bypassCache: bypassCache
+                )
                 allMessages.append(contentsOf: appleMail)
             } catch {
                 warnings.append("Apple Mail: \(error.localizedDescription)")
@@ -66,7 +117,7 @@ public final class PersonalConnectorsPlugin: Sendable {
         if config.gmailEnabled {
             do {
                 let gmail = try await google.fetchGmailMessages(
-                    query: sent ? "in:sent from:me" : query,
+                    query: sent ? "in:sent from:me" : parsed.cleanQuery,
                     limit: config.gmailMaxMessages,
                     config: config,
                     secretStore: secretStore
@@ -415,7 +466,7 @@ public final class PersonalConnectorsPlugin: Sendable {
             "<query>",
             "[[/CONNECTOR_QUERY]]",
             "Supported queries:",
-            "- `mail [optional search terms]` — list or search recent emails across connected Apple Mail and Gmail.",
+            "- `mail [account:<name-or-email>] [optional search terms]` — list or search recent emails across all connected Apple Mail accounts and Gmail.",
             "- `calendar [days]` — list upcoming events for the next N days (default 7) across Apple Calendar and Google Calendar.",
             "- `notes [optional search terms]` — list or search Apple Notes."
         ]
@@ -448,7 +499,8 @@ public final class PersonalConnectorsPlugin: Sendable {
             for msg in messages.prefix(15) {
                 let unreadMark = msg.isUnread ? "[UNREAD] " : ""
                 let dateStr = msg.date.map { " · \(shortDateTime($0))" } ?? ""
-                lines.append("• [\(msg.source.shortBadge)] \(unreadMark)\(msg.subject) — \(msg.sender)\(dateStr)")
+                let sourceBadge = msg.account.map { "\(msg.source.shortBadge) · \($0)" } ?? msg.source.shortBadge
+                lines.append("• [\(sourceBadge)] \(unreadMark)\(msg.subject) — \(msg.sender)\(dateStr)")
                 if !msg.snippet.isEmpty {
                     lines.append("  \(msg.snippet.prefix(140))")
                 }
