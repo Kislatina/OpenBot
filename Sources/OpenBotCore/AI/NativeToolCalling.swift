@@ -758,6 +758,33 @@ public enum OpenBotToolRegistry {
             }
         }
     }
+
+    /// Resolves the effective native tool list for an agent turn, applying background read-only
+    /// schema sanitization when `backgroundReadOnly` is true while leaving interactive/manual turns intact.
+    public static func resolveTools(
+        vmAvailable: Bool,
+        allowOutgoingCall: Bool,
+        skillsEnabled: Bool,
+        allowSelfCreateSkills: Bool = true,
+        manageAgents: Bool = false,
+        backgroundReadOnly: Bool = false,
+        allowedToolNames: Set<String>? = nil
+    ) -> [NativeToolDefinition] {
+        var tools = buildTools(
+            vmAvailable: vmAvailable,
+            allowOutgoingCall: allowOutgoingCall,
+            skillsEnabled: skillsEnabled,
+            allowSelfCreateSkills: allowSelfCreateSkills,
+            manageAgents: manageAgents
+        )
+        if backgroundReadOnly {
+            tools = backgroundReadOnlyTools(from: tools)
+        }
+        if let allowedToolNames {
+            tools = tools.filter { allowedToolNames.contains($0.name.uppercased()) }
+        }
+        return tools
+    }
 }
 
 // MARK: - Loop Breaker & Cost/Token Ceiling Guard
