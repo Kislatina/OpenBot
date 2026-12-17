@@ -707,17 +707,20 @@ public final class TaskLedgerStore: @unchecked Sendable {
 
     /// Compact summary injected into the dynamic system prompt suffix.
     public func formatPromptSummary(limit: Int = 10) -> String {
-        let active = listTasks(includeCompleted: false, limit: limit)
-        guard !active.isEmpty else { return "" }
+        Self.formatPromptSummary(for: listTasks(includeCompleted: false, limit: limit))
+    }
+
+    public static func formatPromptSummary(for tasks: [TaskLedgerItem]) -> String {
+        guard !tasks.isEmpty else { return "" }
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd HH:mm"
-        let lines = active.map { item -> String in
+        let lines = tasks.map { item -> String in
             let dir = item.direction == .waitingOnOther ? "waiting_on_other" : "my_promise"
             let who = item.counterparty.map { ", counterparty=\($0)" } ?? ""
             let due = item.dueAt.map { ", due \(df.string(from: $0))" } ?? ""
             return "- [\(item.id)] (\(dir)\(who), \(item.status.rawValue), \(item.priority.rawValue)\(due)) \(item.title)"
         }
-        return "ACTIVE TASK LEDGER (\(active.count) open commitment(s)):\n" + lines.joined(separator: "\n")
+        return "ACTIVE TASK LEDGER (\(tasks.count) open commitment(s)):\n" + lines.joined(separator: "\n")
     }
 
     // MARK: - SQLite Helpers

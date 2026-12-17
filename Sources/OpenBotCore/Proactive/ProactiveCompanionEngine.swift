@@ -540,6 +540,8 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
     public var directives: [CompanionDirective]
     /// Maps sent Telegram alert message IDs to the directive ID that produced them (for reaction learning & reply binding).
     public var sentAlertDirectiveByMessageID: [String: String]
+    /// Persisted timestamp of the last delivered reminder per stable Task Ledger ID (prevents duplicates across restarts and concurrent triggers).
+    public var lastTaskReminderAt: [String: Date]
 
     public init(
         lastPassiveScanAt: Date? = nil,
@@ -560,7 +562,8 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         currentSleepDayIntervals: [SleepActivityInterval] = [],
         sleepHistory: [DailySleepRecord] = [],
         directives: [CompanionDirective] = [],
-        sentAlertDirectiveByMessageID: [String: String] = [:]
+        sentAlertDirectiveByMessageID: [String: String] = [:],
+        lastTaskReminderAt: [String: Date] = [:]
     ) {
         self.lastPassiveScanAt = lastPassiveScanAt
         self.lastReturnCatchUpAt = lastReturnCatchUpAt
@@ -581,6 +584,7 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         self.sleepHistory = sleepHistory
         self.directives = directives
         self.sentAlertDirectiveByMessageID = sentAlertDirectiveByMessageID
+        self.lastTaskReminderAt = lastTaskReminderAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -604,6 +608,7 @@ public struct ProactiveCompanionState: Codable, Equatable, Sendable {
         self.sleepHistory = try c.decodeIfPresent([DailySleepRecord].self, forKey: .sleepHistory) ?? []
         self.directives = try c.decodeIfPresent([CompanionDirective].self, forKey: .directives) ?? []
         self.sentAlertDirectiveByMessageID = try c.decodeIfPresent([String: String].self, forKey: .sentAlertDirectiveByMessageID) ?? [:]
+        self.lastTaskReminderAt = try c.decodeIfPresent([String: Date].self, forKey: .lastTaskReminderAt) ?? [:]
     }
 
     /// Computes a rolling sleep/wake rhythm summary over the given number of days.
@@ -1353,6 +1358,168 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         persistLocked()
     }
 
+    // MARK: - In-Code Task Reminder Deduplication & Schedule Conflict Guards
+
+    public static let defaultTaskReminderCooldown: TimeInterval = 3 * 3600
+    public static let defaultBackgroundDueLeadWindow: TimeInterval = 0
+
+    /// Returns true if an active, non-exhausted scheduled loop is explicitly linked to `task`
+    /// via `task.loopID == loop.id`.
+    public static func isTaskCoveredByActiveLoop(
+        _ task: TaskLedgerItem,
+        activeLoops: [ProactiveLoop],
+        now: Date = Date()
+    ) -> Bool {
+        for loop in activeLoops {
+            guard isPendingScheduledReminderLoop(loop, now: now) else { continue }
+            if doesLoopMatchTask(loop, task: task) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Returns true if `loop` is enabled, not a generic daily analysis sweep, and still has a pending scheduled fire.
+    public static func isPendingScheduledReminderLoop(_ loop: ProactiveLoop, now: Date = Date()) -> Bool {
+        guard loop.enabled else { return false }
+        guard !DailyAnalysisLoopFactory.isDailyAnalysisLoop(loop) else { return false }
+        if let maxRuns = loop.maxRuns, loop.runCount >= maxRuns {
+            return false
+        }
+        switch loop.schedule {
+        case .oneShot(let fireAt):
+            // Pending if it hasn't run yet and is scheduled for the future (or within a 60s delivery grace window).
+            return loop.runCount == 0 && fireAt > now.addingTimeInterval(-60)
+        case .onFirstOnline:
+            // Pending if it hasn't fired yet (or is recurring and waiting for next wake window).
+            if loop.maxRuns == 1 && loop.runCount >= 1 { return false }
+            if let notBefore = loop.notBefore, notBefore > now { return true }
+            return loop.runCount == 0
+        case .daily, .interval:
+            return true
+        case .webhook:
+            return false
+        }
+    }
+
+    /// Matches a scheduled `ProactiveLoop` to a `TaskLedgerItem` strictly by explicit stored link
+    /// (`task.loopID == loop.id`). Text similarity or `@handle` overlap never suppresses another reminder.
+    public static func doesLoopMatchTask(_ loop: ProactiveLoop, task: TaskLedgerItem) -> Bool {
+        guard let linkedID = task.loopID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !linkedID.isEmpty else {
+            return false
+        }
+        return linkedID == loop.id
+    }
+
+    /// Filters open Task Ledger items in code for background companion scans:
+    /// - Blocks early reminders: never reminds before `dueAt` (`leadWindow` defaults to `0`).
+    /// - Blocks tasks explicitly linked to a pending active scheduled loop (`task.loopID == loop.id`).
+    /// - Blocks tasks already reminded within `reminderCooldown` (persisted across restarts by stable `task.id`).
+    public func eligibleTasksForBackgroundNudge(
+        tasks: [TaskLedgerItem],
+        activeLoops: [ProactiveLoop],
+        trigger: ProactiveCompanionTrigger,
+        now: Date = Date(),
+        reminderCooldown: TimeInterval = defaultTaskReminderCooldown,
+        leadWindow: TimeInterval = defaultBackgroundDueLeadWindow
+    ) -> [TaskLedgerItem] {
+        guard trigger != .manualScan else { return tasks.filter(\.status.isActive) }
+
+        lock.lock()
+        let remindedMap = state.lastTaskReminderAt
+        lock.unlock()
+
+        let horizon = now.addingTimeInterval(max(0, leadWindow))
+        return tasks.filter { task in
+            guard task.status.isActive else { return false }
+
+            // 1. No early reminders: require dueAt <= horizon (default horizon == now).
+            guard let dueAt = task.dueAt, dueAt <= horizon else { return false }
+
+            // 2. Do not duplicate a task explicitly linked to a pending scheduled loop.
+            if Self.isTaskCoveredByActiveLoop(task, activeLoops: activeLoops, now: now) {
+                return false
+            }
+
+            // 3. Do not repeat a reminder for the same stable task ID within cooldown (persisted across restarts).
+            if let lastReminded = remindedMap[task.id], now.timeIntervalSince(lastReminded) < reminderCooldown {
+                return false
+            }
+
+            return true
+        }
+    }
+
+    /// Atomically claims stable task IDs for a reminder under lock and persists immediately,
+    /// preventing duplicate reminders from two simultaneous triggers or across app restarts.
+    @discardableResult
+    public func claimTasksForReminder(
+        taskIDs: [String],
+        now: Date = Date(),
+        cooldown: TimeInterval = defaultTaskReminderCooldown
+    ) -> [String] {
+        guard !taskIDs.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+
+        var claimed: [String] = []
+        for id in taskIDs {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if let last = state.lastTaskReminderAt[trimmed], now.timeIntervalSince(last) < cooldown {
+                continue
+            }
+            state.lastTaskReminderAt[trimmed] = now
+            claimed.append(trimmed)
+        }
+        if !claimed.isEmpty {
+            pruneStaleTaskRemindersLocked(now: now)
+            persistLocked()
+        }
+        return claimed
+    }
+
+    /// Records that a reminder was delivered for the given stable task IDs and persists immediately.
+    public func recordTaskRemindersDelivered(taskIDs: [String], now: Date = Date()) {
+        guard !taskIDs.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+
+        var changed = false
+        for id in taskIDs {
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            state.lastTaskReminderAt[trimmed] = now
+            changed = true
+        }
+        if changed {
+            pruneStaleTaskRemindersLocked(now: now)
+            persistLocked()
+        }
+    }
+
+    /// Records reminder delivery for any open tasks matched by a scheduled `ProactiveLoop`
+    /// so follow-up passive/welcome-back scans do not duplicate an already-delivered scheduled reminder.
+    @discardableResult
+    public func recordLoopReminderDelivered(
+        loop: ProactiveLoop,
+        openTasks: [TaskLedgerItem],
+        now: Date = Date()
+    ) -> [String] {
+        guard !DailyAnalysisLoopFactory.isDailyAnalysisLoop(loop) else { return [] }
+        let matchedIDs = openTasks
+            .filter { $0.status.isActive && Self.doesLoopMatchTask(loop, task: $0) }
+            .map(\.id)
+        recordTaskRemindersDelivered(taskIDs: matchedIDs, now: now)
+        return matchedIDs
+    }
+
+    private func pruneStaleTaskRemindersLocked(now: Date) {
+        let cutoff = now.addingTimeInterval(-14 * 86_400)
+        state.lastTaskReminderAt = state.lastTaskReminderAt.filter { $0.value >= cutoff }
+    }
+
     public static let deliveryInstruction = """
     Automatic scan delivery overrides normal chat delivery. Never send progress, tool narration or internal notes. Do not use tg_send_message or tg_send_media.
     If notification policy permits an actionable alert, start your final answer with OWNER_ALERT on its own line followed by only the owner-facing message. Otherwise return only [[NO_ACTION]][[/NO_ACTION]].
@@ -1491,12 +1658,12 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
                 nudgeRule = """
                 NOTIFICATION POLICY: SILENT BY DEFAULT.
                 - If nothing is urgent, overdue, forgotten, or matched by an active watch directive, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]` so you do not spam the owner.
-                - NEVER nudge about a future task whose deadline is more than 2 hours away (e.g. due tomorrow morning) or that was just created.
-                - Check `loop_list` before nudging about an open task: if an active scheduled reminder (`one_shot`, `daily`, or `on_wake_up`) already covers that task for a future time, stay silent and let the scheduled loop deliver it.
+                - NEVER nudge about a task before its due time (`dueAt`) or that was just created.
+                - Check `loop_list` before nudging about an open task: if an active scheduled reminder (`one_shot`, `daily`, or `on_wake_up`) is linked to that task, stay silent and let the scheduled loop deliver it.
                 - Do NOT repeat a reminder about the same overdue task if it was already reminded recently (within the last ~3 hours) and nothing new changed.
                 - ONLY send a short, helpful Telegram message if:
                   (a) an active Custom Owner Watch Directive matched a fresh event (respecting `only_if_unread` — do NOT alert if the owner already read it!), OR
-                  (b) the owner has a genuinely urgent unread DM question or an overdue / imminent (<2h) commitment with no pending scheduled reminder covering it.
+                  (b) the owner has a genuinely urgent unread DM question or a due/overdue commitment with no pending scheduled reminder linked to it.
                 """
             case .morningWakeUp:
                 nudgeRule = """
@@ -1508,15 +1675,15 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
                 nudgeRule = """
                 NOTIFICATION POLICY: OWNER JUST CAME BACK ONLINE.
                 - Review active watch directives, open commitments, and unread recent DMs.
-                - NEVER nudge about future tasks due more than 2 hours from now, or tasks already covered by an active future scheduled reminder in `loop_list`, or an overdue task that was already reminded in the last ~3 hours with no new change.
+                - NEVER nudge about future tasks before their due time (`dueAt`), or tasks linked to an active future scheduled reminder in `loop_list`, or an overdue task that was already reminded in the last ~3 hours with no new change.
                 - If there is something genuinely helpful (a missed urgent channel/chat alert, a forgotten overdue promise not recently reminded, or an unanswered important DM), send ONE crisp, friendly catch-up message in the owner's language.
                 - If nothing needs attention, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]`.
                 """
             case .dueCommitmentCheck:
                 nudgeRule = """
                 NOTIFICATION POLICY: DUE / FORGOTTEN COMMITMENT FOLLOW-UP.
-                - Focus ONLY on overdue or imminent (<2h) commitments in the Task Ledger (both `my_promise` and `waiting_on_other` follow-ups) and any urgent watch directives.
-                - Check `loop_list` first: if an active scheduled reminder already covers the task for a future time, stay silent. Do not re-nudge a task already reminded within the last ~3 hours unless new evidence arrived.
+                - Focus ONLY on due or overdue commitments in the Task Ledger (both `my_promise` and `waiting_on_other` follow-ups) and any urgent watch directives.
+                - Check `loop_list` first: if an active scheduled reminder is linked to the task for a future time, stay silent. Do not re-nudge a task already reminded within the last ~3 hours unless new evidence arrived.
                 - Send ONE concise, actionable nudge in the owner's language, or `[[NO_ACTION]][[/NO_ACTION]]` if already resolved or already covered.
                 """
             case .manualScan:
