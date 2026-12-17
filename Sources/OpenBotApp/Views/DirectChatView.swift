@@ -101,7 +101,9 @@ struct DirectChatView: View {
                 if let agent {
                     Group {
                     OBMenuHeading(agent.name)
-                        Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
+                        if agent.id != ResidentAgent.developer.id {
+                            Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
+                        }
                     }
                 }
                 Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
@@ -248,6 +250,10 @@ struct DirectChatView: View {
 
     @ViewBuilder private var starters: some View {
         if let agent {
+            if agent.id == ResidentAgent.developer.id {
+                starter("Start session", "terminal", "Run Codex in ~/Repo: ")
+                starter("Sessions", "list.bullet", "dev status")
+            }
             if agent.scope.usesWeb { starter("Find sources", "globe", "Find reliable sources about ") }
             if agent.scope.usesVM { starter("Check the VM", "terminal", "Check the Linux VM’s disk and memory usage.") }
             starter("Capabilities", "sparkle", "What can you help me with?")

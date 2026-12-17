@@ -94,12 +94,14 @@ struct ConversationSidebar: View {
                     AgentSidebarRow(agent: agent)
                         .tag(WorkspaceDestination.specialist(agent.id))
                         .contextMenu {
-                            Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
-                            Divider()
-                            Button("Delete Agent…", obIcon: "trash", role: .destructive) {
-                                state.pendingResidentDeletion = agent
+                            if agent.id != ResidentAgent.developer.id {
+                                Button("Edit Agent…", obIcon: "pencil") { state.editingResident = agent }
+                                Divider()
+                                Button("Delete Agent…", obIcon: "trash", role: .destructive) {
+                                    state.pendingResidentDeletion = agent
+                                }
+                                .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
                             }
-                            .disabled(state.activeRun(for: agent) != nil || state.pendingResidentDeletion != nil)
                         }
                 }
                 if let error = state.rosterError {

@@ -156,6 +156,12 @@ public final class AppState {
     private let agentRuntimeLogger = AgentRuntimeLogger()
     private let subagentRunner: SubagentRunner
     private let residentStore: ResidentAgentStore
+    @ObservationIgnored private var developerSessions: DevelopmentSessions?
+    @ObservationIgnored private var developerOrigins: [String: UUID] = [:]
+    @ObservationIgnored private var developerProgress: [String: String] = [:]
+#if OPENBOT_AGENT_CHECK
+    var developmentExecutable: ((DevelopmentProvider) -> URL?)?
+#endif
     private(set) var residents: [ResidentAgent] = []
     private(set) var residentMessages: [UUID: [DirectChatMessage]] = [:]
     private(set) var rosterError: String?
@@ -213,6 +219,10 @@ public final class AppState {
     public var config: AppConfig {
         didSet {
             pendingConfigSave?.cancel()
+            if !config.skillsPlugin.enabled || config.skillsPlugin.disabledSkillIDs.contains(DevelopmentSkills.developer.id)
+                || config.skillsPlugin.disabledSkillIDs.contains(DevelopmentSkills.chief.id) {
+                developerSessions?.interruptAll(revoke: true)
+            }
             guard config != savedConfig else { return }
             pendingConfigSave = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
@@ -532,7 +542,7 @@ public final class AppState {
         }
 #if OPENBOT_UI_REVIEW || OPENBOT_AGENT_CHECK
         if secretStore is InMemorySecretStore {
-            residents = (try? residentStore.load()) ?? []
+            residents = ResidentAgent.includingDeveloper((try? residentStore.load()) ?? [])
             directChatMessages = directChatStore.load()
             restoreAssignments()
             reloadMemoryVault()
@@ -594,7 +604,7 @@ public final class AppState {
         // Load persisted in-app direct chat transcript & wire local loopback interceptor on TelegramAgentDaemon
         self.directChatMessages = self.directChatStore.load()
         do {
-            residents = try residentStore.load()
+            residents = ResidentAgent.includingDeveloper(try residentStore.load())
             restoreAssignments()
         } catch {
             rosterError = "Could not load saved agents. \(error.localizedDescription)"
@@ -657,6 +667,7 @@ public final class AppState {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.terminating = true
+                self?.developerSessions?.interruptAll(revoke: false)
                 self?.preparationTask?.cancel()
                 self?.proactiveLoopTask?.cancel()
                 self?.vmAutoProvisionTask?.cancel()
@@ -3839,6 +3850,7 @@ public final class AppState {
             reset use fresh without task_id. Never guess an ID, forward private chats, or retry a failed exchange in a loop.
             Relay only necessary findings through context. Consult /agent-coordination for handoffs.
             """)
+            if config.skillsPlugin.enabled { dynamicParts.append(DevelopmentSkills.chief.instructions) }
             dynamicParts.append("Prefer these saved specialists for matching tasks. Use their exact name with manage_agents assign. Their listed tools replace the default tools. Supply relevant context explicitly.")
             for agent in residents {
                 dynamicParts.append("\(agent.name) • \(agent.scope.title) • \(agent.instructions.prefix(240))")
@@ -8245,7 +8257,7 @@ public final class AppState {
             return launchSubagent(match.request(task: task, context: args["context"]), origin: chatID, target: nil,
                 mode: mode, taskID: args["task_id"], turnBudget: turnBudget)
         case "delete":
-            guard let match, activeRun(for: match) == nil, pendingResidentDeletion == nil
+            guard let match, match.id != ResidentAgent.developer.id, activeRun(for: match) == nil, pendingResidentDeletion == nil
             else { return "[SUBAGENT_ERROR] Choose an idle specialist and resolve any pending deletion." }
             pendingResidentDeletion = match
             return "Waiting for local confirmation. Do not retry or report deletion yet."
@@ -8263,7 +8275,8 @@ public final class AppState {
         } else {
             updated.append(profile)
         }
-        try residentStore.save(updated)
+        guard profile.id != ResidentAgent.developer.id else { throw SubagentError.invalidRequest("Developer is built in.") }
+        try residentStore.save(updated.filter { $0.id != ResidentAgent.developer.id })
         if !residents.contains(profile) { dialogues[profile.id] = nil }
         residents = updated
         if select { openChat(profile) }
@@ -8272,7 +8285,8 @@ public final class AppState {
     func deleteResident(_ agent: ResidentAgent) throws {
         guard activeRun(for: agent) == nil else { throw SubagentError.invalidRequest("Stop the agent first.") }
         let updated = residents.filter { $0.id != agent.id }
-        try residentStore.save(updated)
+        guard agent.id != ResidentAgent.developer.id else { throw SubagentError.invalidRequest("Developer is built in.") }
+        try residentStore.save(updated.filter { $0.id != ResidentAgent.developer.id })
         residents = updated
         clearResidentChat(agent)
         if selectedResidentID == agent.id { openChat(nil) }
@@ -8353,6 +8367,9 @@ public final class AppState {
     func sendToResident(_ agent: ResidentAgent, text: String) -> Bool {
         let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !task.isEmpty, residents.contains(agent) else { return false }
+        if agent.id == ResidentAgent.developer.id, !task.hasPrefix("/") {
+            return dispatchDevelopment(task, agent: agent, fromChief: false)
+        }
         let discovery = task.hasPrefix("/find-skill ") && config.skillsPlugin.enabled
         if !discovery, task.hasPrefix("/") {
             let parsed = ChatCommandRouter.parseDesktop(task, skills: enabledSkills(for: agent)) ?? .help
@@ -8385,6 +8402,70 @@ public final class AppState {
 #endif
     }
 
+    private func dispatchDevelopment(_ text: String, agent: ResidentAgent, fromChief: Bool) -> Bool {
+        let focused = directChatMessages.last?.assignmentID?.hasPrefix("development-") == true
+        guard !fromChief || DevelopmentCommand.parse(text, focused: focused) != nil else { return false }
+        let owner = DirectChatMessage(role: .user, content: AgentRuntimeLogger.redactSecrets(in: text))
+        if fromChief { directChatMessages.append(owner) }
+        appendResidentMessage(owner, to: agent)
+        let reply = text.count > 4000 ? "Keep the development request within 4,000 characters." :
+            launchSubagent(agent.request(task: text), origin: fromChief ? Self.directChatID : agent.chatID,
+                           target: agent, developmentSource: fromChief ? .chiefComposer : .residentComposer)
+        var message = DirectChatMessage(role: .assistant, content: agent.name + " · " + reply)
+        message.assignmentID = "development-" + owner.id
+        appendResidentMessage(message, to: agent)
+        if fromChief {
+            directChatMessages.append(message)
+            directChatStore.save(directChatMessages)
+        }
+        return true
+    }
+
+    private func runDeveloper(_ input: SubagentTaskRequest, agent: ResidentAgent, source: DevelopmentSessions.Source) -> String {
+        if developerSessions == nil {
+            var binary: (DevelopmentProvider) -> URL? = { $0.executable }
+#if OPENBOT_AGENT_CHECK
+            binary = developmentExecutable ?? { _ in nil }
+#endif
+            let sessions = DevelopmentSessions(directory: residentStore.directory, evaluator: riskEvaluator,
+                security: { [weak self] in self?.config.security ?? CoreSecurityConfig() },
+                enabled: { [weak self] in
+                    guard let settings = self?.config.skillsPlugin, settings.enabled else { return false }
+                    return !settings.disabledSkillIDs.contains(DevelopmentSkills.chief.id)
+                        && !settings.disabledSkillIDs.contains(DevelopmentSkills.developer.id)
+                }, executable: binary)
+            sessions.openDesktop = { url in
+                guard let app = NSWorkspace.shared.urlForApplication(toOpen: url),
+                      Bundle(url: app)?.bundleIdentifier == "com.openai.codex" else { return false }
+                return NSWorkspace.shared.open(url)
+            }
+            sessions.report = { [weak self] key, text, final in
+                guard let self else { return }
+                let id = self.developerProgress[key] ?? UUID().uuidString
+                self.developerProgress[key] = final ? nil : id
+                var message = DirectChatMessage(id: id, role: .assistant, content: agent.name + " · " + text)
+                message.assignmentID = "development-" + key
+                if let index = self.residentMessages[agent.id]?.firstIndex(where: { $0.id == id }) {
+                    self.residentMessages[agent.id]?[index] = message
+                    self.residentStore.transcript(for: agent.id).save(self.residentMessages[agent.id] ?? [])
+                } else { self.appendResidentMessage(message, to: agent) }
+                if final, self.developerOrigins[key] == self.chiefSession {
+                    self.directChatMessages.append(message)
+                    self.directChatStore.save(self.directChatMessages)
+                }
+            }
+            developerSessions = sessions
+        }
+        let chief = source == .chiefComposer
+        if chief { agentRuntimeLogger.logDevelopmentSkill(chief: true) }
+        agentRuntimeLogger.logDevelopmentSkill(chief: false)
+        let result = developerSessions?.route(input.task, source: source, focused: true) ?? DevelopmentCommand.usage
+        if chief, let key = developerSessions?.routedKey {
+            developerOrigins[key] = chiefSession
+        }
+        return result
+    }
+
     private func appendResidentMessage(_ message: DirectChatMessage, to agent: ResidentAgent) {
         residentMessages[agent.id, default: []].append(message)
         residentStore.transcript(for: agent.id).save(residentMessages[agent.id] ?? [])
@@ -8407,10 +8488,17 @@ public final class AppState {
 
     func launchSubagent(_ input: SubagentTaskRequest, origin: String, target: ResidentAgent?, retry: Bool = false,
                          mode: AssignmentDialogue.Mode = .fresh, taskID: String? = nil,
-                         turnBudget: AssignmentBudget? = nil) -> String {
+                         turnBudget: AssignmentBudget? = nil,
+                         developmentSource: DevelopmentSessions.Source = .untrusted) -> String {
         do {
             let agent = target ?? residents.first {
                 origin == Self.directChatID && $0.name.lowercased() == input.role.lowercased()
+            }
+            if let agent, agent.id == ResidentAgent.developer.id {
+                guard developmentSource != .untrusted, residents.contains(agent),
+                      origin == (developmentSource == .chiefComposer ? Self.directChatID : agent.chatID)
+                else { return "[SUBAGENT_ERROR] Local owner input required. " + DevelopmentCommand.usage }
+                return runDeveloper(input, agent: agent, source: developmentSource)
             }
             if let agent, !residents.contains(agent) || (!retry && recoverable[agent.id] != nil) {
                 return "[SUBAGENT_ERROR] Resolve the interrupted task in the specialist chat first."
@@ -10881,6 +10969,8 @@ public final class AppState {
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
 
 #if !OPENBOT_UI_REVIEW
+        if attachments.isEmpty, let agent = residents.first(where: { $0.id == ResidentAgent.developer.id }),
+           dispatchDevelopment(trimmed, agent: agent, fromChief: true) { return }
         if trimmed.hasPrefix("/source "), attachments.isEmpty {
             do {
                 guard let store = taskLedgerStore, captureEnabled else { throw CommitmentPreparation.Failure.unavailable }

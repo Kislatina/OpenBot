@@ -123,6 +123,14 @@ public final class AgentRuntimeLogger: @unchecked Sendable {
         }
     }
 
+    public func logDevelopmentSkill(chief: Bool) {
+        let guide = chief ? DevelopmentSkills.chief : DevelopmentSkills.developer
+        let actor = chief ? "Chief" : "Developer"
+        append(level: .info, event: "SKILL_USE ",
+               details: "actor=\(actor) id=\(guide.id) version=\(guide.version) stage=applied mode=desktop_development",
+               now: Date())
+    }
+
     public func logLoopGuard(
         turnID: String,
         step: Int,
