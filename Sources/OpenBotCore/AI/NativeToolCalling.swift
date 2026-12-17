@@ -699,6 +699,65 @@ public enum OpenBotToolRegistry {
 
         return tools
     }
+
+    /// Filters and narrows tool schemas for read-only background proactive scans so the model
+    /// never sees actions or parameters that `BackgroundReadPolicy` blocks (such as
+    /// `primary_tg.transcribe_voice` or `task_ledger` mutations).
+    public static func backgroundReadOnlyTools(from tools: [NativeToolDefinition]) -> [NativeToolDefinition] {
+        tools.compactMap { tool in
+            let upper = tool.name.uppercased()
+            guard BackgroundReadPolicy.tools.contains(upper) else { return nil }
+            switch upper {
+            case "PRIMARY_TG":
+                return NativeToolDefinition(
+                    name: tool.name,
+                    description: "Strictly read-only text access to the owner's personal Telegram account for background scans. Supports status, dialogs, read, read_batch, search, and calls. Voice transcription is disabled in background scans.",
+                    parameters: .objectSchema(
+                        properties: [
+                            "action": .prop("string", description: "Action to perform.", enumValues: ["status", "dialogs", "read", "read_batch", "search", "calls"]),
+                            "chat": .prop("string", description: "Chat ID, @username, or title (for 'read' or scoped 'search'/'calls')."),
+                            "chats": .stringArrayProp(description: "List of chat IDs, @usernames, or titles for 'read_batch'."),
+                            "query": .prop("string", description: "Search query or dialog title filter."),
+                            "limit": .prop("integer", description: "Max dialogs, messages, or calls to return."),
+                            "since_days": .prop("integer", description: "Optional lookback window in days."),
+                            "unread_only": .prop("boolean", description: "When true, return only unread chats/messages."),
+                            "chat_types": .stringArrayProp(description: "Filter by chat types: private, group, channel, bot.")
+                        ],
+                        required: ["action"]
+                    )
+                )
+            case "TASK_LEDGER":
+                return NativeToolDefinition(
+                    name: tool.name,
+                    description: "Read-only access to the owner's Task Ledger during background scans. Only action='list' is permitted.",
+                    parameters: .objectSchema(
+                        properties: [
+                            "action": .prop("string", description: "Action to perform (read-only).", enumValues: ["list"]),
+                            "include_completed": .prop("boolean", description: "When true, include completed/cancelled tasks.")
+                        ],
+                        required: ["action"]
+                    )
+                )
+            case "CONNECTOR_QUERY":
+                return NativeToolDefinition(
+                    name: tool.name,
+                    description: "Read-only query of connected personal sources (Apple Mail, Apple Calendar, Apple Notes, Gmail, Google Calendar).",
+                    parameters: .objectSchema(
+                        properties: [
+                            "source": .prop("string", description: "Connector source.", enumValues: ["all", "apple_mail", "apple_calendar", "apple_notes", "gmail", "google_calendar"]),
+                            "action": .prop("string", description: "Read-only action to perform.", enumValues: ["list", "search", "upcoming", "read", "mail", "calendar", "notes"]),
+                            "query": .prop("string", description: "Optional search keyword."),
+                            "days": .prop("integer", description: "Days ahead for calendar queries (default 7, max 90)."),
+                            "limit": .prop("integer", description: "Max items to return.")
+                        ],
+                        required: ["source", "action"]
+                    )
+                )
+            default:
+                return tool
+            }
+        }
+    }
 }
 
 // MARK: - Loop Breaker & Cost/Token Ceiling Guard
