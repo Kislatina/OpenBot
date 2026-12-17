@@ -2229,13 +2229,14 @@ public final class AppState {
         var loopGuard = AgentLoopGuard()
         let restricted = captureOnly || silentWhenNoAction || isDryRun
         let nativeTools: [NativeToolDefinition]? = config.ai.nativeToolCallingEnabled
-            ? OpenBotToolRegistry.buildTools(
+            ? OpenBotToolRegistry.resolveTools(
                 vmAvailable: vmAvailable,
                 allowOutgoingCall: allowOutgoingCall && !isDryRun,
                 skillsEnabled: config.skillsPlugin.enabled,
                 allowSelfCreateSkills: config.skillsPlugin.allowAgentSelfCreateSkills,
-                manageAgents: chatID == Self.directChatID && !restricted
-            ).filter { !restricted || BackgroundReadPolicy.tools.contains($0.name.uppercased()) }
+                manageAgents: chatID == Self.directChatID && !restricted,
+                backgroundReadOnly: restricted
+            )
             : nil
 
         let allKnownTextToolTags: [String] = [
@@ -6365,11 +6366,13 @@ public final class AppState {
         }
 
         let openTasks = taskLedgerStore?.listTasks(includeCompleted: false, limit: 30) ?? []
-        let twoHoursAhead = now.addingTimeInterval(2 * 3600)
-        let hasUrgentOrOverdue = openTasks.contains { item in
-            guard let due = item.dueAt else { return false }
-            return due <= twoHoursAhead
-        }
+        let eligibleDueTasks = proactiveCompanionEngine.eligibleTasksForBackgroundNudge(
+            tasks: openTasks,
+            activeLoops: proactiveLoops,
+            trigger: .dueCommitmentCheck,
+            now: now
+        )
+        let hasUrgentOrOverdue = !eligibleDueTasks.isEmpty
 
         guard let trigger = proactiveCompanionEngine.claimNextTrigger(
             now: now,
@@ -6674,8 +6677,18 @@ public final class AppState {
 
         let hasPrimaryTG = config.primaryTelegramPlugin.enabled && primaryTGState.isConnected
         let hasConnectors = !PersonalConnectorsPlugin.buildPromptSection(config: config.personalConnectorsPlugin).isEmpty
-        let openTasksSummary = (taskLedgerStore?.formatPromptSummary(limit: 15) ?? "")
-            + commitmentContext(taskLedgerStore?.listTasks(limit: 15) ?? [])
+        let allOpenTasks = taskLedgerStore?.listTasks(includeCompleted: false, limit: 30) ?? []
+        let isBackgroundScan = !isDryRun && trigger != .manualScan
+        let eligibleTasksForNudge = isBackgroundScan
+            ? proactiveCompanionEngine.eligibleTasksForBackgroundNudge(
+                tasks: allOpenTasks,
+                activeLoops: proactiveLoops,
+                trigger: trigger,
+                now: startedAt
+            )
+            : allOpenTasks
+        let openTasksSummary = TaskLedgerStore.formatPromptSummary(for: Array(eligibleTasksForNudge.prefix(15)))
+            + commitmentContext(Array(eligibleTasksForNudge.prefix(15)))
         let activeDirectives = overrideDirectives ?? proactiveCompanionEngine.activeDirectives(for: trigger)
 
         let companionPrompt = ProactiveCompanionEngine.buildCompanionPrompt(
@@ -6747,6 +6760,12 @@ public final class AppState {
         }
 
         let nudged = sentMessage != nil && !(sentMessage?.isEmpty ?? true)
+        if nudged && !eligibleTasksForNudge.isEmpty {
+            proactiveCompanionEngine.recordTaskRemindersDelivered(
+                taskIDs: eligibleTasksForNudge.map(\.id),
+                now: Date()
+            )
+        }
         let summary = nudged
             ? "Sent proactive update: \(String((sentMessage ?? "").prefix(220)))"
             : outcome.status
@@ -7943,6 +7962,12 @@ public final class AppState {
                     _ = try await telegramDaemon.sendMessage(chatID: targetChatID, text: text)
                 }
                 finish("Delivered", result: text)
+                let openTasks = taskLedgerStore?.listTasks(includeCompleted: false, limit: 30) ?? []
+                _ = proactiveCompanionEngine.recordLoopReminderDelivered(
+                    loop: loop,
+                    openTasks: openTasks,
+                    now: Date()
+                )
             } catch is CancellationError { finish("Cancelled") }
             catch { finish("Send failed", error: error.localizedDescription) }
         }
