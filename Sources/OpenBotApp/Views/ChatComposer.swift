@@ -57,11 +57,9 @@ struct ChatComposer: View {
                 } else {
                     HStack(spacing: 9) {
                         if let agent {
-                            if agent.id != ResidentAgent.developer.id {
-                                Button("Edit Agent", obIcon: "pencil") { state.editingResident = agent }
-                                    .labelStyle(.iconOnly)
-                                    .help("Edit \(agent.name)")
-                            }
+                            Button("Edit Agent", obIcon: "pencil") { state.editingResident = agent }
+                                .labelStyle(.iconOnly)
+                                .help("Edit \(agent.name)")
                         } else {
                             attachmentMenu
                         }

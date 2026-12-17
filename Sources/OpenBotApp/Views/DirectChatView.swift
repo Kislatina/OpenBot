@@ -101,9 +101,7 @@ struct DirectChatView: View {
                 if let agent {
                     Group {
                     OBMenuHeading(agent.name)
-                        if agent.id != ResidentAgent.developer.id {
-                            Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
-                        }
+                        Button("Edit Agent…", systemImage: "pencil") { state.editingResident = agent }
                     }
                 }
                 Button("New Chat…", systemImage: "square.and.pencil") { confirmNew = true }
@@ -250,7 +248,7 @@ struct DirectChatView: View {
 
     @ViewBuilder private var starters: some View {
         if let agent {
-            if agent.id == ResidentAgent.developer.id {
+            if agent.developmentMode != nil {
                 starter("Start session", "terminal", "Run Codex in ~/Repo: ")
                 starter("Sessions", "list.bullet", "dev status")
             }
@@ -444,7 +442,7 @@ private struct SharedConversation: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         ProxyRepresentation(exporting: { (chat: Self) in
             chat.messages.lazy.filter(canShare).map { message in
-                (message.role == .user ? "You" : chat.name) + ": " + message.content
+                (message.role == .user ? (message.assignmentID?.hasPrefix("chief-development-") == true ? "Chief" : "You") : chat.name) + ": " + message.content
             }.joined(separator: "\n\n")
         })
     }
@@ -488,6 +486,11 @@ private struct DirectChatMessageRow: View {
             HStack {
                 Spacer(minLength: 64)
                 VStack(alignment: .trailing, spacing: 6) {
+                    if message.assignmentID?.hasPrefix("chief-development-") == true {
+                        Label("Chief", systemImage: "arrow.turn.down.right")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
                     if !message.attachments.isEmpty {
                         LazyVGrid(columns: [.init(.adaptive(minimum: 96))]) {
                             ForEach(message.attachments) { attachment in
