@@ -1458,25 +1458,30 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
 
         let hasUrgentBypass = activeDirectives.contains(where: \.bypassQuietHoursAndCooldown)
 
-        let autoPrepareRule = config.autoPrepareCommitments
-            ? """
+        let isReadOnlyBackground = trigger != .manualScan
+
+        let autoPrepareRule: String
+        if isReadOnlyBackground {
+            autoPrepareRule = "- Background scans are strictly READ-ONLY: only `primary_tg` (text-only, `transcribe_voice: false`), `connector_query` (read-only), `task_ledger` (`action: \"list\"` only), and `loop_list` are available. Never call `task_ledger` create/complete/update, `memory_save`, `user_profile_update`, `web_search`, `web_fetch`, or `host_exec`."
+        } else if config.autoPrepareCommitments {
+            autoPrepareRule = """
             - AUTONOMOUS PREPARATION: If you discover a promise the owner made that you can genuinely help with right now (for example: "I'll look up how to ship a parcel", "I'll check rates/schedules", "I'll prepare a draft reply"), use `[[WEB_SEARCH]]` / `[[WEB_FETCH]]` if needed and save a concise, practical answer or draft in the Obsidian Vault (`[[MEMORY_SAVE]]`) or attach it to the task's `details` in `[[TASK_LEDGER]]`.
             """
-            : "- Do NOT run autonomous research; only record commitments and memory updates."
+        } else {
+            autoPrepareRule = "- Do NOT run autonomous research; only record commitments and memory updates."
+        }
 
         let nudgeRule: String
         if !canNudgeOwner {
             if hasUrgentBypass {
                 nudgeRule = """
                 NOTIFICATION POLICY: SILENT MODE (quiet hours or nudge cooldown active) — WITH URGENT DIRECTIVE BYPASS.
-                - Perform all normal memory/ledger updates silently.
                 - ONLY break silence if an active directive with `bypass_silent_mode=true` has a genuine, fresh, UNREAD critical match right now (and is not in cooldown).
                 - Otherwise end your turn with ONLY `[[NO_ACTION]][[/NO_ACTION]]`.
                 """
             } else {
                 nudgeRule = """
                 NOTIFICATION POLICY: SILENT MODE (quiet hours or nudge cooldown active).
-                - Perform all background memory/ledger updates silently.
                 - End your turn with ONLY `[[NO_ACTION]][[/NO_ACTION]]` — do NOT send a Telegram message to the owner right now.
                 """
             }
@@ -1485,30 +1490,34 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             case .passiveHarvest, .primaryTelegramEvent:
                 nudgeRule = """
                 NOTIFICATION POLICY: SILENT BY DEFAULT.
-                - If nothing is urgent, overdue, forgotten, matched by an active watch directive, or newly prepared for immediate action, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]` so you do not spam the owner.
+                - If nothing is urgent, overdue, forgotten, or matched by an active watch directive, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]` so you do not spam the owner.
+                - NEVER nudge about a future task whose deadline is more than 2 hours away (e.g. due tomorrow morning) or that was just created.
+                - Check `loop_list` before nudging about an open task: if an active scheduled reminder (`one_shot`, `daily`, or `on_wake_up`) already covers that task for a future time, stay silent and let the scheduled loop deliver it.
+                - Do NOT repeat a reminder about the same overdue task if it was already reminded recently (within the last ~3 hours) and nothing new changed.
                 - ONLY send a short, helpful Telegram message if:
                   (a) an active Custom Owner Watch Directive matched a fresh event (respecting `only_if_unread` — do NOT alert if the owner already read it!), OR
-                  (b) the owner made a promise they appear to have forgotten or a deadline is approaching soon, OR
-                  (c) you proactively prepared a ready-to-use answer/draft for a recent commitment that will genuinely save them time right now.
+                  (b) the owner has a genuinely urgent unread DM question or an overdue / imminent (<2h) commitment with no pending scheduled reminder covering it.
                 """
             case .morningWakeUp:
                 nudgeRule = """
                 NOTIFICATION POLICY: MORNING WAKE-UP BRIEFING (owner just came online for the day).
-                - Give ONE crisp, warm morning briefing in the owner's language covering: any triggered watch directives, today's key commitments/deadlines from Task Ledger (both `my_promise` and `waiting_on_other`), important unread overnight DM items, and any prepared drafts/research.
+                - Give ONE crisp, warm morning briefing in the owner's language covering: any triggered watch directives, today's key commitments/deadlines from Task Ledger (both `my_promise` and `waiting_on_other`), and important unread overnight DM items.
                 - Keep it scannable (bullet points, no filler). If there is genuinely nothing to report, end with `[[NO_ACTION]][[/NO_ACTION]]`.
                 """
             case .returnedOnlineCatchUp:
                 nudgeRule = """
                 NOTIFICATION POLICY: OWNER JUST CAME BACK ONLINE.
-                - Review active watch directives, open commitments, unread recent DMs, and any prepared items.
-                - If there is something genuinely helpful (a missed urgent channel/chat alert, a forgotten promise, an approaching deadline, or a prepared result), send ONE crisp, friendly catch-up message in the owner's language.
+                - Review active watch directives, open commitments, and unread recent DMs.
+                - NEVER nudge about future tasks due more than 2 hours from now, or tasks already covered by an active future scheduled reminder in `loop_list`, or an overdue task that was already reminded in the last ~3 hours with no new change.
+                - If there is something genuinely helpful (a missed urgent channel/chat alert, a forgotten overdue promise not recently reminded, or an unanswered important DM), send ONE crisp, friendly catch-up message in the owner's language.
                 - If nothing needs attention, end with ONLY `[[NO_ACTION]][[/NO_ACTION]]`.
                 """
             case .dueCommitmentCheck:
                 nudgeRule = """
                 NOTIFICATION POLICY: DUE / FORGOTTEN COMMITMENT FOLLOW-UP.
-                - Focus on overdue or soon-due commitments in the Task Ledger (both `my_promise` and `waiting_on_other` follow-ups) and any urgent watch directives.
-                - Send ONE concise, actionable nudge in the owner's language (offering concrete help or the prepared result if available), or `[[NO_ACTION]][[/NO_ACTION]]` if already resolved.
+                - Focus ONLY on overdue or imminent (<2h) commitments in the Task Ledger (both `my_promise` and `waiting_on_other` follow-ups) and any urgent watch directives.
+                - Check `loop_list` first: if an active scheduled reminder already covers the task for a future time, stay silent. Do not re-nudge a task already reminded within the last ~3 hours unless new evidence arrived.
+                - Send ONE concise, actionable nudge in the owner's language, or `[[NO_ACTION]][[/NO_ACTION]]` if already resolved or already covered.
                 """
             case .manualScan:
                 nudgeRule = """
@@ -1528,11 +1537,30 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
             return "\n[WAKE_FROM_SLEEP] macOS just woke up after ~\(mins) minutes of sleep. Evaluate what is STILL relevant right now vs what already expired while asleep — never fire stale alerts for old passed events.\n"
         }()
 
+        let voiceRule = isReadOnlyBackground
+            ? "- **Voice & Video Notes**: Voice transcription is DISABLED in background scans. NEVER call `primary_tg(action: \"transcribe_voice\", ...)` and NEVER pass `transcribe_voice: true` on `read`/`read_batch` — always read text messages with `transcribe_voice: false`."
+            : "- When an important DM contains a `[voice ...]` or `[video_note ...]` message whose content matters for context or commitments, call `primary_tg(action: \"transcribe_voice\", chat: \"...\", message_id: ...)` (or pass `\"transcribe_voice\": true` on `read`) to transcribe it locally via Parakeet/MLX STT."
+
+        let storageSteps = isReadOnlyBackground
+            ? """
+            3. CLOSED-LOOP VERIFICATION (READ-ONLY): Check existing open Task Ledger items (via `task_ledger(action: "list")`) against recent DMs and `loop_list`. If the owner already fulfilled a commitment or an active scheduled loop already covers it, stay silent — do NOT call `task_ledger` with `create`/`complete`/`update`, `memory_save`, or `user_profile_update` during a background scan.
+            \(autoPrepareRule)
+            """
+            : """
+            3. CLOSED-LOOP AUTO-CLOSE: Check existing open Task Ledger items against recent DMs. If the owner already fulfilled a commitment or the counterparty confirmed receipt (e.g. "thanks, got it!"), IMMEDIATELY close that task via `[[TASK_LEDGER]] {"action": "complete", "id": "<task-id>", "details": "Auto-closed: confirmed in DM"}` so the owner is never reminded about already-finished items!
+            4. Store each new discovery in the RIGHT place:
+               - Owner's promises & deadlines -> `[[TASK_LEDGER]]` (`action: "create"`, `direction: "owner_commitment"`, `counterparty: "Name (@handle)"`, never duplicate existing open items).
+               - Things OTHERS promised the owner (waiting on reply/deliverable) -> `[[TASK_LEDGER]]` (`action: "create"`, `direction: "waiting_on_other"`, `counterparty: "Name (@handle)"`, `due_in_hours: 48`).
+               - Durable owner traits, communication style, rhythms, preferences -> `[[USER_PROFILE_UPDATE]]` (`USER.md`).
+               - Structured facts about people, projects, agreements, or events -> `[[MEMORY_SAVE]]` (Obsidian Vault: one entity = one card. `memory_search` first and append to the existing card by its EXACT title. Folders: `People`, `Projects/<ProjectName>`, `Events` (temporary + expires_at), `Preferences`, `Media`; link related cards with `[[wikilinks]]`; never invent new top-level folders; never write USER.md via memory_save).
+            \(autoPrepareRule)
+            """
+
         return """
         [BUILT-IN PROACTIVE COMPANION CYCLE: \(trigger.displayName)]
         Owner presence on Mac: \(presence.displayName).
         \(dryRunHeader)\(sleepWakeHeader)\(eventBlock)
-        Your role is the owner's proactive Chief of Staff & Personal Manager — you execute every Custom Watch Directive the owner asked for, catch what they missed or haven't read yet, auto-close commitments they already fulfilled, track who owes them a reply, and prepare helpful follow-through ahead of time.
+        Your role is the owner's proactive Chief of Staff & Personal Manager — you execute every Custom Watch Directive the owner asked for, catch what they missed or haven't read yet, verify whether commitments were already fulfilled, and only notify the owner when something genuinely needs their attention.
 
         SOURCES TO INSPECT:
         \(sourcesList)
@@ -1542,21 +1570,15 @@ public final class ProactiveCompanionEngine: @unchecked Sendable {
         READ-STATE AWARENESS RULE (CRITICAL — ZERO FALSE ALARMS & IMPORTANCE NUANCE):
         - `primary_tg` dialogs show `[all read]` vs `[unread: N]`, and messages show `[READ]` vs `[UNREAD]`, inline phone calls (`[outgoing voice call · completed · 5m 12s]`, `[incoming voice call · missed]`), and message reactions (`[reactions: 👍 (you)]`).
         - Before nudging about a promised phone call, ALWAYS check inline call entries or `primary_tg(action: "calls", chat: "...")` to confirm whether the owner already called and spoke!
-        - When an important DM contains a `[voice ...]` or `[video_note ...]` message whose content matters for context or commitments, call `primary_tg(action: "transcribe_voice", chat: "...", message_id: ...)` (or pass `"transcribe_voice": true` on `read`) to transcribe it locally via Parakeet/MLX STT.
+        \(voiceRule)
         - **News & Channels (`only_if_unread=true`)**: If the owner already read a channel (`[all read]` / `[READ]`), they already know — stay silent!
         - **DM Commitments & Deadlines**: Reading a DM does NOT always mean the owner replied (people often glance at a chat or clear badges in the morning). For important DMs or open Task Ledger promises, check whether the last message is incoming (`is_outgoing=false`) AND unanswered (and has no acknowledging `(you)` reaction or completed call) — a missed deadline or direct question can still merit a gentle nudge even if `[READ]`.
 
         WHAT TO DO:
         1. Evaluate every Custom Owner Watch Directive listed above (if any), using the allowed sources, target chats, and read-state rules.
         2. Inspect recent messages/events ONLY from the allowed sources and chat types above. Strictly respect chat types (`[DM]` vs `[GROUP]` vs `[CHANNEL]`): ignore casual group banter and broadcast channels unless explicitly targeted by a directive or enabled in `chat_types`.
-        3. CLOSED-LOOP AUTO-CLOSE: Check existing open Task Ledger items against recent DMs. If the owner already fulfilled a commitment or the counterparty confirmed receipt (e.g. "thanks, got it!"), IMMEDIATELY close that task via `[[TASK_LEDGER]] {"action": "complete", "id": "<task-id>", "details": "Auto-closed: confirmed in DM"}` so the owner is never reminded about already-finished items!
-        4. Store each new discovery in the RIGHT place:
-           - Owner's promises & deadlines -> `[[TASK_LEDGER]]` (`action: "create"`, `direction: "owner_commitment"`, `counterparty: "Name (@handle)"`, never duplicate existing open items).
-           - Things OTHERS promised the owner (waiting on reply/deliverable) -> `[[TASK_LEDGER]]` (`action: "create"`, `direction: "waiting_on_other"`, `counterparty: "Name (@handle)"`, `due_in_hours: 48`).
-           - Durable owner traits, communication style, rhythms, preferences -> `[[USER_PROFILE_UPDATE]]` (`USER.md`).
-           - Structured facts about people, projects, agreements, or events -> `[[MEMORY_SAVE]]` (Obsidian Vault: one entity = one card. `memory_search` first and append to the existing card by its EXACT title. Folders: `People`, `Projects/<ProjectName>`, `Events` (temporary + expires_at), `Preferences`, `Media`; link related cards with `[[wikilinks]]`; never invent new top-level folders; never write USER.md via memory_save).
-        \(autoPrepareRule)
-        5. NEVER use `[[HOST_EXEC]]` during a passive companion scan. Use only native memory, ledger, directive, web research, Telegram, and connector tools.
+        \(storageSteps)
+        5. NEVER use `[[HOST_EXEC]]` during a passive companion scan.
 
         \(nudgeRule)
         """
