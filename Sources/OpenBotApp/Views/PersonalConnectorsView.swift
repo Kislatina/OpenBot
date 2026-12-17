@@ -104,11 +104,126 @@ struct PersonalConnectorsView: View {
             ) {
                 OBRow(
                     title: "Apple Mail",
-                    subtitle: "Read and search recent Inbox messages from macOS Mail.app"
+                    subtitle: "Read and search Inbox & Sent messages across all enabled macOS Mail.app accounts"
                 ) {
                     Toggle("Apple Mail", isOn: $bindableState.config.personalConnectorsPlugin.appleMailEnabled)
                         .labelsHidden()
                         .toggleStyle(.switch)
+                }
+
+                if state.config.personalConnectorsPlugin.appleMailEnabled {
+                    OBDivider()
+
+                    OBRow(
+                        title: "Mail.app Background Mode",
+                        subtitle: state.config.personalConnectorsPlugin.appleMailLifecycleMode.shortDescription
+                    ) {
+                        Picker(
+                            "Mail.app Background Mode",
+                            selection: $bindableState.config.personalConnectorsPlugin.appleMailLifecycleMode
+                        ) {
+                            ForEach(AppleMailLifecycleMode.allCases) { mode in
+                                Text(mode.displayName).tag(mode)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 220)
+                    }
+
+                    if state.config.personalConnectorsPlugin.appleMailLifecycleMode == .backgroundAutoQuit {
+                        OBDivider()
+
+                        OBRow(
+                            title: "Silence Mail.app Sounds During Fetch",
+                            subtitle: "Temporarily mutes Mail.app new-mail and action sounds while OpenBot opens it in the background"
+                        ) {
+                            Toggle(
+                                "Silence Mail.app Sounds During Fetch",
+                                isOn: $bindableState.config.personalConnectorsPlugin.appleMailSilenceSoundsDuringFetch
+                            )
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                        }
+
+                        OBDivider()
+
+                        OBRow(
+                            title: "Background Wake Interval",
+                            subtitle: "Minimum interval between automatic background Mail.app bursts when Mail is closed"
+                        ) {
+                            Stepper(
+                                "\(state.config.personalConnectorsPlugin.appleMailBackgroundPollMinutes) min",
+                                value: $bindableState.config.personalConnectorsPlugin.appleMailBackgroundPollMinutes,
+                                in: 5...120,
+                                step: 5
+                            )
+                            .monospacedDigit()
+                        }
+                    }
+
+                    OBDivider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Apple Mail Accounts")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text(appleMailAccountFilterSubtitle)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if !state.config.personalConnectorsPlugin.appleMailAccountFilter.isEmpty {
+                                Button("Use All") {
+                                    state.config.personalConnectorsPlugin.appleMailAccountFilter = []
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            Button {
+                                Task { await state.refreshAppleMailAccounts() }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if state.isLoadingAppleMailAccounts {
+                                        ProgressView().controlSize(.small)
+                                    }
+                                    Text(state.isLoadingAppleMailAccounts ? "Detecting..." : "Detect Accounts")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(state.isLoadingAppleMailAccounts || !state.config.personalConnectorsPlugin.enabled)
+                        }
+
+                        if !state.discoveredAppleMailAccounts.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(state.discoveredAppleMailAccounts) { account in
+                                    let isSelected = isAppleMailAccountSelected(account)
+                                    HStack(spacing: 8) {
+                                        Toggle(isOn: Binding(
+                                            get: { isSelected },
+                                            set: { enabled in toggleAppleMailAccount(account, enabled: enabled) }
+                                        )) {
+                                            HStack(spacing: 6) {
+                                                Text(account.displayLabel)
+                                                    .font(.system(size: 12))
+                                                if !account.isEnabled {
+                                                    OBTag(text: "Disabled in Mail", tint: .secondary)
+                                                }
+                                            }
+                                        }
+                                        .toggleStyle(.checkbox)
+                                        .disabled(!account.isEnabled)
+                                        Spacer()
+                                    }
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
                 }
 
                 OBDivider()
@@ -368,6 +483,9 @@ struct PersonalConnectorsView: View {
                             text: msg.source.shortBadge,
                             tint: msg.source == .gmail ? OBColor.info : .secondary
                         )
+                        if let account = msg.account, !account.isEmpty {
+                            OBTag(text: account, tint: .secondary)
+                        }
                         if msg.isUnread {
                             OBTag(text: "Unread", tint: OBColor.accent)
                         }
@@ -498,6 +616,56 @@ struct PersonalConnectorsView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 28)
+    }
+
+    // MARK: - Apple Mail Account Selection Helpers
+
+    private var appleMailAccountFilterSubtitle: String {
+        let filter = state.config.personalConnectorsPlugin.appleMailAccountFilter
+        if filter.isEmpty {
+            return "Reading all enabled accounts in Mail.app. Detect accounts to pick specific mailboxes."
+        }
+        return "Filtering to \(filter.count) selected account\(filter.count == 1 ? "" : "s"): \(filter.joined(separator: ", "))"
+    }
+
+    private func appleMailAccountIdentifier(_ account: AppleMailAccount) -> String {
+        account.primaryEmail ?? account.name
+    }
+
+    private func isAppleMailAccountSelected(_ account: AppleMailAccount) -> Bool {
+        let filter = state.config.personalConnectorsPlugin.appleMailAccountFilter
+        if filter.isEmpty { return account.isEnabled }
+        let lowered = Set(filter.map { $0.lowercased() })
+        if lowered.contains(account.name.lowercased()) { return true }
+        return account.emailAddresses.contains { lowered.contains($0.lowercased()) }
+    }
+
+    private func toggleAppleMailAccount(_ account: AppleMailAccount, enabled: Bool) {
+        let enabledAccounts = state.discoveredAppleMailAccounts.filter(\.isEnabled)
+        var selected = Set<String>()
+        if state.config.personalConnectorsPlugin.appleMailAccountFilter.isEmpty {
+            for acc in enabledAccounts {
+                selected.insert(appleMailAccountIdentifier(acc))
+            }
+        } else {
+            for acc in enabledAccounts where isAppleMailAccountSelected(acc) {
+                selected.insert(appleMailAccountIdentifier(acc))
+            }
+        }
+
+        let token = appleMailAccountIdentifier(account)
+        if enabled {
+            selected.insert(token)
+        } else {
+            selected.remove(token)
+        }
+
+        // Empty filter means "all enabled accounts"
+        if selected.count >= enabledAccounts.count {
+            state.config.personalConnectorsPlugin.appleMailAccountFilter = []
+        } else {
+            state.config.personalConnectorsPlugin.appleMailAccountFilter = selected.sorted()
+        }
     }
 
     // MARK: - Computed Labels
