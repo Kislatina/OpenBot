@@ -77,13 +77,38 @@ Enable **Proactive messages** in Tasks for automatic Telegram delivery. Use **Hi
 
 OpenBot starts in the main chat. Use **Models & Calls** to set up a primary provider. The main conversation is independent of Telegram. Drop images into a draft, type `/` for commands, or open the toolbar inspector to see background work.
 
-Chief is the only agent at first launch. Use **+** in the sidebar to create a specialist. Choose an avatar shape and color on the left, or expand **Custom avatar** to generate one from a description or paste avatar JSON. On the right, set the name, instructions, tools, optional model ID and enabled skills. Leave the model ID blank to follow the primary provider’s default. Select **Create Agent** to save both the appearance and settings. Profiles stay available between launches and only run when given work.
+Chief and the built-in Developer appear at first launch. Use **+** in the sidebar to create a specialist. Choose an avatar shape and color on the left, or expand **Custom avatar** to generate one from a description or paste avatar JSON. On the right, set the name, instructions, tools, optional model ID and enabled skills. Leave the model ID blank to follow the primary provider’s default. Select **Create Agent** to save both the appearance and settings. Profiles stay available between launches and only run when given work.
 
-Select a specialist to chat directly or ask OpenBot to delegate by name. A delegated run gets the task and explicit context from OpenBot. Its report goes to both conversations. A direct specialist message stays in that specialist's thread. Each specialist handles one job at a time, with up to three background jobs across the app. Profiles and transcripts live under `~/Library/Application Support/OpenBot/Agents/`.
+Select a specialist to chat directly or ask OpenBot to delegate by name. A delegated run gets the task and explicit context from OpenBot. Its report goes to both conversations. A direct specialist message stays in that specialist's thread. Each custom specialist handles one job at a time, with up to three background jobs across the app. Profiles and transcripts live under `~/Library/Application Support/OpenBot/Agents/`.
 
 The built-in **Agent Coordination** skill teaches Chief to use `manage_agents` in local chat. Chief can list profiles, create a specialist, assign work by name and request deletion. Deletion requires local confirmation and clears the specialist chat. To pass work between specialists, ask Chief to relay the relevant findings after a report arrives.
 
 The menu bar companion always shows Chief. Hover to expand, then pull the character down or use the speech bubble to compose a message. The home button returns to activity. Image drops go to the main draft and wait for you to send. The character respects Reduce Motion.
+
+### Local development sessions
+
+Enable Skills and sign in to the desired CLI locally. In Chief or Developer, try one of these messages with a trusted Git checkout. A bare project name resolves under your home directory. Quote paths containing spaces.
+
+```text
+Run Codex in ~/Repo effort=high: improve the settings layout
+Run Claude Code in "~/My Project" model=sonnet: add layout tests
+Run OpenCode in ~/Repo model=provider/model#variant: review the settings changes
+```
+
+Replace model placeholders with a model your account supports or omit the option for the CLI default. “Run Developer in ~/Repo: …” picks the first installed CLI in the order shown. Review the project, provider and task before typing `dev <key> approve`. The provider may charge for work and receives the brief and project context it reads. OpenBot uses the current checkout including uncommitted changes. Use separate checkouts for parallel writes.
+
+| Message | Effect |
+| --- | --- |
+| `dev status` | Show session keys and provider IDs. Live progress appears in Developer. |
+| `dev <key> tell it Leave chat unchanged` | Interrupt an active turn and continue by the same provider ID once available. |
+| `dev <key> answer Use compact spacing` | Return an owner decision to a waiting session. |
+| `dev <key> stop` / `dev <key> resume` | Stop or explicitly continue. Check the checkout after interruption. |
+| `dev <key> deny` / `dev <key> revoke` | Close access to the session. Changes already made remain on disk. |
+| `dev <key> desktop` | Send an idle Codex thread to its registered desktop handler. |
+
+The desktop composer selects `system-development-delegation` and `system-development-session` automatically. Only a fresh local owner message can authorize a run. Routine questions use the same session's owner instructions and project conventions. Unclear choices go back to the owner. Elevated access is blocked. Codex uses a restricted command profile and supports effort through `exec`. Goal requires a different interface. Claude Code and OpenCode use project file tools with shell commands disabled. Review the CLI report for checks it could actually run.
+
+Session records live in `Agents/development.json` alongside the chats. Restarting OpenBot never replays work automatically. Use the key to resume a known session. If the CLI failed before returning an ID, check the project and provider history before creating a new task. Run `swift test` followed by `bash scripts/check-developer.sh` to exercise local fixture processes and restart recovery without provider calls.
 
 ### Optional ChatGPT sign-in
 
