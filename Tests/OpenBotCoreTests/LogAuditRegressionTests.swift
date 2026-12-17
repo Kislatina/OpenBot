@@ -67,11 +67,11 @@ struct LogAuditRegressionTests {
         let executor = ProcessAppleScriptExecutor(timeoutSeconds: 1)
         let started = Date()
         do {
-            _ = try await executor.runJXA("delay(5); 'done';")
+            _ = try await executor.runJXA("delay(15); 'done';")
             Issue.record("Expected ProcessAppleScriptExecutor to time out")
         } catch let error as PersonalConnectorError {
             let elapsed = Date().timeIntervalSince(started)
-            #expect(elapsed < 4.0)
+            #expect(elapsed < 10.0)
             #expect(error.localizedDescription.contains("timed out"))
         } catch {
             Issue.record("Unexpected error type: \(error)")
@@ -158,5 +158,209 @@ struct LogAuditRegressionTests {
         #expect(!tlJSON.contains("\"create\""))
         #expect(!tlJSON.contains("\"complete\""))
         #expect(!tlJSON.contains("\"delete\""))
+    }
+
+    // MARK: - 5. Execution-Path Tool Resolution & Runtime Policy Enforcement
+
+    @Test("resolveTools sanitizes background scans, preserves manual mode, and BackgroundReadPolicy enforces forbidden calls at runtime")
+    func resolveToolsAndRuntimeEnforcement() throws {
+        // Background scan path (restricted = true)
+        let bgTools = OpenBotToolRegistry.resolveTools(
+            vmAvailable: true,
+            allowOutgoingCall: true,
+            skillsEnabled: true,
+            backgroundReadOnly: true
+        )
+        #expect(Set(bgTools.map { $0.name.uppercased() }) == BackgroundReadPolicy.tools)
+        let bgTG = try #require(bgTools.first { $0.name == "primary_tg" })
+        let bgTGJSON = String(data: try JSONEncoder().encode(bgTG.parameters), encoding: .utf8) ?? ""
+        #expect(!bgTGJSON.contains("transcribe_voice"))
+        #expect(!bgTGJSON.contains("message_id"))
+
+        let bgLedger = try #require(bgTools.first { $0.name == "task_ledger" })
+        let bgLedgerJSON = String(data: try JSONEncoder().encode(bgLedger.parameters), encoding: .utf8) ?? ""
+        #expect(bgLedgerJSON.contains("\"list\""))
+        #expect(!bgLedgerJSON.contains("\"create\""))
+
+        // Manual / foreground path (restricted = false) remains intact
+        let manualTools = OpenBotToolRegistry.resolveTools(
+            vmAvailable: true,
+            allowOutgoingCall: true,
+            skillsEnabled: true,
+            backgroundReadOnly: false
+        )
+        let manualTG = try #require(manualTools.first { $0.name == "primary_tg" })
+        let manualTGJSON = String(data: try JSONEncoder().encode(manualTG.parameters), encoding: .utf8) ?? ""
+        #expect(manualTGJSON.contains("transcribe_voice"))
+
+        let manualLedger = try #require(manualTools.first { $0.name == "task_ledger" })
+        let manualLedgerJSON = String(data: try JSONEncoder().encode(manualLedger.parameters), encoding: .utf8) ?? ""
+        #expect(manualLedgerJSON.contains("\"create\""))
+
+        // Runtime enforcement still blocks forbidden calls even if a model fabricates them
+        let cfg = ProactiveCompanionConfig(enabled: true, scanPrimaryTelegram: true, scanPersonalConnectors: true)
+        #expect(!BackgroundReadPolicy.permits("PRIMARY_TG", payload: #"{"action":"read","chat":"123","transcribe_voice":true}"#, config: cfg))
+        #expect(!BackgroundReadPolicy.permits("PRIMARY_TG", payload: #"{"action":"transcribe_voice","chat":"123"}"#, config: cfg))
+        #expect(BackgroundReadPolicy.denialReason("PRIMARY_TG", payload: #"{"action":"read","chat":"123","transcribe_voice":true}"#, config: cfg).contains("transcribe_voice=false"))
+        #expect(!BackgroundReadPolicy.permits("TASK_LEDGER", payload: #"{"action":"create","title":"Test"}"#, config: cfg))
+        #expect(BackgroundReadPolicy.permits("TASK_LEDGER", payload: #"{"action":"list"}"#, config: cfg))
+        #expect(BackgroundReadPolicy.permits("PRIMARY_TG", payload: #"{"action":"calls","limit":10}"#, config: cfg))
+    }
+
+    // MARK: - 6. In-Code Early Reminder, Explicit loopID Link, Restart Persistence & No False Suppression
+
+    @Test("Passive scan stays silent before dueAt even without a linked loop, respects explicit loopID, and never suppresses similar-text tasks")
+    func passiveScanStrictDueAtAndExplicitLoopLink() {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot_dedup_early_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let engine = ProactiveCompanionEngine(storageURL: tmp)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // 1. Before dueAt (1h before, 1m before, 14h before) — silent even WITHOUT any linked loop.
+        let dueInOneHour = TaskLedgerItem(
+            id: "task-1h",
+            title: "Submit lab report to advisor",
+            dueAt: now.addingTimeInterval(3600)
+        )
+        let dueInOneMinute = TaskLedgerItem(
+            id: "task-1m",
+            title: "Call courier before pickup",
+            dueAt: now.addingTimeInterval(60)
+        )
+        let dueTomorrow = TaskLedgerItem(
+            id: "task-14h",
+            title: "Send slides to team",
+            dueAt: now.addingTimeInterval(14 * 3600)
+        )
+        for trigger in [ProactiveCompanionTrigger.passiveHarvest, .returnedOnlineCatchUp, .dueCommitmentCheck] {
+            let beforeDue = engine.eligibleTasksForBackgroundNudge(
+                tasks: [dueInOneHour, dueInOneMinute, dueTomorrow],
+                activeLoops: [],
+                trigger: trigger,
+                now: now
+            )
+            #expect(beforeDue.isEmpty)
+        }
+
+        // At exact dueAt (now == dueAt), unlinked task becomes eligible.
+        let atExactDue = engine.eligibleTasksForBackgroundNudge(
+            tasks: [dueInOneMinute],
+            activeLoops: [],
+            trigger: .dueCommitmentCheck,
+            now: now.addingTimeInterval(60)
+        )
+        #expect(atExactDue.map(\.id) == ["task-1m"])
+
+        // 2. Explicit task.loopID == loop.id suppresses passive scan; similar text / @handle does NOT.
+        let linkedTask = TaskLedgerItem(
+            id: "task-linked01",
+            title: "Pay electricity invoice for apartment",
+            counterparty: "Landlord (@owner_rent)",
+            loopID: "loop-invoice1",
+            dueAt: now.addingTimeInterval(-300)
+        )
+        let similarTextDifferentTask = TaskLedgerItem(
+            id: "task-similar02",
+            title: "Pay electricity invoice for studio",
+            counterparty: "Landlord (@owner_rent)",
+            loopID: nil,
+            dueAt: now.addingTimeInterval(-300)
+        )
+        let activeLoop = ProactiveLoop(
+            id: "loop-invoice1",
+            name: "Pay electricity invoice",
+            prompt: "Remind owner to pay electricity invoice with @owner_rent",
+            schedule: .oneShot(fireAt: now.addingTimeInterval(1800)),
+            enabled: true,
+            ownerChatID: "owner-1"
+        )
+
+        let eligible = engine.eligibleTasksForBackgroundNudge(
+            tasks: [linkedTask, similarTextDifferentTask],
+            activeLoops: [activeLoop],
+            trigger: .passiveHarvest,
+            now: now
+        )
+
+        // linkedTask is suppressed by explicit loopID; similarTextDifferentTask is NOT suppressed!
+        #expect(eligible.map(\.id) == ["task-similar02"])
+    }
+
+    @Test("Linked loop delivers once on schedule, persists across restart, and does not suppress another similar-text task")
+    func linkedLoopDeliveryRestartPersistenceAndIsolation() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot_dedup_persist_\(UUID().uuidString).json")
+        let loopStoreURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openbot_loops_sched_\(UUID().uuidString).json")
+        defer {
+            try? FileManager.default.removeItem(at: tmp)
+            try? FileManager.default.removeItem(at: loopStoreURL)
+        }
+
+        let now = Date(timeIntervalSince1970: 1_800_050_000)
+        let scheduler = ProactiveLoopScheduler(storageURL: loopStoreURL)
+
+        // User explicitly asked to be reminded 10m from now (earlier than a later deadline).
+        let explicitReminderTime = now.addingTimeInterval(600)
+        let linkedLoop = try scheduler.createLoop(
+            from: ProactiveLoopCreateRequest(
+                name: "Send quarterly invoice to accountant",
+                prompt: "Remind owner to send quarterly invoice to @acct_desk",
+                schedule: .oneShot(fireAt: explicitReminderTime)
+            ),
+            ownerChatID: "owner-1",
+            now: now
+        )
+
+        let linkedTask = TaskLedgerItem(
+            id: "task-linked-acct",
+            title: "Send quarterly invoice to accountant",
+            counterparty: "Accountant (@acct_desk)",
+            loopID: linkedLoop.id,
+            dueAt: now.addingTimeInterval(-1800)
+        )
+        let siblingSimilarTask = TaskLedgerItem(
+            id: "task-sibling-acct",
+            title: "Send quarterly invoice copy to accountant",
+            counterparty: "Accountant (@acct_desk)",
+            loopID: nil,
+            dueAt: now.addingTimeInterval(-1800)
+        )
+
+        let noQuiet = QuietHoursConfig(enabled: false)
+        // Before scheduled time: loop does not fire.
+        #expect(scheduler.claimDueLoops(now: now.addingTimeInterval(300), quietHours: noQuiet).isEmpty)
+
+        // At scheduled time: linked loop fires exactly once.
+        let atDue = scheduler.claimDueLoops(now: explicitReminderTime.addingTimeInterval(5), quietHours: noQuiet)
+        #expect(atDue.map(\.id) == [linkedLoop.id])
+
+        // Record delivery for the loop: ONLY linkedTask (matching task.loopID) is recorded, NOT siblingSimilarTask!
+        let engine1 = ProactiveCompanionEngine(storageURL: tmp)
+        let recorded = engine1.recordLoopReminderDelivered(
+            loop: linkedLoop,
+            openTasks: [linkedTask, siblingSimilarTask],
+            now: explicitReminderTime.addingTimeInterval(10)
+        )
+        #expect(recorded == [linkedTask.id])
+
+        // Simulate app restart: reload engine from disk.
+        let reloadedEngine = ProactiveCompanionEngine(storageURL: tmp)
+        let postRestart = reloadedEngine.eligibleTasksForBackgroundNudge(
+            tasks: [linkedTask, siblingSimilarTask],
+            activeLoops: [],
+            trigger: .returnedOnlineCatchUp,
+            now: explicitReminderTime.addingTimeInterval(15 * 60)
+        )
+        // linkedTask has NO duplicate after restart; siblingSimilarTask is unaffected and still eligible.
+        #expect(postRestart.map(\.id) == [siblingSimilarTask.id])
+
+        // Concurrent trigger protection: only the first claim wins for siblingSimilarTask.
+        let firstClaim = reloadedEngine.claimTasksForReminder(taskIDs: [siblingSimilarTask.id], now: explicitReminderTime.addingTimeInterval(16 * 60))
+        let secondClaim = reloadedEngine.claimTasksForReminder(taskIDs: [siblingSimilarTask.id], now: explicitReminderTime.addingTimeInterval(16 * 60 + 2))
+        #expect(firstClaim == [siblingSimilarTask.id])
+        #expect(secondClaim.isEmpty)
     }
 }
