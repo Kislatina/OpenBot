@@ -89,7 +89,8 @@ public final class CommandRiskEvaluator: Sendable {
     /// Fast deterministic command evaluation on the local machine (0 ms).
     public func evaluateHeuristically(
         command: String,
-        securityConfig: CoreSecurityConfig
+        securityConfig: CoreSecurityConfig,
+        isTaskDescription: Bool = false
     ) -> CommandRiskAssessment {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -164,6 +165,9 @@ public final class CommandRiskEvaluator: Sendable {
             ("rm ", "Deleting a file")
         ]
         for (pattern, desc) in mediumPatterns where lower.contains(pattern) {
+            // In prose, "skill" and "form" do not invoke kill and rm. Keep raw shell checks unchanged.
+            if isTaskDescription && lower.range(of: #"\b"# + NSRegularExpression.escapedPattern(for: pattern),
+                                               options: .regularExpression) == nil { continue }
             raise(.medium, desc)
         }
 

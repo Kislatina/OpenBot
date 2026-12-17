@@ -110,6 +110,11 @@ public final class HostCommandExecutor: Sendable {
         decisionConfig: DecisionModelConfig,
         decisionAPIKey: String?
     ) async -> CommandRiskAssessment {
+        if SkillActionPolicy.reservedHostAction(command) {
+            return CommandRiskAssessment(command: command, level: .high, verdict: .block,
+                requiresConfirmation: false, summary: "Use the installed Developer or Music action from an owner message. Do not retry via shell.",
+                matchedRules: ["Dedicated skill action"])
+        }
         let category = classifyCategory(for: command)
         return await riskEvaluator.evaluateAgentAction(
             category: category,
@@ -142,7 +147,7 @@ public final class HostCommandExecutor: Sendable {
             )
         }
 
-        if assessment.verdict == .block || assessment.level == .critical {
+        if assessment.verdict == .block || assessment.level == .critical || SkillActionPolicy.reservedHostAction(trimmed) {
             return HostCommandExecutionResult(
                 command: trimmed,
                 executed: false,

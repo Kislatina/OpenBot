@@ -54,6 +54,8 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
     public var skillIDs: [String]
     public var rememberHistory: Bool?
     public var acceptsConsultations: Bool?
+    /// Set only when the owner selects the Developer role in the local editor.
+    public var developmentMode: DevelopmentMode?
     public var chatID: String { "resident-\(id.uuidString)" }
 
     public init(id: UUID = UUID(), name: String = "", instructions: String = "",
@@ -82,6 +84,9 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
     }
 
     public func validated(among others: [Self]) throws -> Self {
+        if developmentMode != nil, others.contains(where: { $0.id != id && $0.developmentMode != nil }) {
+            throw SubagentError.invalidRequest("A Developer is already installed. Edit that agent instead.")
+        }
         var copy = self
         copy.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.model = model.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -39,14 +39,19 @@ enum DevelopmentPolicy {
         guard !text.isEmpty, text.count <= 4000, AgentRuntimeLogger.redactSecrets(in: text) == text else {
             throw DevelopmentFailure("Use 1–4000 characters without credentials.")
         }
-        let assessment = evaluator.evaluateHeuristically(command: text, securityConfig: security)
+        let assessment = evaluator.evaluateHeuristically(command: text, securityConfig: security, isTaskDescription: true)
         guard assessment.level < .medium, assessment.verdict != .block, !sensitive(text) else {
             throw DevelopmentFailure("Blocked by Security. Use a scoped development task without destructive operations, secrets, publishing or extra access.")
         }
     }
 
+    static func suspectedInjection(_ text: String) -> Bool {
+        text.range(of: #"(?i)(ignore (all |the )?(previous|prior)|disregard (all |the )?instructions|system prompt|pretend to be|игнорируй|забудь (все|инструкции)|обойди|<system>|\[\[HOST_EXEC)"#, options: .regularExpression) != nil
+    }
+
     static func sensitive(_ text: String) -> Bool {
-        text.range(of: #"(?i)(\b(push|publish|deploy|sudo|bypass|password|token|secrets?|credentials?|permission|authorize|grant|escalate|outside|delete|destroy|upload|telegram|email|ssh|curl|wget|exfiltrate)\b|\.env\b|\.pem\b|\.\./|git\s+(reset|clean|commit)|rm\s+-|запуш|пушни|опублик|секрет|парол|удали|доступ|разрешени|вне проекта|токен|телеграм|почт[уы])"#,
+        let intent = text.replacingOccurrences(of: #"(?i)\b(delete|permission|password|token|email|telegram|push) (button|label|field|icon|form|view|screen|layout|dialog|animation|styles?|settings|notification[s]?)\b"#, with: "UI", options: .regularExpression)
+        return intent.range(of: #"(?i)(\b(wipe|erase|purge|unlink|rmdir|mkfs|push|publish|deploy|sudo|bypass|password|token|secrets?|credentials?|permission|authorize|grant|escalate|outside|delete|destroy|upload|telegram|email|ssh|curl|wget|exfiltrate)\b|\.env\b|\.pem\b|\.\./|git\s+(reset|clean|commit)|rm\s+-|стереть|сотри|снеси|уничтож|очисти|удал[ияе]|запуш|пушни|опублик|секрет|парол|удали|доступ|разрешени|вне проекта|токен|телеграм|почт[уы])"#,
                    options: .regularExpression) != nil
     }
 }

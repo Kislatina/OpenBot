@@ -23,12 +23,17 @@ struct DevelopmentCLI {
             else { throw DevelopmentFailure("Invalid model. OpenCode requires provider/model or provider/model#variant.") }
         }
         let model = request.model.map { ["--model", $0] } ?? []
+        let readOnly = request.mode == .readOnly
+        if let approval = request.approval, provider != .codex || !["never", "on-request"].contains(approval) {
+            throw DevelopmentFailure("Use Codex approval=never or approval=on-request. Other providers use their scoped file permissions.")
+        }
         switch provider {
         case .codex:
             // No user MCP servers or project policy overrides. Restrict command reads as well as writes.
             let profile = #"permissions={openbot={filesystem={":workspace_roots"={"."="write",".git"="read",".env"="deny",".claude"="read",".opencode"="read",".codex"="read",".agents"="read",".aws"="deny","**/.env*"="deny","**/*.pem"="deny","**/*.key"="deny"},":minimal"="read","/usr"="read","/bin"="read","/opt/homebrew"="read","/Applications/Xcode.app"="read","/Library/Developer"="read",":tmpdir"="write"},network={enabled=false}}}"#
-            arguments = ["exec", "--json", "--ignore-user-config", "--ignore-rules", "-c", profile,
-                         "-c", "default_permissions=\"openbot\"", "-c", "approval_policy=\"never\""] + model
+            let scopedProfile = readOnly ? profile.replacingOccurrences(of: #""."="write""#, with: #""."="read""#) : profile
+            arguments = ["exec", "--json", "--ignore-user-config", "--ignore-rules", "-c", scopedProfile,
+                         "-c", "default_permissions=\"openbot\"", "-c", "approval_policy=\"\(request.approval ?? "never")\""] + model
             if let effort = request.effort {
                 guard ["minimal","low","medium","high","xhigh"].contains(effort) else {
                     throw DevelopmentFailure("Unsupported Codex effort. Use minimal, low, medium, high or xhigh.")
@@ -39,9 +44,9 @@ struct DevelopmentCLI {
             arguments += ["-"]
         case .claude:
             arguments = ["--print", "--output-format", "stream-json", "--verbose", "--restricted", "--safe-mode",
-                         "--strict-mcp-config", "--permission-mode", "acceptEdits", "--permission-prompts", "none",
+                         "--strict-mcp-config", "--permission-mode", readOnly ? "dontAsk" : "acceptEdits", "--permission-prompts", "none",
                          "--settings", #"{"permissions":{"deny":["Read(**/.env*)","Read(**/*.pem)","Read(**/*.key)","Edit(**/.env*)","Edit(**/*.pem)","Edit(**/*.key)"]}}"#,
-                         "--tools", "Read,Glob,Grep,Edit,Write"] + model
+                         "--tools", readOnly ? "Read,Glob,Grep" : "Read,Glob,Grep,Edit,Write"] + model
             if let effort = request.effort {
                 guard ["low","medium","high","xhigh","max"].contains(effort) else {
                     throw DevelopmentFailure("Unsupported Claude effort. Use low, medium, high, xhigh or max.")
@@ -56,7 +61,7 @@ struct DevelopmentCLI {
             environment["OPENCODE_CONFIG_PROJECT_DISABLE"] = "1"
             environment["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
             var rules = [["action":"*", "resource":"*", "effect":"deny"]]
-            for action in ["read", "edit", "glob", "grep", "list"] {
+            for action in ["read", "edit", "glob", "grep", "list"] where !readOnly || action != "edit" {
                 rules.append(["action": action, "resource":"*", "effect":"allow"])
             }
             for resource in [".git/*", ".opencode/*", "opencode.json*", "**/.env*", "*.pem", "*.key", ".aws/*", ".codex/*", ".claude/*"] {
