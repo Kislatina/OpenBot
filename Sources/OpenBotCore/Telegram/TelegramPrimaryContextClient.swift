@@ -1452,6 +1452,14 @@ public actor TelegramPrimaryContextClient {
             User,
         )
         try:
+            from telethon.tl.functions.messages import SearchRequest
+            from telethon.tl.types import InputPeerEmpty
+            from telethon.utils import get_peer_id
+        except ImportError:
+            SearchRequest = None
+            InputPeerEmpty = None
+            get_peer_id = None
+        try:
             from telethon.tl.types import MessageActionGroupCall, MessageActionInviteToGroupCall
         except ImportError:
             MessageActionGroupCall = None
@@ -2106,6 +2114,17 @@ public actor TelegramPrimaryContextClient {
 
             def resolve_target(target_str: str):
                 t_cf = target_str.strip().casefold()
+                # Search/dialog outputs often format chats as "Title | 12345" or "Title | id=12345".
+                if "|" in t_cf:
+                    rhs = t_cf.rsplit("|", 1)[1].strip().strip("[]")
+                    if rhs.startswith("id="):
+                        rhs = rhs[3:].strip()
+                    if rhs and rhs.lstrip("-").isdigit():
+                        t_cf = rhs
+                # Also accept bare "[id=12345]" or "id=12345".
+                stripped_id = t_cf.strip("[]").strip()
+                if stripped_id.startswith("id=") and stripped_id[3:].strip().lstrip("-").isdigit():
+                    t_cf = stripped_id[3:].strip()
                 # Ledger counterparties often use the display form "Name (@handle)".
                 if t_cf.endswith(")") and "(@" in t_cf:
                     handle = t_cf.rsplit("(@", 1)[1][:-1]
@@ -2271,6 +2290,30 @@ public actor TelegramPrimaryContextClient {
 
             if action == "search":
                 if not text_query:
+                    if chat_query:
+                        status_kind, target = resolve_target(chat_query)
+                        if status_kind == "excluded":
+                            return {
+                                "status": "error",
+                                "message": "Access to this chat is blocked by the user's Primary Telegram privacy filters.",
+                            }
+                        if status_kind != "allowed" or target is None:
+                            return {
+                                "status": "error",
+                                "message": f"Chat '{chat_query}' was not found among allowed dialogs. Call action='dialogs' first to see available chat IDs and titles.",
+                            }
+                        target_dialog, _ = target
+                        data = await read_single_dialog(target_dialog, min(limit, max_per_chat))
+                        return {
+                            "status": "ok",
+                            "account": account,
+                            "chat_title": data["chat_title"],
+                            "chat_id": data["chat_id"],
+                            "unread_count": data["unread_count"],
+                            "read_inbox_max_id": data["read_inbox_max_id"],
+                            "messages": data["messages"],
+                            "excluded_count": len(excluded_dialogs),
+                        }
                     return {
                         "status": "error",
                         "message": "Specify a search query (`query`) to search messages.",
@@ -2334,6 +2377,9 @@ public actor TelegramPrimaryContextClient {
             if action == "calls":
                 call_limit = max(1, min(HARD_UNLIMITED_CALLS_CAP if unlimited_messages else 100, limit))
                 items = []
+                target_dialog = None
+                chat_id_str = ""
+                chat_title_str = ""
                 if chat_query:
                     status_kind, target = resolve_target(chat_query)
                     if status_kind == "excluded":
@@ -2349,48 +2395,76 @@ public actor TelegramPrimaryContextClient {
                     target_dialog, _ = target
                     chat_id_str = str(target_dialog.id)
                     chat_title_str = (target_dialog.name or chat_id_str).strip()
-                    async for m in client.iter_messages(
-                        target_dialog.entity,
-                        limit=call_limit,
+
+                # Telegram MTProto only allows InputMessagesFilterPhoneCalls with
+                # messages.SearchRequest(peer=InputPeerEmpty()). Passing a concrete peer
+                # triggers PeerIdNotSupportedError, and SearchGlobalRequest triggers
+                # InputFilterInvalidError. Fetch globally via InputPeerEmpty() and filter locally.
+                offset_id = 0
+                batch_limit = min(100, max(call_limit * 3, 40))
+                reached_cutoff = False
+                for _ in range(6):
+                    res = await client(SearchRequest(
+                        peer=InputPeerEmpty(),
+                        q="",
                         filter=InputMessagesFilterPhoneCalls(),
-                    ):
+                        min_date=None,
+                        max_date=None,
+                        offset_id=offset_id,
+                        add_offset=0,
+                        limit=batch_limit,
+                        max_id=0,
+                        min_id=0,
+                        hash=0,
+                    ))
+                    batch = list(getattr(res, "messages", None) or [])
+                    if not batch:
+                        break
+                    for m in batch:
                         if is_message_before_cutoff(m, cutoff_dt):
-                            break
-                        items.append(serialize_message(m, chat_id=chat_id_str, chat_title=chat_title_str, msg_unread=False))
-                    return {
-                        "status": "ok",
-                        "account": account,
-                        "chat_title": chat_title_str,
-                        "chat_id": chat_id_str,
-                        "messages": items,
-                        "excluded_count": len(excluded_dialogs),
-                    }
-                else:
-                    async for m in client.iter_messages(
-                        None,
-                        limit=max(call_limit * 3, 60),
-                        filter=InputMessagesFilterPhoneCalls(),
-                    ):
-                        if is_message_before_cutoff(m, cutoff_dt):
+                            reached_cutoff = True
                             break
                         cid = getattr(m, "chat_id", None)
-                        if cid not in allowed_by_id:
-                            continue
-                        dlg, _ = allowed_by_id[cid]
-                        items.append(serialize_message(
-                            m,
-                            chat_id=str(dlg.id),
-                            chat_title=(dlg.name or str(dlg.id)).strip(),
-                            msg_unread=False,
-                        ))
+                        if cid is None:
+                            peer_obj = getattr(m, "peer_id", None)
+                            if peer_obj is not None:
+                                try:
+                                    cid = get_peer_id(peer_obj)
+                                except Exception:
+                                    cid = None
+                        if target_dialog is not None:
+                            if cid != target_dialog.id:
+                                continue
+                            items.append(serialize_message(m, chat_id=chat_id_str, chat_title=chat_title_str, msg_unread=False))
+                        else:
+                            if cid not in allowed_by_id:
+                                continue
+                            dlg, _ = allowed_by_id[cid]
+                            items.append(serialize_message(
+                                m,
+                                chat_id=str(dlg.id),
+                                chat_title=(dlg.name or str(dlg.id)).strip(),
+                                msg_unread=False,
+                            ))
                         if len(items) >= call_limit:
                             break
-                    return {
-                        "status": "ok",
-                        "account": account,
-                        "messages": items,
-                        "excluded_count": len(excluded_dialogs),
-                    }
+                    if reached_cutoff or len(items) >= call_limit or len(batch) < batch_limit:
+                        break
+                    last_id = int(getattr(batch[-1], "id", 0) or 0)
+                    if last_id <= 0 or last_id == offset_id:
+                        break
+                    offset_id = last_id
+
+                result = {
+                    "status": "ok",
+                    "account": account,
+                    "messages": items,
+                    "excluded_count": len(excluded_dialogs),
+                }
+                if target_dialog is not None:
+                    result["chat_title"] = chat_title_str
+                    result["chat_id"] = chat_id_str
+                return result
 
             if action == "transcribe_voice":
                 if not chat_query:
