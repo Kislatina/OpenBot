@@ -46,6 +46,70 @@ public enum ConnectorSource: String, Codable, CaseIterable, Sendable, Identifiab
     }
 }
 
+// MARK: - Apple Mail Multi-Account & Background Lifecycle
+
+public enum AppleMailLifecycleMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    /// Launch Mail.app hidden in the background only for the duration of a fetch,
+    /// silence notification sounds during the burst, and quit it immediately afterward
+    /// if it was not already running.
+    case backgroundAutoQuit = "background_auto_quit"
+    /// Never launch Mail.app. Read from Mail.app only if it is already open (or return cached items).
+    case onlyWhenRunning = "only_when_running"
+    /// Legacy behavior: launch Mail.app on demand and leave it running.
+    case keepOpen = "keep_open"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .backgroundAutoQuit: "Background Burst (Auto-Quit)"
+        case .onlyWhenRunning: "Passive (Only When Open)"
+        case .keepOpen: "Keep Mail.app Open"
+        }
+    }
+
+    public var shortDescription: String {
+        switch self {
+        case .backgroundAutoQuit:
+            "Opens Mail.app hidden for 1–2s when needed, silences sounds during fetch, then quits it immediately."
+        case .onlyWhenRunning:
+            "Never launches Mail.app. Reads only while Mail is already open (serves cache otherwise)."
+        case .keepOpen:
+            "Launches Mail.app on demand and leaves it open."
+        }
+    }
+}
+
+public struct AppleMailAccount: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let emailAddresses: [String]
+    public let isEnabled: Bool
+
+    public init(
+        id: String,
+        name: String,
+        emailAddresses: [String] = [],
+        isEnabled: Bool = true
+    ) {
+        self.id = id
+        self.name = name
+        self.emailAddresses = emailAddresses
+        self.isEnabled = isEnabled
+    }
+
+    public var primaryEmail: String? {
+        emailAddresses.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    public var displayLabel: String {
+        if let email = primaryEmail, email.caseInsensitiveCompare(name) != .orderedSame {
+            return "\(name) (\(email))"
+        }
+        return name.isEmpty ? (primaryEmail ?? "Mail Account") : name
+    }
+}
+
 // MARK: - Mail, Calendar, and Notes Items
 
 public struct ConnectorMailMessage: Codable, Equatable, Sendable, Identifiable {
@@ -57,6 +121,7 @@ public struct ConnectorMailMessage: Codable, Equatable, Sendable, Identifiable {
     public let snippet: String
     public let isUnread: Bool
     public let mailbox: String
+    public let account: String?
 
     public init(
         id: String,
@@ -66,7 +131,8 @@ public struct ConnectorMailMessage: Codable, Equatable, Sendable, Identifiable {
         date: Date? = nil,
         snippet: String = "",
         isUnread: Bool = false,
-        mailbox: String = "INBOX"
+        mailbox: String = "INBOX",
+        account: String? = nil
     ) {
         self.id = id
         self.source = source
@@ -76,6 +142,7 @@ public struct ConnectorMailMessage: Codable, Equatable, Sendable, Identifiable {
         self.snippet = snippet
         self.isUnread = isUnread
         self.mailbox = mailbox
+        self.account = account
     }
 }
 
