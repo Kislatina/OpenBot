@@ -53,6 +53,23 @@ struct DevelopmentSessionTests {
         #expect(DevelopmentCommand.parse("Someone said: run Codex in ~/Repo: work", focused: false) == nil)
     }
 
+    @Test func effortHintsAreModelSpecific() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let json = #"""
+        {"models":[
+            {"slug":"one","supported_reasoning_levels":[{"effort":"medium"},{"effort":"ultra"},{"effort":"bad-flag"}]},
+            {"slug":"two","supported_reasoning_levels":[{"effort":"low"}]}
+        ]}
+        """#
+        try json.write(to: file, atomically: true, encoding: .utf8)
+        #expect(DevelopmentCLI.codexEfforts(model: "one", catalog: file) == ["medium", "ultra"])
+        #expect(DevelopmentCLI.codexEfforts(model: "two", catalog: file) == ["low"])
+        #expect(!DevelopmentCLI.codexEfforts(model: "unknown", catalog: file).contains("ultra"))
+        #expect(DevelopmentCommand.parse("Run Codex in Repo model=one ultra: Review", focused: false)?.1 ==
+                .start(.init(provider: .codex, project: "Repo", task: "Review", model: "one", effort: "ultra")))
+    }
+
     @Test func scopedSkillActionsNeverGrantShellAccess() {
         var settings = SkillsPluginConfig()
         #expect(SkillActionPolicy.enabled("system-apple-music", settings: settings))

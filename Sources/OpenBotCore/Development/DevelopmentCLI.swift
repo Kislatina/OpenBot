@@ -10,6 +10,29 @@ struct DevelopmentCLI {
     var arguments: [String] = []
     var environment: [String: String]
 
+    // Offline hints only. The CLI remains authoritative for the signed-in account.
+    static func codexEfforts(model: String?, catalog: URL) -> [String] {
+        let standard = ["minimal", "low", "medium", "high", "xhigh"]
+        struct Catalog: Decodable {
+            struct Model: Decodable {
+                struct Level: Decodable { let effort: String }
+                let slug: String
+                let supported_reasoning_levels: [Level]?
+            }
+            let models: [Model]
+        }
+        guard let model,
+              let info = try? catalog.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink == false, let size = info.fileSize, size <= 4_000_000,
+              let data = try? Data(contentsOf: catalog),
+              let entries = try? JSONDecoder().decode(Catalog.self, from: data),
+              let levels = entries.models.first(where: { $0.slug == model })?.supported_reasoning_levels else {
+            return standard
+        }
+        let supported = Set(levels.map(\.effort))
+        return (["none"] + standard + ["max", "ultra", "persistent"]).filter(supported.contains)
+    }
+
     init(_ request: DevelopmentTask, resume id: String?) throws {
         provider = request.provider
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -35,8 +58,11 @@ struct DevelopmentCLI {
             arguments = ["exec", "--json", "--ignore-user-config", "--ignore-rules", "-c", scopedProfile,
                          "-c", "default_permissions=\"openbot\"", "-c", "approval_policy=\"\(request.approval ?? "never")\""] + model
             if let effort = request.effort {
-                guard ["minimal","low","medium","high","xhigh"].contains(effort) else {
-                    throw DevelopmentFailure("Unsupported Codex effort. Use minimal, low, medium, high or xhigh.")
+                let catalog = URL(fileURLWithPath: home).appendingPathComponent(".codex/models_cache.json")
+                let choices = Self.codexEfforts(model: request.model, catalog: catalog)
+                guard choices.contains(effort) else {
+                    let hint = choices.isEmpty ? "Omit effort." : "Choose " + choices.joined(separator: ", ") + "."
+                    throw DevelopmentFailure("Unsupported Codex effort for this model. " + hint)
                 }
                 arguments += ["-c", "model_reasoning_effort=\"\(effort)\""]
             }

@@ -58,6 +58,10 @@ struct DeveloperProbe {
         try fm.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
         defer { if !keep { try? fm.removeItem(at: root) } }
         try "".write(to: repo.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+        let catalog = URL(fileURLWithPath: home).appendingPathComponent(".codex/models_cache.json")
+        try fm.createDirectory(at: catalog.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try #"{"models":[{"slug":"gpt-6.3-astra","supported_reasoning_levels":[{"effort":"medium"},{"effort":"ultra"}]}]}"#
+            .write(to: catalog, atomically: true, encoding: .utf8)
         let script = #"""
         #!/bin/sh
         input=$(cat)
@@ -204,6 +208,10 @@ struct DeveloperProbe {
         try await wait("Decision blocked")
         let remaining = try calls().count
         precondition(remaining == launches)
+        precondition(telegram("9", request.replacingOccurrences(of: "medium", with: "xhigh")))
+        precondition(replies.last?.contains("Choose medium, ultra") == true)
+        let rejected = try calls().count
+        precondition(rejected == launches)
         print("Verified private Telegram → Chief → Developer, duplicate, guest and forward checks passed")
         try token.uuidString.write(to: marker, atomically: true, encoding: .utf8)
         keep = true

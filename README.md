@@ -98,7 +98,7 @@ Run Claude Code in "~/My Project" model=sonnet: add layout tests
 Run OpenCode in ~/Repo model=provider/model#variant: review the settings changes
 ```
 
-Replace model placeholders with a model your account supports or omit the option for the CLI default. “Run Developer in ~/Repo: …” picks the first installed CLI in the order shown. Use `mode=read-only` or `mode=review` to narrow one launch. Codex accepts `approval=never` (default) or `approval=on-request` as a CLI policy. Both use a restricted sandbox. The noninteractive adapter cannot accept a provider escalation. The provider may charge for work and receives the brief and project context it reads. OpenBot uses the current checkout including uncommitted changes. Use separate checkouts for parallel writes.
+Replace model placeholders with a model your account supports or omit the option for the CLI default. For an explicit Codex model, OpenBot uses locally cached effort options when available. Without a matching entry, it accepts minimal, low, medium, high or xhigh. “Run Developer in ~/Repo: …” picks the first installed CLI in the order shown. Use `mode=read-only` or `mode=review` to narrow one launch. Codex accepts `approval=never` (default) or `approval=on-request` as a CLI policy. Both use a restricted sandbox. The noninteractive adapter cannot accept a provider escalation. The provider may charge for work and receives the brief and project context it reads. OpenBot uses the current checkout including uncommitted changes. Use separate checkouts for parallel writes.
 
 | Message | Effect |
 | --- | --- |

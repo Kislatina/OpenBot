@@ -170,7 +170,7 @@ public enum DevelopmentCommand: Sendable, Equatable {
             if ["model","effort","mode","approval"].contains(option) {
                 guard options[option] == nil, let value = pair.count == 2 ? String(pair[1]) : tokens.popFirst() else { return nil }
                 options[option] = value
-            } else if ["minimal","low","medium","high","xhigh","max"].contains(lower), options["effort"] == nil {
+            } else if ["minimal","low","medium","high","xhigh","max","ultra","persistent"].contains(lower), options["effort"] == nil {
                 options["effort"] = lower
             } else if lower.hasPrefix("gpt-"), options["model"] == nil {
                 options["model"] = word
