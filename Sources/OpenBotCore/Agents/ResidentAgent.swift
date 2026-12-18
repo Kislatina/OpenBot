@@ -54,8 +54,6 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
     public var skillIDs: [String]
     public var rememberHistory: Bool?
     public var acceptsConsultations: Bool?
-    /// Set only when the owner selects the Developer role in the local editor.
-    public var developmentMode: DevelopmentMode?
     public var chatID: String { "resident-\(id.uuidString)" }
 
     public init(id: UUID = UUID(), name: String = "", instructions: String = "",
@@ -71,22 +69,21 @@ public struct ResidentAgent: Codable, Equatable, Identifiable, Sendable {
 
     public static var presets: [Self] { [
         ResidentAgent(name: "Scout", instructions: "Research the question using primary sources. Include links, dates and any uncertainty.",
-                      scope: .research, tint: .seafoam),
+                      scope: .research, tint: .seafoam, skillIDs: ["research-analyst"]),
         ResidentAgent(name: "Orbit", instructions: "Work in the Linux guest. Explain changes, check the results and ask before destructive operations.",
-                      scope: .linux, tint: .lilac)
+                      scope: .linux, tint: .lilac, skillIDs: ["linux-vm-execution"])
     ] }
 
     public static var templates: [Self] {
         presets + [
-            ResidentAgent(name: "Verifier", instructions: "Check each claim against primary sources. Cite links and dates, flag contradictions, missing evidence and uncertainty. Separate fact from inference.", scope: .research, tint: .sky),
-            ResidentAgent(name: "Keeper", instructions: "Extract commitments, owners, deadlines and time zones from the supplied material. Flag missing dates, conflicts and dependencies. Propose the next follow-up without scheduling or contacting anyone.", tint: .apricot)
+            ResidentAgent(name: "Verifier", instructions: "Check each claim against primary sources. Cite links and dates, flag contradictions, missing evidence and uncertainty. Separate fact from inference.",
+                          scope: .research, tint: .sky, skillIDs: ["evidence-verification"]),
+            ResidentAgent(name: "Keeper", instructions: "Extract commitments, owners, deadlines and time zones from the supplied material. Flag missing dates, conflicts and dependencies. Propose the next follow-up without scheduling or contacting anyone.",
+                          tint: .apricot, skillIDs: ["commitment-extraction"])
         ]
     }
 
     public func validated(among others: [Self]) throws -> Self {
-        if developmentMode != nil, others.contains(where: { $0.id != id && $0.developmentMode != nil }) {
-            throw SubagentError.invalidRequest("A Developer is already installed. Edit that agent instead.")
-        }
         var copy = self
         copy.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         copy.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -137,6 +134,13 @@ public struct ResidentAgentStore: Sendable {
         let profiles: [ResidentAgent]
     }
 
+    // Keep retired role records on disk without turning them into ordinary specialists.
+    private func retiredProfiles(in data: Data) throws -> [[String: Any]] {
+        let json = try JSONSerialization.jsonObject(with: data)
+        let rows = (json as? [String: Any])?["profiles"] ?? json
+        return (rows as? [[String: Any]] ?? []).filter { $0["developmentMode"] is String }
+    }
+
     public func load() throws -> [ResidentAgent] {
         guard FileManager.default.fileExists(atPath: roster.path) else { return [] }
         let data = try Data(contentsOf: roster)
@@ -148,7 +152,9 @@ public struct ResidentAgentStore: Sendable {
             agents = legacy.filter { profile in
                 !ResidentAgent.presets.contains {
                     profile == ResidentAgent(id: profile.id, name: $0.name, instructions: $0.instructions,
-                                             scope: $0.scope, tint: $0.tint)
+                                             scope: $0.scope, tint: $0.tint, skillIDs: $0.skillIDs)
+                    || profile == ResidentAgent(id: profile.id, name: $0.name, instructions: $0.instructions,
+                                                scope: $0.scope, tint: $0.tint, skillIDs: [])
                 }
             }
         } else {
@@ -157,14 +163,25 @@ public struct ResidentAgentStore: Sendable {
         guard Set(agents.map(\.id)).count == agents.count else {
             throw SubagentError.invalidRequest("Duplicate agent IDs in agents.json.")
         }
-        let validated = try agents.map { try $0.validated(among: agents) }
+        let retired = Set(try retiredProfiles(in: data).compactMap { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) })
+        let active = agents.filter { !retired.contains($0.id) }
+        let validated = try active.map { try $0.validated(among: active) }
         if legacy != nil { try save(validated) }
         return validated
     }
 
     public func save(_ agents: [ResidentAgent]) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(Roster(profiles: agents)).write(to: roster, options: .atomic)
+        var data = try JSONEncoder().encode(Roster(profiles: agents))
+        if FileManager.default.fileExists(atPath: roster.path) {
+            let retired = try retiredProfiles(in: Data(contentsOf: roster))
+            if !retired.isEmpty {
+                let active = try JSONSerialization.jsonObject(with: data) as? [String: [[String: Any]]]
+                guard let rows = active?["profiles"] else { throw CocoaError(.fileWriteUnknown) }
+                data = try JSONSerialization.data(withJSONObject: ["profiles": rows + retired])
+            }
+        }
+        try data.write(to: roster, options: .atomic)
     }
 
     public func transcript(for id: UUID) -> DirectChatSessionStore {

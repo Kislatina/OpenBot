@@ -67,9 +67,8 @@ struct ResidentEditor: View {
             Text(existing ? "Edit Agent" : "New Agent").font(.title2.weight(.semibold))
             if !existing {
                 Menu("Start from a role") {
-                    ForEach(ResidentAgent.creationTemplates) { template in
+                    ForEach(ResidentAgent.templates) { template in
                         Button(template.name) {
-                            draft.developmentMode = template.developmentMode
                             draft.name = template.name
                             draft.instructions = template.instructions
                             draft.scope = template.scope
@@ -83,37 +82,6 @@ struct ResidentEditor: View {
                 TextField("Name", text: $draft.name, prompt: Text("Agent name"))
                     .focused($nameFocused)
             }
-            if draft.developmentMode != nil {
-                developerConfiguration
-            } else {
-                standardConfiguration
-            }
-        }
-        .textFieldStyle(.roundedBorder)
-        .controlSize(.large)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var developerConfiguration: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Local coding sessions").fontWeight(.medium)
-            Text("Creating this agent allows Chief and your verified private Telegram chat to run Codex, Claude Code and OpenCode on your CLI accounts. Runs may incur charges.")
-            Picker("Access", selection: Binding(get: { draft.developmentMode ?? .workspace },
-                                                 set: { draft.developmentMode = $0 })) {
-                ForEach(DevelopmentMode.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            Text("Project edits include uncommitted files. Routine tasks start automatically. Suspicious instructions may require review. Deleting Developer stops its sessions.")
-                .font(.callout).foregroundStyle(.secondary)
-            ForEach(DevelopmentProvider.allCases, id: \.self) { provider in
-                LabeledContent(provider.rawValue, value: provider.executable == nil ? "Not installed" : "Installed")
-            }
-            Text("Choose the project, model and effort in chat. Changing access closes current sessions.")
-                .font(.callout).foregroundStyle(.secondary)
-        }
-    }
-
-    private var standardConfiguration: some View {
-        VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Instructions").fontWeight(.medium)
                 TextField("Instructions", text: $draft.instructions,

@@ -6,7 +6,6 @@ import Foundation
 public enum SystemSkillsCatalog {
 
     public static let allSystemSkills: [AgentSkill] = [
-        DevelopmentSkills.chief, DevelopmentSkills.developer,
         AgentSkill(
             id: "system-telegram-readstate",
             name: "System: Telegram Read-State & Deduplication",

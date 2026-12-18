@@ -248,10 +248,6 @@ struct DirectChatView: View {
 
     @ViewBuilder private var starters: some View {
         if let agent {
-            if agent.developmentMode != nil {
-                starter("Start session", "terminal", "Run Codex in ~/Repo: ")
-                starter("Sessions", "list.bullet", "dev status")
-            }
             if agent.scope.usesWeb { starter("Find sources", "globe", "Find reliable sources about ") }
             if agent.scope.usesVM { starter("Check the VM", "terminal", "Check the Linux VM’s disk and memory usage.") }
             starter("Capabilities", "sparkle", "What can you help me with?")
@@ -442,7 +438,7 @@ private struct SharedConversation: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         ProxyRepresentation(exporting: { (chat: Self) in
             chat.messages.lazy.filter(canShare).map { message in
-                (message.role == .user ? (message.assignmentID?.hasPrefix("chief-development-") == true ? "Chief" : "You") : chat.name) + ": " + message.content
+                (message.role == .user ? "You" : chat.name) + ": " + message.content
             }.joined(separator: "\n\n")
         })
     }
@@ -486,11 +482,6 @@ private struct DirectChatMessageRow: View {
             HStack {
                 Spacer(minLength: 64)
                 VStack(alignment: .trailing, spacing: 6) {
-                    if message.assignmentID?.hasPrefix("chief-development-") == true {
-                        Label("Chief", systemImage: "arrow.turn.down.right")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
                     if !message.attachments.isEmpty {
                         LazyVGrid(columns: [.init(.adaptive(minimum: 96))]) {
                             ForEach(message.attachments) { attachment in

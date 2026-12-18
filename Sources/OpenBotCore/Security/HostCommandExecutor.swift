@@ -112,7 +112,7 @@ public final class HostCommandExecutor: Sendable {
     ) async -> CommandRiskAssessment {
         if SkillActionPolicy.reservedHostAction(command) {
             return CommandRiskAssessment(command: command, level: .high, verdict: .block,
-                requiresConfirmation: false, summary: "Use the installed Developer or Music action from an owner message. Do not retry via shell.",
+                requiresConfirmation: false, summary: "This command is blocked in the Mac shell. Do not retry via shell.",
                 matchedRules: ["Dedicated skill action"])
         }
         let category = classifyCategory(for: command)
