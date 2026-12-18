@@ -381,6 +381,8 @@ public final class AppState {
 
     // Personal Connectors state (Apple Mail/Calendar/Notes + Google Gmail/Calendar)
     public var appleCalendarPermission: AppleCalendarPermissionState = .notDetermined
+    public var discoveredAppleMailAccounts: [AppleMailAccount] = []
+    public var isLoadingAppleMailAccounts: Bool = false
     public var connectorMail: [ConnectorMailMessage] = []
     public var connectorEvents: [ConnectorCalendarEvent] = []
     public var connectorNotes: [ConnectorNoteItem] = []
@@ -395,8 +397,6 @@ public final class AppState {
     public var isInstallingSocialMediaRuntime: Bool = false
     public var socialMediaInstallLogs: String = ""
     public var isRunningSocialMediaQuery: Bool = false
-    public var discoveredAppleMailAccounts: [AppleMailAccount] = []
-    public var isLoadingAppleMailAccounts: Bool = false
     public var socialMediaStatusMessage: String?
     public var latestSocialMediaOutput: String = ""
 
@@ -6078,6 +6078,31 @@ public final class AppState {
         }
     }
 
+    public func refreshAppleMailAccounts() async {
+        guard config.personalConnectorsPlugin.enabled else {
+            connectorsStatusMessage = "Enable the Mail, Calendar & Notes plugin first."
+            return
+        }
+        isLoadingAppleMailAccounts = true
+        defer { isLoadingAppleMailAccounts = false }
+        do {
+            let accounts = try await connectorsPlugin.fetchAppleMailAccounts(
+                config: config.personalConnectorsPlugin,
+                bypassCache: true
+            )
+            discoveredAppleMailAccounts = accounts
+            if accounts.isEmpty {
+                connectorsStatusMessage = config.personalConnectorsPlugin.appleMailLifecycleMode == .onlyWhenRunning
+                    ? "No Apple Mail accounts found while Mail.app is closed. Open Mail.app or switch to Background Burst mode."
+                    : "No accounts found in Apple Mail."
+            } else {
+                connectorsStatusMessage = "Found \(accounts.count) Apple Mail account\(accounts.count == 1 ? "" : "s")."
+            }
+        } catch {
+            connectorsStatusMessage = "Could not list Apple Mail accounts: \(error.localizedDescription)"
+        }
+    }
+
     public func syncPersonalConnectors() async {
         guard config.personalConnectorsPlugin.enabled else {
             connectorsStatusMessage = "Enable the Mail, Calendar & Notes plugin first."
@@ -6164,6 +6189,7 @@ public final class AppState {
     // MARK: - Proactive Loops & Background Scheduler
 
     private var lastOwnerScan = Date.distantPast
+    private var lastBackgroundAppleMailScan = Date.distantPast
     private var allowedPromiseChats = Set<String>()
     private var scannedReader: PrimaryTelegramPluginConfig?
 
@@ -6254,31 +6280,6 @@ public final class AppState {
         guard captureEnabled, !Task.isCancelled else { return false }
         let mail = config.personalConnectorsPlugin
         switch task.source {
-    public func refreshAppleMailAccounts() async {
-        guard config.personalConnectorsPlugin.enabled else {
-            connectorsStatusMessage = "Enable the Mail, Calendar & Notes plugin first."
-            return
-        }
-        isLoadingAppleMailAccounts = true
-        defer { isLoadingAppleMailAccounts = false }
-        do {
-            let accounts = try await connectorsPlugin.fetchAppleMailAccounts(
-                config: config.personalConnectorsPlugin,
-                bypassCache: true
-            )
-            discoveredAppleMailAccounts = accounts
-            if accounts.isEmpty {
-                connectorsStatusMessage = config.personalConnectorsPlugin.appleMailLifecycleMode == .onlyWhenRunning
-                    ? "No Apple Mail accounts found while Mail.app is closed. Open Mail.app or switch to Background Burst mode."
-                    : "No accounts found in Apple Mail."
-            } else {
-                connectorsStatusMessage = "Found \(accounts.count) Apple Mail account\(accounts.count == 1 ? "" : "s")."
-            }
-        } catch {
-            connectorsStatusMessage = "Could not list Apple Mail accounts: \(error.localizedDescription)"
-        }
-    }
-
         case "direct": return task.chatID == Self.directChatID
         case "gmail", "apple_mail":
             return config.proactiveCompanion.scanPersonalConnectors && mail.enabled
@@ -6365,7 +6366,6 @@ public final class AppState {
         let idleSeconds = OwnerPresenceMonitor.currentSystemIdleSeconds()
         let sample = ownerPresenceMonitor.recordSample(
             idleSeconds: idleSeconds,
-    private var lastBackgroundAppleMailScan = Date.distantPast
             awayThresholdMinutes: config.proactiveCompanion.awayThresholdMinutes,
             now: now
         )

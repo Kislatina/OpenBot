@@ -1664,6 +1664,16 @@ public struct PersonalConnectorsPluginConfig: Codable, Equatable, Sendable {
     public var appleCalendarEnabled: Bool
     public var appleNotesEnabled: Bool
     public var appleMailMaxMessages: Int
+    /// Optional list of Apple Mail account names or email addresses to include (empty = all enabled accounts).
+    public var appleMailAccountFilter: [String]
+    /// Controls how OpenBot manages Mail.app's process lifetime to avoid keeping it open or making sounds.
+    public var appleMailLifecycleMode: AppleMailLifecycleMode
+    /// Temporarily silence Mail.app notification sounds during short background fetch bursts.
+    public var appleMailSilenceSoundsDuringFetch: Bool
+    /// Short-term in-memory cache TTL (seconds) to avoid repeatedly launching Mail.app.
+    public var appleMailCacheTTLSeconds: Int
+    /// Minimum interval (minutes) between passive background Apple Mail scans when Mail.app is not running.
+    public var appleMailBackgroundPollMinutes: Int
     public var appleCalendarLookaheadDays: Int
     public var appleNotesMaxNotes: Int
     public var appleNotesFolderFilter: String
@@ -1684,6 +1694,11 @@ public struct PersonalConnectorsPluginConfig: Codable, Equatable, Sendable {
         appleCalendarEnabled: Bool = false,
         appleNotesEnabled: Bool = false,
         appleMailMaxMessages: Int = 15,
+        appleMailAccountFilter: [String] = [],
+        appleMailLifecycleMode: AppleMailLifecycleMode = .backgroundAutoQuit,
+        appleMailSilenceSoundsDuringFetch: Bool = true,
+        appleMailCacheTTLSeconds: Int = 120,
+        appleMailBackgroundPollMinutes: Int = 20,
         appleCalendarLookaheadDays: Int = 7,
         appleNotesMaxNotes: Int = 20,
         appleNotesFolderFilter: String = "",
@@ -1701,21 +1716,16 @@ public struct PersonalConnectorsPluginConfig: Codable, Equatable, Sendable {
         self.appleCalendarEnabled = appleCalendarEnabled
         self.appleNotesEnabled = appleNotesEnabled
         self.appleMailMaxMessages = appleMailMaxMessages
+        self.appleMailAccountFilter = appleMailAccountFilter
+        self.appleMailLifecycleMode = appleMailLifecycleMode
+        self.appleMailSilenceSoundsDuringFetch = appleMailSilenceSoundsDuringFetch
+        self.appleMailCacheTTLSeconds = max(0, min(1800, appleMailCacheTTLSeconds))
+        self.appleMailBackgroundPollMinutes = max(5, min(240, appleMailBackgroundPollMinutes))
         self.appleCalendarLookaheadDays = appleCalendarLookaheadDays
         self.appleNotesMaxNotes = appleNotesMaxNotes
         self.appleNotesFolderFilter = appleNotesFolderFilter
         self.googleClientID = googleClientID
         self.googleAccountEmail = googleAccountEmail
-    /// Optional list of Apple Mail account names or email addresses to include (empty = all enabled accounts).
-    public var appleMailAccountFilter: [String]
-    /// Controls how OpenBot manages Mail.app's process lifetime to avoid keeping it open or making sounds.
-    public var appleMailLifecycleMode: AppleMailLifecycleMode
-    /// Temporarily silence Mail.app notification sounds during short background fetch bursts.
-    public var appleMailSilenceSoundsDuringFetch: Bool
-    /// Short-term in-memory cache TTL (seconds) to avoid repeatedly launching Mail.app.
-    public var appleMailCacheTTLSeconds: Int
-    /// Minimum interval (minutes) between passive background Apple Mail scans when Mail.app is not running.
-    public var appleMailBackgroundPollMinutes: Int
         self.gmailEnabled = gmailEnabled
         self.googleCalendarEnabled = googleCalendarEnabled
         self.gmailMaxMessages = gmailMaxMessages
@@ -1731,16 +1741,18 @@ public struct PersonalConnectorsPluginConfig: Codable, Equatable, Sendable {
         self.appleCalendarEnabled = try c.decodeIfPresent(Bool.self, forKey: .appleCalendarEnabled) ?? false
         self.appleNotesEnabled = try c.decodeIfPresent(Bool.self, forKey: .appleNotesEnabled) ?? false
         self.appleMailMaxMessages = try c.decodeIfPresent(Int.self, forKey: .appleMailMaxMessages) ?? 15
+        self.appleMailAccountFilter = try c.decodeIfPresent([String].self, forKey: .appleMailAccountFilter) ?? []
+        self.appleMailLifecycleMode = try c.decodeIfPresent(AppleMailLifecycleMode.self, forKey: .appleMailLifecycleMode) ?? .backgroundAutoQuit
+        self.appleMailSilenceSoundsDuringFetch = try c.decodeIfPresent(Bool.self, forKey: .appleMailSilenceSoundsDuringFetch) ?? true
+        let rawCacheTTL = try c.decodeIfPresent(Int.self, forKey: .appleMailCacheTTLSeconds) ?? 120
+        self.appleMailCacheTTLSeconds = max(0, min(1800, rawCacheTTL))
+        let rawPollMinutes = try c.decodeIfPresent(Int.self, forKey: .appleMailBackgroundPollMinutes) ?? 20
+        self.appleMailBackgroundPollMinutes = max(5, min(240, rawPollMinutes))
         self.appleCalendarLookaheadDays = try c.decodeIfPresent(Int.self, forKey: .appleCalendarLookaheadDays) ?? 7
         self.appleNotesMaxNotes = try c.decodeIfPresent(Int.self, forKey: .appleNotesMaxNotes) ?? 20
         self.appleNotesFolderFilter = try c.decodeIfPresent(String.self, forKey: .appleNotesFolderFilter) ?? ""
         self.googleClientID = try c.decodeIfPresent(String.self, forKey: .googleClientID) ?? ""
         self.googleAccountEmail = try c.decodeIfPresent(String.self, forKey: .googleAccountEmail) ?? ""
-        appleMailAccountFilter: [String] = [],
-        appleMailLifecycleMode: AppleMailLifecycleMode = .backgroundAutoQuit,
-        appleMailSilenceSoundsDuringFetch: Bool = true,
-        appleMailCacheTTLSeconds: Int = 120,
-        appleMailBackgroundPollMinutes: Int = 20,
         self.gmailEnabled = try c.decodeIfPresent(Bool.self, forKey: .gmailEnabled) ?? false
         self.googleCalendarEnabled = try c.decodeIfPresent(Bool.self, forKey: .googleCalendarEnabled) ?? false
         self.gmailMaxMessages = try c.decodeIfPresent(Int.self, forKey: .gmailMaxMessages) ?? 15
@@ -1758,11 +1770,6 @@ public struct PersonalConnectorsPluginConfig: Codable, Equatable, Sendable {
     }
 }
 
-        self.appleMailAccountFilter = appleMailAccountFilter
-        self.appleMailLifecycleMode = appleMailLifecycleMode
-        self.appleMailSilenceSoundsDuringFetch = appleMailSilenceSoundsDuringFetch
-        self.appleMailCacheTTLSeconds = max(0, min(1800, appleMailCacheTTLSeconds))
-        self.appleMailBackgroundPollMinutes = max(5, min(240, appleMailBackgroundPollMinutes))
 // MARK: - YouTube Plugin Config
 
 public struct YouTubePluginConfig: Codable, Equatable, Sendable {
@@ -1783,13 +1790,6 @@ public struct YouTubePluginConfig: Codable, Equatable, Sendable {
 
     public init(
         enabled: Bool = false,
-        self.appleMailAccountFilter = try c.decodeIfPresent([String].self, forKey: .appleMailAccountFilter) ?? []
-        self.appleMailLifecycleMode = try c.decodeIfPresent(AppleMailLifecycleMode.self, forKey: .appleMailLifecycleMode) ?? .backgroundAutoQuit
-        self.appleMailSilenceSoundsDuringFetch = try c.decodeIfPresent(Bool.self, forKey: .appleMailSilenceSoundsDuringFetch) ?? true
-        let rawCacheTTL = try c.decodeIfPresent(Int.self, forKey: .appleMailCacheTTLSeconds) ?? 120
-        self.appleMailCacheTTLSeconds = max(0, min(1800, rawCacheTTL))
-        let rawPollMinutes = try c.decodeIfPresent(Int.self, forKey: .appleMailBackgroundPollMinutes) ?? 20
-        self.appleMailBackgroundPollMinutes = max(5, min(240, rawPollMinutes))
         allowVideoDownloads: Bool = true,
         allowAudioExport: Bool = true,
         autoTranscribeWhenNoSubtitles: Bool = true,
