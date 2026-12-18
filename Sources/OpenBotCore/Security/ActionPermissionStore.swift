@@ -230,7 +230,7 @@ public final class ActionPermissionStore: @unchecked Sendable {
         ApprovedActionPresetBundle(
             id: "media_tools",
             name: "Video Download & Local Transcription",
-            description: "Pre-approves yt-dlp, ffmpeg, ffprobe, and OpenBot's offline Parakeet/Whisper MLX transcription runner (single commands without shell chaining).",
+            description: "Pre-approves yt-dlp, ffmpeg, ffprobe, and the dedicated parakeet-mlx CLI (single commands without shell chaining).",
             iconName: "play.rectangle.on.rectangle",
             rules: [
                 PermanentApprovalRule(id: "preset-media-ytdlp", pattern: "yt-dlp ", label: "yt-dlp media download & metadata", matchMode: .prefix, allowsRiskOverride: true),
@@ -243,10 +243,6 @@ public final class ActionPermissionStore: @unchecked Sendable {
                 PermanentApprovalRule(id: "preset-media-local-ffmpeg", pattern: "/usr/local/bin/ffmpeg ", label: "Local ffmpeg media conversion", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-ffprobe", pattern: "ffprobe ", label: "ffprobe media stream inspection", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-brew-ffprobe", pattern: "/opt/homebrew/bin/ffprobe ", label: "Homebrew ffprobe media inspection", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-media-local-stt", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3 ", label: "OpenBot offline Local STT runner", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-media-quoted-local-stt", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python3\" ", label: "OpenBot offline Local STT runner (quoted)", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-media-local-stt-py", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python ", label: "OpenBot offline Local STT runner (python)", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-media-quoted-local-stt-py", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/python\" ", label: "OpenBot offline Local STT runner (quoted python)", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-parakeet-mlx", pattern: "~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/parakeet-mlx ", label: "OpenBot Parakeet MLX CLI", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-media-quoted-parakeet-mlx", pattern: "\"~/Library/Application Support/OpenBot/plugins/local-stt/.venv/bin/parakeet-mlx\" ", label: "OpenBot Parakeet MLX CLI (quoted)", matchMode: .prefix, allowsRiskOverride: true)
             ]
@@ -254,7 +250,7 @@ public final class ActionPermissionStore: @unchecked Sendable {
         ApprovedActionPresetBundle(
             id: "document_office_tools",
             name: "PDF & Word Document Tools",
-            description: "Pre-approves macOS textutil, PDF/Office CLI utilities (pdftotext, pdfinfo, pdfimages, qpdf, pandoc, soffice), and OpenBot's isolated Document & Office Python runtime (single commands without shell chaining).",
+            description: "Pre-approves macOS textutil and dedicated PDF/Office CLI utilities (pdftotext, pdfinfo, pdfimages, qpdf, pandoc, soffice) as single commands without shell chaining.",
             iconName: "doc.richtext",
             rules: [
                 PermanentApprovalRule(id: "preset-doc-textutil", pattern: "textutil ", label: "macOS textutil (DOCX/DOC/RTF/HTML/TXT conversion & info)", matchMode: .prefix, allowsRiskOverride: true),
@@ -264,9 +260,7 @@ public final class ActionPermissionStore: @unchecked Sendable {
                 PermanentApprovalRule(id: "preset-doc-qpdf", pattern: "qpdf ", label: "qpdf (PDF merge, split & page manipulation)", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-doc-pandoc", pattern: "pandoc ", label: "pandoc (Markdown/Word/PDF document conversion)", matchMode: .prefix, allowsRiskOverride: true),
                 PermanentApprovalRule(id: "preset-doc-soffice", pattern: "soffice ", label: "LibreOffice headless document conversion (soffice)", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-doc-libreoffice", pattern: "libreoffice ", label: "LibreOffice headless document conversion", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-doc-venv-python", pattern: "~/Library/Application Support/OpenBot/plugins/document-office/.venv/bin/python3 ", label: "OpenBot isolated Document & Office Python runtime", matchMode: .prefix, allowsRiskOverride: true),
-                PermanentApprovalRule(id: "preset-doc-quoted-venv-python", pattern: "\"~/Library/Application Support/OpenBot/plugins/document-office/.venv/bin/python3\" ", label: "OpenBot isolated Document & Office Python runtime (quoted)", matchMode: .prefix, allowsRiskOverride: true)
+                PermanentApprovalRule(id: "preset-doc-libreoffice", pattern: "libreoffice ", label: "LibreOffice headless document conversion", matchMode: .prefix, allowsRiskOverride: true)
             ]
         ),
         ApprovedActionPresetBundle(
@@ -476,13 +470,14 @@ public final class ActionPermissionStore: @unchecked Sendable {
             ? PermanentApprovalRule.strippingHarmlessLeadingCD(payload)
             : payload
         let hasChaining = normKind == "host_exec" && PermanentApprovalRule.containsUnsafeShellChaining(effectivePayload)
+        let isGenericInterpreter = normKind == "host_exec" && Self.isGenericInterpreterOrShell(effectivePayload)
 
         // 1. Check built-in security-approved action preset bundles
         if !state.enabledPresetBundleIDs.isEmpty {
             let enabledSet = Set(state.enabledPresetBundleIDs)
             for bundle in Self.builtInPresetBundles where enabledSet.contains(bundle.id) {
                 for rule in bundle.rules {
-                    if rule.matchMode == .prefix && (hasChaining || riskLevel >= .high) {
+                    if rule.matchMode == .prefix && (hasChaining || isGenericInterpreter || riskLevel >= .high) {
                         continue
                     }
                     if rule.matches(actionKind: normKind, payload: effectivePayload) {
@@ -497,7 +492,7 @@ public final class ActionPermissionStore: @unchecked Sendable {
 
         // 2. Check owner's custom permanent "Approve Always" rules
         for rule in state.permanentRules {
-            if rule.matchMode == .prefix && (hasChaining || riskLevel >= .high) {
+            if rule.matchMode == .prefix && (hasChaining || isGenericInterpreter || riskLevel >= .high) {
                 continue
             }
             if rule.matches(actionKind: normKind, payload: effectivePayload) || rule.matches(actionKind: normKind, payload: payload) {
@@ -507,6 +502,25 @@ public final class ActionPermissionStore: @unchecked Sendable {
                 return true
             }
         }
+        return false
+    }
+
+    public static func isGenericInterpreterOrShell(_ command: String) -> Bool {
+        let stripped = PermanentApprovalRule.strippingHarmlessLeadingCD(command)
+        let normalized = PermanentApprovalRule.normalizePathPrefix(stripped)
+        guard let executableToken = extractLeadingExecutableToken(from: normalized), !executableToken.isEmpty else {
+            return false
+        }
+        let binaryName = (executableToken.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) as NSString)
+            .lastPathComponent
+            .lowercased()
+        let disallowed: Set<String> = [
+            "sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "pwsh",
+            "sudo", "env", "xargs", "rm", "osascript",
+            "python", "python3", "node", "ruby", "perl", "php", "lua"
+        ]
+        if disallowed.contains(binaryName) { return true }
+        if binaryName.hasPrefix("python3.") || binaryName.hasPrefix("python2.") { return true }
         return false
     }
 
@@ -520,15 +534,12 @@ public final class ActionPermissionStore: @unchecked Sendable {
     ) -> (pattern: String, label: String, matchMode: ApprovalRuleMatchMode) {
         let stripped = PermanentApprovalRule.strippingHarmlessLeadingCD(command)
         let hasChaining = PermanentApprovalRule.containsUnsafeShellChaining(stripped)
-        if !hasChaining && riskLevel < .high {
+        if !hasChaining && riskLevel < .high && !isGenericInterpreterOrShell(stripped) {
             let normalized = PermanentApprovalRule.normalizePathPrefix(stripped)
             if let executableToken = extractLeadingExecutableToken(from: normalized), !executableToken.isEmpty {
                 let binaryName = (executableToken.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")) as NSString).lastPathComponent
-                let disallowedGenericShells: Set<String> = ["sh", "bash", "zsh", "sudo", "rm", "osascript", "python", "python3", "node"]
-                if !disallowedGenericShells.contains(binaryName.lowercased()) {
-                    let prefixPattern = executableToken + " "
-                    return (prefixPattern, "Mac tool: \(binaryName)", .prefix)
-                }
+                let prefixPattern = executableToken + " "
+                return (prefixPattern, "Mac tool: \(binaryName)", .prefix)
             }
         }
         return (command, "Mac command: \(String(command.prefix(48)))", .exact)
