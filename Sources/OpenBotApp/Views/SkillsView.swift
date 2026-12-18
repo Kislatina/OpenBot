@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SkillsView: View {
+    @AppStorage("disableAppleMusic") private var disableAppleMusic = false
     @Environment(AppState.self) private var state
     @Environment(\.appearanceCanvas) private var canvas
     @OBReducedMotion private var reduced
@@ -133,6 +134,13 @@ struct SkillsView: View {
         @Bindable var bindable = state
         return OBActionMenu("Skill Actions", systemImage: "ellipsis.circle") {
             Toggle("Enable Skills", isOn: $bindable.config.skillsPlugin.enabled)
+            Toggle("Apple Music Control", isOn: Binding(
+                get: { !disableAppleMusic && SkillActionPolicy.enabled(AppleMusic.skillID, settings: state.config.skillsPlugin) },
+                set: { enabled in
+                    disableAppleMusic = !enabled
+                    state.setSkillEnabled(AppleMusic.skillID, enabled: enabled)
+                }
+            ))
             Toggle("Allow Learning and Discovery", isOn: $bindable.config.skillsPlugin.allowAgentSelfCreateSkills)
             Divider()
             Button("Reload Skills", systemImage: "arrow.clockwise") { state.reloadSkills() }

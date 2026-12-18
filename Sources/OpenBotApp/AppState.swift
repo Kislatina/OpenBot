@@ -161,6 +161,8 @@ public final class AppState {
     private(set) var rosterError: String?
     private var assignmentReplies: [String: CheckedContinuation<String, Never>] = [:]
     private var dialogues: [UUID: AssignmentDialogue] = [:]
+    var musicPlayer: any AppleMusicPlayer = SystemMusicPlayer()
+    private var musicQueue: Task<Void, Never>?
     private var chiefSession = UUID()
     private var residentTurnIDs: [UUID: String] = [:]
     var selectedResidentID: UUID?
@@ -10941,6 +10943,29 @@ public final class AppState {
         guard !trimmed.isEmpty || !attachments.isEmpty else { return }
 
 #if !OPENBOT_UI_REVIEW
+        // Only a fresh owner submission in the desktop composer can reach this tool.
+        if attachments.isEmpty, let selection = AppleMusic.select(trimmed) {
+            directChatMessages.append(.init(role: .user, content: trimmed))
+            directChatStore.save(directChatMessages)
+            let previous = musicQueue
+            let session = chiefSession
+            musicQueue = Task { @MainActor [weak self] in
+                await previous?.value
+                guard let self, session == chiefSession else { return }
+                let reply: String
+                if !SkillActionPolicy.enabled(AppleMusic.skillID, settings: config.skillsPlugin) || UserDefaults.standard.bool(forKey: "disableAppleMusic") {
+                    reply = "Disabled. Check Enable Skills and Apple Music Control in Skill Actions."
+                } else if case .call(let command) = selection {
+                    reply = await musicPlayer.perform(command)
+                } else {
+                    reply = "Unsupported command. Try Apple Music: status, pause, resume, next track, previous track, search library, play track or play playlist."
+                }
+                guard session == chiefSession else { return }
+                directChatMessages.append(.init(role: .assistant, content: "Apple Music · " + reply))
+                directChatStore.save(directChatMessages)
+            }
+            return
+        }
         if trimmed.hasPrefix("/source "), attachments.isEmpty {
             do {
                 guard let store = taskLedgerStore, captureEnabled else { throw CommitmentPreparation.Failure.unavailable }

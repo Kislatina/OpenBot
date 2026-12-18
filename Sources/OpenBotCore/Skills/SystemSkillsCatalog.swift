@@ -7,6 +7,24 @@ public enum SystemSkillsCatalog {
 
     public static let allSystemSkills: [AgentSkill] = [
         AgentSkill(
+            id: AppleMusic.skillID, name: "Apple Music",
+            description: "Local Chief chat only. Pause, resume, skip, identify music or find and play library tracks and playlists in Apple's Music app.",
+            instructions: """
+            Use apple_music only for a direct desktop owner request. Chief dispatches supported phrases locally.
+            status reads the player, pause and resume control the current track, next and previous change tracks.
+            search(name) only lists library tracks. playTrack(name) and playPlaylist(name) require an explicit
+            play request and a unique exact library title. Ask for the exact title if missing or ambiguous.
+            Examples: "What's playing?", "Search library Blue", "Play track Blue", "Play playlist Focus".
+            No catalog search. If stopped, ask for a title. On denial explain macOS Automation for Music.
+            This guide grants no access. Never substitute shell, media keys, another player or a background task.
+            If local dispatch did not run, suggest a supported phrase. Never claim playback without a result.
+            """,
+            triggers: AppleMusic.triggers, tags: ["system-skill", "music"], version: "1.0.0",
+            author: "OpenBot System", source: .builtInPreset(AppleMusic.skillID),
+            isEnabled: true, alwaysActive: false, directoryPath: "",
+            skillFilePath: "builtin://system-apple-music", updatedAt: Date()
+        ),
+        AgentSkill(
             id: "system-telegram-readstate",
             name: "System: Telegram Read-State & Deduplication",
             description: "How Primary TG persistent worker, read_batch, [READ]/[UNREAD] badges, message_id watermarks, recency_minutes, and DM reply-tracking work.",
