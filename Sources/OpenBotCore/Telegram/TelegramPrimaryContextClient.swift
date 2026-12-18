@@ -2543,12 +2543,42 @@ public actor TelegramPrimaryContextClient {
             return {"status": "error", "message": f"Unsupported read-only action: {action}"}
 
 
+        def reader_session(session_path: str):
+            # Telethon writes entity and update caches even on passive reads.
+            # Seed its in-memory database before SQLiteSession reads the schema.
+            import sqlite3
+            from contextlib import closing
+            from pathlib import Path
+            from telethon.sessions import SQLiteSession
+
+            class ReaderSession(SQLiteSession):
+                def _cursor(self):
+                    first_open = self._conn is None
+                    cursor = super()._cursor()
+                    if first_open:
+                        uri = Path(session_path + ".session").absolute().as_uri() + "?mode=ro"
+                        deadline = time.monotonic() + 5
+
+                        def check_busy(status, remaining, total):
+                            if status in (5, 6) and time.monotonic() >= deadline:
+                                raise TimeoutError("Primary Telegram session is busy. Retry shortly.")
+
+                        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as source:
+                            source.backup(cursor.connection, progress=check_busy, sleep=0.1)
+                    return cursor
+
+            session = ReaderSession()
+            if not session.auth_key or not session.auth_key.key:
+                raise RuntimeError("Missing primary Telegram authorization. Reconnect in OpenBot.")
+            return session
+
+
         async def run_oneshot(req: dict) -> None:
             api_id = int(req["api_id"])
             api_hash = str(req["api_hash"])
             session_path = str(req["session_path"])
             client = PassiveClient(
-                session_path,
+                reader_session(session_path),
                 api_id,
                 api_hash,
                 device_model="Mac",
@@ -2581,7 +2611,7 @@ public actor TelegramPrimaryContextClient {
                 excluded_filters = []
 
             client = PassiveClient(
-                session_path,
+                reader_session(session_path),
                 api_id,
                 api_hash,
                 device_model="Mac",
