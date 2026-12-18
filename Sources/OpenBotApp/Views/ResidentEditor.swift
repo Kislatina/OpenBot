@@ -73,6 +73,7 @@ struct ResidentEditor: View {
                             draft.instructions = template.instructions
                             draft.scope = template.scope
                             draft.tint = template.tint
+                            draft.skillIDs = template.skillIDs
                         }
                     }
                 }
@@ -94,6 +95,14 @@ struct ResidentEditor: View {
                     OBDropdownPicker(label: "Tools", selection: $draft.scope,
                         options: ResidentAgent.Scope.allCases.map { OBDropdownOption(value: $0, title: $0.title) }).fixedSize()
                 }
+                .onChange(of: draft.scope) { _, newScope in
+                    let allowedIDs = Set(
+                        state.skills
+                            .filter { $0.isCompatible(with: newScope, vmAvailable: true) }
+                            .map { $0.id.lowercased() }
+                    )
+                    draft.skillIDs.removeAll { !allowedIDs.contains($0.lowercased()) }
+                }
                 if draft.scope.usesVM {
                     Text("Linux commands require the VM and shell access.")
                         .font(.callout).foregroundStyle(OBColor.supportingText)
@@ -113,14 +122,20 @@ struct ResidentEditor: View {
             Toggle("Accept tool-free questions from local agents", isOn: Binding(
                 get: { draft.acceptsConsultations ?? false }, set: { draft.acceptsConsultations = $0 }))
             if state.config.skillsPlugin.enabled && state.skills.contains(where: \.isEnabled) {
+                let compatible = state.skills.filter { $0.isEnabled && $0.isCompatible(with: draft.scope, vmAvailable: true) }
                 DisclosureGroup("Skills (\(draft.skillIDs.count))") {
-                    ForEach(state.skills.filter(\.isEnabled)) { skill in
-                        Toggle(skill.name, isOn: Binding(
-                            get: { draft.skillIDs.contains(skill.id) },
-                            set: { enabled in
-                                draft.skillIDs.removeAll { $0 == skill.id }
-                                if enabled { draft.skillIDs.append(skill.id) }
-                            }))
+                    if compatible.isEmpty {
+                        Text("No enabled skills are compatible with \(draft.scope.title).")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(compatible) { skill in
+                            Toggle("\(skill.name) (v\(skill.version))", isOn: Binding(
+                                get: { draft.skillIDs.contains(skill.id) },
+                                set: { enabled in
+                                    draft.skillIDs.removeAll { $0 == skill.id }
+                                    if enabled { draft.skillIDs.append(skill.id) }
+                                }))
+                        }
                     }
                 }
             }

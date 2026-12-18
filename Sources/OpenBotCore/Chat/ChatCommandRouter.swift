@@ -437,6 +437,7 @@ public enum ChatCommandRouter {
             catalog.append(.init(id: "skills", usage: "/skills", summary: "List enabled skills bound to this specialist", category: "Skills"))
         }
         if desktop && !specialist {
+            catalog.append(.init(id: "keep", usage: "/keep <message>", summary: "Continue the active Chief task explicitly", category: "Conversation"))
             catalog.append(.init(id: "source", usage: "/source <task-id> <url>", summary: "Attach a public page to a commitment", category: "Memory"))
         }
         var names = reservedNames.union(catalog.map(\.id))
