@@ -414,6 +414,22 @@ public final class SessionMemoryStore: @unchecked Sendable {
         """
 
         try execSQL(schemaSQL)
+        try execSQL(WorkSnapshot.schema)
+    }
+
+    func withWorkDatabase<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { throw SessionMemoryStoreError.executeFailed("Database closed.") }
+        try execSQL("BEGIN IMMEDIATE")
+        do {
+            let value = try body(db)
+            try execSQL("COMMIT")
+            return value
+        } catch {
+            try? execSQL("ROLLBACK")
+            throw error
+        }
     }
 
     // MARK: - Message Persistence

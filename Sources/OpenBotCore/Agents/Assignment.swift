@@ -2,7 +2,7 @@ import Foundation
 
 /// One deadline and one call budget for a worker and its leaf consultations.
 public actor AssignmentBudget {
-    private let deadline: ContinuousClock.Instant
+    public nonisolated let deadline: ContinuousClock.Instant
     private var remaining: Int
     private var consulted = Set<UUID>()
     private var tools = Set<String>()
@@ -55,13 +55,15 @@ public struct PendingAssignment: Codable, Equatable, Sendable {
     public let task: String
     public let context: String?
     public let direct: Bool
+    public let taskID: String?
 
-    public init(runID: String, agentID: UUID, task: String, context: String?, direct: Bool) {
+    public init(runID: String, agentID: UUID, task: String, context: String?, direct: Bool, taskID: String? = nil) {
         self.runID = runID
         self.agentID = agentID
         self.task = task
         self.context = context
         self.direct = direct
+        self.taskID = taskID
     }
 }
 

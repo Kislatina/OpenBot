@@ -3,14 +3,15 @@ import Foundation
 /// Ephemeral working history. A run is one exchange, not the identity of the assignment.
 public struct AssignmentDialogue: Sendable {
     public enum Mode: String, Sendable { case keep, compact, fresh }
-    public let id = UUID().uuidString
+    public let id: String
     public let agentID: UUID
     public let budget: AssignmentBudget
     public let deadline: ContinuousClock.Instant
     public private(set) var messages: [ChatMessage] = []
     private var prompts = Set<String>()
 
-    public init(agentID: UUID, seconds: Int = AgentRunLimits.seconds) {
+    public init(agentID: UUID, id: String = UUID().uuidString, seconds: Int = AgentRunLimits.seconds) {
+        self.id = id
         self.agentID = agentID
         deadline = .now.advanced(by: .seconds(seconds))
         budget = AssignmentBudget(requests: AgentRunLimits.requests, seconds: seconds)
