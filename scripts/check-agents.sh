@@ -13,6 +13,9 @@ CFFIXED_USER_HOME="$root/User" HOME="$root/User" OPENBOT_CHECK_HOME="$root/User"
 
 # Reuse one binary but start new processes on the same isolated home for restart checks.
 if [[ "${WORK_PROBE:-}" == after ]]; then
+    user="$root/Composer"
+    mkdir -p "$user/Library/Application Support" "$user/Documents"
+    env -u WORK_PROBE CFFIXED_USER_HOME="$user" HOME="$user" OPENBOT_CHECK_HOME="$user" "$root/Probe"
     for step in Restart:start Restart:resume Compact:start Compact:resumeCompact Lookup:lookup Lookup:answer Broken:brokenIndex Recovery:crash Recovery:recover; do
         user="$root/${step%:*}"
         phase="${step#*:}"
