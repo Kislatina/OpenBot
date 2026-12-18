@@ -960,17 +960,18 @@ public actor TelegramPrimaryContextClient {
                     let lineData = buffer.subdata(in: 0..<nlIndex)
                     buffer.removeSubrange(0...nlIndex)
                     if let line = String(data: lineData, encoding: .utf8) {
-                        await self?.handleWorkerStdoutLine(line)
+                        await self?.handleWorkerStdoutLine(line, from: proc)
                     }
                 }
             }
-            await self?.handleWorkerExited()
+            await self?.handleWorkerExited(proc)
         }
 
         return true
     }
 
-    private func handleWorkerStdoutLine(_ line: String) {
+    private func handleWorkerStdoutLine(_ line: String, from process: Process) {
+        guard workerProcess === process else { return }
         let respPrefix = "OPENBOT_PRIMARY_TG_JSON:"
         let eventPrefix = "OPENBOT_PRIMARY_TG_EVENT:"
 
@@ -1009,7 +1010,8 @@ public actor TelegramPrimaryContextClient {
         }
     }
 
-    private func handleWorkerExited() {
+    private func handleWorkerExited(_ process: Process) {
+        guard workerProcess === process else { return }
         workerProcess = nil
         workerStdin = nil
         workerSessionKey = nil
@@ -1212,14 +1214,15 @@ public actor TelegramPrimaryContextClient {
         }
 
         // Fast path: reuse persistent warm read-only Telethon worker (with 60s dialog cache & zero cold boot)
-        if (try? ensureWorkerStarted(apiID: numericAPIID, apiHash: trimmedHash, config: config)) == true {
+        if (try? ensureWorkerStarted(apiID: numericAPIID, apiHash: trimmedHash, config: config)) == true,
+           let currentWorker = workerProcess {
             let workerTimeout: UInt64 = (wantsVoiceDownload || scope.effectiveLimit > 200 || scope.unlimitedMessages) ? 60 : 25
             if let decoded = try? await sendWorkerRequest(payload, timeoutSeconds: workerTimeout) {
                 let rawResult = buildResult(from: decoded, action: query.action)
                 return await enrichWithLocalSTT(rawResult, sttConfig: sttConfig, sttPlugin: sttPlugin)
             }
             // If persistent worker errored/timed out, recycle it and fall through to one-shot
-            stopWorker()
+            if workerProcess === currentWorker { stopWorker() }
         }
 
         do {
