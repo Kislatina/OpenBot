@@ -26,7 +26,12 @@ public struct LearnedRecipe: Codable, Identifiable, Sendable {
     public var recipes: [LearnedRecipe] { data.recipes }
     public var decisions: [String] { data.decisions }
 
-    public init(file: URL) {
+    private let pipeline: ExternalSkillPipeline
+    private let observer: RepeatedPatternObserver
+
+    public init(file: URL, pipeline: ExternalSkillPipeline? = nil, observer: RepeatedPatternObserver = .init()) {
+        self.pipeline = pipeline ?? ExternalSkillPipeline(quarantineDirectory: file.deletingLastPathComponent().appendingPathComponent("skill-quarantine"))
+        self.observer = observer
         self.file = file
         if FileManager.default.fileExists(atPath: file.path) {
             do { data = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: file)) }
@@ -52,9 +57,10 @@ public struct LearnedRecipe: Codable, Identifiable, Sendable {
         return try result.get().0
     }
 
-    private static func add(_ method: LineMethod, declaration: String? = nil, source: String, to copy: inout Snapshot) -> LearnedRecipe {
+    private func add(_ method: LineMethod, declaration: String? = nil, source: String, visibility: String = LearningRegistry.chief, to copy: inout Snapshot) throws -> LearnedRecipe {
         let item = LearnedRecipe(id: UUID(), method: method, declaration: declaration ?? method.rawValue, tools: [],
                                  source: source, revision: copy.recipes.filter { $0.method == method }.count + 1)
+        try pipeline.quarantineRecipe(item, visibility: visibility)
         copy.recipes.insert(item, at: 0)
         return item
     }
@@ -80,7 +86,7 @@ public struct LearnedRecipe: Codable, Identifiable, Sendable {
             if let existing = copy.recipes.first(where: { $0.source == source && $0.verifiedMS == nil }) {
                 return (existing.id, "\(identity) found pending \(method.rawValue)")
             }
-            let item = Self.add(method, source: source, to: &copy)
+            let item = try add(method, source: source, visibility: identity, to: &copy)
             return (item.id, "\(identity) found \(method.rawValue) v\(item.revision) · untrusted")
         }
     }
@@ -90,16 +96,24 @@ public struct LearnedRecipe: Codable, Identifiable, Sendable {
             if let source { _ = try Self.pinned(source) }
             let declaration = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \r\n\t"))
             guard let method = try RecipeSecurity.pipeline(declaration).last else { throw RecipeSecurity.denied }
-            let item = Self.add(method, declaration: declaration, source: source ?? "Local declaration", to: &copy)
+            let item = try add(method, declaration: declaration, source: source ?? "Local declaration", to: &copy)
             return ((), "Imported \(method.rawValue) v\(item.revision) · untrusted")
         }
+    }
+
+    private func verifyCandidate(_ recipe: LearnedRecipe, status: QuarantinedCandidateStatus) throws -> Double {
+        // Migrate saved declarations through the same gate on first review.
+        if pipeline.candidate(id: recipe.id) == nil {
+            try pipeline.quarantineRecipe(recipe, visibility: Self.chief)
+        }
+        return try pipeline.verifyRecipe(recipe, status: status)
     }
 
     public func verify(_ id: UUID) throws {
         try change { copy in
             guard let i = copy.recipes.firstIndex(where: { $0.id == id }) else { throw RecipeSecurity.denied }
             let recipe = copy.recipes[i]
-            copy.recipes[i].verifiedMS = try RecipeSecurity.verify(recipe)
+            copy.recipes[i].verifiedMS = try verifyCandidate(recipe, status: recipe.enabledFor.isEmpty ? .awaitingOwnerApproval : .activated)
             return ((), "Verified \(recipe.declaration) v\(recipe.revision) · 3/3")
         }
     }
@@ -110,13 +124,16 @@ public struct LearnedRecipe: Codable, Identifiable, Sendable {
             let item = copy.recipes[i]
             if enabled {
                 guard item.verifiedMS != nil else { throw RecipeSecurity.denied }
-                _ = try RecipeSecurity.verify(item)
+                _ = try verifyCandidate(item, status: .activated)
                 for j in copy.recipes.indices where copy.recipes[j].method == item.method {
                     copy.recipes[j].enabledFor.remove(identity)
                 }
                 copy.recipes[i].enabledFor.insert(identity)
             } else {
                 copy.recipes[i].enabledFor.remove(identity)
+                if copy.recipes[i].enabledFor.isEmpty, pipeline.candidate(id: id) != nil {
+                    try pipeline.disable(candidateID: id)
+                }
                 copy.successes[identity + "/disabled/" + item.method.rawValue] = 1
             }
             return ((), "\(identity) · \(enabled ? "Selected" : "Disabled") \(item.declaration) v\(item.revision)")
@@ -145,13 +162,14 @@ public struct LearnedRecipe: Codable, Identifiable, Sendable {
         guard let best = matches.first, matches.count == 1 || best.count == 1 else { return }
         let declaration = best.map(\.rawValue).joined(separator: "|")
         let key = identity + "/" + declaration
-        guard data.successes[key, default: 0] < 2,
+        guard data.successes[key, default: 0] < observer.threshold,
               data.successes[identity + "/disabled/" + method.rawValue] == nil else { return }
         try change { copy in
+            let observation = observer.recordSuccess(actor: identity, toolNames: best.map(\.rawValue), workflowKind: "lines")
             copy.successes[key, default: 0] += 1
-            guard copy.successes[key, default: 0] >= 2 else { return ((), "\(key) · first exact match") }
-            var item = Self.add(method, declaration: declaration, source: "Repeated exact matches · " + identity, to: &copy)
-            item.verifiedMS = try RecipeSecurity.verify(item)
+            guard copy.successes[key, default: 0] >= observer.threshold else { return ((), "\(key) · first exact match") }
+            var item = try add(method, declaration: declaration, source: "Repeated exact matches · " + observation.actor, visibility: identity, to: &copy)
+            item.verifiedMS = try verifyCandidate(item, status: .activated)
             item.enabledFor.insert(identity)
             copy.recipes[0] = item
             return ((), "\(key) · learned, verified 3/3 and enabled v\(item.revision)")
@@ -172,7 +190,7 @@ public struct LearnedRecipe: Codable, Identifiable, Sendable {
     }
 }
 
-private final class NoRecipeRedirect: NSObject, URLSessionTaskDelegate {
+final class NoRecipeRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)

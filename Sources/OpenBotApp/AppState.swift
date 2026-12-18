@@ -149,6 +149,8 @@ public final class AppState {
     private let taskLedgerStore: TaskLedgerStore?
     private let userProfileStore: UserProfileStore
     let learning: LearningRegistry
+    public let externalSkillPipeline: ExternalSkillPipeline
+    public let patternObserver: RepeatedPatternObserver
     private(set) var recoverable: [UUID: PendingAssignment] = [:]
     private var terminating = false
     private let promptCacheController: PromptCacheController
@@ -497,7 +499,13 @@ public final class AppState {
         self.sessionMemoryStore = try? SessionMemoryStore()
         self.taskLedgerStore = try? TaskLedgerStore()
         self.userProfileStore = UserProfileStore()
-        self.learning = LearningRegistry(file: configStore.configURL.deletingLastPathComponent().appendingPathComponent("learning.json"))
+        self.externalSkillPipeline = ExternalSkillPipeline(
+            quarantineDirectory: configStore.configURL.deletingLastPathComponent().appendingPathComponent("skill-quarantine", isDirectory: true),
+            skillManager: self.skillManager
+        )
+        self.patternObserver = RepeatedPatternObserver(threshold: 2)
+        self.learning = LearningRegistry(file: configStore.configURL.deletingLastPathComponent().appendingPathComponent("learning.json"),
+                                         pipeline: externalSkillPipeline, observer: patternObserver)
         self.promptCacheController = PromptCacheController()
         self.subagentRunner = SubagentRunner(maxSpawnDepth: 2, maxConcurrentRuns: 3)
         self.systemDoctor = SystemDoctorService()
@@ -8215,8 +8223,64 @@ public final class AppState {
     private func localAnswer(_ task: String, identity: String) -> String? {
         guard config.skillsPlugin.enabled else { return nil }
         if task.hasPrefix("/find-skill "), !config.skillsPlugin.allowAgentSelfCreateSkills { return "Discovery disabled." }
-        do { return try learning.answer(task, as: identity) }
+        do {
+            let reply = try learning.answer(task, as: identity)
+            if reply != nil && !task.hasPrefix("/find-skill ") {
+                let methodName = String(task.prefix { !$0.isNewline }).trimmingCharacters(in: .whitespacesAndNewlines)
+                agentRuntimeLogger.logSkillEvent(actor: identity, skillID: methodName, version: "local", stage: .applied, mode: "local_recipe")
+            }
+            return reply
+        }
         catch { return error.localizedDescription }
+    }
+
+    /// Quarantines and independently security-audits an untrusted external skill without loading it into active prompts.
+    @discardableResult
+    public func quarantineExternalSkill(
+        rawMarkdown: String,
+        preferredSlug: String? = nil,
+        provenance: String,
+        visibility: String = LearningRegistry.chief,
+        targetScope: ResidentAgent.Scope = .conversation
+    ) throws -> QuarantinedSkillCandidate {
+        guard config.skillsPlugin.enabled else {
+            throw SubagentError.invalidRequest("Skills are disabled in OpenBot settings.")
+        }
+        let candidate = try externalSkillPipeline.quarantineRawMarkdown(
+            rawMarkdown,
+            preferredSlug: preferredSlug,
+            provenance: provenance,
+            visibility: visibility,
+            targetScope: targetScope
+        )
+        _ = try externalSkillPipeline.runSecurityAudit(
+            candidateID: candidate.id,
+            grantedScope: targetScope,
+            vmAvailable: isVMShellAvailable
+        )
+        return externalSkillPipeline.candidate(id: candidate.id) ?? candidate
+    }
+
+    @discardableResult
+    public func activateQuarantinedSkill(id: UUID, ownerApproved: Bool = false) throws -> AgentSkill {
+        guard config.skillsPlugin.enabled else {
+            throw SubagentError.invalidRequest("Skills are disabled in OpenBot settings.")
+        }
+        let installed = try externalSkillPipeline.activate(
+            candidateID: id,
+            ownerApproved: ownerApproved,
+            inDirectory: config.skillsPlugin.skillsDirectoryPath
+        )
+        reloadSkills()
+        return installed
+    }
+
+    public func rollbackQuarantinedSkill(id: UUID) throws {
+        try externalSkillPipeline.rollback(
+            candidateID: id,
+            inDirectory: config.skillsPlugin.skillsDirectoryPath
+        )
+        reloadSkills()
     }
 
     private func recordMethod(task: String, result: String, identity: String) {

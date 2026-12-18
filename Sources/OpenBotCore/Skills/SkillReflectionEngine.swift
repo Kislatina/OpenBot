@@ -403,4 +403,90 @@ public final class SkillReflectionEngine: Sendable {
         df.dateFormat = "yyyy-MM-dd"
         return df.string(from: date)
     }
+
+    /// Converts a parsed `SkillReflectionDecision` into a quarantined candidate ready for independent Security audit
+    /// and multi-input synthetic verification. Never persists raw private user inputs.
+    public func proposeQuarantinedCandidate(
+        from decision: SkillReflectionDecision,
+        actor: String,
+        targetScope: ResidentAgent.Scope,
+        repeatedCount: Int
+    ) -> QuarantinedSkillCandidate? {
+        guard decision.action == .create || decision.action == .refine,
+              let name = decision.name, !name.isEmpty,
+              var instructions = decision.instructions, !instructions.isEmpty else {
+            return nil
+        }
+        if !decision.lessonsLearned.isEmpty && !instructions.contains("## Lessons Learned") {
+            let bullets = decision.lessonsLearned.map { "- \($0)" }.joined(separator: "\n")
+            instructions += "\n\n## Lessons Learned\n\(bullets)"
+        }
+        let slug = decision.skillID.map(SkillManager.slugify) ?? SkillManager.slugify(name)
+        guard !slug.isEmpty else { return nil }
+        return QuarantinedSkillCandidate(
+            slug: slug,
+            name: name,
+            description: decision.description ?? "Reusable workflow proposed from repeated successful runs.",
+            instructions: instructions,
+            triggers: decision.triggers,
+            tags: Array(Set(decision.tags + ["auto-learned"])),
+            requiredTools: [],
+            version: "1.0.0",
+            provenance: "Self-learned by \(actor) after \(repeatedCount) repeated successful runs",
+            visibility: actor,
+            targetScope: targetScope,
+            status: .quarantined
+        )
+    }
+}
+
+// MARK: - Privacy-Free Repeated Pattern Observer (All Agents)
+
+/// Tracks repeated successful structural workflows per actor (Chief, resident, or temporary)
+/// without storing raw user prompts, answers, or private data.
+public final class RepeatedPatternObserver: @unchecked Sendable {
+    public struct Observation: Equatable, Sendable {
+        public let actor: String
+        public let signature: String
+        public let count: Int
+        public let readyToPropose: Bool
+    }
+
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+    public let threshold: Int
+
+    public init(threshold: Int = 2) {
+        self.threshold = max(2, threshold)
+    }
+
+    /// Computes a privacy-free structural signature from tool names and high-level workflow shape.
+    public static func structuralSignature(toolNames: [String], workflowKind: String) -> String {
+        let normalizedTools = toolNames
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
+            .filter { !$0.isEmpty }
+        let normalizedKind = SkillManager.slugify(workflowKind)
+        let toolsPart = normalizedTools.isEmpty ? "declarative" : normalizedTools.joined(separator: "->")
+        return "\(normalizedKind.isEmpty ? "general" : normalizedKind)::\(toolsPart)"
+    }
+
+    /// Records a successful execution and returns whether the repeated-pattern threshold has been reached.
+    @discardableResult
+    public func recordSuccess(actor: String, toolNames: [String], workflowKind: String) -> Observation {
+        let sig = Self.structuralSignature(toolNames: toolNames, workflowKind: workflowKind)
+        let key = "\(actor)|\(sig)"
+        lock.lock()
+        defer { lock.unlock() }
+        let next = counts[key, default: 0] + 1
+        counts[key] = next
+        return Observation(actor: actor, signature: sig, count: next, readyToPropose: next >= threshold)
+    }
+
+    public func count(actor: String, toolNames: [String], workflowKind: String) -> Int {
+        let sig = Self.structuralSignature(toolNames: toolNames, workflowKind: workflowKind)
+        let key = "\(actor)|\(sig)"
+        lock.lock()
+        defer { lock.unlock() }
+        return counts[key, default: 0]
+    }
 }
