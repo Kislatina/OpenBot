@@ -1003,6 +1003,33 @@ struct OpenBotCoreTests {
         ):
             setattr(sys.modules["telethon.tl.types"], cls, type(cls, (), {}))
         spec.loader.exec_module(mod)
+        # Exercise the SQLite snapshot with a real pending writer and no network.
+        import sqlite3
+        class SQLiteSession:
+            def __init__(self):
+                self._conn = None
+                self.auth_key = types.SimpleNamespace(key=self._cursor().execute("SELECT value FROM cache").fetchone()[0])
+            def _cursor(self):
+                if self._conn is None:
+                    self._conn = sqlite3.connect(":memory:")
+                return self._conn.cursor()
+        sys.modules["telethon.sessions"] = types.SimpleNamespace(SQLiteSession=SQLiteSession)
+        base = sys.argv[1] + " #fixture"
+        writer = sqlite3.connect(base + ".session")
+        writer.execute("CREATE TABLE cache(value TEXT)")
+        writer.execute("INSERT INTO cache VALUES ('committed')")
+        writer.commit()
+        writer.execute("UPDATE cache SET value = 'pending'")
+        for _ in range(2):
+            reader = mod.reader_session(base)
+            assert reader.auth_key.key == "committed"
+            reader._cursor().execute("UPDATE cache SET value = 'private'")
+            reader._conn.commit()
+            assert reader._cursor().execute("SELECT value FROM cache").fetchone() == ("private",)
+            reader._conn.close()
+        assert writer.execute("SELECT value FROM cache").fetchone() == ("pending",)
+        writer.close()
+
         assert mod.matches_filter_entry("Saved Messages", "99", "Owner", "owner", [], True) is True
         assert mod.matches_filter_entry("Banks", "100", "Privat24", "", ["Banks", "Finance"], False) is True
         assert mod.matches_filter_entry("Банки", "101", "Monobank", "", ["Банки"], False) is True
