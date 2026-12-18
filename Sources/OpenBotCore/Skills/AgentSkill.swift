@@ -57,6 +57,7 @@ public struct AgentSkill: Equatable, Sendable, Identifiable {
     public var instructions: String
     public var triggers: [String]
     public var tags: [String]
+    public var requiredTools: [String]
     public var version: String
     public var author: String
     public var source: SkillSource
@@ -73,6 +74,7 @@ public struct AgentSkill: Equatable, Sendable, Identifiable {
         instructions: String,
         triggers: [String] = [],
         tags: [String] = [],
+        requiredTools: [String] = [],
         version: String = "1.0.0",
         author: String = "User",
         source: SkillSource = .local,
@@ -88,6 +90,7 @@ public struct AgentSkill: Equatable, Sendable, Identifiable {
         self.instructions = instructions
         self.triggers = triggers
         self.tags = tags
+        self.requiredTools = requiredTools.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }.filter { !$0.isEmpty }
         self.version = version
         self.author = author
         self.source = source
@@ -102,6 +105,16 @@ public struct AgentSkill: Equatable, Sendable, Identifiable {
     public var slashCommand: String {
         "/\(id)"
     }
+
+    /// True when the skill is purely methodological and requires no tools (safe for tool-free consultations).
+    public var isConsultationCompatible: Bool {
+        requiredTools.isEmpty
+    }
+
+    /// Runtime compatibility check against a specialist's or temporary worker's tool scope.
+    public func isCompatible(with scope: ResidentAgent.Scope, vmAvailable: Bool) -> Bool {
+        requiredTools.allSatisfy { scope.allows($0, vmAvailable: vmAvailable) }
+    }
 }
 
 // MARK: - Built-in Skill Preset (Starter Catalog)
@@ -114,6 +127,7 @@ public struct SkillPreset: Equatable, Sendable, Identifiable {
     public let iconName: String
     public let triggers: [String]
     public let tags: [String]
+    public let requiredTools: [String]
     public let instructions: String
 
     public init(
@@ -124,6 +138,7 @@ public struct SkillPreset: Equatable, Sendable, Identifiable {
         iconName: String,
         triggers: [String],
         tags: [String],
+        requiredTools: [String] = [],
         instructions: String
     ) {
         self.id = id
@@ -133,6 +148,7 @@ public struct SkillPreset: Equatable, Sendable, Identifiable {
         self.iconName = iconName
         self.triggers = triggers
         self.tags = tags
+        self.requiredTools = requiredTools.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }.filter { !$0.isEmpty }
         self.instructions = instructions
     }
 }

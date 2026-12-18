@@ -307,6 +307,7 @@ public final class SubagentRunner: @unchecked Sendable {
         maxSteps: Int = AgentRunLimits.requests,
         stripTags: [String] = defaultToolTags,
         onEvent: (@Sendable (SubagentActivityEvent, TokenUsage?) async -> Void)? = nil,
+        onExchange: (@Sendable (_ tag: String, _ payload: String, _ result: String) throws -> Void)? = nil,
         complete: @Sendable ([ChatMessage]) async throws -> ChatCompletionResult,
         handleTool: (@Sendable (_ tag: String, _ payload: String) async -> String?)? = nil,
         handleToolCall: (@Sendable (_ reply: String) async -> String?)? = nil
@@ -396,6 +397,7 @@ public final class SubagentRunner: @unchecked Sendable {
                     )
                     let feedback = await handleTool(tag, callPayload)
                         ?? "[\(tag)_ERROR] Tool '\(tc.name)' is not available to background subagents."
+                    try onExchange?(tag, callPayload, feedback)
                     let isErr = feedback.contains("_ERROR]") || feedback.contains("_BLOCKED")
                     await onEvent?(
                         SubagentActivityEvent(
@@ -433,6 +435,7 @@ public final class SubagentRunner: @unchecked Sendable {
                         runningUsage
                     )
                     if let feedback = await handleTool(call.tag, call.payload) {
+                        try onExchange?(call.tag, call.payload, feedback)
                         let isErr = feedback.contains("_ERROR]") || feedback.contains("_BLOCKED")
                         await onEvent?(
                             SubagentActivityEvent(
@@ -559,12 +562,14 @@ public final class SubagentRunner: @unchecked Sendable {
         return ChatCompletionResult(text: finalText, usage: aggregatedUsage)
     }
 
-    /// Builds an isolated system prompt for a subagent with only the explicitly bound skills and enabled tools.
+    /// Builds an isolated system prompt for a subagent with only explicitly bound skills,
+    /// an optional compact catalog of compatible skills (for on-demand `skill_read`), and enabled tools.
     public static func buildIsolatedSystemPrompt(
         role: String,
         depth: Int,
         maxDepth: Int,
         boundSkills: [AgentSkill],
+        catalogSkills: [AgentSkill] = [],
         toolInstructions: String? = nil
     ) -> String {
         let trimmedTools = toolInstructions?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -587,8 +592,20 @@ public final class SubagentRunner: @unchecked Sendable {
             sections.append("")
             sections.append("=== BOUND SKILLS (\(boundSkills.count)) ===")
             for skill in boundSkills {
-                sections.append("--- Skill: \(skill.name) (/\(skill.id)) ---")
+                sections.append("--- Skill: \(skill.name) (/\(skill.id) v\(skill.version)) ---")
                 sections.append(skill.instructions)
+            }
+        }
+
+        let boundIDs = Set(boundSkills.map { $0.id.lowercased() })
+        let remainingCatalog = catalogSkills.filter { $0.isEnabled && !boundIDs.contains($0.id.lowercased()) }
+        if !remainingCatalog.isEmpty {
+            sections.append("")
+            sections.append("=== AVAILABLE SKILLS (load only if the task matches) ===")
+            sections.append("If the task matches one of these skills, load its full instructions first with skill_read(slug=...) or [[SKILL_READ]]<skill-id>[[/SKILL_READ]]. Skip unrelated skills.")
+            for skill in remainingCatalog {
+                let trig = skill.triggers.isEmpty ? "" : " [triggers: \(skill.triggers.joined(separator: ", "))]"
+                sections.append("- `\(skill.id)` (v\(skill.version), \(skill.name)): \(skill.description)\(trig)")
             }
         }
 
@@ -610,6 +627,7 @@ public final class SubagentRunner: @unchecked Sendable {
         originChatID: String? = nil,
         depth: Int = 1,
         availableSkills: [AgentSkill] = [],
+        catalogSkills: [AgentSkill] = [],
         toolInstructions: String? = nil,
         deadline: ContinuousClock.Instant? = nil,
         executor: @escaping LLMExecutor,
@@ -624,6 +642,7 @@ public final class SubagentRunner: @unchecked Sendable {
         let boundSkills = availableSkills.filter { skill in
             skill.isEnabled && requestedSet.contains(skill.id.lowercased())
         }
+        let filteredCatalog = catalogSkills.filter(\.isEnabled)
 
         let record = SubagentRunRecord(
             id: runID,
@@ -653,6 +672,7 @@ public final class SubagentRunner: @unchecked Sendable {
             depth: depth,
             maxDepth: maxSpawnDepth,
             boundSkills: boundSkills,
+            catalogSkills: filteredCatalog,
             toolInstructions: toolInstructions
         )
         let userPrompt: String

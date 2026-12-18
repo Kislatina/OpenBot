@@ -195,25 +195,26 @@ public enum SystemSkillsCatalog {
         AgentSkill(
             id: "system-subagents-and-skills",
             name: "System: Parallel Tools, Background Subagents & Skills",
-            description: "How to call multiple tools in parallel in one step, offload heavy work to isolated background subagents (delegate_task), and create reusable skills (skill_create).",
+            description: "How to call multiple tools in parallel, offload bounded work to background subagents (delegate_task), load skills on demand (skill_read), and propose offline public method candidates (skill_create).",
             instructions: """
-            # System Mechanics: Parallel Tool Calling, Subagents & Reusable Skills
+            # System Mechanics: Parallel Tool Calling, Subagents & Progressive Skills
 
             ## 1. Parallel Multi-Tool Execution
             - OpenBot uses native JSON Schema tool calling with `parallel_tool_calls: true` (and multi-block fallback).
-            - You CAN emit multiple independent tool calls in a single step — for example, `memory_save` + `companion_directive` + `task_ledger`, or `primary_tg` + `connector_query` + `web_search` simultaneously. All of them execute and return structured results in one round-trip.
+            - Emit multiple independent tool calls in one step when they do not depend on each other's output.
 
             ## 2. Background Subagents (`delegate_task`)
-            - Use `delegate_task(role=..., task=...)` when a request requires heavy multi-chat auditing, deep web research, or long multi-step synthesis so the main Telegram chat stays responsive.
-            - Subagents run in an isolated context with only owner-authorized specialist tools and no personal account access and report back when finished.
+            - Use `delegate_task(role=..., task=..., skills=[...])` for bounded research or analysis so the main chat stays responsive.
+            - Subagents run in an isolated context with only owner-authorized scope tools and compatible skills; never pass secrets or private chat transcripts.
 
             ## 3. Progressive Skills (`skill_read` & `skill_create`)
-            - Read any built-in `system-*` skill or user skill on demand via `skill_read(slug=...)` instead of guessing how a feature works.
-            - When the owner teaches you a repeatable multi-step workflow or asks you to remember a procedure, use local learning or propose a public candidate for review.
+            - Read any enabled user skill or built-in `system-*` skill on demand via `skill_read(slug=...)` instead of guessing mechanics.
+            - `skill_create` ONLY searches the offline public catalog (`actions`, `groceries`, `sort`, `unique`, `reverse`) and stages an untrusted candidate in Skills → Learning for owner review. It never installs or writes `SKILL.md` files.
             """,
-            triggers: ["parallel", "subagent", "delegate", "background", "skill", "create skill", "multi-tool"],
+            triggers: ["parallel", "subagent", "delegate", "background", "skill", "skill_read", "multi-tool"],
             tags: ["system-skill", "subagents", "skills", "parallel"],
-            version: "1.0.0",
+            requiredTools: ["DELEGATE_TASK"],
+            version: "1.1.0",
             author: "OpenBot System",
             source: .builtInPreset("system-subagents-and-skills"),
             isEnabled: true,
@@ -275,7 +276,7 @@ public enum SystemSkillsCatalog {
             - OpenBot's **Memory Gardener (Compaction)** automatically archives expired temporary notes so stale facts never pollute your future context.
 
             ## 3. Closed-Loop Commitments (`task_ledger`)
-            - Track promises the owner made (`kind: "promise_by_owner"`), deliverables expected from others (`kind: "waiting_on_other"`), deadlines, and follow-ups in `task_ledger`.
+            - Track promises the owner made (`direction: "owner_commitment"`), deliverables expected from others (`direction: "waiting_on_other"`), deadlines (`due_at` / `due_in_hours`), and `counterparty` in `task_ledger`.
             - **Closed-loop rule**: The moment you see proof in Telegram/Mail/chat that a commitment was fulfilled, immediately close it with `task_ledger(action="complete", id=...)` so the owner is never nagged about finished tasks.
 
             ## 4. Finding Information You Didn't Document Yet
@@ -424,8 +425,7 @@ public enum SystemSkillsCatalog {
             - `qpdf ...` (PDF linearization, page manipulation, encryption/decryption)
             - `pandoc ...` (universal Markdown/DOCX/LaTeX/PDF converter)
             - `soffice ...` / `libreoffice ...` (LibreOffice headless conversion)
-            - `~/Library/Application Support/OpenBot/plugins/document-office/.venv/bin/python3 ...` (isolated Python Office runtime)
-            - **Important**: Run ONE clean command per `host_exec` call without shell chaining so the security guard approves it automatically.
+            - **Important**: Run ONE clean command per `host_exec` call without shell chaining. Generic Python interpreters (`python`, `python3`, `.venv/bin/python3`) are NEVER auto-approved on the macOS host — use `doc_query`, `vm_exec`, or request normal owner confirmation.
 
             ## 3. Delivering High-Value Results
             - Always report the exact output file path, format, page count (for PDFs), and file size after creating, editing, or converting a document.
@@ -496,7 +496,7 @@ public enum SystemSkillsCatalog {
             1. **Realtime Audio (`realtime_native`)**: Direct WebSocket audio bridge (xAI Grok Realtime / OpenAI Realtime / Gemini Live) for ultra-low-latency native speech-to-speech.
             2. **Pipeline (`stt_model_tts`)**: Modular **STT → AI Model → TTS** call loop over Telegram VoIP:
                - **STT**: TinyASR live streaming + Silero VAD + end-of-turn (`eou`) detection (with automatic Parakeet fallback on long voiced utterances if TinyASR returns empty/poor output).
-               - **AI Model**: Uses OpenBot's configured primary AI model (or a fast voice override model) with voice-friendly concise replies and call tools (`end_call`, `save_to_memory`, `send_telegram_message`).
+               - **AI Model**: Uses OpenBot's configured primary AI model (or a fast voice override model) with voice-friendly concise replies and call-session-only tools (`end_call`, `save_to_memory`, `send_telegram_message`; in main text chat use `memory_save` and `tg_send_message`).
                - **TTS**: Supports zero-setup offline **macOS System Speech (`say`)** with automatic Russian/English voice selection, **Fish Audio (`api.fish.audio/v1/tts`, models `s3-pro`/`s2-pro`/`s1` + custom `reference_id`)**, **OpenAI-compatible `/v1/audio/speech`** (OpenAI TTS, local Kokoro-FastAPI, Orpheus, Speaches), or **Local Neural MLX TTS**.
                - **Barge-in**: Immediately interrupts outbound agent speech when the owner starts talking.
 
@@ -581,34 +581,34 @@ public enum SystemSkillsCatalog {
             ## 1. Canonical layout (English folder names only)
             ```
             USER.md                  owner profile — only via user_profile_update
-            Индекс памяти.md         main hub (links to every folder index)
-            People/                  one card per person            index: «Люди — индекс карточек»
-            Projects/<Project>/      project card + its ideas, references, bugs   index: «Проекты — индекс карточек»
-            Events/                  events/trips, kind: temporary + expires_at   index: «События — индекс»
-            Media/                   notes about saved media (media_library)      index: «Медиа — индекс»
+            Memory Index.md          main hub (links to every folder index, in the owner's language)
+            People/                  one card per person            index: People folder index
+            Projects/<Project>/      project card + ideas, references, bugs   index: Projects folder index
+            Events/                  events/trips, kind: temporary + expires_at   index: Events folder index
+            Media/                   notes about saved media (media_library)      index: Media folder index
             Preferences/             rules, agreements, policies, forms of address
             Archive/                 merged duplicates and expired notes (never write here manually)
             ```
-            NEVER create other top-level folders (no `Люди`, `Проекты`, `Звонки`, `Предпочтения`, `Ideas`, `Notes`…). `memory_save` rejects unknown folders.
+            NEVER create other top-level folders (e.g., `Ideas`, `Notes`, or localized folder names). `memory_save` rejects unknown folders.
 
             ## 2. Before every memory_save
-            1. `memory_search` by the person/project/topic name (and handle). 
-            2. Card exists → `memory_save` with its EXACT title (append mode). Never invent a variant ("Мама (звонки)", "Люди: семья"). 
+            1. `memory_search` by the person/project/topic name (and handle).
+            2. Card exists → `memory_save` with its EXACT title (append mode). Never invent a variant ("Name (calls)", "People: family").
             3. No card → create it in the right folder, with the standard structure below, and pass `links` to related cards.
             4. Fact belongs to TWO entities (person + project) → write it in the main one and add a `[[link]]` in the other; do not copy text.
 
             ## 3. Card templates
-            - **Person**: Кто / Как общаемся (тон, канал, язык) / Хроника (датированные пункты) / Открытые петли / Паттерн.
-            - **Project**: Что это / Статус и стек / Хроника / Открытые петли / Связанные заметки. Ideas → `<Project> — идея: …`, references → `<Project> — … (референсы)`, bugs → `<Project> — … (баг)`; all inside `Projects/<Project>/` and linked from the card.
-            - **Event**: что, когда, кто (links на людей), `kind: temporary`, `expires_at`.
-            - **Agreement / rule**: Preferences/, одно правило = одна заметка, с датой и источником.
+            - **Person**: Who / Communication style (tone, channel, language) / Chronicle (dated entries) / Open loops / Patterns.
+            - **Project**: Overview / Status & stack / Chronicle / Open loops / Related notes. Ideas, references, and bugs stay inside `Projects/<Project>/` and link back to the main project card.
+            - **Event**: What, when, who (`links` to people), `kind: temporary`, `expires_at`.
+            - **Agreement / rule**: `Preferences/`, one rule = one note, with date and source.
 
             ## 4. Hygiene
-            - Date every chronicle line (YYYY-MM-DD). Contradiction → add the new dated version, keep the old one.
-            - New card → immediately append a line to its folder index (`memory_save` to the index title) and keep `## Links` with the index + related cards.
-            - Duplicates: never create "Title 2"/"Title (new)". If you find a duplicate, merge into the main card and tell the owner; archiving is done by the Memory Gardener or on explicit request. NEVER delete notes.
-            - Owner traits/habits/tone → `user_profile_update`, not a note. Promises/deadlines → `task_ledger`, not a note.
-            - Titles: human, specific, in the owner's language. People: `Имя (@handle)`. No `.md` in titles.
+            - Date every chronicle line (`YYYY-MM-DD`). On contradiction, add the new dated entry and keep the old one.
+            - New card → append a link to its folder index (`memory_save` on the existing index title) and keep `## Links` with the index + related cards.
+            - Duplicates: never create "Title 2" / "Title (new)". If you find a duplicate, merge into the main card and tell the owner; archiving is handled by Memory Gardener or explicit request. NEVER delete notes.
+            - Owner traits/habits/tone → `user_profile_update`, not a vault note. Promises/deadlines → `task_ledger`, not a vault note.
+            - Titles: human, specific, in the owner's language. People: `Name (@handle)`. No `.md` in titles.
             """,
             triggers: ["memory", "vault", "note", "card", "remember", "запомни", "карточка", "память", "obsidian", "memory_save"],
             tags: ["system-skill", "memory", "structure"],
@@ -672,13 +672,33 @@ public enum SystemSkillsCatalog {
         return allSystemSkills.first { $0.id.lowercased() == needle }
     }
 
-    /// Formats a compact, cache-friendly index of all built-in System Skills for the agent's system prompt.
-    public static func buildSystemPromptIndex() -> String {
+    /// Maps built-in system skill IDs to installed preset IDs that supersede them in the prompt index
+    /// so Chief never receives duplicate catalog entries for the same workflow.
+    public static let supersededByPreset: [String: Set<String>] = [
+        "system-video-download-transcribe": ["video-download-transcribe"],
+        "system-documents-pdf-word": ["pdf-word-documents"],
+        "system-telegram-readstate": ["telegram-intelligence-triage"],
+        "system-skill-authoring": ["skill-authoring-self-evolution"],
+        "system-subagents-and-skills": ["subagents-sandbox-diagnostics"],
+        "system-web-monitoring-media-library": ["media-library-voice-exchange"],
+        "system-voice-and-communication": ["media-library-voice-exchange"],
+        "system-memory-temporal": ["memory-knowledge-architecture"],
+        "system-event-triggers": ["proactive-scans-monitoring", "workflow-orchestrator"]
+    ]
+
+    /// Formats a compact, cache-friendly index of built-in System Skills for the agent's system prompt,
+    /// omitting entries already covered by an enabled installed preset skill.
+    public static func buildSystemPromptIndex(excludingInstalledSkillIDs installedIDs: Set<String> = []) -> String {
+        let normalizedInstalled = Set(installedIDs.map { $0.lowercased() })
         var lines: [String] = [
             "SYSTEM SKILLS (built-in mechanics & capability guides — read anytime with skill_read / [[SKILL_READ]]):"
         ]
         for skill in allSystemSkills {
-            lines.append("- `\(skill.id)` — \(skill.description)")
+            if let superseding = supersededByPreset[skill.id],
+               !superseding.isDisjoint(with: normalizedInstalled) {
+                continue
+            }
+            lines.append("- `\(skill.id)` (v\(skill.version)) — \(skill.description)")
         }
         return lines.joined(separator: "\n")
     }

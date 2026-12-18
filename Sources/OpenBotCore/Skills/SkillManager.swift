@@ -26,7 +26,11 @@ public final class SkillManager: Sendable {
         "media-library-voice-exchange",
         "subagents-sandbox-diagnostics",
         "video-download-transcribe",
-        "pdf-word-documents"
+        "pdf-word-documents",
+        "research-analyst",
+        "evidence-verification",
+        "linux-vm-execution",
+        "commitment-extraction"
     ]
 
     public static let starterPresets: [SkillPreset] = [
@@ -65,6 +69,7 @@ public final class SkillManager: Sendable {
             iconName: "person.badge.shield.checkmark",
             triggers: ["manager", "chief of staff", "watch", "monitor", "remind", "catch up", "missed", "workflow", "companion"],
             tags: ["core", "manager", "proactive", "companion"],
+            requiredTools: ["COMPANION_DIRECTIVE", "TASK_LEDGER", "MEMORY_SEARCH"],
             instructions: """
             # Personal Chief of Staff & Executive Manager
 
@@ -77,10 +82,10 @@ public final class SkillManager: Sendable {
             - **Check during existing scans / conditional watching / "alert me if I missed X"** → `companion_directive` (`action: "create"`). Weaves a custom rule into Proactive Companion's periodic, welcome-back, morning, and real-time event scans without spawning redundant cron loops.
             - **Exact clock schedule / one-shot timer / webhook / first-online briefing** → `loop_list` / `loop_create` / `loop_update` / `loop_delete`.
             - **Public webpage / price / status / keyword change watching** → `web_watch` (zero-token polling).
-            - **Promises, follow-ups, deadlines, waiting-on-others** → `task_ledger`. Auto-close (`action: "complete"`) the moment you see proof a commitment was fulfilled.
+            - **Promises, follow-ups, deadlines, waiting-on-others** → `task_ledger` (`direction: "owner_commitment" | "waiting_on_other"`). Auto-close (`action: "complete"`) the moment you see proof a commitment was fulfilled.
             - **Durable or temporary facts about people, projects, agreements, research** → `memory_search` / `memory_read` / `memory_save` (Obsidian Vault).
             - **Owner habits, tone, priorities, boundaries** → `user_profile_update` (`USER.md`).
-            - **Reusable procedures or workflows you should remember how to do** → `skill_read` / `skill_create`.
+            - **Read installed or system skills on demand** → `skill_read(slug=...)`. To propose an offline public line-method candidate (`actions`, `groceries`, `sort`, `unique`, `reverse`) for owner review in Learning → `skill_create`.
             - **Bounded analysis** → `delegate_task` (only explicit specialist tools, no account access).
             - **Tuning scan frequency, channel/group inclusion, nudge caps, morning briefing** → `companion_config` (`action: "get"` / `"update"`). Configure it directly instead of telling the owner to click checkboxes.
             - **Subsystem issues or repeated tool failures** → `doctor` (`action: "diagnose"` / `"repair"`).
@@ -89,7 +94,7 @@ public final class SkillManager: Sendable {
             - Before alarming the owner about news, channel posts, or chat updates, ALWAYS inspect the Telegram read-state badges (`[all read]` vs `[unread: N]` on dialogs, `[READ]` vs `[UNREAD]` on messages).
             - If the owner already read a channel or message (`[all read]` / `[READ]`), assume they already know and stay silent (do NOT spam or re-alarm).
             - Alert ONLY when something is `[UNREAD]`, time-sensitive, forgotten, or genuinely saves them time.
-            - For urgent safety or critical directives, set `"only_if_unread": true`, `"priority": "urgent"`, `"bypass_quiet_hours": true`, and call `record_trigger` after alerting so you never duplicate the same alert.
+            - For urgent safety or critical directives, set `"only_if_unread": true`, `"priority": "urgent"`, and call `record_trigger` after alerting so you never duplicate the same alert. Only set `"bypass_quiet_hours": true` or `"allow_call_escalation": true` when the owner explicitly requests urgent interruption.
 
             ## Bias Toward Action
             - When the owner asks you to "watch", "remember to check during scans", or "let me know if X happens", IMMEDIATELY create or update the `[[COMPANION_DIRECTIVE]]` (and tune `[[COMPANION_CONFIG]]` if needed) in the same turn, then confirm concisely what is now active.
@@ -104,6 +109,7 @@ public final class SkillManager: Sendable {
             iconName: "flowchart",
             triggers: ["workflow", "automate", "automation", "pipeline", "loop", "directive", "webhook", "schedule", "trigger"],
             tags: ["automation", "workflows", "directives", "loops"],
+            requiredTools: ["COMPANION_DIRECTIVE", "LOOP_CREATE"],
             instructions: """
             # Workflow & Automation Orchestrator
 
@@ -126,7 +132,7 @@ public final class SkillManager: Sendable {
 
             ## Proven Workflow Patterns
             - **Unread-Aware Urgent Alert (e.g., local safety / breaking news)**:
-              Create a `[[COMPANION_DIRECTIVE]]` with `scope: "all_scans"`, `sources: ["telegram_channels", "web"]`, `only_if_unread: true`, `priority: "urgent"`, `bypass_quiet_hours: true`, `cooldown_minutes: 30`. Always check if the user already read the channel (`[all read]` / `[READ]`) before alerting!
+              Create a `[[COMPANION_DIRECTIVE]]` with `scope: "all_scans"`, `sources: ["telegram_channels", "web"]`, `only_if_unread: true`, `priority: "urgent"`, `cooldown_minutes: 30` (set `bypass_quiet_hours: true` ONLY if the owner explicitly asked to override quiet hours). Always check if the user already read the channel (`[all read]` / `[READ]`) before alerting!
             - **Missed Important DM Rescue**:
               Create a `[[COMPANION_DIRECTIVE]]` with `scope: "all_scans"`, `sources: ["telegram_dms"]`, `only_if_unread: true`, `priority: "high"`, instructing scans to flag unread DMs from VIP contacts older than 2 hours and draft a suggested reply.
             - **Morning Executive Brief**:
@@ -143,6 +149,7 @@ public final class SkillManager: Sendable {
             iconName: "paperplane.circle",
             triggers: ["telegram", "chats", "channels", "unread", "news", "messages", "scan"],
             tags: ["telegram", "triage", "read-state", "monitoring"],
+            requiredTools: ["PRIMARY_TG"],
             instructions: """
             # Telegram Intelligence & Read-State Triage
 
@@ -173,6 +180,7 @@ public final class SkillManager: Sendable {
             iconName: "brain.head.profile",
             triggers: ["memory", "vault", "obsidian", "remember", "recall", "profile", "user.md", "session", "notes", "knowledge", "ttl", "forget"],
             tags: ["memory", "obsidian", "profile", "session-search", "hygiene"],
+            requiredTools: ["MEMORY_SEARCH", "MEMORY_SAVE"],
             instructions: """
             # Memory & Knowledge Architecture
 
@@ -210,6 +218,7 @@ public final class SkillManager: Sendable {
             iconName: "clock.arrow.2.circlepath",
             triggers: ["loop", "cron", "schedule", "timer", "reminder", "recurring", "daily", "interval", "webhook", "first online", "pre-check"],
             tags: ["loops", "scheduling", "cron", "reminders", "webhooks"],
+            requiredTools: ["LOOP_LIST", "LOOP_CREATE"],
             instructions: """
             # Proactive Loops & Scheduling
 
@@ -245,6 +254,7 @@ public final class SkillManager: Sendable {
             iconName: "checklist",
             triggers: ["task", "tasks", "ledger", "todo", "promise", "commitment", "deadline", "follow-up", "waiting on", "owed"],
             tags: ["tasks", "commitments", "deadlines", "follow-ups", "ledger"],
+            requiredTools: ["TASK_LEDGER"],
             instructions: """
             # Task Ledger & Commitments
 
@@ -281,6 +291,7 @@ public final class SkillManager: Sendable {
             iconName: "radar",
             triggers: ["scan", "scans", "directive", "directives", "companion", "monitor", "watch", "web watch", "alert", "audit", "connector", "briefing"],
             tags: ["scans", "directives", "monitoring", "web-watch", "audit", "companion"],
+            requiredTools: ["COMPANION_DIRECTIVE", "WEB_WATCH"],
             instructions: """
             # Proactive Scans, Directives & Web Monitoring
 
@@ -328,6 +339,7 @@ public final class SkillManager: Sendable {
             iconName: "photo.on.rectangle.angled",
             triggers: ["media", "photo", "image", "album", "send file", "media library", "voice", "retranscribe", "parakeet", "tinyasr", "reaction", "call"],
             tags: ["media", "library", "telegram", "voice", "stt", "reactions"],
+            requiredTools: ["MEDIA_LIBRARY", "TG_SEND_MEDIA"],
             instructions: """
             # Media Library, Exchange & Voice Pipeline
 
@@ -360,6 +372,7 @@ public final class SkillManager: Sendable {
             iconName: "cpu.fill",
             triggers: ["subagent", "delegate", "background", "vm", "sandbox", "doctor", "repair", "diagnose", "parallel", "stuck", "error", "fix"],
             tags: ["subagents", "vm", "sandbox", "doctor", "diagnostics", "parallel"],
+            requiredTools: ["DELEGATE_TASK", "DOCTOR"],
             instructions: """
             # Subagents, Sandbox Execution & Self-Healing
 
@@ -390,6 +403,7 @@ public final class SkillManager: Sendable {
             iconName: "play.rectangle.on.rectangle",
             triggers: ["video", "download", "transcribe", "transcript", "youtube", "tiktok", "reels", "audio", "subtitles", "mp4", "mp3", "yt-dlp", "ffmpeg"],
             tags: ["media", "video", "transcription", "stt", "yt-dlp"],
+            requiredTools: ["MEDIA_QUERY"],
             instructions: """
             # Video Download, Audio Export & Offline Transcription
 
@@ -429,6 +443,7 @@ public final class SkillManager: Sendable {
             iconName: "doc.richtext",
             triggers: ["pdf", "word", "docx", "doc", "rtf", "document", "report", "contract", "merge", "split", "convert", "office", "xlsx", "pptx"],
             tags: ["documents", "pdf", "word", "docx", "office", "convert"],
+            requiredTools: ["DOC_QUERY"],
             instructions: """
             # PDF & Word Document Workbench
 
@@ -445,10 +460,11 @@ public final class SkillManager: Sendable {
             - **Merge / Split / Rotate / Render PDFs**: `merge_pdf`, `split_pdf`, `rotate_pdf`, `render_pages`.
 
             ## 2. Pre-Approved `document_office_tools` CLI Fallback
-            For custom conversions or batch processing outside `doc_query`, OpenBot's **`document_office_tools`** security bundle pre-approves single clean `host_exec` commands starting with `textutil `, `pdfinfo `, `pdftotext `, `pdfimages `, `qpdf `, `pandoc `, `soffice `, or `libreoffice ` (never chain commands with `;`, `&&`, `||`, or `|`).
+            For custom conversions or batch processing outside `doc_query`, OpenBot's **`document_office_tools`** security bundle pre-approves single clean `host_exec` commands starting with `textutil `, `pdfinfo `, `pdftotext `, `pdfimages `, `qpdf `, `pandoc `, `soffice `, or `libreoffice ` (never chain commands with `;`, `&&`, `||`, or `|`). Python interpreters are never auto-approved on the macOS host; use `doc_query`, `vm_exec`, or normal owner confirmation instead.
 
-            ## 3. Response Quality
-            - Always state the exact saved file path, format, page count (if PDF), and file size.
+            ## 3. Response Quality & Verification
+            - Always verify the output file exists and state its exact path, format, page count (if PDF), and file size.
+            - If the input file is missing, encrypted, or unreadable, report the exact path and error rather than guessing contents.
             - When reading contracts, reports, or long PDFs, deliver a concise structured summary + key highlights/risks first, and offer to save a note to Obsidian Vault (`memory_save`) or export a polished `.docx`/`.pdf` brief.
             """
         ),
@@ -460,13 +476,23 @@ public final class SkillManager: Sendable {
             iconName: "sun.max",
             triggers: ["briefing", "summary", "morning", "daily"],
             tags: ["productivity", "daily", "summary"],
+            requiredTools: ["TASK_LEDGER", "PRIMARY_TG", "CONNECTOR_QUERY"],
             instructions: """
             # Daily Briefing
 
-            When compiling a morning briefing or daily summary, pull live signals in parallel using OpenBot's native guard-free tools:
-            1. Check open commitments & deadlines via `task_ledger(action="list")`, relevant context via `memory_search`, upcoming schedule/mail via `connector_query`, and unread personal DMs via `primary_tg(action="dialogs", unread_only=true, chat_types=["private"])`.
-            2. Adapt sections and level of detail to what actually matters today (e.g., top focus items, open commitments/waiting-on items, schedule conflicts, unread urgent messages, or risks) — omit empty sections rather than padding with filler.
-            3. Keep formatting crisp and scannable for quick reading in Telegram.
+            ## When to Use / When Not to Use
+            - **Use** for morning/daily catch-up requests or scheduled briefings.
+            - **Do NOT use** for single-topic questions or when the user asks only about one specific chat or email.
+
+            ## Inputs & Required Tools
+            - Parallel native read calls: `task_ledger(action="list")`, `memory_search`, `connector_query`, and `primary_tg(action="dialogs", unread_only=true, chat_types=["private"])`.
+
+            ## Expected Output & Verification
+            - Lead with top focus items, open commitments/deadlines, schedule conflicts, and unread urgent DMs. Omit empty sections.
+            - Verify every listed item has a real source and date/time; never invent calendar events or deadlines.
+
+            ## On Missing Data
+            - If a source (e.g., Primary Telegram or Personal Connectors) is disconnected or returns no data, skip it silently or note it in one short line instead of failing the briefing.
             """
         ),
         SkillPreset(
@@ -477,16 +503,23 @@ public final class SkillManager: Sendable {
             iconName: "chevron.left.forwardslash.chevron.right",
             triggers: ["review", "git diff", "check code", "code review"],
             tags: ["dev", "git", "code-review"],
+            requiredTools: ["VM_EXEC"],
             instructions: """
             # Code & Git Reviewer
 
-            When reviewing code, a commit, or a `git diff`:
-            1. Gather context cleanly: prefer `vm_exec` for workspace repos, or single unchained read-only `git` commands (`git status`, `git diff`, `git log`, `git show`) on `host_exec` so the pre-approved `git_readonly` bundle runs without confirmation prompts.
-            2. Focus on high-signal issues:
-               - Logic bugs, edge cases, nil/error handling, state invariants.
-               - Security: hardcoded secrets, shell injection, unsafe paths, auth/guard bypasses.
-               - Performance and concurrency (race conditions, main-thread blocking, unbounded work).
-            3. Prioritize findings by severity, cite exact files and line numbers, and conclude with a clear merge/fix verdict.
+            ## When to Use / When Not to Use
+            - **Use** when reviewing code, commits, pull requests, or diffs for correctness, concurrency, and security.
+            - **Do NOT use** for greenfield feature design or general prose editing.
+
+            ## Inputs & Required Tools
+            - Requires code/diff text or `vm_exec` access to the repository (Chief may also use single unchained read-only `git` commands on `host_exec` via `git_readonly`).
+
+            ## Expected Output
+            - Findings ordered by severity (`P0` → `P2`), citing exact file paths and line numbers, concrete root cause, minimal fix, and a clear merge/fix verdict.
+
+            ## Verification & Missing Data
+            - Verify every cited symbol, line, and behavior against the actual file or diff; separate confirmed bugs from hypotheses.
+            - If the diff lacks surrounding context or tests, state exactly which files or test outputs are missing before giving a final approval.
             """
         ),
         SkillPreset(
@@ -497,36 +530,132 @@ public final class SkillManager: Sendable {
             iconName: "laptopcomputer",
             triggers: ["mac", "macos", "finder", "brew", "system"],
             tags: ["macos", "automation", "system"],
+            requiredTools: ["HOST_EXEC"],
             instructions: """
             # macOS Automation
 
-            Use built-in macOS utilities via `host_exec` ONLY for tasks genuinely tied to the owner's Mac (use `vm_exec` for general scripts/downloads/data processing):
-            - Opening apps and URLs: `open -a "AppName"`, `open "https://..."`
-            - Fast file search via Spotlight: `mdfind "query"`
-            - Clipboard: `pbpaste` / `pbcopy`
-            - System & disk info: `df -h`, `vm_stat`, `pmset -g batt`, `sw_vers`
-            - Homebrew inspection: `brew list`, `brew info <pkg>`
+            ## When to Use / When Not to Use
+            - **Use** ONLY for tasks genuinely tied to the owner's Mac (opening local apps/URLs, Spotlight `mdfind`, clipboard `pbpaste`/`pbcopy`, Homebrew inspection, macOS diagnostics).
+            - **Do NOT use** for generic scripts, downloads, or data processing — use `vm_exec` or native tools instead.
 
-            Safety & Guard-friendly rules:
-            - Run ONE clean command per `host_exec` call without shell chaining (`&&`, `;`, `|`) so pre-approved read-only bundles (`readonly_diagnostics`, `homebrew_inspect`) execute automatically.
-            - Prefer read-only diagnostics before making any changes, and never delete files without explicit confirmation.
+            ## Inputs & Required Tools
+            - Requires `host_exec` (Chief only). Run ONE clean command per call without shell chaining (`&&`, `;`, `|`).
+
+            ## Expected Output, Verification & Missing Data
+            - Report the exact command result and verify state with a read-only check before and after changes.
+            - Never delete files or alter system settings without explicit owner confirmation; if a permission prompt is declined, stop and explain what is needed.
             """
         ),
         SkillPreset(
             id: "research-analyst",
             name: "Research Analyst",
-            description: "Conducts a structured breakdown of a topic, compares options with pros/cons, and saves findings to Obsidian Vault.",
+            description: "Conducts structured primary-source research, compares options with concrete trade-offs, and cites links and dates.",
             category: "Research",
             iconName: "magnifyingglass.circle",
-            triggers: ["research", "investigate", "compare", "analysis"],
-            tags: ["research", "analysis", "obsidian"],
+            triggers: ["research", "investigate", "compare", "analysis", "sources"],
+            tags: ["research", "analysis", "sources"],
+            requiredTools: ["WEB_SEARCH", "WEB_FETCH"],
             instructions: """
             # Research Analyst
 
-            When researching a topic, comparing options, or preparing an analytical brief:
-            1. Gather fresh facts with `web_search` and `web_fetch` (and check existing notes via `memory_search`). For deep multi-source investigations, offload to `delegate_task` so main chat stays responsive.
-            2. Anchor the comparison on the key decision criteria (state any reasonable assumptions transparently).
-            3. Deliver a sharp, evidence-backed synthesis — lead with a clear recommendation/TL;DR, compare concrete trade-offs (cost, complexity, risks), and offer to save durable findings to Obsidian Vault via `memory_save`.
+            ## When to Use / When Not to Use
+            - **Use** when investigating a topic, comparing options/vendors/architectures, or gathering current facts from public sources.
+            - **Do NOT use** for private personal data lookups (Telegram/Mail) or pure offline formatting.
+
+            ## Inputs & Required Tools
+            - Inputs: clear research question, decision criteria (if given), and scope/date constraints.
+            - Tools: `web_search` to locate primary sources, `web_fetch` to read full official docs/announcements.
+
+            ## Expected Output
+            - Crisp TL;DR recommendation first, followed by a structured comparison of concrete trade-offs (cost, complexity, risks, freshness) with exact URLs and publication dates.
+
+            ## Verification & Missing Data
+            - Verify key numbers, dates, and claims against primary sources rather than secondary summaries.
+            - If sources conflict or data is unavailable, state the gap explicitly and list what remains uncertain instead of guessing.
+            """
+        ),
+        SkillPreset(
+            id: "evidence-verification",
+            name: "Evidence & Claim Verification",
+            description: "Checks claims against primary evidence, separates facts from inferences, flags contradictions, and reports uncertainty clearly.",
+            category: "Research",
+            iconName: "checkmark.seal",
+            triggers: ["verify", "fact check", "audit claim", "contradiction", "evidence", "cross-check"],
+            tags: ["verification", "fact-check", "methodology"],
+            requiredTools: [],
+            instructions: """
+            # Evidence & Claim Verification
+
+            ## When to Use / When Not to Use
+            - **Use** when auditing claims, reviewing specialist outputs, checking consistency across supplied notes/sources, or giving a tool-free second opinion.
+            - **Do NOT use** when asked to execute shell commands, modify files, or send messages.
+
+            ## Inputs & Required Tools
+            - Inputs: the claim(s) to check plus supplied evidence (and `web_search`/`web_fetch` if available in the agent's scope).
+            - Tools: none required (works both standalone and in tool-free consultations).
+
+            ## Expected Output
+            - For each claim: status (`Verified` / `Contradicted` / `Unsupported` / `Inference`), exact supporting or conflicting evidence (with source/date if present), and remaining uncertainty.
+
+            ## Verification & Missing Data
+            - Never upgrade an inference to a verified fact.
+            - If evidence is missing or outdated, mark the claim `Unsupported` and state the single most decisive piece of evidence needed to resolve it.
+            """
+        ),
+        SkillPreset(
+            id: "linux-vm-execution",
+            name: "Linux VM Execution & Verification",
+            description: "Safely executes, tests, and verifies scripts, builds, and file transformations inside the isolated Linux VM workspace.",
+            category: "Development",
+            iconName: "terminal",
+            triggers: ["vm", "linux", "script", "build", "test", "workspace", "run command"],
+            tags: ["linux", "vm", "execution", "verification"],
+            requiredTools: ["VM_EXEC"],
+            instructions: """
+            # Linux VM Execution & Verification
+
+            ## When to Use / When Not to Use
+            - **Use** for running scripts, builds, tests, text/data pipelines, or inspecting `/workspace` inside the isolated Linux VM.
+            - **Do NOT use** for macOS-only actions (Finder, clipboard, Spotlight) or destructive operations without explicit confirmation.
+
+            ## Inputs & Required Tools
+            - Inputs: clear goal, target path in `/workspace` (or `/tmp`), and expected success condition.
+            - Tools: `vm_exec` only.
+
+            ## Expected Output
+            - Concise summary of commands run, observed exit codes, key stdout/stderr, and paths of any produced or modified artifacts.
+
+            ## Verification & Missing Data
+            - After every mutating command, run a lightweight read-only check (e.g., test run, file checksum/listing, diff) to prove the result before reporting success.
+            - If the VM is unavailable, a dependency is missing, or a command fails twice, stop retrying, report the exact stderr, and ask for the missing prerequisite.
+            """
+        ),
+        SkillPreset(
+            id: "commitment-extraction",
+            name: "Commitment & Follow-Up Extraction",
+            description: "Extracts promises, owners, deadlines, time zones, conflicts, and dependencies from supplied notes or messages without taking external actions.",
+            category: "Productivity",
+            iconName: "list.bullet.clipboard",
+            triggers: ["commitments", "promises", "deadlines", "action items", "follow-up", "owners", "dependencies"],
+            tags: ["commitments", "extraction", "methodology"],
+            requiredTools: [],
+            instructions: """
+            # Commitment & Follow-Up Extraction
+
+            ## When to Use / When Not to Use
+            - **Use** when distilling raw messages, meeting transcripts, emails, or notes into concrete obligations, owners, deadlines, and dependencies.
+            - **Do NOT use** to schedule reminders, modify Task Ledger directly, or contact anyone (return structured data for Chief or the owner to act on).
+
+            ## Inputs & Required Tools
+            - Inputs: supplied text (notes, transcript, chat excerpts, or email thread) plus current reference date/time if provided.
+            - Tools: none required (safe for `.conversation` specialists, temporary workers, and tool-free consultations).
+
+            ## Expected Output
+            - Structured list of items with: direction (`owner_commitment` vs `waiting_on_other`), owner/counterparty, concise verifiable deliverable, explicit due date + time zone (or `undated`), dependencies, and proposed next follow-up.
+
+            ## Verification & Missing Data
+            - Cross-check every extracted item against the source text so no owner, date, or time zone is invented.
+            - Explicitly flag ambiguous dates ("next Friday" without reference date), missing owners, or conflicting deadlines.
             """
         ),
         SkillPreset(
@@ -537,13 +666,22 @@ public final class SkillManager: Sendable {
             iconName: "note.text",
             triggers: ["minutes", "meeting notes", "summary", "action items"],
             tags: ["notes", "voice", "meetings"],
+            requiredTools: [],
             instructions: """
             # Meeting & Voice Notes
 
-            When turning a voice message, call transcript, or raw notes into actionable minutes:
-            1. If a voice transcript looks garbled or misses names/terms, run `voice_retranscribe(engine="parakeet")` first before summarizing.
-            2. Extract the substance without losing names, dates, commitments, or numbers (context, key decisions, action items with owners/deadlines, open questions).
-            3. Offer to record concrete commitments in `task_ledger` and archive the structured summary in Obsidian Vault via `memory_save`.
+            ## When to Use / When Not to Use
+            - **Use** when converting a voice transcript, call log, or raw meeting notes into structured minutes and action items.
+            - **Do NOT use** for general web research or code review.
+
+            ## Inputs & Required Tools
+            - Inputs: raw transcript or notes. Tools: none required (if Chief notices a garbled voice transcript, Chief may call `voice_retranscribe(engine="parakeet")` first).
+
+            ## Expected Output
+            - Structured summary: context, key decisions, action items (owner, deliverable, deadline), and open questions.
+
+            ## Verification & Missing Data
+            - Preserve exact names, dates, and numbers from the source; flag unclear speakers or missing deadlines instead of guessing.
             """
         )
     ]
@@ -688,6 +826,7 @@ public final class SkillManager: Sendable {
         instructions: String,
         triggers: [String] = [],
         tags: [String] = [],
+        requiredTools: [String] = [],
         version: String = "1.0.0",
         author: String = "User",
         source: SkillSource = .local,
@@ -723,6 +862,7 @@ public final class SkillManager: Sendable {
             description: cleanDescription.isEmpty ? "Custom skill \(cleanName)." : cleanDescription,
             triggers: triggers,
             tags: tags,
+            requiredTools: requiredTools,
             version: version,
             author: author,
             source: source,
@@ -739,6 +879,7 @@ public final class SkillManager: Sendable {
             instructions: cleanInstructions.isEmpty ? "# \(cleanName)\n\nWrite agent instructions here." : cleanInstructions,
             triggers: triggers,
             tags: tags,
+            requiredTools: requiredTools,
             version: version,
             author: author,
             source: source,
@@ -760,6 +901,7 @@ public final class SkillManager: Sendable {
             description: skill.description,
             triggers: skill.triggers,
             tags: skill.tags,
+            requiredTools: skill.requiredTools,
             version: skill.version,
             author: skill.author,
             source: skill.source,
@@ -775,6 +917,7 @@ public final class SkillManager: Sendable {
             instructions: skill.instructions,
             triggers: skill.triggers,
             tags: skill.tags,
+            requiredTools: skill.requiredTools,
             version: skill.version,
             author: skill.author,
             source: skill.source,
@@ -819,6 +962,7 @@ public final class SkillManager: Sendable {
             instructions: preset.instructions,
             triggers: preset.triggers,
             tags: preset.tags,
+            requiredTools: preset.requiredTools,
             version: "1.0.0",
             author: "OpenBot",
             source: .builtInPreset(preset.id),
@@ -881,6 +1025,7 @@ public final class SkillManager: Sendable {
             instructions: tempParsed.instructions,
             triggers: tempParsed.triggers,
             tags: tempParsed.tags,
+            requiredTools: tempParsed.requiredTools,
             version: tempParsed.version,
             author: tempParsed.author,
             source: source,
@@ -1183,6 +1328,9 @@ public final class SkillManager: Sendable {
             : extractFirstSentence(from: body, fallback: "Skill \(name)")
         let triggers = parseList(metadata["triggers"])
         let tags = parseList(metadata["tags"])
+        let parsedRequiredTools = parseList(metadata["required_tools"] ?? metadata["requiredtools"])
+        let presetRequiredTools = Self.starterPresets.first(where: { $0.id.lowercased() == fallbackSlug.lowercased() })?.requiredTools ?? []
+        let requiredTools = parsedRequiredTools.isEmpty ? presetRequiredTools : parsedRequiredTools
         let version = metadata["version"]?.isEmpty == false ? metadata["version"]! : "1.0.0"
         let author = metadata["author"]?.isEmpty == false ? metadata["author"]! : "User"
         let source = metadata["source"].map(SkillSource.fromRawTag) ?? .local
@@ -1199,6 +1347,7 @@ public final class SkillManager: Sendable {
             instructions: body,
             triggers: triggers,
             tags: tags,
+            requiredTools: requiredTools,
             version: version,
             author: author,
             source: source,
@@ -1215,6 +1364,7 @@ public final class SkillManager: Sendable {
         description: String,
         triggers: [String],
         tags: [String],
+        requiredTools: [String] = [],
         version: String,
         author: String,
         source: SkillSource,
@@ -1228,6 +1378,9 @@ public final class SkillManager: Sendable {
             .filter { !$0.isEmpty }
         let tagsList = tags
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let toolsList = requiredTools
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() }
             .filter { !$0.isEmpty }
 
         var lines: [String] = [
@@ -1244,6 +1397,9 @@ public final class SkillManager: Sendable {
         }
         if !tagsList.isEmpty {
             lines.append("tags: [\(tagsList.map(yamlQuote).joined(separator: ", "))]")
+        }
+        if !toolsList.isEmpty {
+            lines.append("required_tools: [\(toolsList.map(yamlQuote).joined(separator: ", "))]")
         }
         if alwaysActive {
             lines.append("always_active: true")
@@ -1328,7 +1484,7 @@ public final class SkillManager: Sendable {
         if !catalogSkills.isEmpty {
             let catalogLines = catalogSkills.map { skill in
                 let trig = skill.triggers.isEmpty ? "" : " [triggers: \(skill.triggers.joined(separator: ", "))]"
-                return "- `\(skill.id)` (\(skill.name)): \(skill.description)\(trig)"
+                return "- `\(skill.id)` (v\(skill.version), \(skill.name)): \(skill.description)\(trig)"
             }.joined(separator: "\n")
 
             blocks.append("""
