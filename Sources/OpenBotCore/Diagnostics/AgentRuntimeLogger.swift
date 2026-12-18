@@ -142,6 +142,54 @@ public final class AgentRuntimeLogger: @unchecked Sendable {
         )
     }
 
+    public enum SkillDiagnosticStage: String, Sendable {
+        case offered
+        case read
+        case applied
+    }
+
+    /// Records skill lifecycle metadata (ID + version + actor + stage) without storing private user text or skill bodies.
+    /// Explicitly distinguishes `offered` (shown in catalog), `read` (loaded via skill_read), and `applied` (bound/invoked/executed).
+    public func logSkillEvent(
+        actor: String,
+        skillID: String,
+        version: String,
+        stage: SkillDiagnosticStage,
+        mode: String,
+        now: Date = Date()
+    ) {
+        let safeActor = Self.sanitizeAndTruncate(actor, limit: 64)
+        let safeID = Self.sanitizeAndTruncate(skillID, limit: 64)
+        let safeVer = Self.sanitizeAndTruncate(version, limit: 32)
+        let safeMode = Self.sanitizeAndTruncate(mode, limit: 32)
+        append(
+            level: .info,
+            event: "SKILL_USE ",
+            details: "actor=\(safeActor) id=\(safeID) version=\(safeVer) stage=\(stage.rawValue) mode=\(safeMode)",
+            now: now
+        )
+    }
+
+    /// Compatibility wrapper mapping legacy `mode` values to explicit `SkillDiagnosticStage`.
+    public func logSkillSelected(
+        actor: String,
+        skillID: String,
+        version: String,
+        mode: String,
+        now: Date = Date()
+    ) {
+        let stage: SkillDiagnosticStage
+        switch mode.lowercased() {
+        case "skill_read", "read":
+            stage = .read
+        case "catalog", "offered":
+            stage = .offered
+        default:
+            stage = .applied
+        }
+        logSkillEvent(actor: actor, skillID: skillID, version: version, stage: stage, mode: mode, now: now)
+    }
+
     public func logTurnEnd(
         turnID: String,
         chatID: String,
@@ -179,6 +227,33 @@ public final class AgentRuntimeLogger: @unchecked Sendable {
             level: .error,
             event: "TURN_ERROR",
             details: "turn=\(turnID) chat=\(chatID) step=\(step) dur=\(durStr) err=\"\(safeErr)\"",
+            now: now
+        )
+    }
+
+    /// Records Decision layer diagnostics (kind, route, model usage, fallback reason, latency, input bytes).
+    /// Never logs user message text, memory contents, or API keys.
+    public func logDecision(
+        _ diagnostics: DecisionDiagnostics,
+        turnID: String? = nil,
+        now: Date = Date()
+    ) {
+        let safeTurn = turnID.map { "turn=\(Self.sanitizeAndTruncate($0, limit: 32)) " } ?? ""
+        let safeModel = diagnostics.modelID.map { Self.sanitizeAndTruncate($0, limit: 64) } ?? "-"
+        let usagePart: String
+        if let usage = diagnostics.usage {
+            let costStr = String(format: "$%.4f", usage.costUSD)
+            usagePart = " in=\(usage.promptTokens) out=\(usage.completionTokens) cost=\(costStr)"
+        } else {
+            usagePart = ""
+        }
+        let level: AgentLogLevel = (diagnostics.fallbackReason == .none || diagnostics.fallbackReason == .deterministicSkip)
+            ? .info
+            : .warn
+        append(
+            level: level,
+            event: "DECISION  ",
+            details: "\(safeTurn)kind=\(diagnostics.kind.rawValue) route=\(diagnostics.route) used_model=\(diagnostics.usedModel) model=\(safeModel) fallback=\(diagnostics.fallbackReason.rawValue) latency_ms=\(diagnostics.latencyMs) input_bytes=\(diagnostics.inputBytes)\(usagePart)",
             now: now
         )
     }

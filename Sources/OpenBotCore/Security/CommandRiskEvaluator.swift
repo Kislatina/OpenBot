@@ -353,7 +353,7 @@ public final class CommandRiskEvaluator: Sendable {
             if let k = decisionAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty {
                 return k
             }
-            if decisionConfig.provider == .openRouterDecisions,
+            if decisionConfig.acceptsPrimaryKey(from: aiConfig),
                let main = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !main.isEmpty {
                 return main
             }

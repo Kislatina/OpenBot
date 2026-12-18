@@ -358,6 +358,64 @@ struct AIRoutingView: View {
             OBDivider()
 
             OBFieldGroup(
+                label: "Context & Coordination Decision Model (optional — blank uses active chat model)",
+                badge: state.config.ai.effectiveDecisionRoutingConfig().isSeparate ? "Separate" : nil,
+                badgeColor: OBColor.positive
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("The primary key is used only for the same provider and base URL. Other routes must support keyless access.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 8) {
+                        TextField("Optional model ID (inherits active chat model if blank)", text: $bindable.config.ai.decisionRoutingModel)
+                            .accessibilityLabel("Context & Coordination Decision model ID")
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12.5, design: .monospaced))
+
+                        if state.config.ai.effectiveDecisionRoutingConfig().isSeparate {
+                            Button("Clear") {
+                                state.config.ai.decisionRoutingModel = ""
+                                state.config.ai.decisionRoutingProvider = nil
+                                state.config.ai.decisionRoutingBaseURL = ""
+                                state.savePreference(\.ai.decisionRoutingModel)
+                            }
+                            .buttonStyle(.bordered).controlSize(.small)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        OBDropdownPicker(
+                            label: "Decision Provider",
+                            selection: Binding<String>(
+                                get: { state.config.ai.decisionRoutingProvider?.rawValue ?? "" },
+                                set: { raw in
+                                    let chosen = AIProviderKind(rawValue: raw)
+                                    state.config.ai.decisionRoutingProvider = chosen
+                                    if let chosen, state.config.ai.decisionRoutingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        state.config.ai.decisionRoutingBaseURL = chosen.defaultBaseURL
+                                    } else if chosen == nil {
+                                        state.config.ai.decisionRoutingBaseURL = ""
+                                    }
+                                    state.savePreference(\.ai.decisionRoutingProvider)
+                                }
+                            ),
+                            options: [OBDropdownOption(value: "", title: "Same as Primary Provider")]
+                                + AIProviderKind.allCases.map { OBDropdownOption(value: $0.rawValue, title: $0.displayName) }
+                        )
+                        .frame(width: 220)
+
+                        TextField(
+                            state.config.ai.decisionRoutingProvider?.defaultBaseURL ?? "Same base URL as primary",
+                            text: $bindable.config.ai.decisionRoutingBaseURL
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                    }
+                }
+            }
+
+            OBDivider()
+
+            OBFieldGroup(
                 label: "Decision Model (risk & action evaluation)",
                 badge: DecisionModelClient.isKnownDecisionModel(state.config.ai.riskEvaluatorModel) ? "Decision API" : nil,
                 badgeColor: OBColor.info

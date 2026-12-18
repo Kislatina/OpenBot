@@ -520,7 +520,7 @@ public final class OpenRouterClient: Sendable {
         request.timeoutInterval = 15
         applyAuthHeaders(to: &request, provider: provider, apiKey: apiKey, siteName: "OpenBot")
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: RejectAIRedirect())
         guard let http = response as? HTTPURLResponse else {
             throw OpenRouterError.decodingError("Expected an HTTP response.")
         }
@@ -648,7 +648,8 @@ public final class OpenRouterClient: Sendable {
         tools: [NativeToolDefinition]? = nil,
         promptCacheKey: String? = nil,
         reasoningEffort: ResolvedReasoningEffort? = nil,
-        allowFallback: Bool = true
+        allowFallback: Bool = true,
+        responseFormat: ChatResponseFormat? = nil
     ) async throws -> ChatCompletionResult {
         let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         if config.provider != .ollama {
@@ -670,7 +671,8 @@ public final class OpenRouterClient: Sendable {
                 tools: tools,
                 promptCacheKey: promptCacheKey,
                 reasoningEffort: reasoningEffort,
-                didUseFallbackModel: false
+                didUseFallbackModel: false,
+                responseFormat: responseFormat
             )
         } catch {
             guard allowFallback,
@@ -690,7 +692,8 @@ public final class OpenRouterClient: Sendable {
                 tools: tools,
                 promptCacheKey: promptCacheKey,
                 reasoningEffort: reasoningEffort,
-                didUseFallbackModel: true
+                didUseFallbackModel: true,
+                responseFormat: responseFormat
             )
         }
     }
@@ -706,7 +709,8 @@ public final class OpenRouterClient: Sendable {
         tools: [NativeToolDefinition]?,
         promptCacheKey: String?,
         reasoningEffort: ResolvedReasoningEffort?,
-        didUseFallbackModel: Bool
+        didUseFallbackModel: Bool,
+        responseFormat: ChatResponseFormat? = nil
     ) async throws -> ChatCompletionResult {
         let resolvedModel = Self.resolvedModelID(baseModel, config: config)
         let providerRouting = Self.buildProviderRoutingPayload(for: baseModel, config: config)
@@ -805,6 +809,17 @@ public final class OpenRouterClient: Sendable {
             let function: OpenAIToolFunction
         }
 
+        struct ResponseFormatJSONSchema: Encodable {
+            let name: String
+            let strict: Bool
+            let schema: JSONSchemaValue
+        }
+
+        struct ResponseFormatPayload: Encodable {
+            let type: String
+            let json_schema: ResponseFormatJSONSchema?
+        }
+
         struct ChatRequest: Encodable {
             let model: String
             let messages: [OutgoingMessage]
@@ -817,6 +832,7 @@ public final class OpenRouterClient: Sendable {
             let prompt_cache_key: String?
             let reasoning: OpenRouterReasoningPayload?
             let reasoning_effort: String?
+            let response_format: ResponseFormatPayload?
         }
 
         struct ChatResponse: Decodable {
@@ -1036,6 +1052,22 @@ public final class OpenRouterClient: Sendable {
             reasoningEffort: appliedReasoningEffort
         )
 
+        let outgoingResponseFormat: ResponseFormatPayload? = {
+            guard let responseFormat else { return nil }
+            switch responseFormat {
+            case .jsonObject:
+                return ResponseFormatPayload(type: "json_object", json_schema: nil)
+            case .jsonSchema(let name, let schema, let strict):
+                if config.provider == .ollama {
+                    return ResponseFormatPayload(type: "json_object", json_schema: nil)
+                }
+                return ResponseFormatPayload(
+                    type: "json_schema",
+                    json_schema: ResponseFormatJSONSchema(name: name, strict: strict, schema: schema)
+                )
+            }
+        }()
+
         let payload = ChatRequest(
             model: resolvedModel,
             messages: outgoingMessages,
@@ -1047,11 +1079,12 @@ public final class OpenRouterClient: Sendable {
             provider: providerRouting,
             prompt_cache_key: openAICacheKey,
             reasoning: openRouterReasoning,
-            reasoning_effort: openAIReasoningEffort
+            reasoning_effort: openAIReasoningEffort,
+            response_format: outgoingResponseFormat
         )
         request.httpBody = try Self.deterministicJSONEncoder().encode(payload)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: RejectAIRedirect())
         guard let http = response as? HTTPURLResponse else {
             throw OpenRouterError.decodingError("Expected an HTTP response.")
         }
@@ -1411,7 +1444,7 @@ public final class OpenRouterClient: Sendable {
         )
         request.httpBody = try Self.deterministicJSONEncoder().encode(payload)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: RejectAIRedirect())
         guard let http = response as? HTTPURLResponse else {
             throw OpenRouterError.decodingError("Expected an HTTP response.")
         }

@@ -111,7 +111,20 @@ public enum AgentActionVerdict: String, Codable, CaseIterable, Sendable {
     }
 }
 
+final class RejectAIRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 public struct DecisionModelConfig: Codable, Equatable, Sendable {
+    public func acceptsPrimaryKey(from ai: AIRoutingConfig) -> Bool {
+        provider == .openRouterDecisions && endpointURL == provider.defaultEndpoint &&
+            ai.provider == .openRouter && ai.baseURL == ai.provider.defaultBaseURL
+    }
+
     public var enabled: Bool
     public var provider: DecisionProviderKind
     public var endpointURL: String
@@ -519,7 +532,7 @@ public final class DecisionModelClient: Sendable {
         )
 
         let started = Date()
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request, delegate: RejectAIRedirect())
         let latencyMs = Int(Date().timeIntervalSince(started) * 1000)
 
         guard let http = response as? HTTPURLResponse else {

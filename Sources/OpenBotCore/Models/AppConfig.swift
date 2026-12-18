@@ -434,6 +434,12 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
     public var backgroundModel: String
     /// Decision and risk evaluation model (e.g. liquid/d1.3-ultra, gemini-decision-1)
     public var riskEvaluatorModel: String
+    /// Optional separate model ID for context & agent coordination Decision calls (empty = inherit active chat model)
+    public var decisionRoutingModel: String
+    /// Optional separate provider for context & agent coordination Decision calls (nil = inherit primary provider)
+    public var decisionRoutingProvider: AIProviderKind?
+    /// Optional separate base URL for context & agent coordination Decision calls (empty = inherit provider URL)
+    public var decisionRoutingBaseURL: String
     public var temperature: Double
     public var siteName: String
     /// Reasoning effort level and Auto Decision Model optimization goal
@@ -462,6 +468,9 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         fallbackModel: String = "",
         backgroundModel: String = "google/gemini-2.5-flash",
         riskEvaluatorModel: String = "liquid/d1.3-ultra",
+        decisionRoutingModel: String = "",
+        decisionRoutingProvider: AIProviderKind? = nil,
+        decisionRoutingBaseURL: String = "",
         temperature: Double = 0.7,
         siteName: String = "OpenBot",
         reasoning: ModelReasoningConfig = ModelReasoningConfig(),
@@ -480,6 +489,9 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         self.fallbackModel = fallbackModel.trimmingCharacters(in: .whitespacesAndNewlines)
         self.backgroundModel = backgroundModel
         self.riskEvaluatorModel = riskEvaluatorModel
+        self.decisionRoutingModel = decisionRoutingModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.decisionRoutingProvider = decisionRoutingProvider
+        self.decisionRoutingBaseURL = decisionRoutingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         self.temperature = temperature
         self.siteName = siteName
         self.reasoning = reasoning
@@ -502,6 +514,11 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         self.backgroundModel = try c.decodeIfPresent(String.self, forKey: .backgroundModel) ?? "google/gemini-2.5-flash"
         self.riskEvaluatorModel = try c.decodeIfPresent(String.self, forKey: .riskEvaluatorModel) ?? "liquid/d1.3-ultra"
+        self.decisionRoutingModel = (try c.decodeIfPresent(String.self, forKey: .decisionRoutingModel) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        self.decisionRoutingProvider = try c.decodeIfPresent(AIProviderKind.self, forKey: .decisionRoutingProvider)
+        self.decisionRoutingBaseURL = (try c.decodeIfPresent(String.self, forKey: .decisionRoutingBaseURL) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         self.temperature = try c.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
         self.siteName = try c.decodeIfPresent(String.self, forKey: .siteName) ?? "OpenBot"
         self.reasoning = try c.decodeIfPresent(ModelReasoningConfig.self, forKey: .reasoning)
@@ -524,6 +541,31 @@ public struct AIRoutingConfig: Codable, Equatable, Sendable {
         let targetPrimary = (primary ?? primaryModel).trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmedFallback.caseInsensitiveCompare(targetPrimary) != .orderedSame else { return nil }
         return trimmedFallback
+    }
+
+    /// Resolves the provider/model configuration for context & agent coordination Decision calls.
+    /// When no separate Decision routing model is configured, inherits the existing chat configuration
+    /// without silently connecting a paid or hardcoded API.
+    public func effectiveDecisionRoutingConfig() -> (config: AIRoutingConfig, model: String, isSeparate: Bool) {
+        let trimmedModel = decisionRoutingModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedURL = decisionRoutingBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasOverride = !trimmedModel.isEmpty || decisionRoutingProvider != nil || !trimmedURL.isEmpty
+        guard hasOverride else {
+            return (self, primaryModel, false)
+        }
+        var derived = self
+        if let overrideProvider = decisionRoutingProvider {
+            derived.provider = overrideProvider
+            derived.baseURL = trimmedURL.isEmpty ? overrideProvider.defaultBaseURL : trimmedURL
+        } else if !trimmedURL.isEmpty {
+            derived.baseURL = trimmedURL
+        }
+        if !trimmedModel.isEmpty {
+            derived.primaryModel = trimmedModel
+        }
+        // Never silently fail over to another model during Decision classification.
+        derived.fallbackModel = ""
+        return (derived, derived.primaryModel, true)
     }
 }
 

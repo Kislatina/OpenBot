@@ -869,7 +869,7 @@ public final class AppState {
         saveConfig()
         var key = try? secretStore.loadSecret(for: .decisionModelAPIKey)
         if (key?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
-           config.decisionModel.provider == .openRouterDecisions {
+           config.decisionModel.acceptsPrimaryKey(from: config.ai) {
             key = try? secretStore.loadSecret(for: .aiProviderAPIKey)
         }
         decisionHealth = await decisionClient.verifyConnection(config: config.decisionModel, apiKey: key)
@@ -881,8 +881,7 @@ public final class AppState {
         let key = try? secretStore.loadSecret(for: .aiProviderAPIKey)
         var dKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
         if (dKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
-           config.decisionModel.provider == .openRouterDecisions,
-           config.ai.provider == .openRouter {
+           config.decisionModel.acceptsPrimaryKey(from: config.ai) {
             dKey = key
         }
         let resolution = await ReasoningPolicyEngine.resolve(
@@ -2087,7 +2086,8 @@ public final class AppState {
     private func chatCompletion(
         viaChatGPT: Bool, apiKey: String?, model: String? = nil, messages: [ChatMessage],
         maxTokens: Int? = nil, enablePromptCache: Bool = false, tools: [NativeToolDefinition]? = nil,
-        promptCacheKey: String? = nil, reasoningEffort: ResolvedReasoningEffort? = nil
+        promptCacheKey: String? = nil, reasoningEffort: ResolvedReasoningEffort? = nil,
+        allowFallback: Bool = true, responseFormat: ChatResponseFormat? = nil
     ) async throws -> ChatCompletionResult {
         if viaChatGPT {
             return try await chatGPT.client.complete(messages: messages, effort: reasoningEffort)
@@ -2095,7 +2095,64 @@ public final class AppState {
         return try await openRouterClient.completeChatWithUsage(
             config: config.ai, apiKey: apiKey, model: model, messages: messages,
             maxTokens: maxTokens, enablePromptCache: enablePromptCache, tools: tools,
-            promptCacheKey: promptCacheKey, reasoningEffort: reasoningEffort
+            promptCacheKey: promptCacheKey, reasoningEffort: reasoningEffort,
+            allowFallback: allowFallback, responseFormat: responseFormat
+        )
+    }
+
+    private func decisionCompletion(
+        payload: DecisionModelCallPayload,
+        viaChatGPT: Bool,
+        primary: AIRoutingConfig,
+        budget: AssignmentBudget?
+    ) async throws -> DecisionModelCallResult {
+        if let budget {
+            try await budget.charge(reserve: 1)
+        }
+        try Task.checkCancellation()
+        let messages = [
+            ChatMessage(role: "system", content: payload.systemPrompt),
+            ChatMessage(role: "user", content: payload.userData)
+        ]
+        guard config.ai == primary else { throw CancellationError() }
+        let routing = primary.effectiveDecisionRoutingConfig()
+        let sharesCredentials = routing.config.provider == primary.provider &&
+            routing.config.baseURL.utf8.elementsEqual(primary.baseURL.utf8)
+        let apiKey = sharesCredentials ? try secretStore.loadSecret(for: .aiProviderAPIKey) : nil
+        if routing.isSeparate {
+            let result = try await openRouterClient.completeChatWithUsage(
+                config: routing.config,
+                apiKey: apiKey,
+                model: routing.model,
+                messages: messages,
+                temperature: 0.0,
+                maxTokens: payload.maxTokens,
+                enablePromptCache: false,
+                tools: nil,
+                allowFallback: false,
+                responseFormat: payload.responseFormat
+            )
+            return DecisionModelCallResult(
+                text: result.text,
+                modelID: result.usedModel ?? routing.model,
+                usage: result.usage
+            )
+        }
+        let result = try await chatCompletion(
+            viaChatGPT: viaChatGPT,
+            apiKey: apiKey,
+            model: nil,
+            messages: messages,
+            maxTokens: payload.maxTokens,
+            enablePromptCache: false,
+            tools: nil,
+            allowFallback: false,
+            responseFormat: payload.responseFormat
+        )
+        return DecisionModelCallResult(
+            text: result.text,
+            modelID: result.usedModel ?? (viaChatGPT ? "ChatGPT" : config.ai.primaryModel),
+            usage: result.usage
         )
     }
 
@@ -2171,7 +2228,7 @@ public final class AppState {
             if let dk = decisionKey?.trimmingCharacters(in: .whitespacesAndNewlines), !dk.isEmpty {
                 return dk
             }
-            if config.decisionModel.provider == .openRouterDecisions && config.ai.provider == .openRouter {
+            if config.decisionModel.acceptsPrimaryKey(from: config.ai) {
                 return aiKey
             }
             return nil
@@ -10073,9 +10130,10 @@ public final class AppState {
         if config.ai.provider != .ollama && (aiKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
             return
         }
+        let guestDecision = config.decisionModel
         var decisionKey = try? secretStore.loadSecret(for: .decisionModelAPIKey)
         if (decisionKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
-           config.decisionModel.provider == .openRouterDecisions {
+           config.decisionModel.acceptsPrimaryKey(from: config.ai) {
             decisionKey = aiKey
         }
 
@@ -10084,7 +10142,7 @@ public final class AppState {
             message: boundedInput,
             senderIdentity: record.formattedIdentity,
             tier: record.tier,
-            decisionConfig: config.decisionModel,
+            decisionConfig: guestDecision,
             decisionAPIKey: decisionKey,
             failClosedOnError: config.guestAccess.failClosedOnDecisionError
         )
@@ -10180,6 +10238,7 @@ public final class AppState {
                 await handleTrustedGuestRelay(
                     rawPayload: rawRelay,
                     record: record,
+                    guestDecision: guestDecision,
                     decisionKey: decisionKey
                 )
             }
@@ -10191,7 +10250,7 @@ public final class AppState {
             let outboundVerdict = await guestSecurityGuard.evaluateOutbound(
                 draftReply: safeDraft,
                 guestMessage: boundedInput,
-                decisionConfig: config.decisionModel,
+                decisionConfig: guestDecision,
                 decisionAPIKey: decisionKey,
                 failClosedOnError: config.guestAccess.failClosedOnDecisionError
             )
@@ -10215,6 +10274,7 @@ public final class AppState {
     private func handleTrustedGuestRelay(
         rawPayload: String,
         record: ExternalUserRecord,
+        guestDecision: DecisionModelConfig,
         decisionKey: String?
     ) async {
         guard record.tier == .trusted else { return }
@@ -10240,7 +10300,7 @@ public final class AppState {
         let relayVerdict = await guestSecurityGuard.evaluateRelay(
             relayNote: sanitizedNote,
             senderIdentity: record.formattedIdentity,
-            decisionConfig: config.decisionModel,
+            decisionConfig: guestDecision,
             decisionAPIKey: decisionKey,
             failClosedOnError: config.guestAccess.failClosedOnDecisionError
         )
